@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# PreToolUse guard for open-cowork. Exit 2 blocks the tool call; stderr is the reason the agent sees.
+# The rules it enforces are AGENTS.md "Hard rules" 1, 3, 4, 5 and 7.
+set -uo pipefail
+
+block() { printf 'Blocked by .claude/hooks/guard.sh: %s\n' "$1" >&2; exit 2; }
+command -v jq >/dev/null || block "jq is required by the guard; install it (brew install jq) and retry"
+
+input=$(cat)
+tool=$(jq -r '.tool_name // empty' <<<"$input")
+project="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+scratch=$(jq -r '.scratchpad_dir // empty' <<<"$input")
+
+# Rule 1: a path or glob that enters an `ee/` tree. This repo never has one, so any match is a clean-room hit.
+ee_re='(^|/)ee(/|$)'
+ee_msg="the clean-room rule forbids anything under ee/ in different-ai/openwork. Use the MIT client (apps/, packages/) or packages/contract instead"
+
+case "$tool" in
+  Read|Grep|Glob|Edit|Write|NotebookEdit)
+    path=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // .tool_input.path // empty' <<<"$input")
+    glob=$(jq -r '.tool_input.glob // empty' <<<"$input")
+    if [[ "$tool" == "Glob" ]]; then glob=$(jq -r '.tool_input.pattern // empty' <<<"$input"); fi
+    [[ "$path" =~ $ee_re || "$glob" =~ $ee_re ]] && block "$ee_msg"
+    if [[ "$tool" =~ ^(Edit|Write|NotebookEdit)$ ]]; then
+      [[ "$path" == *AI-OS-MutliUser* || "$path" == *AI-OS-MultiUser* ]] \
+        && block "AI-OS-MultiUser is read-only. Copy the file into this repo with a header and a NOTICE row (skill copy-from-aios)"
+      [[ "$path" == *"/../"* ]] && block "path traversal in $path"
+      [[ "$path" != /* ]] && path="$project/$path"
+      [[ "$path" == "$project"/* || ( -n "$scratch" && "$path" == "$scratch"/* ) ]] \
+        || block "this session writes only inside $project. Do home-cluster work in a session opened in ~/dev/home-cluster"
+    fi
+    ;;
+  Bash)
+    cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
+    [[ "$cmd" =~ (^|[[:space:]\"\'=/])ee/ ]] \
+      && block "$ee_msg. To search this repo's own text for 'ee/', use the Grep tool with a path inside the repo"
+    [[ "$cmd" =~ (^|[;&|\(\`[:space:]])op[[:space:]]+(read|inject|run|item[[:space:]]+get|document[[:space:]]+get)([[:space:]]|$) ]] \
+      && block "1Password secret reads are owner-only (Jason runs). Describe the step for the owner instead"
+    re_git_force='git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]]+[^;&|]*)?[[:space:]](-f|--force|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'
+    [[ "$cmd" =~ $re_git_force ]] \
+      && block "git add -f bypasses .gitignore; docs/superpowers/ and research/ must stay local. Add the files without -f"
+    aios='AI-OS-Mu(lti|tli)User'
+    re_aios_after="$aios.*(>|tee|sed[[:space:]]+-i|rm[[:space:]]|pnpm|npm|npx|git[[:space:]]+(commit|checkout|reset|push|stash|clean))"
+    re_aios_redirect="(>|tee[[:space:]])[^;&|]*$aios"
+    re_aios_dest="(cp|mv|rsync|install|ln)[[:space:]][^;&|]*[[:space:]][^[:space:];&|]*${aios}[^[:space:];&|]*[[:space:]]*($|[;&|])"
+    [[ "$cmd" =~ $re_aios_after || "$cmd" =~ $re_aios_redirect || "$cmd" =~ $re_aios_dest ]] \
+      && block "AI-OS-MultiUser is read-only: no writes, installs, scripts or git changes there"
+    ;;
+esac
+exit 0

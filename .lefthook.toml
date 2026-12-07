@@ -1,0 +1,22 @@
+# Pre-commit guards. Install once: `lefthook install` (lefthook comes from mise once P0 adds mise.toml).
+[pre-commit]
+parallel = true
+
+[pre-commit.commands.agents-md-size]
+glob = ["AGENTS.md"]
+run = 'test "$(wc -m < AGENTS.md)" -le 20000 || { echo "AGENTS.md is over 20000 characters; move area facts to .claude/rules/"; exit 1; }'
+
+[pre-commit.commands.claude-md-import]
+glob = ["CLAUDE.md"]
+run = 'head -n 1 CLAUDE.md | grep -qx "@AGENTS.md" || { echo "CLAUDE.md must start with @AGENTS.md; edit AGENTS.md instead"; exit 1; }'
+
+[pre-commit.commands.guard-hook]
+glob = [".claude/hooks/*"]
+run = ".claude/hooks/guard.test.sh"
+
+[pre-commit.commands.local-only]
+run = 'if git diff --cached --name-only | grep -E "^(docs/superpowers/|research/)"; then echo "planning and research must stay local (AGENTS.md rule 5)"; exit 1; fi'
+
+[pre-commit.commands.shellcheck]
+glob = ["*.sh"]
+run = "shellcheck {staged_files}"

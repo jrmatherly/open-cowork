@@ -1,0 +1,13 @@
+@AGENTS.md
+
+## Claude Code specifics
+
+- **Guards:**
+  - `.claude/hooks/guard.sh` runs before Read, Grep, Glob, Edit, Write, NotebookEdit and Bash. It exits 2 to block an action and its message says what to do instead.
+  - `.claude/settings.json` holds the deny rules (secrets, `op` reads, AI-OS writes) and the ask rules (push, merge, publish).
+  - Don't work around a block. Report it and ask.
+- **Skills:**
+  - `plan-gate-check`: before any `⚠ RE-REVIEW (Gn)` task.
+  - `copy-from-aios`: when copying a file from AI-OS-MultiUser or the OpenWork MIT client.
+- **Agent:** `cowork-reviewer` is a read-only review of a diff against these rules and the active plan task. Run it before each commit on a plan task.
+- Built-in Explore and Plan subagents don't load this file. Give them the hard rules in their prompt.
