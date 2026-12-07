@@ -1,0 +1,47 @@
+# Local agent and tool state (each also ships its own nested .gitignore)
+private/
+.remember/
+.codegraph/
+.claude/settings.local.json
+.claude/worktrees/
+.claude/agent-memory-local/
+.claude/auto-memory/dirty-files*
+CLAUDE.local.md
+
+# Planning, research and execution results stay local: they describe the home
+# cluster and the security design. Public, scrubbed project docs go in docs/.
+docs/superpowers/
+research/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+deploy/secrets/
+deploy/check.env
+deploy/backups/
+
+# Dependencies and build output
+node_modules/
+dist/
+.turbo/
+*.tsbuildinfo
+
+# Tests
+.pglite/
+coverage/
+playwright-report/
+test-results/
+
+# Local tool overrides
+mise.local.toml
+.mise.local.toml
+
+# OS, editor and logs
+.DS_Store
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json
