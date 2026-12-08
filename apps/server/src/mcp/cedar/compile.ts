@@ -1,0 +1,181 @@
+import { createHash } from "node:crypto";
+import type { ClientKind } from "../tokens.js";
+import { CEDAR_ACTIONS } from "./actions.js";
+
+export type Grant = {
+  id: string;
+  subjectType: "user" | "group" | "all";
+  subject: string | null;
+  backend: string;
+  tool: string | null;
+  effect: "permit" | "forbid";
+  actions: ("call" | "read")[];
+  conditions: { clientKind?: ClientKind; readOnlyOnly?: boolean };
+};
+
+export class GrantError extends Error {
+  override name = "GrantError";
+  constructor(
+    readonly grantId: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** vMCP's two composite tools (Task 3). They have no Backend parent, so only their own permits cover them. */
+export const COMPOSITE_TOOLS = [
+  "execute_capability",
+  "search_capabilities",
+] as const;
+export const AUTOMATION_GUARDRAIL_ID = "automation-guardrail";
+
+const ANCHOR =
+  '@id("default-deny-anchor") permit(principal, action, resource) when { false };';
+const BOTH_ACTIONS = `action in [Action::"${CEDAR_ACTIONS.call}", Action::"${CEDAR_ACTIONS.read}"]`;
+const IS_AUTOMATION =
+  'principal has thv_client_id && principal.thv_client_id like "automation:*"';
+const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
+const NAME = /^[A-Za-z0-9_.-]+$/;
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects.
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+function literal(grantId: string, s: string): string {
+  if (CONTROL.test(s)) {
+    throw new GrantError(grantId, "control characters are not allowed");
+  }
+  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function name(grantId: string, s: string, what: string): string {
+  if (!NAME.test(s)) throw new GrantError(grantId, `invalid ${what}`);
+  return s;
+}
+
+const CLIENT_CONDITION: Record<ClientKind, string> = {
+  desktop: 'principal.thv_client_id == "openwork-desktop"',
+  cli: 'principal.thv_client_id == "opencode-cli"',
+  workspace: 'principal.thv_client_id like "workspace:*"',
+  automation: 'principal.thv_client_id like "automation:*"',
+};
+
+/** The resource a grant names: the backend's tools, or one advertised tool. */
+function resourceUid(grant: Grant): string {
+  const backend = name(grant.id, grant.backend, "backend");
+  if (grant.tool === null) return `Backend::"${backend}"`;
+  return `Tool::"${backend}_${name(grant.id, grant.tool, "tool")}"`;
+}
+
+const resourceTerm = (uid: string) =>
+  uid.startsWith("Backend::") ? `resource in ${uid}` : `resource == ${uid}`;
+
+const isAllowListEntry = (grant: Grant) =>
+  grant.effect === "permit" && grant.conditions.clientKind === "automation";
+
+function checkAllowListEntry(grant: Grant): void {
+  if (
+    grant.subjectType !== "all" ||
+    grant.subject !== null ||
+    grant.actions.length !== 1 ||
+    grant.actions[0] !== "call"
+  ) {
+    throw new GrantError(
+      grant.id,
+      'an automation allow-list entry has subjectType "all" and actions ["call"]',
+    );
+  }
+}
+
+function actionClause(grant: Grant): string {
+  const actions = (["call", "read"] as const).filter((a) =>
+    grant.actions.includes(a),
+  );
+  if (actions.length === 0) throw new GrantError(grant.id, "no actions");
+  if (actions.length === 2) return BOTH_ACTIONS;
+  return `action == Action::"${CEDAR_ACTIONS[actions[0] as "call" | "read"]}"`;
+}
+
+function grantPolicy(grant: Grant, allowList: string[]): string {
+  const { conditions } = grant;
+  if (
+    conditions.readOnlyOnly === true &&
+    (grant.effect !== "forbid" ||
+      conditions.clientKind !== "automation" ||
+      grant.actions.length !== 1 ||
+      grant.actions[0] !== "call")
+  ) {
+    throw new GrantError(
+      grant.id,
+      'readOnlyOnly needs a forbid on clientKind "automation" with actions ["call"]',
+    );
+  }
+  let principal = "principal";
+  const when: string[] = [];
+  if (grant.subjectType === "group") {
+    principal = `principal in THVGroup::${literal(grant.id, grant.subject ?? "")}`;
+  } else if (grant.subjectType === "user") {
+    when.push(
+      `principal has claim_sub && principal.claim_sub == ${literal(grant.id, grant.subject ?? "")}`,
+    );
+  }
+  if (conditions.clientKind !== undefined) {
+    when.push(
+      `principal has thv_client_id && ${CLIENT_CONDITION[conditions.clientKind]}`,
+    );
+  }
+  if (conditions.readOnlyOnly === true) {
+    when.push(`!(${READ_ONLY})`);
+    if (allowList.length > 0) {
+      when.push(`!(resource in [${allowList.join(", ")}])`);
+    }
+  }
+  const head = `@id(${literal(grant.id, `grant-${grant.id}`)}) ${grant.effect}(${principal}, ${actionClause(grant)}, ${resourceTerm(resourceUid(grant))})`;
+  return when.length === 0
+    ? `${head};`
+    : `${head} when { ${when.join(" && ")} };`;
+}
+
+/**
+ * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
+ * composite permits, the automation guardrail (P8 R14), then the grants by id.
+ * Automation allow-list entries compile into no permit of their own; they only
+ * exempt tools from the guardrail and from `readOnlyOnly` forbids.
+ */
+export function compilePolicy(grants: Grant[]): {
+  policies: string[];
+  text: string;
+  sha256: string;
+} {
+  const sorted = [...grants].sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
+  const allowList = [
+    ...new Set(
+      sorted.filter(isAllowListEntry).map((grant) => {
+        checkAllowListEntry(grant);
+        return resourceUid(grant);
+      }),
+    ),
+  ].sort();
+  const exempt = [
+    ...new Set([...allowList, ...COMPOSITE_TOOLS.map((t) => `Tool::"${t}"`)]),
+  ].sort();
+  const policies = [
+    ANCHOR,
+    ...COMPOSITE_TOOLS.map(
+      (t) =>
+        `@id("composite-${t}") permit(principal, ${BOTH_ACTIONS}, resource == Tool::"${t}");`,
+    ),
+    `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
+    ...sorted
+      .filter((grant) => !isAllowListEntry(grant))
+      .map((grant) => grantPolicy(grant, allowList)),
+  ];
+  const text = policies.join("\n");
+  return {
+    policies,
+    text,
+    sha256: createHash("sha256").update(text, "utf8").digest("hex"),
+  };
+}

@@ -20,6 +20,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.15.0",
     "@hono/node-server": "2.1.11",
     "@open-cowork/core": "workspace:*",
     "better-auth": "1.7.29",
