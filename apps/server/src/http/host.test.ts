@@ -1,5 +1,9 @@
+import { once } from "node:events";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import { testConfig as config } from "@open-cowork/core/testing";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { syncDirectory } from "../identity/sync.js";
@@ -95,9 +99,91 @@ test("isWorkspaceHost returns the slug of a ws host only", async () => {
   expect(await slug(`http://${PUBLIC}/`)).toBeNull();
 });
 
+// Paths Envoy passes on the public host undecoded and un-normalised.
+const SMUGGLED = [
+  "/%61dmin",
+  "/%61dmin/",
+  "/api/%61dmin/me",
+  "/api/%2561dmin/me",
+  "//admin",
+  "/admin/../admin",
+  "/./api/admin/x",
+  "/api//admin/me",
+  "/ADMIN",
+  "/Admin/",
+];
+
+/**
+ * GETs `path` byte for byte through @hono/node-server, as the gateway hands
+ * it on: `app.request` would build a URL and normalise it first.
+ */
+async function rawGet(
+  app: { fetch: (r: Request) => Response | Promise<Response> },
+  host: string,
+  path: string,
+): Promise<{ status: number; body: string }> {
+  const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = httpRequest(
+        { host: "127.0.0.1", port, path, headers: { host } },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (d) => (body += d));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+}
+
+test("on the public host, encoded and unnormalised admin paths never reach an admin route", async () => {
+  const reached: string[] = [];
+  const t = new Hono<AppEnv>();
+  t.notFound((c) => c.json({ error: "not_found" }, 404));
+  t.use(hostGate(config));
+  const admin = (c: Context) => {
+    reached.push(c.req.path);
+    return c.text("admin");
+  };
+  t.all("/admin", admin);
+  t.all("/admin/*", admin);
+  t.all("/api/admin/*", admin);
+  for (const path of SMUGGLED) {
+    const r = await rawGet(t, PUBLIC, path);
+    expect([path, r.status, r.body]).toEqual([
+      path,
+      404,
+      '{"error":"not_found"}',
+    ]);
+  }
+  expect(reached).toEqual([]);
+  // The stand-in routes do answer the admin host, so the refusals above are the gate's.
+  expect((await rawGet(t, ADMIN, "/%61dmin")).body).toBe("admin");
+  expect((await rawGet(t, ADMIN, "/api/admin/../admin/me")).body).toBe("admin");
+});
+
 forEachServerEngine(
   "admin host",
   ({ app, db, deps, idp }) => {
+    test("the real app answers smuggled admin paths on the public host with 404", async () => {
+      for (const path of SMUGGLED) {
+        const r = await rawGet(app, PUBLIC, path);
+        expect([path, r.status, r.body]).toEqual([
+          path,
+          404,
+          '{"error":"not_found"}',
+        ]);
+      }
+    });
+
     test("X-Forwarded-Host cannot open the admin host", async () => {
       const r = await request(app, "GET", "/api/admin/me", {
         host: PUBLIC,
