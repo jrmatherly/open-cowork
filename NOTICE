@@ -94,6 +94,8 @@ packages/contract/tsconfig.json | packages/core/tsconfig.json | verbatim
 packages/contract/tsconfig.build.json | packages/core/tsconfig.build.json | verbatim
 packages/contract/vitest.config.ts | packages/core/vitest.config.ts | verbatim
 deploy/Dockerfile | deploy/Containerfile | adapted
+.github/workflows/ci.yml | .github/workflows/ci.yml | adapted
+.github/workflows/image.yml | .github/workflows/server-release.yml | adapted
 
 ================================================================================
 OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb

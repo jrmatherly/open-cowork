@@ -1,0 +1,115 @@
+# Copied from AI-OS-MultiUser .github/workflows/server-release.yml @ ff1417a8 (adapted).
+# Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+# Publishes the server image to the GitHub Container Registry: sha-<12-char sha> from main, <version> from a tag v<version>.
+# Every action is pinned to a commit: a tag can be moved.
+name: Image
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, so the tagged commit can be found on main.
+          fetch-depth: 0
+      # new code: AI-OS runs this in deploy/release-check.sh, with a server-v prefix and a changelog check.
+      - name: The tag is the server's version
+        run: |
+          version="$(jq -r .version apps/server/package.json)"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "skipped: the tag check, no tag on a $GITHUB_EVENT_NAME run of $GITHUB_REF_NAME"
+          elif [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "refusing: the tag is $GITHUB_REF_NAME, and apps/server/package.json's version is $version" >&2
+            exit 1
+          else
+            echo "ok: the tag $GITHUB_REF_NAME is the server's version"
+          fi
+      # A tag on a side branch publishes nothing.
+      - name: The tagged commit is on main
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "skipped: the main check, no tag on a $GITHUB_EVENT_NAME run of $GITHUB_REF_NAME"
+          elif git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "ok: $GITHUB_SHA is on main"
+          else
+            echo "refusing: $GITHUB_SHA is not on main" >&2
+            exit 1
+          fi
+      - name: Names
+        id: names
+        run: |
+          # new code: main publishes sha-<12-char sha>; a tag publishes its version.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$(jq -r .version apps/server/package.json)"
+          else
+            tag="sha-${GITHUB_SHA:0:12}"
+          fi
+          {
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/open-cowork"
+            echo "tag=$tag"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build linux/amd64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+          labels: &labels |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      # new code: the image pushed below is the one checked here (same builder, same cache).
+      - name: Check the image
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+        run: deploy/image-check.sh "$IMAGE"
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Push linux/amd64
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+          labels: *labels
+      # The action reads the job's token by default, to store the attestation.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: The image digest
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: echo "Pushed \`$IMAGE\` with digest \`$DIGEST\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io || true

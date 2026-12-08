@@ -80,7 +80,7 @@ chmod 600 "$env_file"
 docker network create "$net" >/dev/null
 docker run -d --rm --name "$pg" --network "$net" \
   -e POSTGRES_USER=cowork -e POSTGRES_DB=cowork -e POSTGRES_PASSWORD="$pg_password" \
-  docker.io/library/postgres:18 >/dev/null
+  docker.io/library/postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 >/dev/null
 
 pg_ready=""
 for _ in $(seq 1 60); do
