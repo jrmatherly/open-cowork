@@ -49,12 +49,14 @@ export function createApp(
   );
   const app = new Hono<AppEnv>();
 
-  // On every response, so no HTML answer can miss them. A route's own value
-  // stands: /device needs a looser referrer policy for its form to post.
+  // On every response, so no HTML answer can miss them.
   app.use(async (c, next) => {
     await next();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-      if (!c.res.headers.has(name)) c.header(name, value);
+      // new code: a route may loosen only the referrer policy (/device's form needs a real Origin); an upstream CSP never replaces ours.
+      if (name !== "referrer-policy" || !c.res.headers.has(name)) {
+        c.header(name, value);
+      }
     }
   });
 
