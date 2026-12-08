@@ -9,6 +9,7 @@ import {
   type PocketClaims,
   parsePocketClaims,
 } from "../identity/claims.js";
+import { linkAccount } from "../identity/login.js";
 
 /**
  * A Better Auth instance for one host, with no password sign-in. With
@@ -82,6 +83,18 @@ export function createAuth(deps: {
     },
     emailAndPassword: { enabled: false },
     plugins: onLogin ? [pocketId(onLogin)] : [],
+    // new code: queued until the user+account transaction commits, so it may use db; it runs before the session is created.
+    databaseHooks: {
+      account: {
+        create: {
+          after: async (account) => {
+            if (account.providerId === POCKET_PROVIDER_ID) {
+              await linkAccount(db, account.accountId, account.userId);
+            }
+          },
+        },
+      },
+    },
     // new code: the membership gate. It runs inside Better Auth's user+account transaction, so it never touches db (PGlite would deadlock).
     user: {
       validateUserInfo: ({ source }) => {

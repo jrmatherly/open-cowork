@@ -1,4 +1,4 @@
-import { type Db, sql } from "@open-cowork/core";
+import { type AuditRow, type Db, listAudit, sql } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import type { Auth } from "../auth/auth.js";
 import type { PocketClaims } from "../identity/claims.js";
@@ -32,4 +32,40 @@ export async function authSessions(db: Db): Promise<number> {
     n: number;
   }>`select count(*)::int as n from auth.session`.execute(db.kysely);
   return r.rows[0]?.n ?? 0;
+}
+
+/** The `app.users` row with id `id`, or undefined. */
+export function rowOf(db: Db, _table: "users", id: string) {
+  return db.kysely
+    .selectFrom("app.users")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+}
+
+/** The group names `userId` belongs to, sorted. */
+export async function groupsOf(db: Db, userId: string): Promise<string[]> {
+  const rows = await db.kysely
+    .selectFrom("app.user_groups")
+    .select("group_name")
+    .where("user_id", "=", userId)
+    .orderBy("group_name")
+    .execute();
+  return rows.map((r) => r.group_name);
+}
+
+/** The user's role in `orgId`, or undefined. */
+export async function roleOf(db: Db, userId: string, orgId: string) {
+  const r = await db.kysely
+    .selectFrom("app.memberships")
+    .select("role")
+    .where("user_id", "=", userId)
+    .where("org_id", "=", orgId)
+    .executeTakeFirst();
+  return r?.role;
+}
+
+/** The newest audit row. */
+export async function lastAudit(db: Db): Promise<AuditRow | undefined> {
+  return (await listAudit(db, { limit: 1 }))[0];
 }

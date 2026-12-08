@@ -81,15 +81,11 @@ const jsonShaped = (v: unknown): unknown =>
   v === undefined ? null : (JSON.parse(JSON.stringify(v)) ?? null);
 
 /**
- * Appends inside the caller's transaction and writes the row to `log` before
- * that transaction commits. It takes a lock every audit write shares until
- * commit, so append last in the transaction.
+ * Appends inside the caller's transaction and returns the row as a JSON log
+ * line; the caller logs it once the transaction has committed. It takes a
+ * lock every audit write shares until commit, so append last in the transaction.
  */
-export async function appendAudit(
-  trx: Tx,
-  event: AuditEvent,
-  log?: (line: string) => void,
-): Promise<void> {
+export async function appendAudit(trx: Tx, event: AuditEvent): Promise<string> {
   // One writer at a time, so seq order is commit order and each row sees its predecessor.
   await sql`select pg_advisory_xact_lock(${LOCK_KEY})`.execute(trx);
   // The database refuses any other seq or prev_hash.
@@ -127,13 +123,11 @@ export async function appendAudit(
       ${json(row.after)}::jsonb, ${row.ip}::inet, ${row.result}, ${prev}, ${hash})`.execute(
     trx,
   );
-  log?.(
-    JSON.stringify({
-      ...row,
-      prevHash: Buffer.from(prev).toString("hex"),
-      hash: hash.toString("hex"),
-    }),
-  );
+  return JSON.stringify({
+    ...row,
+    prevHash: Buffer.from(prev).toString("hex"),
+    hash: hash.toString("hex"),
+  });
 }
 
 // new code: inet's output form ("10.0.0.7", not text()'s "10.0.0.7/32"), null stays null.

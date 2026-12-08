@@ -13,6 +13,8 @@ import { createAuth } from "./auth/auth.js";
 import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
 import { closeWithin, trackRequests } from "./http/close.js";
+import type { PocketClaims } from "./identity/claims.js";
+import { ensureOrg, recordLogin } from "./identity/login.js";
 import { migrateAll } from "./migrate-all.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
@@ -24,8 +26,8 @@ export function buildDeps(
   db: Db,
   log: (line: string) => void,
 ): ServerDeps {
-  // new code: Task 2 replaces this with the login upsert.
-  const onLogin = async () => {};
+  const now = Date.now;
+  const onLogin = (c: PocketClaims) => recordLogin({ config, db, log, now }, c);
   const auth = createAuth({
     config,
     db,
@@ -41,7 +43,7 @@ export function buildDeps(
     cookiePrefix: "ocw-admin",
     onLogin,
   });
-  return { config, db, auth, adminAuth, log, now: Date.now };
+  return { config, db, auth, adminAuth, log, now };
 }
 
 /** Migrates, starts the server and stops it on SIGINT or SIGTERM. */
@@ -56,6 +58,7 @@ export async function run(): Promise<void> {
   // new code: one role and one database URL, so the server migrates on every start under migrate's lock.
   const db = await openDatabase({ url: config.databaseUrl });
   await migrateAll(db, config);
+  await ensureOrg(db, config.org);
   const deps = buildDeps(config, db, log);
   const server = serve(
     { fetch: createApp(deps).fetch, port: config.port },

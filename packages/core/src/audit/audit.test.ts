@@ -1,6 +1,6 @@
 // Copied from AI-OS-MultiUser packages/core/src/audit/audit.test.ts @ ff1417a8 (adapted).
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { sql, type Tx, withTx } from "../db/tx.js";
 import { forEachEngine } from "../testing/index.js";
 import { appendAudit, listAudit, verifyAuditChain } from "./audit.js";
@@ -71,11 +71,12 @@ forEachEngine("audit", ({ db }) => {
     expect(await count()).toBe(2);
   });
 
-  test("a rolled-back transaction leaves no row", async () => {
+  test("appendAudit returns its line and a rolled-back append leaves no row", async () => {
     const before = await count();
+    let line = "";
     await expect(
       withTx(db, async (t) => {
-        await appendAudit(t, {
+        line = await appendAudit(t, {
           actorSub: "u1",
           actorKind: "user",
           action: "test.rolled-back",
@@ -84,6 +85,7 @@ forEachEngine("audit", ({ db }) => {
         throw new Error("caller failed after appending");
       }),
     ).rejects.toThrow(/caller failed/);
+    expect(JSON.parse(line)).toMatchObject({ action: "test.rolled-back" });
     expect(await count()).toBe(before);
     expect(
       await listAudit(db, { limit: 200, action: "test.rolled-back" }),
@@ -92,26 +94,20 @@ forEachEngine("audit", ({ db }) => {
   });
 
   test("every field round-trips and the chain still verifies", async () => {
-    const log = vi.fn();
-    await withTx(db, (t) =>
-      appendAudit(
-        t,
-        {
-          actorSub: "u2",
-          actorKind: "bot",
-          action: "test.full",
-          targetType: "user",
-          targetId: "u3",
-          before: { z: 1, a: [1, { y: "b", x: null }] },
-          after: { status: "disabled" },
-          ip: "10.0.0.7",
-          result: "denied",
-        },
-        log,
-      ),
+    const line = await withTx(db, (t) =>
+      appendAudit(t, {
+        actorSub: "u2",
+        actorKind: "bot",
+        action: "test.full",
+        targetType: "user",
+        targetId: "u3",
+        before: { z: 1, a: [1, { y: "b", x: null }] },
+        after: { status: "disabled" },
+        ip: "10.0.0.7",
+        result: "denied",
+      }),
     );
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(log.mock.calls[0]?.[0])).toMatchObject({
+    expect(JSON.parse(line)).toMatchObject({
       action: "test.full",
       seq: 3,
     });

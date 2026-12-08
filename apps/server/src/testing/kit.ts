@@ -10,6 +10,7 @@ import { createAuth } from "../auth/auth.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import type { PocketClaims } from "../identity/claims.js";
+import { ensureOrg, recordLogin } from "../identity/login.js";
 import { authMigrationsFor } from "../migrate-all.js";
 import { type MockIdp, type MockUser, startMockIdp } from "./mock-idp.js";
 
@@ -88,9 +89,10 @@ function late<T extends object>(what: string): { value: T; set(v: T): void } {
 }
 
 /**
- * `forEachEngine` with Better Auth's tables migrated too, and per engine a
- * `deps` (on the fake clock) and the `app` built on it. With `idp`, a mock
- * Pocket ID serving those users runs first and `deps` signs in through it.
+ * `forEachEngine` with Better Auth's tables migrated and the org seeded, and
+ * per engine a `deps` (on the fake clock) and the `app` built on it. With
+ * `idp`, a mock Pocket ID serving those users runs first and `deps` signs in
+ * through it, recording each login.
  * Every field can be destructured at registration and read from the first test.
  */
 export function forEachServerEngine(
@@ -107,6 +109,7 @@ export function forEachServerEngine(
       const clock = fakeClock();
       let running: MockIdp | undefined;
       beforeAll(async () => {
+        await ensureOrg(engine.db, engine.config.org);
         let ctx = { db: engine.db, config: engine.config };
         let onLogin: ((c: PocketClaims) => Promise<unknown>) | undefined;
         if (opts.idp) {
@@ -120,7 +123,7 @@ export function forEachServerEngine(
               pocketId: { ...config.pocketId, issuer: running.issuer },
             },
           };
-          onLogin = async () => {};
+          onLogin = (c) => recordLogin(deps.value, c);
         }
         const built = makeTestDeps(ctx, { now: clock.now }, { onLogin });
         deps.set(built);
