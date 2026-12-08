@@ -108,6 +108,20 @@ test("http only on localhost", () => {
   ).toBe("http://localhost:8080");
 });
 
+test.each(["PUBLIC_URL", "ADMIN_URL"])(
+  "invalid %s is a ConfigError naming it, never the value",
+  (name) => {
+    expect.assertions(3);
+    try {
+      loadConfig({ ...base, [name]: "nope-not-a-url" });
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      expect(String(e)).toMatch(new RegExp(name));
+      expect(String(e)).not.toMatch(/nope-not-a-url/);
+    }
+  },
+);
+
 test("database URL must be postgres", () => {
   expect(() =>
     loadConfig({ ...base, DATABASE_URL: "mysql://u:p@db/cowork" }),

@@ -144,6 +144,8 @@ const schema = z
       .pipe(z.array(ipOrCidr)),
   })
   .superRefine((v, ctx) => {
+    // A failed field refine doesn't stop this from running, so the raw value can still be unparsable.
+    if (!URL.canParse(v.ADMIN_URL) || !URL.canParse(v.PUBLIC_URL)) return;
     if (new URL(v.ADMIN_URL).host === new URL(v.PUBLIC_URL).host) {
       ctx.addIssue({
         code: "custom",
