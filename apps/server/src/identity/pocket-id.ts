@@ -31,7 +31,8 @@ type UserDto = {
   lastName: string | null;
   displayName: string;
   disabled: boolean;
-  userGroups: { id: string; name: string; friendlyName: string }[];
+  // Go encodes a nil slice as null.
+  userGroups: { id: string; name: string; friendlyName: string }[] | null;
 };
 
 type UsersPage = {
@@ -103,7 +104,7 @@ export function createPocketIdAdmin(opts: {
             username: u.username,
             name: nameOf(u),
             disabled: u.disabled,
-            groups: u.userGroups.map((g) => ({
+            groups: (u.userGroups ?? []).map((g) => ({
               id: g.id,
               name: g.name,
               friendlyName: g.friendlyName,

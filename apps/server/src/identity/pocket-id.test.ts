@@ -115,3 +115,22 @@ test("adapter throws PocketIdError when reading the body times out", async () =>
   });
   await expect(a.listUsers()).rejects.toMatchObject({ status: "timeout" });
 });
+
+test("adapter reads userGroups: null as no groups", async () => {
+  const [first, ...rest] = page1.data as Record<string, unknown>[];
+  const page = {
+    data: [{ ...first, userGroups: null }, ...rest],
+    pagination: {
+      totalPages: 1,
+      totalItems: page1.data.length,
+      currentPage: 1,
+    },
+  };
+  const admin = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: fakeFetch([], [page]),
+  });
+  const users = await admin.listUsers();
+  expect(users.find((u) => u.id === first?.id)?.groups).toEqual([]);
+});
