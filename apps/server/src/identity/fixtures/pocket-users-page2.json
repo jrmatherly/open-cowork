@@ -1,0 +1,36 @@
+{
+  "data": [
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "email": null,
+      "username": "cy",
+      "firstName": "",
+      "lastName": null,
+      "displayName": "",
+      "disabled": false,
+      "userGroups": []
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "email": "dee@x.test",
+      "username": "dee",
+      "firstName": "Dee",
+      "lastName": "Lo",
+      "displayName": "Dee Lo",
+      "disabled": true,
+      "userGroups": [
+        {
+          "id": "g-cowork-users",
+          "name": "cowork-users",
+          "friendlyName": "CoWork users"
+        }
+      ]
+    }
+  ],
+  "pagination": {
+    "totalPages": 2,
+    "totalItems": 4,
+    "currentPage": 2,
+    "itemsPerPage": 2
+  }
+}

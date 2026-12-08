@@ -15,6 +15,8 @@ import { createApp } from "./http/app.js";
 import { closeWithin, trackRequests } from "./http/close.js";
 import type { PocketClaims } from "./identity/claims.js";
 import { ensureOrg, recordLogin } from "./identity/login.js";
+import { createPocketIdAdmin } from "./identity/pocket-id.js";
+import { startDirectorySync } from "./identity/sync.js";
 import { migrateAll } from "./migrate-all.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
@@ -43,8 +45,13 @@ export function buildDeps(
     cookiePrefix: "ocw-admin",
     onLogin,
   });
+  // new code: P2's Pocket ID admin API.
+  const pocketId = createPocketIdAdmin({
+    issuer: config.pocketId.issuer,
+    apiKey: config.pocketId.apiKey,
+  });
   // new code: P5, P7 and P8 push their revocation handlers.
-  return { config, db, auth, adminAuth, log, now, accessRevoked: [] };
+  return { config, db, auth, adminAuth, log, now, accessRevoked: [], pocketId };
 }
 
 /** Migrates, starts the server and stops it on SIGINT or SIGTERM. */
@@ -67,7 +74,10 @@ export async function run(): Promise<void> {
   );
   // Not HTTP/2: serve() makes that only when given a createServer of its own.
   trackRequests(server as Server);
+  // new code: P2's directory sync, stopped before the server closes.
+  const stopSync = startDirectorySync(deps);
   const stop = () => {
+    stopSync();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
     void closeWithin(server, STOP_GRACE_MS)

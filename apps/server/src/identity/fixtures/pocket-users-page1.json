@@ -1,0 +1,47 @@
+{
+  "data": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "email": "ada@x.test",
+      "username": "ada",
+      "firstName": "Ada",
+      "lastName": null,
+      "displayName": "Ada",
+      "disabled": false,
+      "userGroups": [
+        {
+          "id": "g-cowork-users",
+          "name": "cowork-users",
+          "friendlyName": "CoWork users"
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "email": "bea@x.test",
+      "username": "bea",
+      "firstName": "Bea",
+      "lastName": "Ng",
+      "displayName": "Beatrice N.",
+      "disabled": false,
+      "userGroups": [
+        {
+          "id": "g-cowork-users",
+          "name": "cowork-users",
+          "friendlyName": "CoWork users"
+        },
+        {
+          "id": "g-cowork-admins",
+          "name": "cowork-admins",
+          "friendlyName": "CoWork admins"
+        }
+      ]
+    }
+  ],
+  "pagination": {
+    "totalPages": 2,
+    "totalItems": 4,
+    "currentPage": 1,
+    "itemsPerPage": 2
+  }
+}

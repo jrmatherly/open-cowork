@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import type { Config, Db } from "@open-cowork/core";
 import type { Auth } from "./auth/auth.js";
+import type { PocketIdAdmin } from "./identity/pocket-id.js";
 
 export type ServerDeps = {
   config: Config;
@@ -16,6 +17,8 @@ export type ServerDeps = {
   // new code: P2's revocation handlers.
   /** Run in order after `endAccess` commits; one failing does not stop the next. */
   accessRevoked: Array<(userId: string) => Promise<void>>;
+  // new code: P2's Pocket ID admin API, for the directory sync.
+  pocketId: PocketIdAdmin;
 };
 
 // new code: P2 replaces `unknown` with its Principal.

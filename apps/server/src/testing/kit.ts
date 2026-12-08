@@ -11,6 +11,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import type { PocketClaims } from "../identity/claims.js";
 import { ensureOrg, recordLogin } from "../identity/login.js";
+import { PocketIdError } from "../identity/pocket-id.js";
 import { authMigrationsFor } from "../migrate-all.js";
 import { type MockIdp, type MockUser, startMockIdp } from "./mock-idp.js";
 
@@ -25,8 +26,8 @@ export type ServerCtx = EngineCtx & {
 };
 
 /**
- * Real Better Auth on `ctx.db`, a silent log and the real clock, each
- * overridable. Pocket ID sign-in is configured only when `onLogin` is given.
+ * Real Better Auth on `ctx.db`, a silent log, the real clock and a Pocket ID
+ * that always times out, each overridable. Pocket ID sign-in is configured only when `onLogin` is given.
  */
 export function makeTestDeps(
   ctx: { db: Db; config: Config },
@@ -49,6 +50,11 @@ export function makeTestDeps(
     log: () => {},
     now: Date.now,
     accessRevoked: [],
+    pocketId: {
+      listUsers: async () => {
+        throw new PocketIdError("timeout");
+      },
+    },
     ...overrides,
   };
 }
@@ -64,7 +70,7 @@ export function fakeClock(start = Date.now()): FakeClock {
   };
 }
 
-/** A stand-in that forwards to the value `set` gives it, and throws if read before then. */
+/** A stand-in that forwards reads and writes to the value `set` gives it, and throws if used before then. */
 function late<T extends object>(what: string): { value: T; set(v: T): void } {
   let target: T | undefined;
   const real = (): T => {
@@ -79,6 +85,7 @@ function late<T extends object>(what: string): { value: T; set(v: T): void } {
       const v = Reflect.get(real(), k);
       return typeof v === "function" ? v.bind(real()) : v;
     },
+    set: (_, k, v) => Reflect.set(real(), k, v),
     has: (_, k) => Reflect.has(real(), k),
     ownKeys: () => Reflect.ownKeys(real()),
     getOwnPropertyDescriptor: (_, k) => {

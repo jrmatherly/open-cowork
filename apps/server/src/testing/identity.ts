@@ -10,6 +10,7 @@ import {
 import { testConfig } from "@open-cowork/core/testing";
 import type { Auth } from "../auth/auth.js";
 import type { PocketClaims } from "../identity/claims.js";
+import type { PocketIdAdmin, PocketUser } from "../identity/pocket-id.js";
 
 const DAY_MS = 86_400_000;
 const later = () => new Date(Date.now() + DAY_MS);
@@ -79,6 +80,56 @@ export async function roleOf(db: Db, userId: string, orgId: string) {
 /** The newest audit row. */
 export async function lastAudit(db: Db): Promise<AuditRow | undefined> {
   return (await listAudit(db, { limit: 1 }))[0];
+}
+
+/** The newest audit row for `action`. */
+export async function lastAuditOf(
+  db: Db,
+  action: string,
+): Promise<AuditRow | undefined> {
+  return (await listAudit(db, { limit: 1, action }))[0];
+}
+
+export const ISS = testConfig.pocketId.issuer;
+
+/** A fetch that records each request and answers page n with `pages[n - 1]`. */
+export function fakeFetch(calls: Request[], pages: unknown[]): typeof fetch {
+  return async (input, init) => {
+    const req = new Request(input, init);
+    calls.push(req);
+    const n = Number(new URL(req.url).searchParams.get("pagination[page]"));
+    return Response.json(pages[n - 1]);
+  };
+}
+
+/** A Pocket ID that lists `users`. */
+export function fakePocket(users: PocketUser[]): PocketIdAdmin {
+  return { listUsers: async () => users };
+}
+
+/** A Pocket user in the groups named `groups` (id `g-<name>`) plus `extra`. */
+export function pocketUser(
+  id: string,
+  opts: {
+    email?: string | null;
+    disabled?: boolean;
+    groups?: string[];
+    extra?: PocketUser["groups"];
+  } = {},
+): PocketUser {
+  const named = (opts.groups ?? []).map((name) => ({
+    id: `g-${name}`,
+    name,
+    friendlyName: name,
+  }));
+  return {
+    id,
+    email: opts.email === undefined ? `${id}@x.test` : opts.email,
+    username: id,
+    name: id,
+    disabled: opts.disabled ?? false,
+    groups: [...named, ...(opts.extra ?? [])],
+  };
 }
 
 /** An active user with `groups`, written directly, with no login audit row. */
