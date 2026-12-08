@@ -4,11 +4,10 @@
 # Every action is pinned to a commit: a tag can be moved.
 name: Image
 
+# Called only by ci.yml's publish job, after check and image pass. A called workflow sees the caller's github context,
+# so github.ref, GITHUB_REF_TYPE and the event are those of the main or tag push.
 on:
-  push:
-    branches: [main]
-    tags:
-      - v*
+  workflow_call:
 
 permissions:
   contents: read
