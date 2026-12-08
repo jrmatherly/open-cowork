@@ -9,6 +9,15 @@ export {
   parseAuthSecrets,
   parseKeyring,
 } from "./config/config.js";
+export { DecryptError, open, type Sealed, seal } from "./crypto/aead.js";
 export { type Db, openDatabase } from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";
 export { sql, type Tx, withTx } from "./db/tx.js";
+export {
+  hashToken,
+  mintToken,
+  parseToken,
+  randomUserCode,
+  TOKEN_PREFIX,
+  type TokenKind,
+} from "./tokens/tokens.js";
