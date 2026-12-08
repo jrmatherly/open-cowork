@@ -1,0 +1,66 @@
+import type { Config } from "@open-cowork/core";
+import type { Context, MiddlewareHandler } from "hono";
+import type { AppEnv } from "../deps.js";
+
+// Only the schemes' default ports: localhost:8080 and localhost:8081 stay distinct.
+const strip = (host: string) => host.toLowerCase().replace(/:(80|443)$/, "");
+
+/** The request's Host, lower-cased, without :80 or :443. X-Forwarded-Host is ignored. */
+export function hostOf(c: Context): string {
+  return strip(new URL(c.req.url).host);
+}
+
+const hostOfUrl = (url: string) => strip(new URL(url).host);
+
+export function isAdminHost(c: Context, config: Config): boolean {
+  return hostOf(c) === hostOfUrl(config.adminUrl);
+}
+
+export function isPublicHost(c: Context, config: Config): boolean {
+  return hostOf(c) === hostOfUrl(config.publicUrl);
+}
+
+/** The slug of a `ws-<10 hex>.<parent of the public hostname>` host, else null. */
+export function isWorkspaceHost(c: Context, config: Config): string | null {
+  const parent = new URL(config.publicUrl).hostname.toLowerCase();
+  const dot = parent.indexOf(".");
+  if (dot === -1) return null;
+  const m = /^ws-([0-9a-f]{10})\.(.+)$/.exec(hostOf(c));
+  return m !== null && m[2] === parent.slice(dot + 1) ? (m[1] as string) : null;
+}
+
+// vMCP calls the Service directly, on any port.
+const CLUSTER_HOSTS = new Set([
+  "open-cowork.open-cowork.svc",
+  "open-cowork.open-cowork.svc.cluster.local",
+]);
+const PROBES = new Set(["/healthz", "/readyz", "/startupz"]);
+const CLUSTER_PATHS = new Set(["/oauth/introspect", "/oauth/jwks"]);
+const ADMIN_ONLY = /^\/(admin|api\/admin)(\/|$)/;
+const ADMIN_PATHS =
+  /^\/(admin|api\/admin|api\/auth)(\/|$)|^\/auth\/(sign-in|error)$/;
+
+function allowed(c: Context, config: Config): boolean {
+  const path = c.req.path;
+  if (PROBES.has(path)) return true;
+  if (isPublicHost(c, config)) {
+    return !ADMIN_ONLY.test(path) && !CLUSTER_PATHS.has(path);
+  }
+  if (isAdminHost(c, config)) return ADMIN_PATHS.test(path);
+  if (CLUSTER_HOSTS.has(new URL(c.req.url).hostname.toLowerCase())) {
+    return CLUSTER_PATHS.has(path);
+  }
+  // A workspace host gets only the probes until P7 Task 9 fills its slot.
+  return false;
+}
+
+/**
+ * Which host may reach which paths; anything else is 404. It answers itself
+ * rather than throwing, so it works in an app without P0's error handler.
+ */
+export function hostGate(config: Config): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (!allowed(c, config)) return c.json({ error: "not_found" }, 404);
+    await next();
+  };
+}

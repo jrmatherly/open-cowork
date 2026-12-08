@@ -156,6 +156,7 @@ forEachServerEngine("app", (ctx) => {
     const app = createApp(makeTestDeps(ctx));
     app.post("/x", (c) => c.json({ ok: true }));
     app.post("/v1/x", (c) => c.json({ ok: true }));
+    app.post("/api/admin/x", (c) => c.json({ ok: true }));
     const evil = await request(app, "POST", "/x", {
       headers: { origin: "https://evil.test" },
     });
@@ -167,7 +168,7 @@ forEachServerEngine("app", (ctx) => {
     const none = await request(app, "POST", "/x", { bearer: "t" });
     expect(none.status).toBe(403);
     expect((await request(app, "POST", "/x")).status).toBe(200);
-    const admin = await request(app, "POST", "/x", {
+    const admin = await request(app, "POST", "/api/admin/x", {
       host: new URL(testConfig.adminUrl).host,
     });
     expect(admin.status).toBe(200);
@@ -189,7 +190,9 @@ forEachServerEngine("app", (ctx) => {
       webRoot: join(tmpdir(), `missing-${randomUUID()}`),
     });
     for (const path of ["/admin/", "/admin/users"]) {
-      const r = await request(app, "GET", path);
+      const r = await request(app, "GET", path, {
+        host: new URL(testConfig.adminUrl).host,
+      });
       expect(r.status).toBe(404);
       expect(await r.json()).toEqual({ error: "not_found" });
     }
@@ -201,20 +204,24 @@ forEachServerEngine("app", (ctx) => {
     writeFileSync(join(webRoot, "index.html"), "<!doctype html><p>portal</p>");
     writeFileSync(join(webRoot, "assets", "app-1.js"), "console.log(1)");
     const app = createApp(makeTestDeps(ctx), { webRoot });
-    const index = await request(app, "GET", "/admin/");
+    const host = new URL(testConfig.adminUrl).host;
+    const index = await request(app, "GET", "/admin/", { host });
     expect(index.status).toBe(200);
     expect(await index.text()).toContain("portal");
-    const deep = await request(app, "GET", "/admin/users/42");
+    const deep = await request(app, "GET", "/admin/users/42", { host });
     expect(deep.status).toBe(200);
     expect(await deep.text()).toContain("portal");
     expect(deep.headers.get("cache-control")).toBe("no-cache");
-    const asset = await request(app, "GET", "/admin/assets/app-1.js");
+    const asset = await request(app, "GET", "/admin/assets/app-1.js", { host });
     expect(asset.status).toBe(200);
     expect(asset.headers.get("cache-control")).toContain("immutable");
-    const gone = await request(app, "GET", "/admin/assets/gone.js");
+    const gone = await request(app, "GET", "/admin/assets/gone.js", { host });
     expect(gone.status).toBe(404);
     expect(await gone.json()).toEqual({ error: "not_found" });
-    expect((await request(app, "GET", "/elsewhere")).status).toBe(404);
+    expect((await request(app, "GET", "/elsewhere", { host })).status).toBe(
+      404,
+    );
+    expect((await request(app, "GET", "/admin/")).status).toBe(404);
   });
 
   test("ctx.deps runs on the fake clock", () => {

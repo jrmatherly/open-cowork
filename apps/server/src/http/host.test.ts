@@ -1,0 +1,198 @@
+import { testConfig as config } from "@open-cowork/core/testing";
+import { Hono } from "hono";
+import { expect, test } from "vitest";
+import type { AppEnv } from "../deps.js";
+import { syncDirectory } from "../identity/sync.js";
+import {
+  ADMIN,
+  auditCount,
+  fakePocket,
+  lastAudit,
+  PUBLIC,
+  pocketUser,
+  U1,
+  U2,
+  WS,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+import { runLogin } from "../testing/mock-idp.js";
+import { hostGate, isWorkspaceHost } from "./host.js";
+
+// Gate decisions against a stub app: "passed" means the gate called next().
+// http:// URLs, as @hono/node-server builds behind the plain-HTTP gateway: WHATWG URL drops :443 from https:// before hostOf sees it.
+const gated = (cfg = config) => {
+  const t = new Hono<AppEnv>();
+  t.use(hostGate(cfg));
+  t.all("*", (c) => c.text("passed"));
+  return t;
+};
+
+test.each([
+  [PUBLIC, "/api/admin/me", 404],
+  [PUBLIC, "/admin/", 404],
+  [PUBLIC, "/admin", 404],
+  [PUBLIC, "/oauth/introspect", 404],
+  [PUBLIC, "/oauth/jwks", 404],
+  [PUBLIC, "/v1/me", 200],
+  [PUBLIC, "/administrator", 200],
+  [`${ADMIN}:443`, "/api/admin/me", 200],
+  [`${ADMIN}:80`, "/api/admin/me", 200],
+  [`${ADMIN}:8443`, "/api/admin/me", 404],
+  [ADMIN, "/admin", 200],
+  [ADMIN, "/api/auth/get-session", 200],
+  [ADMIN, "/auth/sign-in", 200],
+  [ADMIN, "/auth/error", 200],
+  [ADMIN, "/v1/me", 404],
+  [ADMIN, "/api/runtime-config", 404],
+  ["10.0.0.5:8080", "/healthz", 200],
+  ["10.0.0.5:8080", "/readyz", 200],
+  ["10.0.0.5:8080", "/startupz", 200],
+  ["10.0.0.5:8080", "/v1/features", 404],
+  ["evil.test", "/api/auth/get-session", 404],
+  ["open-cowork.open-cowork.svc.cluster.local:8080", "/oauth/introspect", 200],
+  ["open-cowork.open-cowork.svc:8080", "/oauth/jwks", 200],
+  ["open-cowork.open-cowork.svc:8080", "/v1/me", 404],
+  [WS, "/v1/me", 404],
+  [WS, "/device", 404],
+  [WS, "/healthz", 200],
+])("host gate %s %s -> %i", async (host, path, status) => {
+  const r = await gated().request(`http://${host}${path}`);
+  expect(r.status).toBe(status);
+  if (status === 404) expect(await r.json()).toEqual({ error: "not_found" });
+});
+
+test("localhost:8080 and localhost:8081 are distinct hosts", async () => {
+  const cfg = {
+    ...config,
+    publicUrl: "http://localhost:8080",
+    adminUrl: "http://localhost:8081",
+  };
+  expect(
+    (await gated(cfg).request("http://localhost:8081/api/admin/me")).status,
+  ).toBe(200);
+  expect(
+    (await gated(cfg).request("http://localhost:8080/api/admin/me")).status,
+  ).toBe(404);
+  expect((await gated(cfg).request("http://localhost:8080/v1/me")).status).toBe(
+    200,
+  );
+});
+
+test("isWorkspaceHost returns the slug of a ws host only", async () => {
+  const slug = (url: string) => {
+    let got: string | null | undefined;
+    const t = new Hono<AppEnv>();
+    t.get("*", (c) => {
+      got = isWorkspaceHost(c, config);
+      return c.text("");
+    });
+    return Promise.resolve(t.request(url)).then(() => got);
+  };
+  expect(await slug(`http://${WS}/`)).toBe("0123456789");
+  expect(await slug(`http://WS-0123456789.TEST:443/`)).toBe("0123456789");
+  expect(await slug("http://ws-012345678.test/")).toBeNull();
+  expect(await slug("http://ws-0123456789.evil.test/")).toBeNull();
+  expect(await slug(`http://${PUBLIC}/`)).toBeNull();
+});
+
+forEachServerEngine(
+  "admin host",
+  ({ app, db, deps, idp }) => {
+    test("X-Forwarded-Host cannot open the admin host", async () => {
+      const r = await request(app, "GET", "/api/admin/me", {
+        host: PUBLIC,
+        headers: { "x-forwarded-host": ADMIN },
+      });
+      expect(r.status).toBe(404);
+      // The gate sits inside the header and log wrappers, so its 404 carries them.
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("cache-control")).toBe("no-store");
+    });
+
+    test("admin host with no session is 401 and writes no audit", async () => {
+      const before = await auditCount(db);
+      // kit request() builds https://, which drops :443.
+      const r = await app.request(`http://${ADMIN}:443/api/admin/me`);
+      expect(r.status).toBe(401);
+      expect(await r.json()).toEqual({
+        error: "unauthorized",
+        message: "Sign in first",
+      });
+      expect(await auditCount(db)).toBe(before);
+    });
+
+    test("admin cookie on admin host: 200 for admin (also with :443), 403 for member with audit, 404 on public", async () => {
+      const admin = (await runLogin(app, idp, { host: ADMIN, sub: U1 }))
+        .cookie as string;
+      const memberCookie = (await runLogin(app, idp, { host: ADMIN, sub: U2 }))
+        .cookie as string;
+      const ok = await request(app, "GET", "/api/admin/me", {
+        host: ADMIN,
+        cookie: admin,
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({
+        user: { id: U1, email: `${U1}@x.test`, name: U1 },
+        isAdmin: true,
+        groups: ["cowork-admins", "cowork-users"],
+      });
+      expect(
+        (
+          await app.request(`http://${ADMIN}:443/api/admin/me`, {
+            headers: { cookie: admin },
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(app, "GET", "/api/admin/me", {
+            host: PUBLIC,
+            cookie: admin,
+          })
+        ).status,
+      ).toBe(404);
+      const r = await request(app, "GET", "/api/admin/me", {
+        host: ADMIN,
+        cookie: memberCookie,
+        headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" },
+      });
+      expect(r.status).toBe(403);
+      expect(await r.json()).toEqual({ error: "forbidden" });
+      expect(await lastAudit(db)).toMatchObject({
+        action: "admin.denied",
+        actorSub: U2,
+        actorKind: "user",
+        targetType: "route",
+        targetId: "/api/admin/me",
+        ip: "1.2.3.4",
+        result: "denied",
+      });
+    });
+
+    test("admin rights drop after sync without re-login", async () => {
+      const admin = (await runLogin(app, idp, { host: ADMIN, sub: U1 }))
+        .cookie as string;
+      deps.pocketId = fakePocket([
+        pocketUser(U1, { groups: ["cowork-users"] }),
+        pocketUser(U2, { groups: ["cowork-users"] }),
+      ]);
+      await syncDirectory(deps);
+      const r = await request(app, "GET", "/api/admin/me", {
+        host: ADMIN,
+        cookie: admin,
+      });
+      expect(r.status).toBe(403);
+    });
+  },
+  {
+    idp: [
+      {
+        sub: U1,
+        email: `${U1}@x.test`,
+        name: U1,
+        groups: ["cowork-users", "cowork-admins"],
+      },
+      { sub: U2, email: `${U2}@x.test`, name: U2, groups: ["cowork-users"] },
+    ],
+  },
+);

@@ -1,8 +1,11 @@
+import { appendAudit, withTx } from "@open-cowork/core";
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { resolveDesktopSession } from "../desktop/sessions.js";
 import { accessOf } from "../identity/access.js";
+import { clientIp } from "./client-ip.js";
 import { HttpError } from "./errors.js";
+import { isAdminHost } from "./host.js";
 
 export type Principal = {
   userId: string;
@@ -148,5 +151,35 @@ export function requireUser(deps: ServerDeps): MiddlewareHandler<AppEnv> {
         : await fromBearer(deps, header),
     );
     await next();
+  };
+}
+
+/**
+ * The admin host's cookie from a user who is an admin now: rights come from
+ * the synced groups on every request, never from the sign-in alone.
+ */
+export function requireAdmin(deps: ServerDeps): MiddlewareHandler<AppEnv> {
+  const browser = requireBrowser(deps, "admin");
+  return async (c, next) => {
+    if (!isAdminHost(c, deps.config)) throw new HttpError(404, "not_found");
+    await browser(c, async () => {
+      const principal = c.var.principal as Principal;
+      if (!principal.isAdmin) {
+        const line = await withTx(deps.db, (t) =>
+          appendAudit(t, {
+            actorSub: principal.userId,
+            actorKind: "user",
+            action: "admin.denied",
+            targetType: "route",
+            targetId: c.req.path,
+            ip: clientIp(c, deps.config),
+            result: "denied",
+          }),
+        );
+        deps.log(line);
+        throw new HttpError(403, "forbidden");
+      }
+      await next();
+    });
   };
 }

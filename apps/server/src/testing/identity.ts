@@ -9,6 +9,7 @@ import {
   sql,
 } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
+import { Context } from "hono";
 import type { Auth } from "../auth/auth.js";
 import type { PocketClaims } from "../identity/claims.js";
 import type { PocketIdAdmin, PocketUser } from "../identity/pocket-id.js";
@@ -89,6 +90,21 @@ export async function lastAuditOf(
   action: string,
 ): Promise<AuditRow | undefined> {
   return (await listAudit(db, { limit: 1, action }))[0];
+}
+
+/** How many audit rows exist. */
+export async function auditCount(db: Db): Promise<number> {
+  const r = await sql<{
+    n: number;
+  }>`select count(*)::int as n from app.audit_log`.execute(db.kysely);
+  return r.rows[0]?.n ?? 0;
+}
+
+/** A Hono context whose request carries `xff` as `x-forwarded-for`, or none. */
+export function ctxWith(xff: string | undefined): Context {
+  const headers = new Headers();
+  if (xff !== undefined) headers.set("x-forwarded-for", xff);
+  return new Context(new Request("http://x.test/", { headers }));
 }
 
 export const ISS = testConfig.pocketId.issuer;

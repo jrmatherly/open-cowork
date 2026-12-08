@@ -7,14 +7,12 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
+import { hostGate, isAdminHost } from "./host.js";
 import { requireUser } from "./principal.js";
+import { adminMeRoutes } from "./routes/admin-me.js";
 import { healthRoutes } from "./routes/health.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
-// new code: a Host as browsers send it, without the scheme's default port.
-const hostOf = (url: string) =>
-  new URL(url).host.toLowerCase().replace(/:(80|443)$/, "");
 
 // new code: Better Auth checks its own routes' origin; /v1 and /oauth clients send a bearer and no Origin.
 const ORIGIN_EXEMPT = /^\/(api\/auth|v1|oauth)(\/|$)/;
@@ -47,7 +45,6 @@ export function createApp(
   const origins = new Set(
     [deps.config.publicUrl, deps.config.adminUrl].map((u) => new URL(u).origin),
   );
-  const adminHost = hostOf(deps.config.adminUrl);
   const app = new Hono<AppEnv>();
 
   // On every response, so no HTML answer can miss them.
@@ -70,6 +67,9 @@ export function createApp(
     await next();
     if (NO_STORE.test(c.req.path)) c.header("cache-control", "no-store");
   });
+
+  // new code: before anything that reads the request, so a wrong host learns nothing but 404.
+  app.use(hostGate(deps.config));
 
   app.use(async (c, next) => {
     const sent = c.req.header("origin");
@@ -104,13 +104,15 @@ export function createApp(
   // P2: public, then desktopAuth.
   // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
   app.all("/api/auth/*", (c) =>
-    (hostOf(c.req.url) === adminHost ? deps.adminAuth : deps.auth).handler(
+    (isAdminHost(c, deps.config) ? deps.adminAuth : deps.auth).handler(
       c.req.raw,
     ),
   );
-  // P2, P4, P5: v1. P4: mcp. P6: admin.
+  // P2, P4, P5: v1. P4: mcp.
   // new code: a stub that answers the principal until P2 Task 9 replaces it.
   app.get("/v1/me", requireUser(deps), (c) => c.json(c.var.principal));
+  // P6: the rest of admin, each behind requireAdmin.
+  app.route("/", adminMeRoutes(deps));
 
   // The portal under /admin/, which routes on the client. Without a build
   // (the server's own tests, a dev checkout) its paths fall through to 404.
