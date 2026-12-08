@@ -12,6 +12,8 @@ CLAUDE.local.md
 # cluster and the security design. Public, scrubbed project docs go in docs/.
 docs/superpowers/
 research/
+# Agent work folders (subagent ledgers, review packages) can name hosts and nodes.
+.superpowers/
 
 # Secrets and local environment
 .env
