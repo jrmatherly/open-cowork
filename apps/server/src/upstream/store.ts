@@ -1,0 +1,488 @@
+import {
+  appendAudit,
+  type Db,
+  type Keyring,
+  open,
+  seal,
+  sql,
+  withTx,
+} from "@open-cowork/core";
+import type { ServerDeps } from "../deps.js";
+import type { TokenSet } from "./adapters.js";
+import { refresh, revokeAtProvider } from "./oauth-client.js";
+import {
+  type ConnectionStatus,
+  loadProvider,
+  type ProviderId,
+  type ProviderRow,
+} from "./providers.js";
+
+export type StoreDeps = {
+  db: Db;
+  keyring: Keyring;
+  providers: (id: ProviderId) => Promise<ProviderRow>;
+  fetch?: typeof fetch;
+  now?: () => Date;
+  log: (line: string) => void;
+};
+
+export type UserConnectionView = {
+  provider: ProviderId;
+  status: ConnectionStatus | null;
+  connectedAt: Date | null;
+  grantedScopes: string[];
+  externalAccountId: string | null;
+  externalAccountLabel: string | null;
+  allowAutomations: boolean;
+};
+
+export type TokenForUse =
+  | { ok: true; accessToken: string; expiresAt: Date | null }
+  | { ok: false; reason: "not_connected" | "reconnect_required" | "transient" };
+
+const REFRESH_EARLY_MS = 120_000;
+const TOUCH_EVERY_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+export function storeDepsOf(deps: ServerDeps): StoreDeps {
+  return {
+    db: deps.db,
+    keyring: deps.config.keyring,
+    providers: (id) => loadProvider(deps.db, deps.config, id),
+    now: () => new Date(deps.now()),
+    log: deps.log,
+  };
+}
+
+const aad = (userId: string, p: ProviderId, which: "access" | "refresh") =>
+  Buffer.from(`upstream:${userId}:${p}:${which}`);
+
+type ConnectionRow = {
+  id: string;
+  status: ConnectionStatus;
+  access_token_enc: Uint8Array | null;
+  access_token_nonce: Uint8Array | null;
+  access_expires_at: Date | null;
+  refresh_token_enc: Uint8Array | null;
+  refresh_token_nonce: Uint8Array | null;
+  refresh_expires_at: Date | null;
+  key_id: string;
+  connected_at: Date;
+  last_used_at: Date | null;
+  version: number;
+};
+
+async function unseal(
+  keyring: Keyring,
+  enc: Uint8Array | null,
+  nonce: Uint8Array | null,
+  keyId: string,
+  aadBuf: Buffer,
+): Promise<string | null> {
+  if (enc === null || nonce === null) return null;
+  const plain = await open(
+    keyring,
+    { ciphertext: Buffer.from(enc), nonce: Buffer.from(nonce), keyId },
+    aadBuf,
+  );
+  return plain.toString("utf8");
+}
+
+/** Both tokens sealed under the current key; one key id covers the pair. */
+async function sealPair(
+  keyring: Keyring,
+  userId: string,
+  p: ProviderId,
+  access: string,
+  refreshToken: string | null,
+) {
+  const a = await seal(
+    keyring,
+    Buffer.from(access, "utf8"),
+    aad(userId, p, "access"),
+  );
+  const r =
+    refreshToken === null
+      ? null
+      : await seal(
+          keyring,
+          Buffer.from(refreshToken, "utf8"),
+          aad(userId, p, "refresh"),
+        );
+  return {
+    access_token_enc: a.ciphertext,
+    access_token_nonce: a.nonce,
+    refresh_token_enc: r?.ciphertext ?? null,
+    refresh_token_nonce: r?.nonce ?? null,
+    key_id: a.keyId,
+  };
+}
+
+const fixedCap = (p: ProviderRow, connectedAt: Date) =>
+  p.refreshMaxDays === null
+    ? null
+    : new Date(connectedAt.getTime() + p.refreshMaxDays * DAY_MS);
+
+/** Saves a fresh connect. `connected_at` always moves forward, because the desktop polls on it. */
+export async function saveConnection(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  t: TokenSet,
+): Promise<{ connectedAt: Date }> {
+  const provider = await deps.providers(p);
+  const now = deps.now?.() ?? new Date();
+  const sealed = await sealPair(
+    deps.keyring,
+    userId,
+    p,
+    t.accessToken,
+    t.refreshToken,
+  );
+  return withTx(deps.db, async (trx) => {
+    const prev = await trx
+      .selectFrom("app.upstream_connections")
+      .select(["connected_at", "version"])
+      .where("user_id", "=", userId)
+      .where("provider", "=", p)
+      .forUpdate()
+      .executeTakeFirst();
+    const connectedAt =
+      prev !== undefined && prev.connected_at.getTime() >= now.getTime()
+        ? new Date(prev.connected_at.getTime() + 1)
+        : now;
+    const values = {
+      ...sealed,
+      status: "connected" as const,
+      external_account_id: t.account.id,
+      external_account_label: t.account.label,
+      granted_scopes: t.scopes,
+      access_expires_at: t.accessExpiresAt,
+      refresh_expires_at: fixedCap(provider, connectedAt) ?? t.refreshExpiresAt,
+      connected_at: connectedAt,
+      last_error: null,
+      updated_at: now,
+    };
+    await trx
+      .insertInto("app.upstream_connections")
+      .values({ user_id: userId, provider: p, ...values, version: 1 })
+      .onConflict((oc) =>
+        oc.columns(["user_id", "provider"]).doUpdateSet({
+          ...values,
+          version: sql<number>`app.upstream_connections.version + 1`,
+        }),
+      )
+      .execute();
+    return { connectedAt };
+  });
+}
+
+async function readRow(
+  db: Db | Parameters<Parameters<typeof withTx>[1]>[0],
+  userId: string,
+  p: ProviderId,
+  lock = false,
+): Promise<ConnectionRow | undefined> {
+  const kysely = "kysely" in db ? db.kysely : db;
+  let q = kysely
+    .selectFrom("app.upstream_connections")
+    .select([
+      "id",
+      "status",
+      "access_token_enc",
+      "access_token_nonce",
+      "access_expires_at",
+      "refresh_token_enc",
+      "refresh_token_nonce",
+      "refresh_expires_at",
+      "key_id",
+      "connected_at",
+      "last_used_at",
+      "version",
+    ])
+    .where("user_id", "=", userId)
+    .where("provider", "=", p);
+  if (lock) q = q.forUpdate();
+  return q.executeTakeFirst();
+}
+
+const fresh = (r: ConnectionRow, now: Date) =>
+  r.access_expires_at === null ||
+  r.access_expires_at.getTime() >= now.getTime() + REFRESH_EARLY_MS;
+
+async function markReconnect(
+  db: Db,
+  id: string,
+  error: string,
+  now: Date,
+): Promise<void> {
+  await db.kysely
+    .updateTable("app.upstream_connections")
+    .set({ status: "reconnect_required", last_error: error, updated_at: now })
+    .where("id", "=", id)
+    .execute();
+}
+
+/**
+ * The user's live provider token, refreshed first when it ends within 120 s.
+ * The refresh runs under a per-user, per-provider transaction lock, so two
+ * callers never redeem one rotating refresh token twice. No in-process cache:
+ * a disconnect takes effect on the next call.
+ */
+export async function tokenForUse(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+): Promise<TokenForUse> {
+  const now = deps.now?.() ?? new Date();
+  const row = await readRow(deps.db, userId, p);
+  if (row === undefined) return { ok: false, reason: "not_connected" };
+  if (row.status !== "connected")
+    return { ok: false, reason: "reconnect_required" };
+  const provider = await deps.providers(p);
+  if (
+    provider.refreshMaxDays !== null &&
+    row.refresh_expires_at !== null &&
+    row.refresh_expires_at.getTime() <= now.getTime()
+  ) {
+    await markReconnect(deps.db, row.id, "refresh_window_ended", now);
+    return { ok: false, reason: "reconnect_required" };
+  }
+  if (fresh(row, now)) return use(deps, userId, p, row, now);
+  if (row.refresh_token_enc === null) {
+    if (row.access_expires_at !== null && row.access_expires_at > now) {
+      return use(deps, userId, p, row, now);
+    }
+    await markReconnect(deps.db, row.id, "access_expired", now);
+    return { ok: false, reason: "reconnect_required" };
+  }
+
+  let line: string | null = null;
+  const out = await withTx(
+    deps.db,
+    async (trx): Promise<TokenForUse | ConnectionRow> => {
+      await sql`select pg_advisory_xact_lock(hashtext(${p}), hashtext(${userId}))`.execute(
+        trx,
+      );
+      const again = await readRow(trx, userId, p);
+      if (again === undefined) return { ok: false, reason: "not_connected" };
+      if (again.status !== "connected")
+        return { ok: false, reason: "reconnect_required" };
+      // Another caller refreshed while this one waited for the lock.
+      if (fresh(again, now)) return again;
+      const refreshToken = await unseal(
+        deps.keyring,
+        again.refresh_token_enc,
+        again.refresh_token_nonce,
+        again.key_id,
+        aad(userId, p, "refresh"),
+      );
+      if (refreshToken === null)
+        return { ok: false, reason: "reconnect_required" };
+      const r = await refresh(provider, refreshToken, deps.fetch ?? fetch, {
+        now,
+      });
+      if (!r.ok && !r.dead) return { ok: false, reason: "transient" };
+      if (!r.ok) {
+        await trx
+          .updateTable("app.upstream_connections")
+          .set({
+            status: "reconnect_required",
+            last_error: r.error,
+            updated_at: now,
+          })
+          .where("id", "=", again.id)
+          .execute();
+        line = await appendAudit(trx, {
+          actorSub: null,
+          actorKind: "system",
+          action: "upstream.refresh_failed",
+          targetType: "user",
+          targetId: userId,
+          after: { provider: p, error: r.error },
+          result: "error",
+        });
+        return { ok: false, reason: "reconnect_required" };
+      }
+      const sealed = await sealPair(
+        deps.keyring,
+        userId,
+        p,
+        r.tokens.accessToken,
+        r.tokens.refreshToken,
+      );
+      const updated = await trx
+        .updateTable("app.upstream_connections")
+        .set({
+          ...sealed,
+          access_expires_at: r.tokens.accessExpiresAt,
+          // A fixed cap never moves on refresh.
+          refresh_expires_at:
+            provider.refreshMaxDays === null
+              ? r.tokens.refreshExpiresAt
+              : again.refresh_expires_at,
+          ...(r.tokens.scopes.length > 0 && {
+            granted_scopes: r.tokens.scopes,
+          }),
+          last_refreshed_at: now,
+          last_used_at: now,
+          last_error: null,
+          updated_at: now,
+          version: again.version + 1,
+        })
+        .where("id", "=", again.id)
+        .where("version", "=", again.version)
+        .executeTakeFirst();
+      if (Number(updated.numUpdatedRows) !== 1)
+        return { ok: false, reason: "transient" };
+      return {
+        ok: true,
+        accessToken: r.tokens.accessToken,
+        expiresAt: r.tokens.accessExpiresAt,
+      };
+    },
+  );
+  if (line !== null) deps.log(line);
+  if ("version" in out) return use(deps, userId, p, out, now);
+  return out;
+}
+
+async function use(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  row: ConnectionRow,
+  now: Date,
+): Promise<TokenForUse> {
+  const accessToken = await unseal(
+    deps.keyring,
+    row.access_token_enc,
+    row.access_token_nonce,
+    row.key_id,
+    aad(userId, p, "access"),
+  );
+  if (accessToken === null) return { ok: false, reason: "reconnect_required" };
+  if (
+    row.last_used_at === null ||
+    now.getTime() - row.last_used_at.getTime() >= TOUCH_EVERY_MS
+  ) {
+    await deps.db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ last_used_at: now })
+      .where("id", "=", row.id)
+      .execute();
+  }
+  return { ok: true, accessToken, expiresAt: row.access_expires_at };
+}
+
+/**
+ * Revokes at the provider (best effort), then: `self` deletes the row; `admin`
+ * keeps it as `revoked` with both token pairs cleared. False when there was none.
+ */
+export async function disconnect(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  actor: { sub: string; kind: "user"; via: "self" | "admin" },
+): Promise<boolean> {
+  const now = deps.now?.() ?? new Date();
+  const row = await readRow(deps.db, userId, p);
+  if (row === undefined) return false;
+  const access = await unseal(
+    deps.keyring,
+    row.access_token_enc,
+    row.access_token_nonce,
+    row.key_id,
+    aad(userId, p, "access"),
+  ).catch(() => null);
+  const refreshToken = await unseal(
+    deps.keyring,
+    row.refresh_token_enc,
+    row.refresh_token_nonce,
+    row.key_id,
+    aad(userId, p, "refresh"),
+  ).catch(() => null);
+  if (access !== null) {
+    await revokeAtProvider(
+      await deps.providers(p),
+      { access, refresh: refreshToken, accessExpiresAt: row.access_expires_at },
+      deps.fetch ?? fetch,
+    );
+  }
+  const line = await withTx(deps.db, async (trx) => {
+    if (actor.via === "self") {
+      await trx
+        .deleteFrom("app.upstream_connections")
+        .where("id", "=", row.id)
+        .execute();
+    } else {
+      await trx
+        .updateTable("app.upstream_connections")
+        .set({
+          status: "revoked",
+          access_token_enc: null,
+          access_token_nonce: null,
+          refresh_token_enc: null,
+          refresh_token_nonce: null,
+          updated_at: now,
+        })
+        .where("id", "=", row.id)
+        .execute();
+    }
+    return appendAudit(trx, {
+      actorSub: actor.sub,
+      actorKind: "user",
+      action:
+        actor.via === "self" ? "upstream.disconnected" : "upstream.revoked",
+      targetType: "upstream_connection",
+      targetId: row.id,
+      after: { userId, provider: p },
+      result: "ok",
+    });
+  });
+  deps.log(line);
+  return true;
+}
+
+export async function setAutomationOptIn(
+  db: Db,
+  userId: string,
+  p: ProviderId,
+  allow: boolean,
+): Promise<void> {
+  await db.kysely
+    .updateTable("app.upstream_connections")
+    .set({ allow_automations: allow })
+    .where("user_id", "=", userId)
+    .where("provider", "=", p)
+    .execute();
+}
+
+export async function listConnectionsForUser(
+  db: Db,
+  userId: string,
+): Promise<UserConnectionView[]> {
+  const rows = await db.kysely
+    .selectFrom("app.upstream_connections")
+    .select([
+      "provider",
+      "status",
+      "connected_at",
+      "granted_scopes",
+      "external_account_id",
+      "external_account_label",
+      "allow_automations",
+    ])
+    .where("user_id", "=", userId)
+    .orderBy("provider")
+    .execute();
+  return rows.map((r) => ({
+    provider: r.provider as ProviderId,
+    status: r.status,
+    connectedAt: r.connected_at,
+    grantedScopes: r.granted_scopes,
+    externalAccountId: r.external_account_id,
+    externalAccountLabel: r.external_account_label,
+    allowAutomations: r.allow_automations,
+  }));
+}
