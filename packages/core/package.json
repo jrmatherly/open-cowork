@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
     }
   },
   "scripts": {
@@ -15,6 +19,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "kysely": "0.29.9",
+    "pg": "8.23.1",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@types/pg": "8.23.1"
   }
 }

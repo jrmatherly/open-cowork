@@ -1,0 +1,70 @@
+// Copied from AI-OS-MultiUser packages/core/src/db/migrate.ts @ ff1417a8 (adapted).
+// Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+import { type Kysely, sql, type Transaction } from "kysely";
+import type { Db } from "./connect.js";
+import type { Database } from "./schema.js";
+
+type Migration = [
+  name: string,
+  up: (trx: Transaction<Database>) => Promise<void>,
+];
+
+/** In order. Tasks 4 and 5 add the first entries; the runner applies unrecorded names in this order. */
+export const migrations: readonly Migration[] = [];
+
+/** The last migration's name. `/readyz` answers 503 until the database records it. */
+// new code: "0000_none" stands in while the list is empty.
+export const latestMigration = migrations.at(-1)?.[0] ?? "0000_none";
+
+const LOCK_KEY = 7_301_001;
+
+export async function migrate(
+  db: Db,
+  opts: {
+    /** Returns DDL (Better Auth's) to run after the migrations table exists and before any migration, inside the lock. */
+    before?: (db: Db) => Promise<string[]>;
+    /** Applies migrations up to and including this name only. Tests use it to make an older database. */
+    until?: string;
+  } = {},
+): Promise<void> {
+  const last =
+    opts.until === undefined
+      ? migrations.length
+      : migrations.findIndex(([name]) => name === opts.until) + 1;
+  // new code: an empty list is valid, so only a named `until` can be missing.
+  if (opts.until !== undefined && last === 0)
+    throw new Error(`No migration named ${opts.until}`);
+  // new code: uses the caller's Db and one connection of it, instead of opening and closing its own.
+  await db.kysely.connection().execute(async (conn) => {
+    // A session lock, so a second migrate waits for the whole run, `before` included.
+    await sql`select pg_advisory_lock(${LOCK_KEY})`.execute(conn);
+    try {
+      await sql`
+        create table if not exists public.cowork_migrations (
+          name text primary key,
+          applied_at timestamptz not null default now()
+        )`.execute(conn);
+      if (opts.before !== undefined) {
+        const statements = await opts.before(db);
+        await conn.transaction().execute(async (trx) => {
+          for (const s of statements) await sql.raw(s).execute(trx);
+        });
+      }
+      for (const m of migrations.slice(0, last)) await apply(conn, m);
+    } finally {
+      await sql`select pg_advisory_unlock(${LOCK_KEY})`.execute(conn);
+    }
+  });
+}
+
+async function apply(conn: Kysely<Database>, [name, up]: Migration) {
+  await conn.transaction().execute(async (trx) => {
+    const done = await sql`
+      select 1 from public.cowork_migrations where name = ${name}`.execute(trx);
+    if (done.rows.length > 0) return;
+    await sql`insert into public.cowork_migrations (name) values (${name})`.execute(
+      trx,
+    );
+    await up(trx);
+  });
+}
