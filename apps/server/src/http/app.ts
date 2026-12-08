@@ -10,6 +10,7 @@ import { HttpError, toErrorBody } from "./errors.js";
 import { hostGate, isAdminHost } from "./host.js";
 import { requireUser } from "./principal.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
+import { desktopAuthRoutes } from "./routes/desktop-auth.js";
 import { healthRoutes } from "./routes/health.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -102,6 +103,7 @@ export function createApp(
 
   app.route("/", healthRoutes(deps));
   // P2: public, then desktopAuth.
+  app.route("/", desktopAuthRoutes(deps));
   // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
   app.all("/api/auth/*", (c) =>
     (isAdminHost(c, deps.config) ? deps.adminAuth : deps.auth).handler(

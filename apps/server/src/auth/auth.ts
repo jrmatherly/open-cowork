@@ -116,6 +116,8 @@ export function createAuth(deps: {
       updateAge: 86400,
       cookieCache: { enabled: true, maxAge: 60 },
     },
+    // new code: callback errors before the state is read (state_mismatch) go here too, not to /api/auth/error.
+    onAPIError: { errorURL: "/auth/error" },
     rateLimit: { enabled: true, storage: "database" },
     advanced: {
       // new code: distinct cookie names per host, so one instance never reads the other's session.

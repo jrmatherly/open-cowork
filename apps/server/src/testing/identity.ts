@@ -9,10 +9,12 @@ import {
   sql,
 } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
-import { Context } from "hono";
+import { Context, type Hono } from "hono";
 import type { Auth } from "../auth/auth.js";
+import type { AppEnv } from "../deps.js";
 import type { PocketClaims } from "../identity/claims.js";
 import type { PocketIdAdmin, PocketUser } from "../identity/pocket-id.js";
+import { request } from "./kit.js";
 
 const DAY_MS = 86_400_000;
 const later = () => new Date(Date.now() + DAY_MS);
@@ -262,6 +264,14 @@ export async function insertGrant(db: Db, userId: string): Promise<string> {
     })
     .execute();
   return token;
+}
+
+/** Posts the handoff exchange for `grant` on the public host. */
+export function exchange(app: Hono<AppEnv>, grant: string): Promise<Response> {
+  return request(app, "POST", "/v1/auth/desktop-handoff/exchange", {
+    body: { grant },
+    host: PUBLIC,
+  });
 }
 
 /** A device code; `userId` is set only when given. Returns the user code. */

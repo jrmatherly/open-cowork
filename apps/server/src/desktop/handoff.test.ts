@@ -1,0 +1,261 @@
+import { accepts, parseDenAuthDeepLink } from "@open-cowork/contract";
+import { testConfig } from "@open-cowork/core/testing";
+import { beforeEach, expect, test } from "vitest";
+import {
+  ADMIN,
+  exchange,
+  lastAudit,
+  PUBLIC,
+  U1,
+  U2,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+import { runLogin } from "../testing/mock-idp.js";
+import {
+  type ExchangeBody,
+  GRANT_TTL_MS,
+  mintGrant,
+  safeNext,
+} from "./handoff.js";
+
+forEachServerEngine(
+  "desktop handoff",
+  ({ deps, db, app, idp, clock }) => {
+    let cookie: string;
+    let grant: string;
+    beforeEach(async () => {
+      const r = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (r.cookie === null) throw new Error("U1 did not sign in");
+      cookie = r.cookie;
+      grant = await mintGrant(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        scheme: "openwork",
+      });
+    });
+
+    test("desktop sign-in entry redirects to handoff; bad scheme is refused", async () => {
+      const ok = await request(
+        app,
+        "GET",
+        "/?mode=sign-in&desktopAuth=1&desktopScheme=openwork",
+        { host: PUBLIC },
+      );
+      expect(ok.status).toBe(302);
+      expect(ok.headers.get("location")).toBe(
+        "/auth/desktop-handoff?scheme=openwork",
+      );
+      const bad = await request(
+        app,
+        "GET",
+        "/?mode=sign-in&desktopAuth=1&desktopScheme=evil",
+        { host: PUBLIC },
+      );
+      expect(bad.status).toBe(400);
+      expect(bad.headers.get("content-type")).toMatch(/text\/html/);
+      const bare = await request(app, "GET", "/", { host: PUBLIC });
+      expect(bare.status).toBe(404);
+      expect(await bare.json()).toEqual({ error: "not_found" });
+    });
+
+    test("sign-in page forwards the state cookie and completes through the mock", async () => {
+      const r = await request(app, "GET", "/auth/sign-in?next=/v1/me", {
+        host: PUBLIC,
+      });
+      expect(r.status).toBe(302);
+      expect(r.headers.getSetCookie().some((c) => /\.state=/.test(c))).toBe(
+        true,
+      );
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(
+        new URL(r.headers.get("location") ?? "").searchParams.get(
+          "redirect_uri",
+        ),
+      ).toBe(`${testConfig.publicUrl}/api/auth/callback/pocket-id`);
+      const a = await request(app, "GET", "/auth/sign-in?next=/admin/", {
+        host: ADMIN,
+      });
+      expect(
+        new URL(a.headers.get("location") ?? "").searchParams.get(
+          "redirect_uri",
+        ),
+      ).toBe(`${testConfig.adminUrl}/api/auth/callback/pocket-id`);
+      const done = await runLogin(app, idp, {
+        host: PUBLIC,
+        sub: U1,
+        start: "/auth/sign-in?next=/v1/me",
+      });
+      expect(done.location).toBe("/v1/me");
+      expect(done.cookie).not.toBeNull();
+    });
+
+    test("the error page is HTML on both hosts, and a mismatched state lands on it", async () => {
+      for (const host of [PUBLIC, ADMIN]) {
+        const r = await request(app, "GET", "/auth/error?error=x", { host });
+        expect(r.status).toBe(200);
+        expect(r.headers.get("content-type")).toMatch(/text\/html/);
+        expect(r.headers.get("cache-control")).toBe("no-store");
+        expect(await r.text()).toContain(
+          "Sign-in failed. Ask an administrator to add you to cowork-users.",
+        );
+      }
+      const cb = await request(
+        app,
+        "GET",
+        "/api/auth/callback/pocket-id?code=x&state=bogus",
+        { host: PUBLIC },
+      );
+      expect(cb.status).toBe(302);
+      expect(cb.headers.get("location")).toMatch(/^\/auth\/error\?error=/);
+    });
+
+    test("handoff page: no session redirects, non-member is 403 HTML", async () => {
+      const anon = await request(
+        app,
+        "GET",
+        "/auth/desktop-handoff?scheme=openwork",
+        { host: PUBLIC },
+      );
+      expect(anon.status).toBe(302);
+      expect(anon.headers.get("location")).toBe(
+        `/auth/sign-in?next=${encodeURIComponent("/auth/desktop-handoff?scheme=openwork")}`,
+      );
+      const u2 = await runLogin(app, idp, { host: PUBLIC, sub: U2 });
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "removed" })
+        .where("id", "=", U2)
+        .execute();
+      const r = await request(
+        app,
+        "GET",
+        "/auth/desktop-handoff?scheme=openwork",
+        { host: PUBLIC, cookie: u2.cookie ?? "" },
+      );
+      expect(r.status).toBe(403);
+      expect(r.headers.get("content-type")).toMatch(/text\/html/);
+    });
+
+    test("handoff page carries a deep link the client parses", async () => {
+      const r = await request(
+        app,
+        "GET",
+        "/auth/desktop-handoff?scheme=openwork",
+        { cookie, host: PUBLIC },
+      );
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+      const html = await r.text();
+      expect(html).not.toMatch(/<script|<style/);
+      const link = (/url=([^"]+)"/.exec(html)?.[1] ?? "").replaceAll(
+        "&amp;",
+        "&",
+      );
+      expect(parseDenAuthDeepLink(link)).toEqual({
+        grant: expect.stringMatching(/^ocw_g_/),
+        denBaseUrl: testConfig.publicUrl,
+      });
+      expect(await lastAudit(db)).toMatchObject({
+        action: "desktop.grant.issued",
+        actorSub: U1,
+        result: "ok",
+      });
+    });
+
+    test("exchange returns a body the client accepts", async () => {
+      const body = (await (
+        await request(app, "POST", "/v1/auth/desktop-handoff/exchange", {
+          body: { grant },
+          host: PUBLIC,
+        })
+      ).json()) as ExchangeBody;
+      expect(accepts.exchange(body)).toBe(true);
+      expect(body.token).toMatch(/^ocw_s_/);
+      expect(body.organization).toEqual({
+        id: "org_cowork",
+        slug: "cowork",
+        name: "CoWork",
+      });
+      expect(await lastAudit(db)).toMatchObject({
+        action: "desktop.session.created",
+        actorSub: U1,
+        after: { via: "handoff" },
+        result: "ok",
+      });
+      const me = await request(app, "GET", "/v1/me", {
+        bearer: body.token,
+        host: PUBLIC,
+      });
+      expect(me.status).toBe(200);
+    });
+
+    test("concurrent exchange yields one token", async () => {
+      const [a, b] = await Promise.all([
+        exchange(app, grant),
+        exchange(app, grant),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 400]);
+    });
+
+    test("malformed grant is invalid_request; expired grant after 120 s is invalid_grant", async () => {
+      expect(await (await exchange(app, "nope")).json()).toEqual({
+        error: "invalid_request",
+      });
+      const g = await mintGrant(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        scheme: "openwork",
+      });
+      clock.advance(GRANT_TTL_MS + 1);
+      const r = await exchange(app, g);
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({
+        error: "invalid_grant",
+        message: "This sign-in link has expired. Sign in again.",
+      });
+    });
+
+    test("exchange rate limit keys on the rightmost untrusted hop", async () => {
+      const send = (xff: string) =>
+        request(app, "POST", "/v1/auth/desktop-handoff/exchange", {
+          body: { grant: "nope" },
+          host: PUBLIC,
+          headers: { "x-forwarded-for": xff },
+        });
+      for (let i = 0; i < 20; i++) {
+        expect((await send("1.2.3.4")).status).toBe(400);
+      }
+      // A spoofed leftmost entry; the rightmost untrusted hop is the same client.
+      const r = await send("9.9.9.9, 1.2.3.4");
+      expect(r.status).toBe(429);
+      expect(await r.json()).toEqual({ error: "rate_limited" });
+      expect(r.headers.get("retry-after")).toMatch(/^\d+$/);
+      expect((await send("5.6.7.8")).status).toBe(400);
+    });
+  },
+  {
+    idp: [
+      { sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] },
+      { sub: U2, email: "b@x.test", name: "B", groups: ["cowork-users"] },
+    ],
+  },
+);
+
+test("safeNext blocks open redirects", () => {
+  for (const bad of [
+    "https://evil.test",
+    "//evil.test",
+    "/\\evil.test",
+    "\\/evil.test",
+    "/\t/evil.test",
+    "/\n/evil.test",
+    "javascript:alert(1)",
+    undefined,
+  ]) {
+    expect(safeNext(bad)).toBe("/auth/error");
+  }
+  expect(safeNext("/device?user_code=BCDF2345")).toBe(
+    "/device?user_code=BCDF2345",
+  );
+});

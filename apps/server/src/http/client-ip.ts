@@ -4,13 +4,19 @@ import type { Context } from "hono";
 
 const family = (ip: string) => (isIP(ip) === 6 ? "ipv6" : "ipv4");
 
+// Built once per config's proxy list, not on every request.
+const built = new WeakMap<string[], BlockList>();
+
 function trustedList(entries: string[]): BlockList {
+  const cached = built.get(entries);
+  if (cached !== undefined) return cached;
   const list = new BlockList();
   for (const entry of entries) {
     const [ip = "", bits] = entry.split("/");
     if (bits === undefined) list.addAddress(ip, family(ip));
     else list.addSubnet(ip, Number(bits), family(ip));
   }
+  built.set(entries, list);
   return list;
 }
 

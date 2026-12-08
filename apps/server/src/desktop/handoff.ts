@@ -1,0 +1,105 @@
+import { hashToken, mintToken, withTx } from "@open-cowork/core";
+import type { ServerDeps } from "../deps.js";
+import { createDesktopSession } from "./sessions.js";
+
+export const GRANT_TTL_MS = 120_000;
+export const DESKTOP_SCHEMES = ["openwork", "openwork-dev"] as const;
+export type DesktopScheme = (typeof DESKTOP_SCHEMES)[number];
+
+export type ExchangeBody = {
+  token: string;
+  user: { id: string; email: string; name: string | null };
+  organization: { id: string; slug: string; name: string };
+};
+
+export function isDesktopScheme(s: string | undefined): s is DesktopScheme {
+  return (DESKTOP_SCHEMES as readonly (string | undefined)[]).includes(s);
+}
+
+/** Mints an `ocw_g_` grant, valid for `GRANT_TTL_MS`, and stores only its hash. */
+export async function mintGrant(
+  deps: Pick<ServerDeps, "db" | "now">,
+  opts: { userId: string; orgId: string; scheme: DesktopScheme },
+): Promise<string> {
+  const now = deps.now();
+  const { token, sha256 } = mintToken("grant");
+  await deps.db.kysely
+    .insertInto("app.handoff_grants")
+    .values({
+      sha256,
+      user_id: opts.userId,
+      org_id: opts.orgId,
+      desktop_scheme: opts.scheme,
+      created_at: new Date(now),
+      expires_at: new Date(now + GRANT_TTL_MS),
+    })
+    .execute();
+  return token;
+}
+
+/**
+ * Spends `grant` and opens a desktop session for its user, or null when the
+ * grant is unknown, used or expired. One conditional update claims it, so two
+ * concurrent exchanges cannot both win.
+ */
+export async function exchangeGrant(
+  deps: Pick<ServerDeps, "db" | "now">,
+  grant: string,
+  userAgent?: string,
+): Promise<ExchangeBody | null> {
+  const now = new Date(deps.now());
+  return withTx(deps.db, async (t) => {
+    const claimed = await t
+      .updateTable("app.handoff_grants")
+      .set({ used_at: now })
+      .where("sha256", "=", hashToken(grant))
+      .where("used_at", "is", null)
+      .where("expires_at", ">", now)
+      .returning(["user_id", "org_id"])
+      .executeTakeFirst();
+    if (claimed === undefined) return null;
+    const user = await t
+      .selectFrom("app.users")
+      .select(["id", "email", "name"])
+      .where("id", "=", claimed.user_id)
+      .executeTakeFirstOrThrow();
+    const organization = await t
+      .selectFrom("app.orgs")
+      .select(["id", "slug", "name"])
+      .where("id", "=", claimed.org_id)
+      .executeTakeFirstOrThrow();
+    const { token } = await createDesktopSession(
+      deps,
+      {
+        userId: user.id,
+        orgId: organization.id,
+        via: "handoff",
+        userAgent,
+      },
+      t,
+    );
+    return { token, user, organization };
+  });
+}
+
+const isControl = (ch: string) => {
+  const n = ch.charCodeAt(0);
+  return n < 0x20 || (n >= 0x7f && n <= 0x9f);
+};
+
+/**
+ * `next` when it is a path on this host, else `/auth/error`. A second `/` or
+ * any backslash could make a browser read it as another host.
+ */
+export function safeNext(next: string | undefined): string {
+  if (
+    next === undefined ||
+    next[0] !== "/" ||
+    next[1] === "/" ||
+    next.includes("\\") ||
+    [...next].some(isControl)
+  ) {
+    return "/auth/error";
+  }
+  return next;
+}
