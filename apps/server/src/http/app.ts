@@ -1,0 +1,142 @@
+// Copied from AI-OS-MultiUser apps/server/src/http/app.ts @ ff1417a8 (adapted).
+// Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { HttpError, toErrorBody } from "./errors.js";
+import { healthRoutes } from "./routes/health.js";
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// new code: Better Auth checks its own routes' origin; /v1 and /oauth clients send a bearer and no Origin.
+const ORIGIN_EXEMPT = /^\/(api\/auth|v1|oauth)(\/|$)/;
+
+// new code: tokens and keys pass through these. Set after the handler, so an error answer carries it too.
+const NO_STORE = /^\/(api|v1|mcp|oauth)(\/|$)/;
+
+// The built admin portal: apps/web/dist, from src/http or dist/http.
+const WEB_ROOT = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
+
+// Images only from this server, which also closes a route for leaking data through an image address.
+const SECURITY_HEADERS = {
+  "content-security-policy":
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+};
+
+/**
+ * Route groups mount in a fixed order, and later plans insert theirs by
+ * position: health, public (P2), desktopAuth (P2), /api/auth/*, v1 (P2, P4,
+ * P5), mcp (P4), admin (P6), static /admin/*, then the 404.
+ */
+export function createApp(
+  deps: ServerDeps,
+  opts: { webRoot?: string } = {},
+): Hono<AppEnv> {
+  const webRoot = opts.webRoot ?? WEB_ROOT;
+  // new code: the portal posts from the admin host, everything else from the public one.
+  const origins = new Set(
+    [deps.config.publicUrl, deps.config.adminUrl].map((u) => new URL(u).origin),
+  );
+  const app = new Hono<AppEnv>();
+
+  // On every response, so no HTML answer can miss them.
+  app.use(async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      c.header(name, value);
+    }
+  });
+
+  // Method, path, status and duration: never a body, a query string or a header.
+  app.use(async (c, next) => {
+    const start = performance.now();
+    await next();
+    const ms = Math.round(performance.now() - start);
+    deps.log(`${c.req.method} ${c.req.path} ${c.res.status} ${ms}ms`);
+  });
+
+  app.use(async (c, next) => {
+    await next();
+    if (NO_STORE.test(c.req.path)) c.header("cache-control", "no-store");
+  });
+
+  app.use(async (c, next) => {
+    const sent = c.req.header("origin");
+    if (
+      !SAFE_METHODS.has(c.req.method) &&
+      !ORIGIN_EXEMPT.test(c.req.path) &&
+      (sent === undefined || !origins.has(sent))
+    ) {
+      throw new HttpError(
+        403,
+        "bad_origin",
+        "The request came from another site",
+      );
+    }
+    await next();
+  });
+
+  app.use(
+    bodyLimit({
+      maxSize: 8 * 1024 * 1024,
+      onError: () => {
+        throw new HttpError(
+          413,
+          "payload_too_large",
+          "The request body is too large",
+        );
+      },
+    }),
+  );
+
+  app.route("/", healthRoutes(deps));
+  // P2: public, then desktopAuth.
+  app.all("/api/auth/*", (c) => deps.auth.handler(c.req.raw));
+  // P2, P4, P5: v1. P4: mcp. P6: admin.
+
+  // The portal under /admin/, which routes on the client. Without a build
+  // (the server's own tests, a dev checkout) its paths fall through to 404.
+  if (existsSync(webRoot)) {
+    const strip = (path: string) => path.replace(/^\/admin/, "");
+    const file = serveStatic({ root: webRoot, rewriteRequestPath: strip });
+    const page = serveStatic({ root: webRoot, path: "index.html" });
+    // new code: serveStatic's onFound runs after the body is made, too late for a header here.
+    const cached =
+      (serve: MiddlewareHandler<AppEnv>): MiddlewareHandler<AppEnv> =>
+      async (c, next) => {
+        const r = await serve(c, next);
+        // Not found: serve passed the request on and its answer is not a Response.
+        if (!(r instanceof Response)) return r;
+        // Hashed files never change. Pages are revalidated, so an upgrade cannot leave one pointing at files that are gone.
+        r.headers.set(
+          "cache-control",
+          c.req.path.startsWith("/admin/assets/")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
+        );
+        return r;
+      };
+    app.get("/admin", (c) => c.redirect("/admin/"));
+    app.get("/admin/*", cached(file));
+    // A missing asset is a 404, never the page: a script answered as HTML fails silently.
+    app.get("/admin/*", (c, next) =>
+      c.req.path.startsWith("/admin/assets/") ? next() : cached(page)(c, next),
+    );
+  }
+
+  app.notFound((c) => c.json({ error: "not_found" }, 404));
+  app.onError((e, c) => {
+    const [status, body] = toErrorBody(e);
+    // The name only: a message can carry database text or a value.
+    if (status === 500) {
+      deps.log(`error: ${c.req.method} ${c.req.path} ${e.name}`);
+    }
+    return c.json(body, status);
+  });
+  return app;
+}

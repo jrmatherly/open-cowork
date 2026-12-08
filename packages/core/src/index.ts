@@ -16,6 +16,7 @@ export {
   parseAuthSecrets,
   parseKeyring,
 } from "./config/config.js";
+export { isLocalhost } from "./config/env.js";
 export { DecryptError, open, type Sealed, seal } from "./crypto/aead.js";
 export { type Db, openDatabase } from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";

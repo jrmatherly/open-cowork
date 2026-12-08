@@ -1,0 +1,66 @@
+// Copied from AI-OS-MultiUser apps/server/src/main.ts @ ff1417a8 (adapted).
+// Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+import type { Server } from "node:http";
+import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import {
+  type Config,
+  type Db,
+  loadConfig,
+  openDatabase,
+} from "@open-cowork/core";
+import { createAuth } from "./auth/auth.js";
+import type { ServerDeps } from "./deps.js";
+import { createApp } from "./http/app.js";
+import { closeWithin, trackRequests } from "./http/close.js";
+import { migrateAll } from "./migrate-all.js";
+
+// new code: inside Kubernetes' default 30-second termination grace.
+const STOP_GRACE_MS = 25_000;
+
+/** The deployed wiring. */
+export function buildDeps(
+  config: Config,
+  db: Db,
+  log: (line: string) => void,
+): ServerDeps {
+  const auth = createAuth({ config, db, log, baseURL: config.publicUrl });
+  return { config, db, auth, log, now: Date.now };
+}
+
+/** Migrates, starts the server and stops it on SIGINT or SIGTERM. */
+export async function run(): Promise<void> {
+  // As process 1 in a container, node ignores a signal it has no handler for, so a pod
+  // deleted before the listener exists would wait out its whole grace period.
+  const early = () => process.exit(0);
+  process.once("SIGINT", early);
+  process.once("SIGTERM", early);
+  const log = (line: string) => console.log(line);
+  const config = loadConfig();
+  // new code: one role and one database URL, so the server migrates on every start under migrate's lock.
+  const db = await openDatabase({ url: config.databaseUrl });
+  await migrateAll(db, config);
+  const deps = buildDeps(config, db, log);
+  const server = serve(
+    { fetch: createApp(deps).fetch, port: config.port },
+    () => log(`listening :${config.port}`),
+  );
+  // Not HTTP/2: serve() makes that only when given a createServer of its own.
+  trackRequests(server as Server);
+  const stop = () => {
+    // Requests under way may finish. A connection that carries none ends at
+    // once: a browser's spare one would hold the process until it let go.
+    void closeWithin(server, STOP_GRACE_MS)
+      .catch(() => {})
+      .then(() => db.close())
+      .then(() => process.exit(0));
+  };
+  process.off("SIGINT", early);
+  process.off("SIGTERM", early);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await run();
+}

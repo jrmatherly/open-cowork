@@ -64,6 +64,20 @@ packages/core/src/testing/engines.ts | packages/core/src/testing/engines.ts | ad
 packages/core/src/audit/audit.ts | packages/core/src/audit/audit.ts | adapted
 packages/core/src/audit/audit.test.ts | packages/core/src/audit/audit.test.ts | adapted
 packages/core/src/testing/env.ts | packages/core/src/testing/env.ts | adapted
+apps/server/package.json | apps/server/package.json | adapted
+apps/server/tsconfig.json | apps/server/tsconfig.json | verbatim
+apps/server/tsconfig.build.json | apps/server/tsconfig.build.json | adapted
+apps/server/vitest.config.ts | apps/server/vitest.config.ts | verbatim
+apps/server/src/http/app.ts | apps/server/src/http/app.ts | adapted
+apps/server/src/http/errors.ts | apps/server/src/http/errors.ts | adapted
+apps/server/src/http/close.ts | apps/server/src/http/close.ts | verbatim
+apps/server/src/http/close.test.ts | apps/server/src/http/close.test.ts | verbatim
+apps/server/src/http/routes/health.ts | apps/server/src/http/routes/health.ts | adapted
+apps/server/src/auth/auth.ts | apps/server/src/auth/auth.ts | adapted
+apps/server/src/migrate-all.ts | apps/server/src/migrate-all.ts | adapted
+apps/server/src/migrate-all.test.ts | apps/server/src/migrate-all.test.ts | adapted
+apps/server/src/main.ts | apps/server/src/main.ts | adapted
+apps/server/src/deps.ts | apps/server/src/deps.ts | adapted
 
 ================================================================================
 OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb

@@ -1,0 +1,252 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Db, openDatabase } from "@open-cowork/core";
+import {
+  dropDatabase,
+  freshDatabase,
+  testConfig,
+  testEnv,
+} from "@open-cowork/core/testing";
+import { APIError } from "better-auth/api";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { z } from "zod";
+import { migrateAll } from "../migrate-all.js";
+import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import { createApp } from "./app.js";
+import { HttpError, readBody } from "./errors.js";
+
+forEachServerEngine("app", (ctx) => {
+  test("unknown route is 404 not_found", async () => {
+    const r = await request(
+      createApp(makeTestDeps(ctx)),
+      "GET",
+      "/v1/automations",
+    );
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ error: "not_found" });
+  });
+
+  test("HttpError body shape", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.get("/boom", () => {
+      throw new HttpError(409, "conflict", "x");
+    });
+    app.get("/bare", () => {
+      throw new HttpError(410, "gone");
+    });
+    const r = await request(app, "GET", "/boom");
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: "conflict", message: "x" });
+    const bare = await request(app, "GET", "/bare");
+    expect(bare.status).toBe(410);
+    expect(await bare.json()).toEqual({ error: "gone" });
+  });
+
+  test("500 hides the message", async () => {
+    const lines: string[] = [];
+    const app = createApp(makeTestDeps(ctx, { log: (l) => lines.push(l) }));
+    app.get("/boom", () => {
+      throw new TypeError("db text");
+    });
+    const r = await request(app, "GET", "/boom");
+    expect(r.status).toBe(500);
+    const text = await r.text();
+    expect(JSON.parse(text)).toEqual({ error: "internal_error" });
+    expect(text).not.toContain("db text");
+    expect(lines).toContain("error: GET /boom TypeError");
+    expect(lines.join("\n")).not.toContain("db text");
+  });
+
+  test("invalid body is 400 invalid_request naming fields only", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    const schema = z.object({ name: z.string(), size: z.number() });
+    app.post("/v1/echo", async (c) => c.json(await readBody(c, schema)));
+    app.post("/v1/parse", async (c) =>
+      c.json(schema.parse(await c.req.json())),
+    );
+    for (const path of ["/v1/echo", "/v1/parse"]) {
+      const r = await request(app, "POST", path, {
+        bearer: "t",
+        body: { name: 7, size: "secret-value" },
+      });
+      expect(r.status).toBe(400);
+      const body = await r.json();
+      expect(body).toEqual({
+        error: "invalid_request",
+        message: "The input is not valid: name, size",
+      });
+    }
+    const notJson = await request(app, "POST", "/v1/echo", {
+      bearer: "t",
+      headers: { "content-type": "application/json" },
+    });
+    expect(notJson.status).toBe(400);
+    expect(await notJson.json()).toEqual({
+      error: "invalid_request",
+      message: "The body is not JSON",
+    });
+  });
+
+  test("Better Auth APIError keeps its status as a lower_snake code", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.get("/denied", () => {
+      throw new APIError("FORBIDDEN", {
+        code: "USER_IS_BANNED",
+        message: "internal detail",
+      });
+    });
+    const r = await request(app, "GET", "/denied");
+    expect(r.status).toBe(403);
+    expect(await r.json()).toEqual({ error: "user_is_banned" });
+  });
+
+  test("/healthz ok, /readyz 200 once migrated", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    const health = await request(app, "GET", "/healthz");
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ ok: true });
+    const ready = await request(app, "GET", "/readyz");
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ ok: true });
+  });
+
+  test("security headers on every response", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.get("/boom", () => {
+      throw new Error("x");
+    });
+    for (const path of ["/healthz", "/nope", "/boom", "/api/auth/ok"]) {
+      const r = await request(app, "GET", path);
+      expect(r.headers.get("content-security-policy")).toContain(
+        "default-src 'self'",
+      );
+      expect(r.headers.get("content-security-policy")).toContain(
+        "frame-ancestors 'none'",
+      );
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+    }
+  });
+
+  test("Better Auth answers under /api/auth", async () => {
+    const r = await request(ctx.app, "GET", "/api/auth/ok");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true });
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("a cross-site write is 403 bad_origin; same-site, admin-host and bearer /v1 pass the check", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.post("/x", (c) => c.json({ ok: true }));
+    app.post("/v1/x", (c) => c.json({ ok: true }));
+    const evil = await request(app, "POST", "/x", {
+      headers: { origin: "https://evil.test" },
+    });
+    expect(evil.status).toBe(403);
+    expect(await evil.json()).toEqual({
+      error: "bad_origin",
+      message: "The request came from another site",
+    });
+    const none = await request(app, "POST", "/x", { bearer: "t" });
+    expect(none.status).toBe(403);
+    expect((await request(app, "POST", "/x")).status).toBe(200);
+    const admin = await request(app, "POST", "/x", {
+      host: new URL(testConfig.adminUrl).host,
+    });
+    expect(admin.status).toBe(200);
+    expect((await request(app, "POST", "/v1/x", { bearer: "t" })).status).toBe(
+      200,
+    );
+  });
+
+  test("the request log has method, path, status and time only", async () => {
+    const lines: string[] = [];
+    const app = createApp(makeTestDeps(ctx, { log: (l) => lines.push(l) }));
+    await request(app, "GET", "/healthz?token=secret");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^GET \/healthz 200 \d+ms$/);
+  });
+
+  test("/admin/ without a web build is 404 JSON", async () => {
+    const app = createApp(makeTestDeps(ctx), {
+      webRoot: join(tmpdir(), `missing-${randomUUID()}`),
+    });
+    for (const path of ["/admin/", "/admin/users"]) {
+      const r = await request(app, "GET", path);
+      expect(r.status).toBe(404);
+      expect(await r.json()).toEqual({ error: "not_found" });
+    }
+  });
+
+  test("/admin/ serves the web build, its pages and assets", async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "web-"));
+    mkdirSync(join(webRoot, "assets"));
+    writeFileSync(join(webRoot, "index.html"), "<!doctype html><p>portal</p>");
+    writeFileSync(join(webRoot, "assets", "app-1.js"), "console.log(1)");
+    const app = createApp(makeTestDeps(ctx), { webRoot });
+    const index = await request(app, "GET", "/admin/");
+    expect(index.status).toBe(200);
+    expect(await index.text()).toContain("portal");
+    const deep = await request(app, "GET", "/admin/users/42");
+    expect(deep.status).toBe(200);
+    expect(await deep.text()).toContain("portal");
+    expect(deep.headers.get("cache-control")).toBe("no-cache");
+    const asset = await request(app, "GET", "/admin/assets/app-1.js");
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("cache-control")).toContain("immutable");
+    const gone = await request(app, "GET", "/admin/assets/gone.js");
+    expect(gone.status).toBe(404);
+    expect(await gone.json()).toEqual({ error: "not_found" });
+    expect((await request(app, "GET", "/elsewhere")).status).toBe(404);
+  });
+
+  test("ctx.deps runs on the fake clock", () => {
+    const t = ctx.deps.now();
+    ctx.clock.advance(1000);
+    expect(ctx.deps.now()).toBe(t + 1000);
+  });
+});
+
+// F21: a fresh, unmigrated database, outside forEachServerEngine.
+describe("/readyz before and after migrateAll", () => {
+  const readyz = async (db: Db, config = testConfig) =>
+    request(createApp(makeTestDeps({ db, config })), "GET", "/readyz");
+
+  test("pglite", async () => {
+    const db = await openDatabase({ pglite: `memory://${randomUUID()}` });
+    try {
+      const before = await readyz(db);
+      expect(before.status).toBe(503);
+      expect(await before.json()).toEqual({ error: "not_ready" });
+      await migrateAll(db, testConfig);
+      expect((await readyz(db)).status).toBe(200);
+    } finally {
+      await db.close();
+    }
+  });
+
+  const superUrl = testEnv("TEST_PG_URL");
+  describe.skipIf(!superUrl)("postgres", () => {
+    let url: string | undefined;
+    let db: Db | undefined;
+    beforeAll(async () => {
+      url = await freshDatabase(superUrl ?? "");
+      db = await openDatabase({ url });
+    });
+    afterAll(async () => {
+      await db?.close();
+      if (url !== undefined) await dropDatabase(superUrl ?? "", url);
+    });
+    test("503, then 200", async () => {
+      if (db === undefined || url === undefined) throw new Error("no db");
+      const config = { ...testConfig, databaseUrl: url };
+      const before = await readyz(db, config);
+      expect(before.status).toBe(503);
+      expect(await before.json()).toEqual({ error: "not_ready" });
+      await migrateAll(db, config);
+      expect((await readyz(db, config)).status).toBe(200);
+    });
+  });
+});

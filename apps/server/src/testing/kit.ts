@@ -1,0 +1,142 @@
+import type { Config, Db } from "@open-cowork/core";
+import {
+  type EngineCtx,
+  forEachEngine,
+  testConfig,
+} from "@open-cowork/core/testing";
+import type { Hono } from "hono";
+import { beforeAll } from "vitest";
+import { createAuth } from "../auth/auth.js";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { createApp } from "../http/app.js";
+import { authMigrationsFor } from "../migrate-all.js";
+
+export type FakeClock = { now(): number; advance(ms: number): void };
+
+export type ServerCtx = EngineCtx & {
+  deps: ServerDeps;
+  app: Hono<AppEnv>;
+  clock: FakeClock;
+};
+
+/** Real Better Auth on `ctx.db`, a silent log and the real clock, each overridable. */
+export function makeTestDeps(
+  ctx: { db: Db; config: Config },
+  overrides: Partial<ServerDeps> = {},
+): ServerDeps {
+  const { db, config } = ctx;
+  return {
+    config,
+    db,
+    auth: createAuth({ config, db, baseURL: config.publicUrl }),
+    log: () => {},
+    now: Date.now,
+    ...overrides,
+  };
+}
+
+/** Starts at the real time and moves only when told. */
+export function fakeClock(start = Date.now()): FakeClock {
+  let t = start;
+  return {
+    now: () => t,
+    advance: (ms) => {
+      t += ms;
+    },
+  };
+}
+
+/** A stand-in that forwards to the value `set` gives it, and throws if read before then. */
+function late<T extends object>(what: string): { value: T; set(v: T): void } {
+  let target: T | undefined;
+  const real = (): T => {
+    if (target === undefined) {
+      throw new Error(`${what} is ready in beforeAll; read it inside a test`);
+    }
+    return target;
+  };
+  const value = new Proxy({} as T, {
+    // Bound, so a class with private fields (Hono) sees itself as `this`.
+    get: (_, k) => {
+      const v = Reflect.get(real(), k);
+      return typeof v === "function" ? v.bind(real()) : v;
+    },
+    has: (_, k) => Reflect.has(real(), k),
+    ownKeys: () => Reflect.ownKeys(real()),
+    getOwnPropertyDescriptor: (_, k) => {
+      const d = Reflect.getOwnPropertyDescriptor(real(), k);
+      return d === undefined ? undefined : { ...d, configurable: true };
+    },
+  });
+  return { value, set: (v) => (target = v) };
+}
+
+/**
+ * `forEachEngine` with Better Auth's tables migrated too, and per engine a
+ * `deps` (on the fake clock) and the `app` built on it. Every field can be
+ * destructured at registration and read from the first test.
+ */
+export function forEachServerEngine(
+  name: string,
+  body: (ctx: ServerCtx) => void,
+): void {
+  forEachEngine(
+    name,
+    (engine) => {
+      const deps = late<ServerDeps>("ctx.deps");
+      const app = late<Hono<AppEnv>>("ctx.app");
+      const clock = fakeClock();
+      beforeAll(() => {
+        const built = makeTestDeps(engine, { now: clock.now });
+        deps.set(built);
+        app.set(createApp(built));
+      });
+      body({
+        db: engine.db,
+        config: engine.config,
+        deps: deps.value,
+        app: app.value,
+        clock,
+      });
+    },
+    // The auth schema depends on config fields every engine shares.
+    { before: authMigrationsFor(testConfig) },
+  );
+}
+
+export type RequestInit = {
+  /** Defaults to the publicUrl host. */
+  host?: string;
+  bearer?: string;
+  body?: unknown;
+  cookie?: string;
+  headers?: Record<string, string>;
+};
+
+/**
+ * One request through `app`. A request with no bearer sends the host's own
+ * Origin, as a browser does; `headers` can replace it.
+ */
+export function request(
+  app: Hono<AppEnv>,
+  method: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const base = new URL(testConfig.publicUrl);
+  const host = init.host ?? base.host;
+  const origin = `${base.protocol}//${host}`;
+  const headers: Record<string, string> = {};
+  if (init.bearer === undefined) headers.origin = origin;
+  else headers.authorization = `Bearer ${init.bearer}`;
+  if (init.cookie !== undefined) headers.cookie = init.cookie;
+  if (init.body !== undefined) headers["content-type"] = "application/json";
+  Object.assign(headers, init.headers);
+  return Promise.resolve(
+    app.request(`${origin}${path}`, {
+      method,
+      headers,
+      ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+    }),
+  );
+}
