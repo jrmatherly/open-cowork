@@ -56,33 +56,37 @@ export function createPocketIdAdmin(opts: {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 10_000;
 
-  async function getPage(page: number): Promise<UsersPage> {
+  async function getPage(n: number): Promise<UsersPage> {
     const url = new URL("/api/users", opts.issuer);
-    url.searchParams.set("pagination[page]", String(page));
+    url.searchParams.set("pagination[page]", String(n));
     url.searchParams.set("pagination[limit]", String(PAGE_LIMIT));
     // Without a sort the order is unstable, and offset pages can skip a user.
     url.searchParams.set("sort[column]", "createdAt");
     url.searchParams.set("sort[direction]", "asc");
-    let res: Response;
     try {
-      res = await doFetch(url, {
+      const res = await doFetch(url, {
         headers: { "X-API-Key": opts.apiKey, accept: "application/json" },
         signal: AbortSignal.timeout(timeoutMs),
       });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          code?: unknown;
+        } | null;
+        const code = typeof body?.code === "string" ? body.code : undefined;
+        throw new PocketIdError(res.status, code);
+      }
+      const page = (await res.json()) as UsersPage;
+      // Paging past the end, or a proxy ignoring the query, must not loop or drop users.
+      if (page.pagination.currentPage !== n) {
+        throw new PocketIdError("inconsistent");
+      }
+      return page;
     } catch (e) {
       if (e instanceof Error && e.name === "TimeoutError") {
         throw new PocketIdError("timeout");
       }
       throw e;
     }
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        code?: unknown;
-      } | null;
-      const code = typeof body?.code === "string" ? body.code : undefined;
-      throw new PocketIdError(res.status, code);
-    }
-    return (await res.json()) as UsersPage;
   }
 
   return {

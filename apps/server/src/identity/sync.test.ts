@@ -1,20 +1,29 @@
+import { listAudit } from "@open-cowork/core";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  createDesktopSessionRow,
   fakePocket,
   groupsOf,
+  ISS,
+  insertMcpToken,
   lastAudit,
   lastAuditOf,
+  liveDesktopSessions,
+  liveMcpTokens,
   member,
   pocketUser,
   rowOf,
+  seedUser,
   U1,
   U2,
+  U3,
   U4,
+  U5,
 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { accessOf } from "./access.js";
 import { recordLogin } from "./login.js";
-import { PocketIdError } from "./pocket-id.js";
+import { createPocketIdAdmin, PocketIdError } from "./pocket-id.js";
 import { startDirectorySync, syncDirectory } from "./sync.js";
 
 forEachServerEngine("sync", ({ deps, db, config }) => {
@@ -113,6 +122,105 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     ]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true });
     expect(await groupsOf(db, U1)).toEqual(["cowork-users", "engineering"]);
+  });
+
+  test("a listing stuck on one page fails and changes nothing", async () => {
+    await recordLogin(deps, member(U1));
+    const groups = await groupsOf(db, U1);
+    const stuck = {
+      data: [],
+      pagination: {
+        totalPages: 2,
+        totalItems: 4,
+        currentPage: 1,
+        itemsPerPage: 2,
+      },
+    };
+    deps.pocketId = createPocketIdAdmin({
+      issuer: ISS,
+      apiKey: "k",
+      fetch: async () => Response.json(stuck),
+    });
+    expect(await syncDirectory(deps)).toEqual({
+      ok: false,
+      reason: "fetch_failed",
+    });
+    expect(await lastAudit(db)).toMatchObject({
+      action: "identity.sync",
+      after: { error: "inconsistent" },
+      result: "error",
+    });
+    expect((await accessOf(db, config, U1))?.isMember).toBe(true);
+    expect(await groupsOf(db, U1)).toEqual(groups);
+  });
+
+  test("a failed fetch records Pocket's code or the error name", async () => {
+    deps.pocketId = {
+      listUsers: async () => {
+        throw new PocketIdError(401, "not_signed_in");
+      },
+    };
+    await syncDirectory(deps);
+    expect(await lastAuditOf(db, "identity.sync")).toMatchObject({
+      after: { error: 401, code: "not_signed_in" },
+    });
+    deps.pocketId = {
+      listUsers: async () => {
+        throw new TypeError("fetch failed: secret detail");
+      },
+    };
+    await syncDirectory(deps);
+    const row = await lastAuditOf(db, "identity.sync");
+    expect(row?.after).toEqual({ error: "unknown", name: "TypeError" });
+  });
+
+  test("a failing endAccess does not stop the next user", async () => {
+    await recordLogin(deps, member(U1));
+    await recordLogin(deps, member(U2));
+    await recordLogin(deps, member(U3));
+    await createDesktopSessionRow(db, U1);
+    await createDesktopSessionRow(db, U2);
+    const lines: string[] = [];
+    let failedOnce = false;
+    const log = (line: string) => {
+      if (!failedOnce && line.includes('"identity.access_ended"')) {
+        failedOnce = true;
+        throw new Error("log down");
+      }
+      lines.push(line);
+    };
+    deps.pocketId = fakePocket([pocketUser(U3, { groups: ["cowork-users"] })]);
+    expect(await syncDirectory({ ...deps, log })).toMatchObject({
+      ok: true,
+      ended: [U1, U2],
+    });
+    expect(await liveDesktopSessions(db, U2)).toBe(0);
+    expect(lines).toContain(`error: identity.access_ended ${U1} Error`);
+    expect(lines.join("\n")).not.toContain("log down");
+  });
+
+  test("a later run revokes what an earlier run missed", async () => {
+    // Non-members whose credentials an earlier run failed to revoke.
+    await seedUser(db, U5, { status: "disabled" });
+    await createDesktopSessionRow(db, U5);
+    await seedUser(db, U4, { groups: [] });
+    await insertMcpToken(db, U4);
+    deps.pocketId = fakePocket([
+      pocketUser(U3, { groups: ["cowork-users"] }),
+      pocketUser(U4, { groups: ["eng"] }),
+      pocketUser(U5, { disabled: true, groups: ["cowork-users"] }),
+    ]);
+    expect(await syncDirectory(deps)).toMatchObject({ ok: true });
+    expect(await liveDesktopSessions(db, U5)).toBe(0);
+    expect(await liveMcpTokens(db, U4)).toBe(0);
+    const ended = await listAudit(db, {
+      limit: 10,
+      action: "identity.access_ended",
+    });
+    const reasonOf = (id: string) =>
+      ended.find((r) => r.targetId === id)?.after;
+    expect(reasonOf(U5)).toEqual({ reason: "disabled" });
+    expect(reasonOf(U4)).toEqual({ reason: "not_member" });
   });
 
   test("overlapping runs are skipped", async () => {

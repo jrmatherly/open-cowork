@@ -86,3 +86,32 @@ test("adapter throws PocketIdError on timeout", async () => {
   });
   await expect(a.listUsers()).rejects.toMatchObject({ status: "timeout" });
 });
+
+test("adapter throws when the answered page is not the requested one", async () => {
+  const stuck = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async () => Response.json(page1),
+  });
+  await expect(stuck.listUsers()).rejects.toMatchObject({
+    status: "inconsistent",
+  });
+});
+
+test("adapter throws PocketIdError when reading the body times out", async () => {
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    timeoutMs: 10,
+    fetch: async (_, init) => {
+      const signal = init?.signal as AbortSignal;
+      const body = new ReadableStream({
+        start(c) {
+          signal.addEventListener("abort", () => c.error(signal.reason));
+        },
+      });
+      return new Response(body, { status: 200 });
+    },
+  });
+  await expect(a.listUsers()).rejects.toMatchObject({ status: "timeout" });
+});

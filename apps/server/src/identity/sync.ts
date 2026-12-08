@@ -25,17 +25,69 @@ async function activeMembers(
   return rows.map((r) => r.id);
 }
 
+type Ended = { id: string; reason: "removed" | "disabled" | "not_member" };
+
+function reasonOf(status: string): Ended["reason"] {
+  return status === "removed" || status === "disabled" ? status : "not_member";
+}
+
+/**
+ * Non-members who still hold a live desktop session or MCP token, so a run
+ * whose revocation failed is finished by the next one.
+ */
+async function unrevokedNonMembers(deps: ServerDeps): Promise<Ended[]> {
+  const { usersGroup } = deps.config.pocketId;
+  const rows = await deps.db.kysely
+    .selectFrom("app.users as u")
+    .select(["u.id", "u.status"])
+    .where((eb) =>
+      eb.and([
+        eb.or([
+          eb("u.status", "!=", "active"),
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom("app.user_groups as g")
+                .select("g.user_id")
+                .whereRef("g.user_id", "=", "u.id")
+                .where("g.group_name", "=", usersGroup),
+            ),
+          ),
+        ]),
+        eb.or([
+          eb.exists(
+            eb
+              .selectFrom("app.sessions_desktop as s")
+              .select("s.user_id")
+              .whereRef("s.user_id", "=", "u.id")
+              .where("s.revoked_at", "is", null),
+          ),
+          eb.exists(
+            eb
+              .selectFrom("app.mcp_tokens as m")
+              .select("m.user_id")
+              .whereRef("m.user_id", "=", "u.id")
+              .where("m.revoked_at", "is", null),
+          ),
+        ]),
+      ]),
+    )
+    .orderBy("u.id")
+    .execute();
+  return rows.map((r) => ({ id: r.id, reason: reasonOf(r.status) }));
+}
+
 async function failed(
   deps: ServerDeps,
   reason: "fetch_failed" | "implausible",
-  error: unknown,
+  after: { error: unknown },
 ): Promise<SyncResult> {
   const line = await withTx(deps.db, (t) =>
     appendAudit(t, {
       actorSub: null,
       actorKind: "system",
       action: "identity.sync",
-      after: { error },
+      after,
       result: "error",
     }),
   );
@@ -56,11 +108,12 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
   try {
     pocket = await deps.pocketId.listUsers();
   } catch (e) {
-    return failed(
-      deps,
-      "fetch_failed",
-      e instanceof PocketIdError ? e.status : "unknown",
-    );
+    // Never the message: it can carry URLs or upstream text.
+    const error =
+      e instanceof PocketIdError
+        ? { error: e.status, ...(e.code !== undefined && { code: e.code }) }
+        : { error: "unknown", name: e instanceof Error ? e.name : typeof e };
+    return failed(deps, "fetch_failed", error);
   }
   const has = (u: PocketUser, group: string) =>
     u.groups.some((g) => g.name === group);
@@ -70,7 +123,7 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
     !pocket.some((u) => has(u, usersGroup)) &&
     (await activeMembers(db.kysely, usersGroup)).length > 0
   ) {
-    return failed(deps, "implausible", "implausible");
+    return failed(deps, "implausible", { error: "implausible" });
   }
 
   const groups = new Map<string, PocketUser["groups"][number]>();
@@ -197,14 +250,10 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
             .where("id", "in", lost)
             .execute();
     const reasons = new Map(statuses.map((r) => [r.id, r.status]));
-    const ended = lost.map((id) => {
-      const s = reasons.get(id);
-      return {
-        id,
-        reason:
-          s === "removed" || s === "disabled" ? s : ("not_member" as const),
-      };
-    });
+    const ended: Ended[] = lost.map((id) => ({
+      id,
+      reason: reasonOf(reasons.get(id) ?? "active"),
+    }));
     const line = await appendAudit(t, {
       actorSub: null,
       actorKind: "system",
@@ -216,8 +265,20 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
   });
   deps.log(line);
 
-  for (const e of ended) await endAccess(deps, e.id, e.reason);
-  return { ok: true, users: synced, ended: ended.map((e) => e.id) };
+  const done = new Set(ended.map((e) => e.id));
+  const leftover = (await unrevokedNonMembers(deps)).filter(
+    (e) => !done.has(e.id),
+  );
+  const all = [...ended, ...leftover];
+  for (const e of all) {
+    try {
+      await endAccess(deps, e.id, e.reason);
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "unknown";
+      deps.log(`error: identity.access_ended ${e.id} ${name}`);
+    }
+  }
+  return { ok: true, users: synced, ended: all.map((e) => e.id) };
 }
 
 /**
