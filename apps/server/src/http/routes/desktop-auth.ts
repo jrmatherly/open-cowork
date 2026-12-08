@@ -17,10 +17,10 @@ import {
   safeNext,
 } from "../../desktop/handoff.js";
 import { revokeDesktopSession } from "../../desktop/sessions.js";
-import { type Access, accessOf } from "../../identity/access.js";
 import { clientIp, limitBucket } from "../client-ip.js";
 import { HttpError } from "../errors.js";
 import { isAdminHost } from "../host.js";
+import { memberAccess as memberAccessOf } from "../member-access.js";
 import {
   badSchemePage,
   deviceApprovePage,
@@ -140,25 +140,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   };
   const app = new Hono<AppEnv>();
 
-  /** The public-host browser session's member access, read fresh. */
-  const memberAccess = async (
-    c: Context,
-  ): Promise<Access | "signed_out" | "not_member"> => {
-    // The 60 s cookie cache would keep a session endAccess deleted alive.
-    const found = await deps.auth.api.getSession({
-      headers: c.req.raw.headers,
-      query: { disableCookieCache: true },
-    });
-    if (found === null) return "signed_out";
-    const user = await deps.db.kysely
-      .selectFrom("app.users")
-      .select("id")
-      .where("ba_user_id", "=", found.user.id)
-      .executeTakeFirst();
-    const access =
-      user === undefined ? null : await accessOf(deps.db, config, user.id);
-    return access === null || !access.isMember ? "not_member" : access;
-  };
+  const memberAccess = (c: Context) => memberAccessOf(deps, config, c);
 
   app.use("/auth/*", async (c, next) => {
     await next();

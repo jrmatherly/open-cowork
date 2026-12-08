@@ -51,6 +51,7 @@ export function storeDepsOf(deps: ServerDeps): StoreDeps {
     providers: (id) => loadProvider(deps.db, deps.config, id),
     now: () => new Date(deps.now()),
     log: deps.log,
+    ...(deps.fetch !== undefined && { fetch: deps.fetch }),
   };
 }
 

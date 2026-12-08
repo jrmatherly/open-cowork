@@ -23,6 +23,8 @@ export type ServerDeps = {
   pocketId: PocketIdAdmin;
   // new code: P4's ToolHive client, set only when `config.mcp` is; without it the policy routes answer 503.
   policyCluster?: PolicyCluster;
+  // new code: P4's outbound calls to upstream OAuth providers; tests inject a fake.
+  fetch?: typeof fetch;
 };
 
 // new code: P2's Principal, set by the require* middleware.

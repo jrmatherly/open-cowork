@@ -9,6 +9,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
 import { tokenRoute } from "../mcp/token-route.js";
+import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { hostGate, isAdminHost } from "./host.js";
@@ -126,6 +127,7 @@ export function createApp(
   app.route("/", tokenRoute(deps));
   app.route("/", introspectRoutes(deps));
   app.route("/", connectionsRoute(deps));
+  app.route("/", browserRoutes(deps));
   // P6: the rest of admin, each behind requireAdmin.
   // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));

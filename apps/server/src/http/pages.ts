@@ -94,3 +94,72 @@ export const tooManyAttemptsPage = () =>
     html`<h1>Too many attempts</h1>
 <p>Too many codes were not found. Wait a few minutes, then try again.</p>`,
   );
+
+// new code: P4's upstream connect pages.
+export type ConnectionRow = {
+  id: string;
+  name: string;
+  status: "connected" | "reconnect_required" | "not_connected";
+  label: string | null;
+  connectUrl: string | null;
+  allowAutomations: boolean;
+};
+
+const statusText: Record<ConnectionRow["status"], string> = {
+  connected: "Connected",
+  reconnect_required: "Needs reconnecting",
+  not_connected: "Not connected",
+};
+
+const connectionItem = (r: ConnectionRow) => html`<li>
+<h2>${r.name}</h2>
+<p>${statusText[r.status]}${r.label === null ? "" : html` as ${r.label}`}</p>
+${r.connectUrl === null ? "" : html`<p><a href="${r.connectUrl}">${r.status === "not_connected" ? "Connect" : "Reconnect"}</a></p>`}
+${
+  r.status === "not_connected"
+    ? ""
+    : html`<form method="post" action="/connections/${r.id}/disconnect">
+<button type="submit">Disconnect</button>
+</form>
+<form method="post" action="/connections/${r.id}/automations">
+<input type="hidden" name="allow" value="${r.allowAutomations ? "off" : "on"}">
+<p>Automations ${r.allowAutomations ? "may" : "may not"} use this account.</p>
+<button type="submit">${r.allowAutomations ? "Stop automations using it" : "Allow automations"}</button>
+</form>`
+}
+</li>`;
+
+export const connectionsPage = (rows: ConnectionRow[]) =>
+  layout(
+    "Connected accounts",
+    html`<h1>Connected accounts</h1>
+${
+  rows.length === 0
+    ? html`<p>Your organization has not granted you any service to connect.</p>`
+    : html`<ul>
+${rows.map(connectionItem)}
+</ul>`
+}`,
+  );
+
+export const connectedPage = (name: string) =>
+  layout(
+    "Connected",
+    html`<h1>Connected</h1>
+<p>${name} is connected. Return to OpenWork.</p>
+<p><a href="/connections">Connected accounts</a></p>`,
+  );
+
+export const connectCancelledPage = () =>
+  layout(
+    "Connection cancelled",
+    html`<h1>Connection cancelled</h1>
+<p>Nothing was connected. Return to OpenWork to try again.</p>`,
+  );
+
+export const connectFailedPage = () =>
+  layout(
+    "Connection failed",
+    html`<h1>Connection failed</h1>
+<p>The service did not complete the connection. Return to OpenWork to try again.</p>`,
+  );

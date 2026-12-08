@@ -276,6 +276,7 @@ export function connectionNeedsReconnect(connection: Pick<ConnectionRepairFacts,
 // new code: the source keeps these module-private; the contract's accepts functions call them.
 export {
   getDenExternalMcpConnections,
+  getDenExternalMcpPresets,
   getDenMcpConnectionConnectStart,
   parseDenExternalMcpConnection,
   readStringArray,
