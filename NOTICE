@@ -90,6 +90,9 @@ apps/web/src/pages/Shell.test.tsx | apps/web/src/pages/Shell.test.tsx | adapted
 apps/web/src/pages/NotFound.tsx | apps/web/src/pages/NotFound.tsx | adapted
 apps/web/src/styles.css | apps/web/src/styles.css | verbatim
 apps/web/src/test-render.tsx | apps/web/src/assistant/test-render.tsx | verbatim
+packages/contract/tsconfig.json | packages/core/tsconfig.json | verbatim
+packages/contract/tsconfig.build.json | packages/core/tsconfig.build.json | verbatim
+packages/contract/vitest.config.ts | packages/core/vitest.config.ts | verbatim
 
 ================================================================================
 OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb
@@ -98,3 +101,7 @@ Only apps/app, apps/desktop, apps/server and packages/* are used; never ee/.
 ================================================================================
 
 destination | source | mode
+packages/contract/src/openwork-client/den-parsers.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
+packages/contract/src/openwork-client/device-login.ts | apps/app/src/app/lib/den-device-login.ts | verbatim function bodies
+packages/contract/src/openwork-client/device-login.ts | apps/app/src/app/lib/device-login-flow.ts | verbatim function bodies
+packages/contract/src/openwork-client/links.ts | apps/app/src/app/lib/openwork-links.ts | verbatim function bodies

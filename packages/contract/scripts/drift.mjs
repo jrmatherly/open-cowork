@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+// Checks that each body copied from the OpenWork MIT client still matches its source.
+// Usage: node scripts/drift.mjs <openwork clone at the pinned commit>
+// A copy matches when some run of lines in our file equals the source lines, ignoring only
+// a uniform indent shift (wrappers nest a few copied statements one level deeper or shallower).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const PINNED = "cd51d8030da1aaa88590783ca33d1530ecbe39cb";
+const LIB = "apps/app/src/app/lib";
+const OURS = new URL("../src/openwork-client/", import.meta.url);
+
+// [our file, source file, first line, last line, what it is]
+const COPIES = [
+  ["den-parsers.ts", `${LIB}/den.ts`, 301, 308, "DenOrgRole, DenOrgSummary"],
+  ["den-parsers.ts", `${LIB}/den.ts`, 381, 389, "DenMcpToken"],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    497,
+    501,
+    "DenDesktopHandoffExchangeOrganization",
+  ],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    549,
+    585,
+    "DenApiError, DEN_SESSION_TERMINATION_CODES, isDenSessionRevokedError, isRecord",
+  ],
+  ["den-parsers.ts", `${LIB}/den.ts`, 711, 723, "normalizeDenBaseUrl"],
+  ["den-parsers.ts", `${LIB}/den.ts`, 974, 978, "readRuntimeConfigDenApiUrl"],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    1753,
+    1828,
+    "getUser, getToken, getExchangeOrganization, getExchangeConnectEnabled, getOrgList",
+  ],
+  ["den-parsers.ts", `${LIB}/den.ts`, 1889, 1911, "parseDenMcpToken"],
+  ["den-parsers.ts", `${LIB}/den.ts`, 2888, 2888, "requestJson error code"],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    4062,
+    4063,
+    "getDeploymentFeatures filter",
+  ],
+  ["device-login.ts", `${LIB}/den-device-login.ts`, 26, 28, "record"],
+  [
+    "device-login.ts",
+    `${LIB}/device-login-flow.ts`,
+    37,
+    39,
+    "record (identical copy)",
+  ],
+  [
+    "device-login.ts",
+    `${LIB}/den-device-login.ts`,
+    84,
+    87,
+    "readDeviceLoginDeployment payload check",
+  ],
+  [
+    "device-login.ts",
+    `${LIB}/den-device-login.ts`,
+    116,
+    119,
+    "enroll /v1/me check",
+  ],
+  [
+    "device-login.ts",
+    `${LIB}/den-device-login.ts`,
+    121,
+    123,
+    "enroll /v1/me/orgs check",
+  ],
+  [
+    "device-login.ts",
+    `${LIB}/device-login-flow.ts`,
+    145,
+    145,
+    "device code response check",
+  ],
+  [
+    "device-login.ts",
+    `${LIB}/device-login-flow.ts`,
+    181,
+    181,
+    "device token approval check",
+  ],
+  ["links.ts", `${LIB}/openwork-links.ts`, 3, 6, "DenAuthDeepLink"],
+  [
+    "links.ts",
+    `${LIB}/openwork-links.ts`,
+    22,
+    61,
+    "isSupportedDeepLinkProtocol, parseDenAuthDeepLink",
+  ],
+];
+
+const indentOf = (line) => line.length - line.trimStart().length;
+
+function dedent(lines) {
+  const indent = Math.min(
+    ...lines.filter((l) => l.trim() !== "").map(indentOf),
+  );
+  return lines.map((l) => l.slice(Number.isFinite(indent) ? indent : 0));
+}
+
+const same = (a, b) =>
+  a.length === b.length && a.every((line, i) => line === b[i]);
+
+/** Returns the copies that no longer match, each with a line diff against the closest block. */
+export function drift(repo) {
+  const found = [];
+  for (const [ours, source, first, last, what] of COPIES) {
+    const want = readFileSync(join(repo, source), "utf8")
+      .split("\n")
+      .slice(first - 1, last);
+    const have = readFileSync(new URL(ours, OURS), "utf8").split("\n");
+    const wanted = dedent(want);
+    let best = { score: -1, block: [] };
+    let matched = want.length === last - first + 1;
+    if (matched) {
+      matched = false;
+      for (let i = 0; i + want.length <= have.length && !matched; i++) {
+        const block = have.slice(i, i + want.length);
+        if (same(dedent(block), wanted)) matched = true;
+        const score = block.filter(
+          (l, j) => l.trim() === want[j]?.trim(),
+        ).length;
+        if (score > best.score) best = { score, block };
+      }
+    }
+    if (matched) continue;
+    const diff = wanted.flatMap((line, j) => {
+      const got = dedent(best.block)[j];
+      return line === got ? [] : [`- ${line}`, `+ ${got ?? "<missing>"}`];
+    });
+    found.push({
+      copy: `${ours} <- ${source}:${first}-${last} (${what})`,
+      diff,
+    });
+  }
+  return found;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const repo = process.argv[2];
+  if (!repo) {
+    console.error("usage: drift.mjs <openwork clone at the pinned commit>");
+    process.exit(2);
+  }
+  const found = drift(repo);
+  for (const { copy, diff } of found)
+    console.log(`DRIFT ${copy}\n${diff.join("\n")}\n`);
+  console.log(
+    `${found.length} differences across ${COPIES.length} copied blocks (pinned ${PINNED})`,
+  );
+  process.exit(found.length === 0 ? 0 : 1);
+}

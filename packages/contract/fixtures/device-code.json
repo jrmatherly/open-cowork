@@ -1,0 +1,8 @@
+{
+  "device_code": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+  "user_code": "BCDF2345",
+  "verification_uri": "https://cowork.example.test/device",
+  "verification_uri_complete": "https://cowork.example.test/device?user_code=BCDF2345",
+  "expires_in": 600,
+  "interval": 5
+}

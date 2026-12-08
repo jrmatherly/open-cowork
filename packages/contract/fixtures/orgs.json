@@ -1,0 +1,7 @@
+{
+  "orgs": [
+    { "id": "org_cowork", "name": "CoWork", "slug": "cowork", "role": "member" }
+  ],
+  "activeOrgId": "org_cowork",
+  "activeOrgSlug": "cowork"
+}

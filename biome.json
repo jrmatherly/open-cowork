@@ -35,6 +35,12 @@
   },
   "overrides": [
     {
+      "includes": ["packages/contract/src/openwork-client/**"],
+      "formatter": {
+        "enabled": false
+      }
+    },
+    {
       "includes": ["packages/core/src/db/**", "packages/core/src/testing/**"],
       "linter": {
         "rules": {

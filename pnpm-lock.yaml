@@ -251,6 +251,8 @@ importers:
         specifier: 8.4.0
         version: 8.4.0(@types/node@24.19.4)
 
+  packages/contract: {}
+
   packages/core:
     dependencies:
       kysely:
