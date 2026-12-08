@@ -1,4 +1,5 @@
 import { accepts, parseDenAuthDeepLink } from "@open-cowork/contract";
+import { sql } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createApp } from "../http/app.js";
@@ -247,6 +248,36 @@ forEachServerEngine(
       expect(await r.json()).toEqual({ error: "rate_limited" });
       expect(r.headers.get("retry-after")).toMatch(/^\d+$/);
       expect((await send("5.6.7.8")).status).toBe(400);
+    });
+
+    test("HEAD on a page that mints or writes is 405 and writes nothing", async () => {
+      const count = async () => {
+        const r = await sql<{ n: number }>`select
+          (select count(*) from app.handoff_grants)
+          + (select count(*) from app.audit_log)
+          + (select count(*) from auth.verification) as n`.execute(db.kysely);
+        return Number(r.rows[0]?.n);
+      };
+      const before = await count();
+      for (const path of [
+        "/auth/desktop-handoff?scheme=openwork",
+        "/auth/sign-in?next=/v1/me",
+        "/device?user_code=BCDF-2345",
+      ]) {
+        const r = await request(app, "HEAD", path, { host: PUBLIC, cookie });
+        expect(r.status, path).toBe(405);
+        expect(r.headers.get("allow"), path).toBe("GET");
+        expect(r.headers.getSetCookie(), path).toEqual([]);
+      }
+      expect(await count()).toBe(before);
+      // GET still mints.
+      const ok = await request(
+        app,
+        "GET",
+        "/auth/desktop-handoff?scheme=openwork",
+        { host: PUBLIC, cookie },
+      );
+      expect(ok.status).toBe(200);
     });
   },
   {

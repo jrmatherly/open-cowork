@@ -165,6 +165,15 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     c.header("cache-control", "no-store");
   });
 
+  // Hono runs GET handlers for HEAD. These pages mint, write or count a
+  // guess, and a link checker's HEAD must do none of that.
+  for (const path of ["/auth/desktop-handoff", "/auth/sign-in", "/device"]) {
+    app.use(path, async (c, next) => {
+      if (c.req.method !== "HEAD") return next();
+      return c.body(null, 405, { allow: "GET" });
+    });
+  }
+
   app.get("/", (c) => {
     if (c.req.query("desktopAuth") !== "1") {
       throw new HttpError(404, "not_found");
