@@ -4,6 +4,10 @@ import { type Kysely, sql, type Transaction } from "kysely";
 import type { Db } from "./connect.js";
 import * as identity from "./migrations/0001_identity.js";
 import * as desktopAuth from "./migrations/0002_desktop_auth.js";
+import * as models from "./migrations/0003_models.js";
+import * as mcp from "./migrations/0004_mcp.js";
+import * as workloads from "./migrations/0005_workloads.js";
+import * as orgConfigAudit from "./migrations/0006_org_config_audit.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -15,6 +19,10 @@ type Migration = [
 export const migrations: readonly Migration[] = [
   ["0001_identity", identity.up],
   ["0002_desktop_auth", desktopAuth.up],
+  ["0003_models", models.up],
+  ["0004_mcp", mcp.up],
+  ["0005_workloads", workloads.up],
+  ["0006_org_config_audit", orgConfigAudit.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

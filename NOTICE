@@ -57,6 +57,7 @@ packages/core/src/config/env.test.ts | packages/core/src/config/env.test.ts | ve
 packages/core/src/db/connect.ts | packages/core/src/db/connect.ts | adapted
 packages/core/src/db/tx.ts | packages/core/src/db/tx.ts | adapted
 packages/core/src/db/migrate.ts | packages/core/src/db/migrate.ts | adapted
+packages/core/src/db/migrations/0006_org_config_audit.ts | packages/core/src/db/migrations/0004_audit_log.ts | adapted
 packages/core/src/testing/engines.ts | packages/core/src/testing/engines.ts | adapted
 packages/core/src/testing/env.ts | packages/core/src/testing/env.ts | adapted
 
