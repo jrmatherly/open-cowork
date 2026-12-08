@@ -1,0 +1,72 @@
+import type { Config } from "@open-cowork/core";
+import { expect, test } from "vitest";
+import { startListeners } from "../main.js";
+import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import { internalApp } from "./internal-app.js";
+
+const INTERNAL = "open-cowork-internal.open-cowork.svc.cluster.local:8081";
+
+const withMcp = (config: Config): Config => ({
+  ...config,
+  port: 0,
+  mcp: {
+    introspection: { clientId: "vmcp-tools", clientSecret: "s" },
+    namespace: "mcp",
+    policyName: "mcp-policy",
+    vmcpName: "tools",
+    internalPort: 0,
+  },
+});
+
+forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
+  const internal = () =>
+    internalApp(makeTestDeps({ db, config: withMcp(config) }));
+
+  test("internal_app_serves_helper_and_404s_the_rest", async () => {
+    const list = await request(internal(), "POST", "/mcp/helper", {
+      host: INTERNAL,
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(list.status).toBe(200);
+    expect(list.headers.get("content-type")).toMatch(/^application\/json/);
+    const body = (await list.json()) as { result: { tools: unknown[] } };
+    expect(body.result.tools).toHaveLength(2);
+    const note = await request(internal(), "POST", "/mcp/helper", {
+      host: INTERNAL,
+      body: { jsonrpc: "2.0", method: "notifications/initialized" },
+    });
+    expect(note.status).toBe(202);
+    expect(await note.text()).toBe("");
+    for (const method of ["GET", "DELETE"]) {
+      expect(
+        (await request(internal(), method, "/mcp/helper", { host: INTERNAL }))
+          .status,
+      ).toBe(405);
+    }
+    const other = await request(internal(), "GET", "/v1/me", {
+      host: INTERNAL,
+    });
+    expect(other.status).toBe(404);
+    expect(await other.json()).toEqual({ error: "not_found" });
+  });
+
+  test("helper_not_on_public_app", async () => {
+    const res = await request(app, "POST", "/mcp/helper", {
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+
+  test("internal_port_not_started_without_mcp_config", async () => {
+    const plain = startListeners(
+      makeTestDeps({ db, config: { ...config, port: 0 } }),
+    );
+    expect(plain.servers).toHaveLength(1);
+    await plain.close();
+    const both = startListeners(makeTestDeps({ db, config: withMcp(config) }));
+    expect(both.servers).toHaveLength(2);
+    await both.close();
+    for (const s of both.servers) expect(s.listening).toBe(false);
+  });
+});

@@ -38,7 +38,8 @@ const SECURITY_HEADERS = {
 /**
  * Route groups mount in a fixed order, and later plans insert theirs by
  * position: health, public (P2), desktopAuth (P2), /api/auth/*, v1 (P2, P4,
- * P5), mcp (P4), admin (P6), static /admin/*, then the 404.
+ * P5), admin (P6), static /admin/*, then the 404. Nothing here serves /mcp:
+ * the gateway sends it to vMCP (P4).
  */
 export function createApp(
   deps: ServerDeps,

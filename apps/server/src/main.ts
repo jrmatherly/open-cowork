@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
-import { serve } from "@hono/node-server";
+import { type ServerType, serve } from "@hono/node-server";
 import {
   type Config,
   type Db,
@@ -17,6 +17,7 @@ import type { PocketClaims } from "./identity/claims.js";
 import { ensureOrg, recordLogin } from "./identity/login.js";
 import { createPocketIdAdmin } from "./identity/pocket-id.js";
 import { startDirectorySync } from "./identity/sync.js";
+import { internalApp } from "./mcp/internal-app.js";
 import { migrateAll } from "./migrate-all.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
@@ -55,6 +56,40 @@ export function buildDeps(
   return { config, db, auth, adminAuth, log, now, accessRevoked: [], pocketId };
 }
 
+/**
+ * new code: the public listener, plus the internal one vMCP calls whenever
+ * `config.mcp` is set (the composite helper must run without Part C too).
+ */
+export function startListeners(deps: ServerDeps): {
+  servers: ServerType[];
+  close(graceMs?: number): Promise<void>;
+} {
+  const { config, log } = deps;
+  const servers = [
+    serve({ fetch: createApp(deps).fetch, port: config.port }, () =>
+      log(`listening :${config.port}`),
+    ),
+  ];
+  if (config.mcp !== undefined) {
+    const port = config.mcp.internalPort;
+    servers.push(
+      serve({ fetch: internalApp(deps).fetch, port }, () =>
+        log(`listening internal :${port}`),
+      ),
+    );
+  }
+  // Not HTTP/2: serve() makes that only when given a createServer of its own.
+  for (const s of servers) trackRequests(s as Server);
+  return {
+    servers,
+    close: async (graceMs = 0) => {
+      await Promise.all(
+        servers.map((s) => closeWithin(s, graceMs).catch(() => {})),
+      );
+    },
+  };
+}
+
 /** Migrates, starts the server and stops it on SIGINT or SIGTERM. */
 export async function run(): Promise<void> {
   // As process 1 in a container, node ignores a signal it has no handler for, so a pod
@@ -70,20 +105,15 @@ export async function run(): Promise<void> {
   // new code: the one org exists before the first request.
   await ensureOrg(db, config.org);
   const deps = buildDeps(config, db, log);
-  const server = serve(
-    { fetch: createApp(deps).fetch, port: config.port },
-    () => log(`listening :${config.port}`),
-  );
-  // Not HTTP/2: serve() makes that only when given a createServer of its own.
-  trackRequests(server as Server);
+  const listeners = startListeners(deps);
   // new code: P2's directory sync, stopped before the server closes.
   const stopSync = startDirectorySync(deps);
   const stop = () => {
     stopSync();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
-    void closeWithin(server, STOP_GRACE_MS)
-      .catch(() => {})
+    void listeners
+      .close(STOP_GRACE_MS)
       .then(() => db.close())
       .then(() => process.exit(0));
   };
