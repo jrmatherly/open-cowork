@@ -52,6 +52,8 @@ packages/core/tsconfig.json | packages/core/tsconfig.json | verbatim
 packages/core/tsconfig.build.json | packages/core/tsconfig.build.json | verbatim
 packages/core/vitest.config.ts | packages/core/vitest.config.ts | verbatim
 packages/core/package.json | packages/core/package.json | adapted
+packages/core/src/config/env.ts | packages/core/src/config/env.ts | verbatim
+packages/core/src/config/env.test.ts | packages/core/src/config/env.test.ts | verbatim
 
 ================================================================================
 OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb

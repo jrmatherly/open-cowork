@@ -1,0 +1,171 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { ConfigError, loadConfig, parseAuthSecrets } from "./config.js";
+
+const base = {
+  PUBLIC_URL: "https://cowork.example.test",
+  ADMIN_URL: "https://cowork-admin.example.test",
+  DATABASE_URL: "postgres://u:p@db/cowork",
+  AUTH_SECRETS: `1:${"s".repeat(32)}`,
+  KEY_ENCRYPTION_KEYS: `k1:${Buffer.alloc(32, 7).toString("base64")}`,
+  POCKET_ID_ISSUER: "https://auth.example.test",
+  POCKET_ID_CLIENT_SECRET: "cs",
+  POCKET_ID_API_KEY: "ak",
+};
+
+function secretFile(content: string): string {
+  const path = join(mkdtempSync(join(tmpdir(), "cowork-config-")), "secret");
+  writeFileSync(path, content);
+  return path;
+}
+
+test("defaults", () => {
+  const c = loadConfig(base);
+  expect(c.pocketId).toMatchObject({
+    clientId: "open-cowork",
+    usersGroup: "cowork-users",
+    adminsGroup: "cowork-admins",
+    syncSeconds: 300,
+  });
+  expect(c.org).toEqual({ id: "org_cowork", slug: "cowork", name: "CoWork" });
+  expect(c.port).toBe(8080);
+  expect(c.clientIpHeader).toBe("x-forwarded-for");
+  expect(c.clientIpTrustedProxies).toEqual([]);
+});
+
+test("normalises URLs to their origin", () => {
+  const c = loadConfig({
+    ...base,
+    PUBLIC_URL: "https://cowork.example.test/some/path/",
+  });
+  expect(c.publicUrl).toBe("https://cowork.example.test");
+  expect(c.adminUrl).toBe("https://cowork-admin.example.test");
+});
+
+test("reads _FILE and trims", () => {
+  const { POCKET_ID_API_KEY: _, ...rest } = base;
+  const c = loadConfig({ ...rest, POCKET_ID_API_KEY_FILE: secretFile("ak\n") });
+  expect(c.pocketId.apiKey).toBe("ak");
+});
+
+test("refuses both forms", () => {
+  const f = secretFile("ak\n");
+  expect(() => loadConfig({ ...base, POCKET_ID_API_KEY_FILE: f })).toThrow(
+    /POCKET_ID_API_KEY/,
+  );
+});
+
+test("KEK must be 32 bytes", () => {
+  expect(() => loadConfig({ ...base, KEY_ENCRYPTION_KEYS: "k1:AAAA" })).toThrow(
+    /KEY_ENCRYPTION_KEYS/,
+  );
+});
+
+test("KEK id must match k<digits>", () => {
+  expect(() =>
+    loadConfig({
+      ...base,
+      KEY_ENCRYPTION_KEYS: `key1:${Buffer.alloc(32, 7).toString("base64")}`,
+    }),
+  ).toThrow(/KEY_ENCRYPTION_KEYS/);
+});
+
+test("keyring: first entry is current, ids unique", () => {
+  const k2 = `k2:${Buffer.alloc(32, 9).toString("base64")}`;
+  const keyring = loadConfig({
+    ...base,
+    KEY_ENCRYPTION_KEYS: `${k2},${base.KEY_ENCRYPTION_KEYS}`,
+  }).keyring;
+  expect(keyring.current).toBe("k2");
+  expect([...keyring.keys.keys()]).toEqual(["k2", "k1"]);
+  expect(keyring.keys.get("k1")).toEqual(Buffer.alloc(32, 7));
+  expect(() =>
+    loadConfig({
+      ...base,
+      KEY_ENCRYPTION_KEYS: `${base.KEY_ENCRYPTION_KEYS},${base.KEY_ENCRYPTION_KEYS}`,
+    }),
+  ).toThrow(/KEY_ENCRYPTION_KEYS/);
+});
+
+test("admin host must differ", () => {
+  expect(() => loadConfig({ ...base, ADMIN_URL: base.PUBLIC_URL })).toThrow(
+    /ADMIN_URL/,
+  );
+});
+
+test("http only on localhost", () => {
+  expect(() =>
+    loadConfig({ ...base, PUBLIC_URL: "http://cowork.example.test" }),
+  ).toThrow(/PUBLIC_URL/);
+  expect(
+    loadConfig({
+      ...base,
+      PUBLIC_URL: "http://localhost:8080",
+      ADMIN_URL: "http://127.0.0.1:8081",
+    }).publicUrl,
+  ).toBe("http://localhost:8080");
+});
+
+test("database URL must be postgres", () => {
+  expect(() =>
+    loadConfig({ ...base, DATABASE_URL: "mysql://u:p@db/cowork" }),
+  ).toThrow(/DATABASE_URL/);
+  expect(
+    loadConfig({ ...base, DATABASE_URL: "postgresql://u:p@db/cowork" })
+      .databaseUrl,
+  ).toBe("postgresql://u:p@db/cowork");
+});
+
+test("sync seconds bounded 60-3600", () => {
+  expect(() => loadConfig({ ...base, POCKET_ID_SYNC_SECONDS: "59" })).toThrow(
+    /POCKET_ID_SYNC_SECONDS/,
+  );
+  expect(
+    loadConfig({ ...base, POCKET_ID_SYNC_SECONDS: "3600" }).pocketId
+      .syncSeconds,
+  ).toBe(3600);
+});
+
+test("trusted proxies parse as a list", () => {
+  expect(
+    loadConfig({
+      ...base,
+      CLIENT_IP_TRUSTED_PROXIES: "10.0.0.0/8, ::1",
+    }).clientIpTrustedProxies,
+  ).toEqual(["10.0.0.0/8", "::1"]);
+  expect(() =>
+    loadConfig({ ...base, CLIENT_IP_TRUSTED_PROXIES: "not-an-ip" }),
+  ).toThrow(/CLIENT_IP_TRUSTED_PROXIES/);
+});
+
+test("missing required variable is named", () => {
+  const { DATABASE_URL: _, ...rest } = base;
+  expect(() => loadConfig(rest)).toThrow(/DATABASE_URL/);
+});
+
+test("auth secrets parse in order, each at least 32 chars", () => {
+  expect(parseAuthSecrets(`2:${"b".repeat(32)},1:${"a".repeat(32)}`)).toEqual([
+    { version: 2, value: "b".repeat(32) },
+    { version: 1, value: "a".repeat(32) },
+  ]);
+  expect(() => parseAuthSecrets("1:short")).toThrow(ConfigError);
+  expect(() => parseAuthSecrets("x".repeat(40))).toThrow(ConfigError);
+});
+
+test("error names variables, never values", () => {
+  expect.assertions(4);
+  try {
+    loadConfig({
+      ...base,
+      POCKET_ID_CLIENT_SECRET: "",
+      AUTH_SECRETS: "1:short-secret-value",
+    });
+  } catch (e) {
+    expect(e).toBeInstanceOf(ConfigError);
+    expect(String(e)).not.toMatch(/short-secret-value/);
+    expect(String(e)).toMatch(/AUTH_SECRETS/);
+    expect(String(e)).toMatch(/POCKET_ID_CLIENT_SECRET/);
+  }
+});
