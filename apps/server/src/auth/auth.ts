@@ -36,6 +36,8 @@ function boundDiscovery<P extends ReturnType<typeof genericOAuth>>(
             "Pocket ID discovery timed out; sign-in will retry it",
           );
           r({
+            // An internal Better Auth 1.7.29 field the cast hides from the compiler. On an upgrade,
+            // discovery-timeout.test.ts ("after a timed-out boot") fails if it was renamed.
             context: {
               genericOAuthPendingDiscovery: new Map(
                 plugin.options.config.map((c) => [c.providerId, c]),
