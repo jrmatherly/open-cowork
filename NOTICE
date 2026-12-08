@@ -78,6 +78,18 @@ apps/server/src/migrate-all.ts | apps/server/src/migrate-all.ts | adapted
 apps/server/src/migrate-all.test.ts | apps/server/src/migrate-all.test.ts | adapted
 apps/server/src/main.ts | apps/server/src/main.ts | adapted
 apps/server/src/deps.ts | apps/server/src/deps.ts | adapted
+apps/web/package.json | apps/web/package.json | adapted
+apps/web/tsconfig.json | apps/web/tsconfig.json | adapted
+apps/web/vitest.config.ts | apps/web/vitest.config.ts | adapted
+apps/web/vite.config.ts | apps/web/vite.config.ts | adapted
+apps/web/index.html | apps/web/index.html | adapted
+apps/web/src/main.tsx | apps/web/src/main.tsx | adapted
+apps/web/src/api/client.ts | apps/web/src/api/client.ts | adapted
+apps/web/src/pages/Shell.tsx | apps/web/src/pages/Shell.tsx | adapted
+apps/web/src/pages/Shell.test.tsx | apps/web/src/pages/Shell.test.tsx | adapted
+apps/web/src/pages/NotFound.tsx | apps/web/src/pages/NotFound.tsx | adapted
+apps/web/src/styles.css | apps/web/src/styles.css | verbatim
+apps/web/src/test-render.tsx | apps/web/src/assistant/test-render.tsx | verbatim
 
 ================================================================================
 OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb
