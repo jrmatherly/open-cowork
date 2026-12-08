@@ -6,15 +6,38 @@
     "helpers:pinGitHubActionDigests",
     ":semanticCommits"
   ],
-  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself.",
-  "enabledManagers": ["dockerfile", "github-actions", "mise", "npm"],
+  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself. Security alerts come from Dependabot alerts, a repository setting.",
+  "enabledManagers": ["dockerfile", "github-actions", "mise", "npm", "custom.regex"],
   "timezone": "America/New_York",
   "schedule": ["before 7am on monday"],
   "minimumReleaseAge": "7 days",
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
   "prHourlyLimit": 3,
   "prConcurrentLimit": 5,
   "labels": ["dependencies"],
   "ignorePaths": ["**/node_modules/**"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The BuildKit image in setup-buildx-action's driver-opts, which the github-actions manager does not read",
+      "managerFilePatterns": ["/^\\.github/workflows/(ci|image)\\.yml$/"],
+      "matchStrings": [
+        "image=(?<depName>docker\\.io/moby/buildkit)@(?<currentDigest>sha256:[a-f0-9]{64}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The throwaway postgres in image-check.sh, which moves with the ci.yml service image",
+      "managerFilePatterns": ["/^deploy/image-check\\.sh$/"],
+      "matchStrings": [
+        "(?<depName>docker\\.io/library/postgres):(?<currentValue>\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "description": "Renovate finds no conda package postgresql (dry run); the major follows postgres:18 by hand",
@@ -29,10 +52,22 @@
       "enabled": false
     },
     {
+      "description": "Node is one major in three places: mise.toml, the Dockerfile's two stages and ci.yml's setup-node",
+      "matchDepNames": ["node", "docker.io/library/node"],
+      "groupName": "Node.js",
+      "semanticCommitType": "build"
+    },
+    {
       "description": "A rebuilt tag (Docker Hub rebuilds node:24-slim often): one grouped PR a week",
       "matchDatasources": ["docker"],
       "matchUpdateTypes": ["digest", "pinDigest"],
       "groupName": "container digests"
+    },
+    {
+      "description": "Docker Hub refuses anonymous paging past 1,000 tags and Renovate then drops every release date for these images (renovatebot/renovate#46925), which would hold their updates forever under minimumReleaseAge. Until that is fixed they are not age-checked.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["docker.io/library/node", "postgres", "docker.io/library/postgres"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
       "description": "Majors wait for approval on the Dependency Dashboard",
