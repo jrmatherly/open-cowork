@@ -50,11 +50,17 @@ test("reads _FILE and trims", () => {
   expect(c.pocketId.apiKey).toBe("ak");
 });
 
-test("refuses both forms", () => {
-  const f = secretFile("ak\n");
-  expect(() => loadConfig({ ...base, POCKET_ID_API_KEY_FILE: f })).toThrow(
-    /POCKET_ID_API_KEY/,
-  );
+test("refuses both forms without echoing the value", () => {
+  const value = "direct-secret-value-9f3c";
+  const f = secretFile("file-secret-value-7b1e\n");
+  const load = () =>
+    loadConfig({
+      ...base,
+      POCKET_ID_API_KEY: value,
+      POCKET_ID_API_KEY_FILE: f,
+    });
+  expect(load).toThrow(/POCKET_ID_API_KEY/);
+  expect(load).not.toThrow(new RegExp(`${value}|file-secret-value`));
 });
 
 test("KEK must be 32 bytes", () => {
