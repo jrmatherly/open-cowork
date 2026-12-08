@@ -25,6 +25,7 @@ import {
   waitForApplies,
 } from "./mcp/policy/versions.js";
 import { migrateAll } from "./migrate-all.js";
+import { seedProviders } from "./upstream/providers.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
 const STOP_GRACE_MS = 25_000;
@@ -131,6 +132,8 @@ export async function run(): Promise<void> {
   await migrateAll(db, config);
   // new code: the one org exists before the first request.
   await ensureOrg(db, config.org);
+  // new code: P4's upstream provider catalogue; enabling one stays an admin step.
+  await seedProviders(db, config);
   const deps = buildDeps(config, db, log);
   // new code: a publish cut short by the last shutdown is marked unknown, not left pending.
   if (deps.policyCluster !== undefined) await markInterruptedApplies(db);

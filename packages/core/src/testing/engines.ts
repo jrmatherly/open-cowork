@@ -11,7 +11,11 @@ import { testConfig } from "./config.js";
 import { testEnv } from "./env.js";
 
 export type EngineCtx = { db: Db; config: Config };
-type Opts = { before?: (db: Db) => Promise<string[]> };
+type Opts = {
+  before?: (db: Db) => Promise<string[]>;
+  // new code: migrate's `until`, for suites that write rows a later migration would refuse.
+  until?: string;
+};
 
 const CONNECT_TIMEOUT_MS = 10_000;
 

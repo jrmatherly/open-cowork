@@ -1,0 +1,292 @@
+import type { Config, Db } from "@open-cowork/core";
+
+export type ProviderId =
+  | "github"
+  | "google"
+  | "microsoft"
+  | "slack"
+  | "atlassian"
+  | "notion"
+  | "linear";
+
+export type ConnectionStatus = "connected" | "reconnect_required" | "revoked";
+
+export const PROVIDER_IDS: readonly ProviderId[] = [
+  "github",
+  "google",
+  "microsoft",
+  "slack",
+  "atlassian",
+  "notion",
+  "linear",
+];
+
+export type ProviderSeed = {
+  displayName: string;
+  kind: "static" | "mcp_dcr";
+  /** The MCP server's resource URL (no query), whose PRM names the AS; DCR providers only. */
+  mcpResourceUrl: string | null;
+  displayUrl: string;
+  vmcpBackends: string[];
+  /** Static providers only; DCR rows get these from the AS metadata at registration. */
+  authorizeUrl: string | null;
+  tokenUrl: string | null;
+  revokeUrl: string | null;
+  issuer: string | null;
+  scopes: string[];
+  extraAuthParams: Record<string, string>;
+  tokenAuthMethod: "client_secret_post" | "client_secret_basic";
+  pkce: boolean;
+  refreshWindowDays: number | null;
+  refreshMaxDays: number | null;
+};
+
+const GOOGLE_SCOPES = [
+  "openid",
+  "email",
+  ...[
+    "gmail.readonly",
+    "gmail.compose",
+    "gmail.modify",
+    "drive.readonly",
+    "drive.file",
+    "documents",
+    "spreadsheets",
+    "calendar.calendarlist.readonly",
+    "calendar.events.freebusy",
+    "calendar.events.readonly",
+    "calendar.events",
+  ].map((s) => `https://www.googleapis.com/auth/${s}`),
+];
+
+// R1 §3.4, verbatim. Rotation on and PKCE off are one-way app settings (D20).
+const SLACK_SCOPES =
+  "search:read.public search:read.private search:read.mpim search:read.im search:read.files search:read.users channels:history groups:history mpim:history im:history channels:read groups:read im:read mpim:read chat:write reactions:read reactions:write canvases:read canvases:write users:read users:read.email files:read files:write lists:read lists:write todos:read todos:write emoji:read".split(
+    " ",
+  );
+
+// D18/D21: no delete or manage scopes, and no Rovo (`search:rovo:agent-interface`, `read:all:twg`).
+const ATLASSIAN_SCOPES = [
+  "read:me",
+  "read:account",
+  "offline_access",
+  "read:jira:agent-interface",
+  "write:jira:agent-interface",
+  "search:jira:agent-interface",
+  "read:confluence:agent-interface",
+  "write:confluence:agent-interface",
+  "search:confluence:agent-interface",
+];
+
+const dcr = (
+  displayName: string,
+  mcpResourceUrl: string,
+  displayUrl: string,
+  backend: string,
+  scopes: string[],
+  windows: { refreshWindowDays: number | null; refreshMaxDays: number | null },
+): ProviderSeed => ({
+  displayName,
+  kind: "mcp_dcr",
+  mcpResourceUrl,
+  displayUrl,
+  vmcpBackends: [backend],
+  authorizeUrl: null,
+  tokenUrl: null,
+  revokeUrl: null,
+  issuer: null,
+  scopes,
+  extraAuthParams: {},
+  tokenAuthMethod: "client_secret_post",
+  pkce: true,
+  ...windows,
+});
+
+const MICROSOFT_TENANT = "<tenant>";
+
+export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
+  github: {
+    displayName: "GitHub",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://api.githubcopilot.com/mcp/x/all",
+    vmcpBackends: ["github"],
+    authorizeUrl: "https://github.com/login/oauth/authorize",
+    tokenUrl: "https://github.com/login/oauth/access_token",
+    revokeUrl: "https://api.github.com/applications/{client_id}/grant",
+    issuer: null,
+    // GitHub App permissions, not OAuth scopes (D16).
+    scopes: [],
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: 180,
+    refreshMaxDays: null,
+  },
+  google: {
+    displayName: "Google Workspace",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://gmailmcp.googleapis.com/mcp/v1self",
+    vmcpBackends: [
+      "google-gmail",
+      "google-drive",
+      "google-calendar",
+      "google-docs",
+      "google-sheets",
+    ],
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    revokeUrl: "https://oauth2.googleapis.com/revoke",
+    issuer: "https://accounts.google.com",
+    scopes: GOOGLE_SCOPES,
+    extraAuthParams: { access_type: "offline", prompt: "consent" },
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: 180,
+    refreshMaxDays: null,
+  },
+  microsoft: {
+    displayName: "Microsoft 365",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://graph.microsoft.com",
+    vmcpBackends: ["ms365"],
+    authorizeUrl: `https://login.microsoftonline.com/${MICROSOFT_TENANT}/oauth2/v2.0/authorize`,
+    tokenUrl: `https://login.microsoftonline.com/${MICROSOFT_TENANT}/oauth2/v2.0/token`,
+    revokeUrl: null,
+    issuer: `https://login.microsoftonline.com/${MICROSOFT_TENANT}/v2.0`,
+    scopes: [
+      "openid",
+      "profile",
+      "offline_access",
+      "User.Read",
+      "Mail.ReadWrite",
+      "Mail.Send",
+      "Calendars.ReadWrite",
+      "Files.ReadWrite.All",
+      "Sites.Read.All",
+      "Chat.ReadWrite",
+      "ChannelMessage.Send",
+    ],
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: 90,
+    refreshMaxDays: null,
+  },
+  slack: {
+    displayName: "Slack",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://mcp.slack.com/mcp",
+    vmcpBackends: ["slack"],
+    authorizeUrl: "https://slack.com/oauth/v2_user/authorize",
+    tokenUrl: "https://slack.com/api/oauth.v2.user.access",
+    revokeUrl: "https://slack.com/api/auth.revoke",
+    issuer: null,
+    scopes: SLACK_SCOPES,
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    // PKCE would make the app a public client for good and cap refresh tokens at 30 days.
+    pkce: false,
+    refreshWindowDays: null,
+    refreshMaxDays: null,
+  },
+  atlassian: dcr(
+    "Atlassian",
+    "https://mcp.atlassian.com/v2/mcp",
+    "https://mcp.atlassian.com/v2/mcp",
+    "atlassian",
+    ATLASSIAN_SCOPES,
+    { refreshWindowDays: 90, refreshMaxDays: null },
+  ),
+  // Scopes come from the AS metadata; the refresh token dies 180 days after connecting, however often it is used.
+  notion: dcr(
+    "Notion",
+    "https://mcp.notion.com/mcp",
+    "https://mcp.notion.com/mcp",
+    "notion",
+    [],
+    { refreshWindowDays: null, refreshMaxDays: 180 },
+  ),
+  linear: dcr(
+    "Linear",
+    "https://mcp.linear.app/mcp",
+    "https://mcp.linear.app/mcp",
+    "linear",
+    ["read", "write"],
+    { refreshWindowDays: 25, refreshMaxDays: null },
+  ),
+};
+
+const AUDIENCE_PREFIX = "urn:open-cowork:upstream:";
+
+export function audienceFor(p: ProviderId): string {
+  return `${AUDIENCE_PREFIX}${p}`;
+}
+
+export function providerFromAudience(aud: string): ProviderId | null {
+  if (!aud.startsWith(AUDIENCE_PREFIX)) return null;
+  const id = aud.slice(AUDIENCE_PREFIX.length);
+  return (PROVIDER_IDS as readonly string[]).includes(id)
+    ? (id as ProviderId)
+    : null;
+}
+
+export function isProviderId(s: string): s is ProviderId {
+  return (PROVIDER_IDS as readonly string[]).includes(s);
+}
+
+export function redirectUriFor(publicUrl: string, p: ProviderId): string {
+  return `${new URL(publicUrl).origin}/oauth/upstream/callback/${p}`;
+}
+
+/**
+ * Upserts the catalogue's non-secret columns. It never touches `enabled`,
+ * `allow_automations_default` or the DCR columns, and on a DCR row never the
+ * endpoints and auth method its registration wrote.
+ */
+export async function seedProviders(db: Db, config: Config): Promise<void> {
+  const tenant = config.upstream?.microsoft?.tenantId;
+  const now = new Date();
+  for (const id of PROVIDER_IDS) {
+    const p = PROVIDER_CATALOGUE[id];
+    // Without a tenant the Microsoft provider cannot be configured; the placeholder keeps the row well-formed.
+    const url = (u: string | null) =>
+      u === null
+        ? null
+        : u.replace(MICROSOFT_TENANT, tenant ?? "organizations");
+    const common = {
+      display_name: p.displayName,
+      kind: p.kind,
+      mcp_resource_url: p.mcpResourceUrl,
+      display_url: p.displayUrl,
+      vmcp_backends: p.vmcpBackends,
+      scopes: p.scopes,
+      extra_auth_params: JSON.stringify(p.extraAuthParams),
+      pkce: p.pkce,
+      refresh_window_days: p.refreshWindowDays,
+      refresh_max_days: p.refreshMaxDays,
+      updated_at: now,
+    };
+    const endpoints = {
+      authorize_url: url(p.authorizeUrl),
+      token_url: url(p.tokenUrl),
+      revoke_url: url(p.revokeUrl),
+      issuer: url(p.issuer),
+      token_auth_method: p.tokenAuthMethod,
+    };
+    await db.kysely
+      .insertInto("app.upstream_providers")
+      .values({ id, ...common, ...endpoints })
+      .onConflict((oc) =>
+        oc
+          .column("id")
+          .doUpdateSet(
+            p.kind === "static" ? { ...common, ...endpoints } : common,
+          ),
+      )
+      .execute();
+  }
+}

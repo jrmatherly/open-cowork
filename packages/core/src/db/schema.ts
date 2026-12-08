@@ -238,6 +238,66 @@ export type UpstreamConnectionsTable = {
   status: "connected" | "reconnect_required" | "revoked";
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
+  // 0008: tokens sealed with `key_id`; each `_enc` is null exactly when its `_nonce` is.
+  external_account_id: string | null;
+  external_account_label: string | null;
+  granted_scopes: Generated<string[]>;
+  access_token_enc: Buffer | null;
+  access_token_nonce: Buffer | null;
+  access_expires_at: NullableTimestamp;
+  refresh_token_enc: Buffer | null;
+  refresh_token_nonce: Buffer | null;
+  refresh_expires_at: NullableTimestamp;
+  key_id: string;
+  allow_automations: Generated<boolean>;
+  connected_at: Timestamp;
+  last_refreshed_at: NullableTimestamp;
+  last_used_at: NullableTimestamp;
+  last_error: string | null;
+  version: Generated<number>;
+};
+
+export type UpstreamProvidersTable = {
+  id: string;
+  display_name: string;
+  kind: "static" | "mcp_dcr";
+  mcp_resource_url: string | null;
+  display_url: string;
+  vmcp_backends: string[];
+  authorize_url: string | null;
+  token_url: string | null;
+  revoke_url: string | null;
+  issuer: string | null;
+  dcr_client_id: string | null;
+  dcr_client_secret_enc: Buffer | null;
+  dcr_client_secret_nonce: Buffer | null;
+  dcr_client_secret_key_id: string | null;
+  dcr_registered_at: NullableTimestamp;
+  scopes: string[];
+  extra_auth_params: DefaultedJson;
+  token_auth_method: string;
+  pkce: Generated<boolean>;
+  refresh_window_days: number | null;
+  refresh_max_days: number | null;
+  allow_automations_default: Generated<boolean>;
+  enabled: Generated<boolean>;
+  updated_at: DefaultedTimestamp;
+};
+
+export type UpstreamConnectStatesTable = {
+  id: string;
+  start_ticket_sha256: Buffer;
+  state_sha256: Buffer | null;
+  user_id: string;
+  provider: string;
+  pkce_verifier_enc: Buffer | null;
+  pkce_verifier_nonce: Buffer | null;
+  pkce_verifier_key_id: string | null;
+  redirect_uri: string;
+  created_at: CreatedAt;
+  expires_at: Timestamp;
+  ticket_used_at: NullableTimestamp;
+  consumed_at: NullableTimestamp;
 };
 
 export type WorkspacesTable = {
@@ -325,6 +385,8 @@ export type Database = {
   "app.mcp_grants": McpGrantsTable;
   "app.mcp_policy_versions": McpPolicyVersionsTable;
   "app.upstream_connections": UpstreamConnectionsTable;
+  "app.upstream_providers": UpstreamProvidersTable;
+  "app.upstream_connect_states": UpstreamConnectStatesTable;
   "app.workspaces": WorkspacesTable;
   "app.automations": AutomationsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
