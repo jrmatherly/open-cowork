@@ -23,12 +23,8 @@ forEachEngine("migrate", ({ db }) => {
       [...new Set(rows.rows.map((r) => r.name))].sort(),
     );
     expect(rows.rows.length).toBe(migrationCount);
-    // F4: the list is empty until Tasks 4 and 5, so there is no last row to name yet.
-    if (migrationCount > 0) {
-      expect(rows.rows.at(-1)?.name).toBe(latestMigration);
-    } else {
-      expect(latestMigration).toBe("0000_none");
-    }
+    expect(migrationCount).toBeGreaterThan(0);
+    expect(rows.rows.at(-1)?.name).toBe(latestMigration);
   });
 
   test("migrate is idempotent", async () => {

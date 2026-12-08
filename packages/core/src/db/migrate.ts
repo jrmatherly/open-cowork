@@ -2,18 +2,23 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import { type Kysely, sql, type Transaction } from "kysely";
 import type { Db } from "./connect.js";
+import * as identity from "./migrations/0001_identity.js";
+import * as desktopAuth from "./migrations/0002_desktop_auth.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
   name: string,
-  up: (trx: Transaction<Database>) => Promise<void>,
+  up: (trx: Transaction<unknown>) => Promise<void>,
 ];
 
-/** In order. Tasks 4 and 5 add the first entries; the runner applies unrecorded names in this order. */
-export const migrations: readonly Migration[] = [];
+/** In order. The runner applies unrecorded names in this order. */
+export const migrations: readonly Migration[] = [
+  ["0001_identity", identity.up],
+  ["0002_desktop_auth", desktopAuth.up],
+];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */
-// new code: "0000_none" stands in while the list is empty.
+// new code: "0000_none" stands in if the list is ever empty.
 export const latestMigration = migrations.at(-1)?.[0] ?? "0000_none";
 
 const LOCK_KEY = 7_301_001;
@@ -65,6 +70,7 @@ async function apply(conn: Kysely<Database>, [name, up]: Migration) {
     await sql`insert into public.cowork_migrations (name) values (${name})`.execute(
       trx,
     );
-    await up(trx);
+    // new code: Kysely is invariant in its table map, and a committed migration must not depend on today's.
+    await up(trx as unknown as Transaction<unknown>);
   });
 }
