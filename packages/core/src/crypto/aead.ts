@@ -8,6 +8,7 @@ export type Sealed = { ciphertext: Buffer; nonce: Buffer; keyId: string };
 
 /** Wrong key, wrong associated data, altered bytes, or an unknown key id. The message is fixed, so it carries nothing from the input. */
 export class DecryptError extends Error {
+  override name = "DecryptError"; // new code: so a 500 log line names the class, not "Error".
   constructor() {
     super("Decryption failed");
   }

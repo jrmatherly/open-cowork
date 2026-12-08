@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Db, openDatabase } from "@open-cowork/core";
+import { type Db, DecryptError, openDatabase } from "@open-cowork/core";
 import {
   dropDatabase,
   freshDatabase,
@@ -57,6 +57,21 @@ forEachServerEngine("app", (ctx) => {
     expect(text).not.toContain("db text");
     expect(lines).toContain("error: GET /boom TypeError");
     expect(lines.join("\n")).not.toContain("db text");
+  });
+
+  test("a 500's log line names our error classes", async () => {
+    const lines: string[] = [];
+    const app = createApp(makeTestDeps(ctx, { log: (l) => lines.push(l) }));
+    app.get("/decrypt", () => {
+      throw new DecryptError();
+    });
+    app.get("/http", () => {
+      throw new HttpError(500, "internal_error");
+    });
+    expect((await request(app, "GET", "/decrypt")).status).toBe(500);
+    expect((await request(app, "GET", "/http")).status).toBe(500);
+    expect(lines).toContain("error: GET /decrypt DecryptError");
+    expect(lines).toContain("error: GET /http HttpError");
   });
 
   test("invalid body is 400 invalid_request naming fields only", async () => {

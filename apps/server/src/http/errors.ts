@@ -9,6 +9,7 @@ export type ErrorBody = { error: string; message?: string };
 
 /** An error whose code and message are fixed, so they may reach the client. */
 export class HttpError extends Error {
+  override name = "HttpError"; // new code: so a 500 log line names the class, not "Error".
   constructor(
     readonly status: ContentfulStatusCode,
     readonly code: string,
