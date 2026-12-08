@@ -29,6 +29,7 @@ export function buildDeps(
   log: (line: string) => void,
 ): ServerDeps {
   const now = Date.now;
+  // new code: every sign-in records its login; the admin host gets a second instance with its own cookies.
   const onLogin = (c: PocketClaims) => recordLogin({ config, db, log, now }, c);
   const auth = createAuth({
     config,
@@ -66,6 +67,7 @@ export async function run(): Promise<void> {
   // new code: one role and one database URL, so the server migrates on every start under migrate's lock.
   const db = await openDatabase({ url: config.databaseUrl });
   await migrateAll(db, config);
+  // new code: the one org exists before the first request.
   await ensureOrg(db, config.org);
   const deps = buildDeps(config, db, log);
   const server = serve(

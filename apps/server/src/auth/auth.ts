@@ -60,12 +60,15 @@ export function createAuth(deps: {
   config: Config;
   db: Db;
   baseURL: string;
+  // new code: the admin host's instance gets its own cookie names.
   cookiePrefix?: "ocw" | "ocw-admin";
   log?: (line: string) => void;
+  // new code: Pocket ID sign-in, and its startup discovery bound (tests shorten it).
   onLogin?: (c: PocketClaims) => Promise<unknown>;
   discoveryTimeoutMs?: number;
 }) {
   const { config, db, log, baseURL, onLogin } = deps;
+  // new code: the public host keeps the default prefix.
   const cookiePrefix = deps.cookiePrefix ?? "ocw";
   const trustedProxies = config.clientIpTrustedProxies;
   // new code: Pocket ID through genericOAuth; the claims and the membership gate are ours.
@@ -126,6 +129,7 @@ export function createAuth(deps: {
       transaction: true,
     },
     emailAndPassword: { enabled: false },
+    // new code: no provider without onLogin, so migrations reach no network.
     plugins: onLogin ? [pocketId(onLogin)] : [],
     // new code: queued until the user+account transaction commits, so it may use db; it runs before the session is created.
     databaseHooks: {

@@ -106,6 +106,7 @@ export function createApp(
   );
 
   app.route("/", healthRoutes(deps));
+  // new code: P2's public and desktop sign-in routes.
   app.route("/", publicRoutes(deps));
   app.route("/", desktopAuthRoutes(deps));
   // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
@@ -114,9 +115,11 @@ export function createApp(
       c.req.raw,
     ),
   );
+  // new code: P2's /v1/me routes, not the source's.
   app.route("/", meRoutes(deps));
   // P4, P5: the rest of v1. P4: mcp.
   // P6: the rest of admin, each behind requireAdmin.
+  // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));
 
   // The portal under /admin/, which routes on the client. Without a build
