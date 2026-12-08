@@ -1,6 +1,7 @@
 import { accepts, parseDenAuthDeepLink } from "@open-cowork/contract";
 import { testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
+import { createApp } from "../http/app.js";
 import {
   ADMIN,
   exchange,
@@ -214,6 +215,20 @@ forEachServerEngine(
         error: "invalid_grant",
         message: "This sign-in link has expired. Sign in again.",
       });
+    });
+
+    test("an exchange with no client address logs the shared bucket once", async () => {
+      const lines: string[] = [];
+      const fresh = createApp({ ...deps, log: (l) => lines.push(l) });
+      for (let i = 0; i < 2; i++) {
+        await request(fresh, "POST", "/v1/auth/desktop-handoff/exchange", {
+          body: { grant: "nope" },
+          host: PUBLIC,
+        });
+      }
+      expect(lines.filter((l) => l.includes("client_ip_unknown"))).toHaveLength(
+        1,
+      );
     });
 
     test("exchange rate limit keys on the rightmost untrusted hop", async () => {

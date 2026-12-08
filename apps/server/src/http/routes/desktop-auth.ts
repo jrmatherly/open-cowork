@@ -126,6 +126,18 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   const limited = slidingWindow(deps.now, EXCHANGE_LIMIT, WINDOW_MS);
   const deviceStarts = slidingWindow(deps.now, DEVICE_START_LIMIT, WINDOW_MS);
   const guesses = guessCounter(deps.now);
+  let warnedUnknown = false;
+  /** The limiter key. Clients without a resolvable address share one bucket rather than going unlimited. */
+  const limitKey = (c: Context): string => {
+    const ip = clientIp(c, config);
+    if (ip !== undefined) return ip;
+    // A misconfigured CLIENT_IP_HEADER puts the whole org in that one bucket.
+    if (!warnedUnknown) {
+      warnedUnknown = true;
+      deps.log("warn: rate limit client_ip_unknown; check CLIENT_IP_HEADER");
+    }
+    return "unknown";
+  };
   const app = new Hono<AppEnv>();
 
   /** The public-host browser session's member access, read fresh. */
@@ -164,18 +176,29 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.get("/auth/sign-in", async (c) => {
     const auth = isAdminHost(c, config) ? deps.adminAuth : deps.auth;
-    const { headers, response } = await auth.api.signInSocial({
-      body: {
-        provider: "pocket-id",
-        callbackURL: safeNext(c.req.query("next")),
-        errorCallbackURL: "/auth/error",
-        disableRedirect: true,
-      },
-      headers: c.req.raw.headers,
-      returnHeaders: true,
-    });
+    const started = await auth.api
+      .signInSocial({
+        body: {
+          provider: "pocket-id",
+          callbackURL: safeNext(c.req.query("next")),
+          errorCallbackURL: "/auth/error",
+          disableRedirect: true,
+        },
+        headers: c.req.raw.headers,
+        returnHeaders: true,
+      })
+      .catch((e: unknown) => {
+        deps.log(
+          `error: /auth/sign-in ${e instanceof Error ? e.name : "unknown"}`,
+        );
+        return null;
+      });
+    // A browser page: a Pocket ID outage shows the error page, not JSON.
+    if (started === null) return c.redirect("/auth/error");
+    const { headers, response } = started;
     if (response.url === undefined) {
-      throw new HttpError(500, "internal_error");
+      deps.log("error: /auth/sign-in no_url");
+      return c.redirect("/auth/error");
     }
     for (const cookie of headers.getSetCookie()) {
       c.header("set-cookie", cookie, { append: true });
@@ -217,8 +240,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   app.post("/v1/auth/desktop-handoff/exchange", async (c) => {
-    // Clients without a resolvable address share one bucket rather than going unlimited.
-    const wait = limited(clientIp(c, config) ?? "unknown");
+    const wait = limited(limitKey(c));
     if (wait > 0) {
       return c.json({ error: "rate_limited" }, 429, {
         "retry-after": String(wait),
@@ -279,7 +301,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // The client posts JSON with credentials omitted and follows no redirect; every error is a 400.
   app.post("/api/auth/device/code", async (c) => {
-    const wait = deviceStarts(clientIp(c, config) ?? "unknown");
+    const wait = deviceStarts(limitKey(c));
     if (wait > 0) {
       return c.json({ error: "rate_limited" }, 429, {
         "retry-after": String(wait),

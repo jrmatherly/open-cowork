@@ -18,6 +18,27 @@ import { createApp } from "./app.js";
 import { HttpError, readBody } from "./errors.js";
 
 forEachServerEngine("app", (ctx) => {
+  test("a sign-in that cannot reach Pocket ID redirects to /auth/error", async () => {
+    const config = {
+      ...ctx.config,
+      pocketId: { ...ctx.config.pocketId, issuer: "http://127.0.0.1:9" },
+    };
+    const lines: string[] = [];
+    const deps = makeTestDeps(
+      { db: ctx.db, config },
+      { log: (l) => lines.push(l) },
+      { onLogin: async () => {} },
+    );
+    const r = await request(
+      createApp(deps),
+      "GET",
+      "/auth/sign-in?next=/device",
+    );
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/auth/error");
+    expect(lines.some((l) => l.startsWith("error: /auth/sign-in "))).toBe(true);
+  });
+
   test("unknown route is 404 not_found", async () => {
     const r = await request(
       createApp(makeTestDeps(ctx)),
