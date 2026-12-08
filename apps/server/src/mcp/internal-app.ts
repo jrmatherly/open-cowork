@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { toErrorBody } from "../http/errors.js";
+import { stsRoute } from "../upstream/sts-route.js";
 import { helperRpc } from "./helper-rpc.js";
 
 /**
@@ -24,6 +25,10 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   app.on(["GET", "DELETE"], "/mcp/helper", (c) =>
     c.json({ error: "method_not_allowed" }, 405),
   );
+  // The STS exists only with Part C's secret; the helper runs without it.
+  if (deps.config.mcp?.exchangeClientSecret !== undefined) {
+    app.route("/", stsRoute(deps));
+  }
 
   app.notFound((c) => c.json({ error: "not_found" }, 404));
   app.onError((e, c) => {
