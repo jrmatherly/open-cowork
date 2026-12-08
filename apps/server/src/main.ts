@@ -3,6 +3,7 @@
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { type ServerType, serve } from "@hono/node-server";
+import { KubeConfig } from "@kubernetes/client-node";
 import {
   type Config,
   type Db,
@@ -18,6 +19,11 @@ import { ensureOrg, recordLogin } from "./identity/login.js";
 import { createPocketIdAdmin } from "./identity/pocket-id.js";
 import { startDirectorySync } from "./identity/sync.js";
 import { internalApp } from "./mcp/internal-app.js";
+import { k8sPolicyCluster, type PolicyCluster } from "./mcp/policy/k8s.js";
+import {
+  markInterruptedApplies,
+  waitForApplies,
+} from "./mcp/policy/versions.js";
 import { migrateAll } from "./migrate-all.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
@@ -52,8 +58,29 @@ export function buildDeps(
     issuer: config.pocketId.issuer,
     apiKey: config.pocketId.apiKey,
   });
+  // new code: P4's ToolHive client, only with config.mcp and only inside the cluster.
+  let policyCluster: PolicyCluster | undefined;
+  if (config.mcp !== undefined) {
+    try {
+      const kc = new KubeConfig();
+      kc.loadFromCluster();
+      policyCluster = k8sPolicyCluster(kc, config.mcp);
+    } catch {
+      log("mcp: no in-cluster Kubernetes config; the policy routes answer 503");
+    }
+  }
   // new code: P5, P7 and P8 push their revocation handlers.
-  return { config, db, auth, adminAuth, log, now, accessRevoked: [], pocketId };
+  return {
+    config,
+    db,
+    auth,
+    adminAuth,
+    log,
+    now,
+    accessRevoked: [],
+    pocketId,
+    policyCluster,
+  };
 }
 
 /**
@@ -105,6 +132,8 @@ export async function run(): Promise<void> {
   // new code: the one org exists before the first request.
   await ensureOrg(db, config.org);
   const deps = buildDeps(config, db, log);
+  // new code: a publish cut short by the last shutdown is marked unknown, not left pending.
+  if (deps.policyCluster !== undefined) await markInterruptedApplies(db);
   const listeners = startListeners(deps);
   // new code: P2's directory sync, stopped before the server closes.
   const stopSync = startDirectorySync(deps);
@@ -112,8 +141,11 @@ export async function run(): Promise<void> {
     stopSync();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
-    void listeners
-      .close(STOP_GRACE_MS)
+    // new code: a policy apply under way finishes, or gives up, before the pool closes.
+    void Promise.all([
+      listeners.close(STOP_GRACE_MS),
+      waitForApplies(STOP_GRACE_MS),
+    ])
       .then(() => db.close())
       .then(() => process.exit(0));
   };

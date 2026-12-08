@@ -1,0 +1,498 @@
+import { createHash } from "node:crypto";
+import { type Db, openDatabase } from "@open-cowork/core";
+import { freshDatabase } from "@open-cowork/core/testing";
+import { beforeEach, expect, test } from "vitest";
+import { lastAuditOf } from "../../testing/identity.js";
+import { forEachServerEngine } from "../../testing/kit.js";
+import { compilePolicy } from "../cedar/compile.js";
+import type {
+  ClusterBackend,
+  PolicyCluster,
+  PolicyClusterStatus,
+} from "./k8s.js";
+import {
+  ATLASSIAN_ENRICHED_FORBIDS,
+  applyPolicyVersion,
+  createPolicyVersion,
+  listPolicyVersions,
+  markInterruptedApplies,
+  startPolicyApply,
+  syncMcpBackends,
+} from "./versions.js";
+
+type Outcome = "ok" | "stuck" | "invalid";
+
+/** A cluster whose rollout for the n-th apply ends as `script(n)`; `hold` keeps it pending until `release()`. */
+function fakeCluster(
+  script: (n: number) => Outcome = () => "ok",
+  backends: ClusterBackend[] = [],
+) {
+  const bodies: { policies: string[] }[] = [];
+  let held = false;
+  let status: PolicyClusterStatus = {
+    generation: 0,
+    observedGeneration: 0,
+    valid: null,
+    configHash: null,
+    vmcpAuthzConfigHash: null,
+    rolloutComplete: true,
+  };
+  const cluster: PolicyCluster & {
+    bodies: typeof bodies;
+    hold(): void;
+    release(): void;
+  } = {
+    bodies,
+    hold: () => {
+      held = true;
+    },
+    release: () => {
+      held = false;
+    },
+    async apply({ policies }) {
+      bodies.push({ policies });
+      const n = bodies.length;
+      const hash = createHash("sha256")
+        .update(policies.join("\n"))
+        .digest("hex");
+      const outcome = script(n);
+      status = {
+        generation: n,
+        observedGeneration: n,
+        valid: outcome !== "invalid",
+        ...(outcome === "invalid" && { message: "empty policy list" }),
+        configHash: hash,
+        vmcpAuthzConfigHash:
+          outcome === "ok" ? hash : status.vmcpAuthzConfigHash,
+        rolloutComplete: outcome === "ok",
+      };
+      return { generation: n };
+    },
+    async readStatus() {
+      return held
+        ? { ...status, rolloutComplete: false, vmcpAuthzConfigHash: null }
+        : status;
+    },
+    async listBackends() {
+      return backends;
+    },
+  };
+  return cluster;
+}
+
+/** Instant polls: each sleep moves the fake clock on, unless `frozen`, which only yields (a held rollout then never times out). */
+function fastTime(frozen = false) {
+  let t = 0;
+  return {
+    now: () => t,
+    sleep: async (ms: number) => {
+      if (!frozen) t += ms;
+      await new Promise((r) => setImmediate(r));
+    },
+  };
+}
+
+forEachServerEngine("mcp policy versions", ({ db }) => {
+  const grant = (backend: string, extra: Record<string, unknown> = {}) =>
+    db.kysely
+      .insertInto("app.mcp_grants")
+      .values({
+        subject_type: "group",
+        subject: "eng",
+        backend,
+        effect: "permit",
+        actions: ["call", "read"],
+        created_by: "admin",
+        ...extra,
+      })
+      .execute();
+  const backend = (id: string) =>
+    db.kysely
+      .insertInto("app.mcp_backends")
+      .values({ id, kind: "entry", cr_name: id, title: id })
+      .execute();
+  const row = (version: number) =>
+    db.kysely
+      .selectFrom("app.mcp_policy_versions")
+      .selectAll()
+      .where("version", "=", version)
+      .executeTakeFirstOrThrow();
+
+  beforeEach(async () => {
+    await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
+    await db.kysely.deleteFrom("app.mcp_grants").execute();
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+    await backend("context7");
+  });
+
+  test("apply_marks_applied_only_after_hash_match_and_rollout", async () => {
+    await grant("context7");
+    const { version, changed } = await createPolicyVersion(db, "admin");
+    expect(changed).toBe(true);
+    expect((await row(version)).status).toBe("draft");
+    let polls = 0;
+    const cluster = fakeCluster();
+    const real = cluster.readStatus;
+    cluster.readStatus = async () => {
+      polls += 1;
+      const s = await real();
+      return polls < 3 ? { ...s, rolloutComplete: false } : s;
+    };
+    expect(
+      await applyPolicyVersion(db, cluster, version, "admin", fastTime()),
+    ).toBe("applied");
+    expect(polls).toBe(3);
+    const r = await row(version);
+    expect(r.status).toBe("applied");
+    expect(r.applied_at).not.toBeNull();
+    expect(cluster.bodies[0]?.policies).toHaveLength(5);
+  });
+
+  test("apply_rolls_back_when_vmcp_rollout_fails", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster((n) => (n === 2 ? "stuck" : "ok"));
+    expect(await applyPolicyVersion(db, cluster, v1, "admin", fastTime())).toBe(
+      "applied",
+    );
+    await grant("context7", { subject: "ops" });
+    const v2 = (await createPolicyVersion(db, "admin")).version;
+    expect(await applyPolicyVersion(db, cluster, v2, "admin", fastTime())).toBe(
+      "rolled_back",
+    );
+    const r2 = await row(v2);
+    expect(r2.status).toBe("invalid");
+    expect(r2.error).toMatch(/^rollout_timeout:/);
+    expect((await row(v1)).status).toBe("applied");
+    expect(cluster.bodies).toHaveLength(3);
+    expect(cluster.bodies[2]).toEqual(cluster.bodies[0]);
+  });
+
+  test("apply_rolls_back_on_invalid_condition", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster((n) => (n === 2 ? "invalid" : "ok"));
+    await applyPolicyVersion(db, cluster, v1, "admin", fastTime());
+    await grant("context7", { subject: "ops" });
+    const v2 = (await createPolicyVersion(db, "admin")).version;
+    expect(await applyPolicyVersion(db, cluster, v2, "admin", fastTime())).toBe(
+      "rolled_back",
+    );
+    const r2 = await row(v2);
+    expect(r2.status).toBe("invalid");
+    expect(r2.error).toBe("invalid_condition: empty policy list");
+  });
+
+  test("apply_marks_unknown_when_rollback_also_times_out", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster((n) => (n === 1 ? "ok" : "stuck"));
+    await applyPolicyVersion(db, cluster, v1, "admin", fastTime());
+    await grant("context7", { subject: "ops" });
+    const v2 = (await createPolicyVersion(db, "admin")).version;
+    expect(await applyPolicyVersion(db, cluster, v2, "admin", fastTime())).toBe(
+      "unknown",
+    );
+    expect((await row(v2)).status).toBe("invalid");
+  });
+
+  test("apply_first_publish_failure_restores_seed", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster((n) => (n === 1 ? "stuck" : "ok"));
+    expect(await applyPolicyVersion(db, cluster, v1, "admin", fastTime())).toBe(
+      "rolled_back",
+    );
+    expect((await row(v1)).status).toBe("invalid");
+    expect(cluster.bodies.at(-1)?.policies).toEqual(compilePolicy([]).policies);
+  });
+
+  test("apply_refuses_cedar_that_does_not_parse", async () => {
+    const bad = await db.kysely
+      .insertInto("app.mcp_policy_versions")
+      .values({
+        cedar_text: "permit(",
+        sha256: Buffer.alloc(32),
+        status: "draft",
+        created_by: "admin",
+      })
+      .returning("version")
+      .executeTakeFirstOrThrow();
+    const cluster = fakeCluster();
+    expect(
+      await applyPolicyVersion(db, cluster, bad.version, "admin", fastTime()),
+    ).toBe("invalid");
+    expect(cluster.bodies).toHaveLength(0);
+  });
+
+  test("publish_skips_when_sha_unchanged", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    await applyPolicyVersion(db, fakeCluster(), v1, "admin", fastTime());
+    expect(await createPolicyVersion(db, "admin")).toMatchObject({
+      version: v1,
+      changed: false,
+    });
+    const r = await startPolicyApply(
+      db,
+      fakeCluster(),
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    expect(r).toEqual({ started: false, reason: "unchanged", versionId: v1 });
+  });
+
+  test("publish_refuses_grant_for_unknown_backend", async () => {
+    await grant("nope");
+    await expect(
+      startPolicyApply(
+        db,
+        fakeCluster(),
+        { kind: "publish", actorSub: "admin" },
+        fastTime(),
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "unknown_backend",
+    });
+    expect(await listPolicyVersions(db)).toHaveLength(0);
+    // The lock was released: the next publish starts.
+    await db.kysely.deleteFrom("app.mcp_grants").execute();
+    await grant("context7");
+    const r = await startPolicyApply(
+      db,
+      fakeCluster(),
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    expect(r.started).toBe(true);
+    if (r.started) expect(await r.done).toBe("applied");
+  });
+
+  test("start_publish_marks_pending_then_resolves_done", async () => {
+    await grant("context7");
+    const cluster = fakeCluster();
+    const r = await startPolicyApply(
+      db,
+      cluster,
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    if (!r.started) throw new Error("not started");
+    expect(await r.done).toBe("applied");
+    expect((await row(r.versionId)).status).toBe("applied");
+    expect((await lastAuditOf(db, "mcp.policy.applied"))?.targetId).toBe(
+      String(r.versionId),
+    );
+  });
+
+  test("rollback_applies_an_older_version", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster();
+    await applyPolicyVersion(db, cluster, v1, "admin", fastTime());
+    await grant("context7", { subject: "ops" });
+    const v2 = (await createPolicyVersion(db, "admin")).version;
+    await applyPolicyVersion(db, cluster, v2, "admin", fastTime());
+    expect((await row(v1)).status).toBe("superseded");
+    const r = await startPolicyApply(
+      db,
+      cluster,
+      { kind: "rollback", version: v1, actorSub: "admin" },
+      fastTime(),
+    );
+    if (!r.started) throw new Error("not started");
+    expect(await r.done).toBe("applied");
+    expect((await row(v1)).status).toBe("applied");
+    expect((await row(v2)).status).toBe("rolled_back");
+  });
+
+  test("startup_marks_interrupted_pending_unknown", async () => {
+    const v = await db.kysely
+      .insertInto("app.mcp_policy_versions")
+      .values({
+        cedar_text: compilePolicy([]).text,
+        sha256: Buffer.alloc(32),
+        status: "pending",
+        created_by: "admin",
+      })
+      .returning("version")
+      .executeTakeFirstOrThrow();
+    expect(await markInterruptedApplies(db)).toBe(1);
+    const r = await row(v.version);
+    expect(r.status).toBe("unknown");
+    expect(r.error).toBe("interrupted");
+  });
+
+  test("list_versions_newest_first", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    await grant("context7", { subject: "ops" });
+    const v2 = (await createPolicyVersion(db, "admin")).version;
+    const list = await listPolicyVersions(db);
+    expect(list.map((v) => v.version)).toEqual([v2, v1]);
+    expect(list[0]).toMatchObject({
+      status: "draft",
+      error: null,
+      createdBy: "admin",
+      appliedAt: null,
+    });
+    expect(list[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(list[0]?.cedarText).toContain("grant-");
+  });
+
+  test("sync_backends_upserts_ids_and_titles_from_group_status", async () => {
+    const cluster = fakeCluster(undefined, [
+      {
+        id: "deepwiki",
+        kind: "MCPServerEntry",
+        crName: "deepwiki",
+        title: "DeepWiki",
+      },
+      {
+        id: "yardstick",
+        kind: "MCPServer",
+        crName: "yardstick",
+        title: "yardstick",
+      },
+      { id: "rp", kind: "MCPRemoteProxy", crName: "rp", title: "Proxy" },
+    ]);
+    expect(await syncMcpBackends(db, cluster)).toBe(3);
+    const rows = await db.kysely
+      .selectFrom("app.mcp_backends")
+      .select(["id", "kind", "title"])
+      .orderBy("id")
+      .execute();
+    // context7 is gone from the group, so its row goes too (a grant on it then fails unknown_backend).
+    expect(rows).toEqual([
+      { id: "deepwiki", kind: "entry", title: "DeepWiki" },
+      { id: "rp", kind: "remote", title: "Proxy" },
+      { id: "yardstick", kind: "server", title: "yardstick" },
+    ]);
+  });
+
+  test("sync_skips_openwork_helper", async () => {
+    await backend("openwork-helper");
+    const cluster = fakeCluster(undefined, [
+      {
+        id: "openwork-helper",
+        kind: "MCPServerEntry",
+        crName: "openwork-helper",
+        title: "openwork-helper",
+      },
+    ]);
+    await syncMcpBackends(db, cluster);
+    const ids = (
+      await db.kysely.selectFrom("app.mcp_backends").select("id").execute()
+    ).map((r) => r.id);
+    expect(ids).not.toContain("openwork-helper");
+    await grant("openwork-helper");
+    await expect(createPolicyVersion(db, "admin")).rejects.toMatchObject({
+      status: 400,
+      code: "unknown_backend",
+    });
+  });
+
+  test("sync_seeds_atlassian_enriched_forbids_once", async () => {
+    const forbids = () =>
+      db.kysely
+        .selectFrom("app.mcp_grants")
+        .selectAll()
+        .where("backend", "=", "atlassian")
+        .where("effect", "=", "forbid")
+        .execute();
+    await syncMcpBackends(db, fakeCluster(undefined, []));
+    expect(await forbids()).toHaveLength(0);
+    const atl = fakeCluster(undefined, [
+      {
+        id: "atlassian",
+        kind: "MCPServerEntry",
+        crName: "atlassian",
+        title: "Atlassian",
+      },
+    ]);
+    await syncMcpBackends(db, atl);
+    const rows = await forbids();
+    expect(rows.map((r) => r.tool).sort()).toEqual(
+      ATLASSIAN_ENRICHED_FORBIDS.map((g) => g.tool).sort(),
+    );
+    expect(
+      rows.every((r) => r.created_by === "system" && r.subject_type === "all"),
+    ).toBe(true);
+    expect((await lastAuditOf(db, "mcp.grant.added"))?.actorKind).toBe(
+      "system",
+    );
+    await syncMcpBackends(db, atl);
+    expect(await forbids()).toHaveLength(4);
+  });
+
+  test("concurrent_publish_is_409", async ({ skip }) => {
+    if (db.engine === "pglite") skip(); // one connection with re-entrant locks
+    const url = await freshDatabase(process.env.TEST_PG_URL ?? "");
+    const a: Db = await openDatabase({ url });
+    const b: Db = await openDatabase({ url });
+    try {
+      const { migrate } = await import("@open-cowork/core");
+      await migrate(a);
+      await a.kysely
+        .insertInto("app.mcp_backends")
+        .values({ id: "context7", kind: "entry", cr_name: "c", title: "c" })
+        .execute();
+      await a.kysely
+        .insertInto("app.mcp_grants")
+        .values({
+          subject_type: "group",
+          subject: "eng",
+          backend: "context7",
+          effect: "permit",
+          actions: ["call"],
+          created_by: "admin",
+        })
+        .execute();
+      const held = fakeCluster();
+      held.hold();
+      const first = await startPolicyApply(
+        a,
+        held,
+        { kind: "publish", actorSub: "admin" },
+        fastTime(true),
+      );
+      expect(first.started).toBe(true);
+      expect(
+        await startPolicyApply(
+          b,
+          fakeCluster(),
+          { kind: "publish", actorSub: "admin" },
+          fastTime(),
+        ),
+      ).toEqual({
+        started: false,
+        reason: "publish_in_progress",
+      });
+      held.release();
+      if (first.started) expect(await first.done).toBe("applied");
+      await b.kysely
+        .insertInto("app.mcp_grants")
+        .values({
+          subject_type: "group",
+          subject: "ops",
+          backend: "context7",
+          effect: "permit",
+          actions: ["call"],
+          created_by: "admin",
+        })
+        .execute();
+      const third = await startPolicyApply(
+        b,
+        fakeCluster(),
+        { kind: "publish", actorSub: "admin" },
+        fastTime(),
+      );
+      expect(third.started).toBe(true);
+      if (third.started) await third.done;
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+});

@@ -4,6 +4,7 @@ import type { Config, Db } from "@open-cowork/core";
 import type { Auth } from "./auth/auth.js";
 import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
+import type { PolicyCluster } from "./mcp/policy/k8s.js";
 
 export type ServerDeps = {
   config: Config;
@@ -20,6 +21,8 @@ export type ServerDeps = {
   accessRevoked: Array<(userId: string) => Promise<void>>;
   // new code: P2's Pocket ID admin API, for the directory sync.
   pocketId: PocketIdAdmin;
+  // new code: P4's ToolHive client, set only when `config.mcp` is; without it the policy routes answer 503.
+  policyCluster?: PolicyCluster;
 };
 
 // new code: P2's Principal, set by the require* middleware.
