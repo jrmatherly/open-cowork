@@ -76,7 +76,6 @@ forEachServerEngine(
       });
       expect(ok.body.access_token).toMatch(/^ocw_s_/);
       expect((await deviceRow(db, s.device_code)).status).toBe("consumed");
-      // Task 5 stub; meForDevice is Task 9.
       const me = await request(app, "GET", "/v1/me", {
         bearer: ok.body.access_token,
         host: PUBLIC,

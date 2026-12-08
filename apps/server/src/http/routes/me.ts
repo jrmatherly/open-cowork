@@ -1,0 +1,75 @@
+import { Hono } from "hono";
+import type { AppEnv, ServerDeps } from "../../deps.js";
+import { HttpError } from "../errors.js";
+import { type Principal, requireUser } from "../principal.js";
+
+const text = (raw: unknown, name: string): string | undefined => {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const v = (raw as Record<string, unknown>)[name];
+  return typeof v === "string" && v !== "" ? v : undefined;
+};
+
+/** The signed-in user's identity, orgs and desktop config. */
+export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
+  const { config } = deps;
+  const app = new Hono<AppEnv>();
+  const user = requireUser(deps);
+
+  app.get("/v1/me", user, (c) => {
+    const p = c.var.principal as Principal;
+    return c.json({
+      user: { id: p.userId, email: p.email, name: p.name },
+      session: { activeOrganizationId: p.orgId },
+    });
+  });
+
+  app.get("/v1/me/orgs", user, async (c) => {
+    const p = c.var.principal as Principal;
+    const orgs = await deps.db.kysely
+      .selectFrom("app.memberships as m")
+      .innerJoin("app.orgs as o", "o.id", "m.org_id")
+      .select(["o.id", "o.name", "o.slug", "m.role"])
+      .where("m.user_id", "=", p.userId)
+      .orderBy("o.id")
+      .execute();
+    // The client's device enrolment requires activeOrgId to equal /v1/me's activeOrganizationId.
+    const active = orgs.find((o) => o.id === p.orgId);
+    return c.json({
+      orgs,
+      activeOrgId: p.orgId,
+      activeOrgSlug:
+        active?.slug ?? (p.orgId === config.org.id ? config.org.slug : null),
+    });
+  });
+
+  app.post("/v1/me/active-organization", user, async (c) => {
+    const p = c.var.principal as Principal;
+    const raw: unknown = await c.req.json().catch(() => null);
+    const id = text(raw, "organizationId");
+    const slug = text(raw, "organizationSlug");
+    if (id === undefined && slug === undefined) {
+      throw new HttpError(
+        400,
+        "invalid_request",
+        "Send organizationId or organizationSlug",
+      );
+    }
+    const { org } = config;
+    if ((id ?? org.id) !== org.id || (slug ?? org.slug) !== org.slug) {
+      return c.json({ error: "organization_not_found" }, 404);
+    }
+    if (p.via === "desktop") {
+      await deps.db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ org_id: org.id })
+        .where("id", "=", p.sessionId)
+        .execute();
+    }
+    return c.json({ activeOrganizationId: org.id, activeOrgSlug: org.slug });
+  });
+
+  // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet.
+  app.get("/v1/me/desktop-config", user, (c) => c.json({}));
+
+  return app;
+}

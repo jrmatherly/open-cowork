@@ -16,6 +16,7 @@ import {
   mintGrant,
   safeNext,
 } from "../../desktop/handoff.js";
+import { revokeDesktopSession } from "../../desktop/sessions.js";
 import { type Access, accessOf } from "../../identity/access.js";
 import { clientIp } from "../client-ip.js";
 import { HttpError } from "../errors.js";
@@ -30,6 +31,7 @@ import {
   signInFailedPage,
   tooManyAttemptsPage,
 } from "../pages.js";
+import { type Principal, requireDesktop } from "../principal.js";
 
 const EXCHANGE_LIMIT = 20;
 const WINDOW_MS = 60_000;
@@ -242,6 +244,28 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     );
     deps.log(line);
     return c.json(body);
+  });
+
+  // A desktop bearer signs out here; a browser's cookie sign-out goes on to Better Auth.
+  const desktop = requireDesktop(deps);
+  app.post("/api/auth/sign-out", async (c, next) => {
+    if (c.req.header("authorization") === undefined) return next();
+    // The host gate passes /api/auth/* on the admin host, which has no desktop sessions.
+    if (isAdminHost(c, config)) throw new HttpError(404, "not_found");
+    await desktop(c, async () => {});
+    const p = c.var.principal as Principal;
+    await revokeDesktopSession(deps, p.sessionId);
+    const line = await withTx(deps.db, (t) =>
+      appendAudit(t, {
+        actorSub: p.userId,
+        actorKind: "user",
+        action: "desktop.session.ended",
+        ip: clientIp(c, config),
+        result: "ok",
+      }),
+    );
+    deps.log(line);
+    return c.json({ success: true });
   });
 
   // The host gate passes /api/auth/* on the admin host for Better Auth; the device flow is public only.

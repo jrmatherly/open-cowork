@@ -67,9 +67,8 @@ forEachServerEngine(
         orgId: "org_cowork",
         via: "device",
       });
-      const r = await request(app, "GET", "/v1/me", {
+      const r = await request(guarded(requireUser(deps)), "GET", "/x", {
         bearer: token,
-        host: PUBLIC,
       });
       expect(r.status).toBe(200);
       expect(await r.json()).toMatchObject({
@@ -113,18 +112,16 @@ forEachServerEngine(
         .updateTable("app.sessions_desktop")
         .set({ org_id: null })
         .execute();
-      const r = await request(app, "GET", "/v1/me", {
+      const r = await request(guarded(requireUser(deps)), "GET", "/x", {
         bearer: token,
-        host: PUBLIC,
       });
       expect(await field(r, "orgId")).toBe("org_cowork");
     });
 
     test("a public cookie answers a browser principal", async () => {
       const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
-      const r = await request(app, "GET", "/v1/me", {
+      const r = await request(guarded(requireUser(deps)), "GET", "/x", {
         cookie: cookie ?? "",
-        host: PUBLIC,
       });
       expect(r.status).toBe(200);
       expect(await r.json()).toMatchObject({ userId: U1, via: "browser" });

@@ -1,0 +1,248 @@
+import { accepts, isSessionEnding } from "@open-cowork/contract";
+import { testConfig } from "@open-cowork/core/testing";
+import { beforeEach, expect, test } from "vitest";
+import { createDesktopSession } from "../../desktop/sessions.js";
+import {
+  ADMIN,
+  approveAs,
+  lastAuditOf,
+  PUBLIC,
+  poll,
+  sessionRow,
+  startBody,
+  U1,
+} from "../../testing/identity.js";
+import { forEachServerEngine, request } from "../../testing/kit.js";
+import { runLogin } from "../../testing/mock-idp.js";
+
+/** The JSON body, untyped: tests read every shape. */
+// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+const json = async (r: Response | Promise<Response>): Promise<any> =>
+  (await r).json();
+
+forEachServerEngine(
+  "v1 me",
+  ({ deps, db, app, idp, clock }) => {
+    let token: string;
+    let cookie: string;
+
+    beforeEach(async () => {
+      const signedIn = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (signedIn.cookie === null) throw new Error("U1 did not sign in");
+      cookie = signedIn.cookie;
+      token = (
+        await createDesktopSession(deps, {
+          userId: U1,
+          orgId: deps.config.org.id,
+          via: "handoff",
+        })
+      ).token;
+    });
+
+    test.each([
+      ["/api/runtime-config", "runtimeConfig", undefined],
+      ["/v1/features", "features", undefined],
+      ["/v1/me", "me", "bearer"],
+      ["/v1/me/orgs", "orgs", "bearer"],
+      ["/v1/me/desktop-config", "desktopConfig", "bearer"],
+    ] as const)("%s is accepted by the client", async (path, name, auth) => {
+      const r = await request(app, "GET", path, {
+        host: PUBLIC,
+        bearer: auth && token,
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(accepts[name](await r.json())).toBe(true);
+    });
+
+    test("runtime-config needs no auth, does not redirect, and is same-origin with publicUrl", async () => {
+      const r = await request(app, "GET", "/api/runtime-config", {
+        host: PUBLIC,
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("location")).toBeNull();
+      const body = (await r.json()) as { denApiUrl: string };
+      expect(new URL(body.denApiUrl).origin).toBe(
+        new URL(testConfig.publicUrl).origin,
+      );
+    });
+
+    test("features answers exactly the device-login flag", async () => {
+      const r = await request(app, "GET", "/v1/features", { host: PUBLIC });
+      expect(await r.json()).toEqual({
+        features: { remoteDesktopDeviceLogin: true },
+      });
+    });
+
+    test("me and orgs carry the user, org and role", async () => {
+      const me = await request(app, "GET", "/v1/me", {
+        host: PUBLIC,
+        bearer: token,
+      });
+      expect(await me.json()).toEqual({
+        user: { id: U1, email: "a@x.test", name: "A" },
+        session: { activeOrganizationId: "org_cowork" },
+      });
+      const orgs = await request(app, "GET", "/v1/me/orgs", {
+        host: PUBLIC,
+        bearer: token,
+      });
+      expect(await orgs.json()).toEqual({
+        orgs: [
+          { id: "org_cowork", name: "CoWork", slug: "cowork", role: "member" },
+        ],
+        activeOrgId: "org_cowork",
+        activeOrgSlug: "cowork",
+      });
+    });
+
+    test("orgs activeOrgId equals me activeOrganizationId", async () => {
+      const me = await json(
+        request(app, "GET", "/v1/me", { host: PUBLIC, bearer: token }),
+      );
+      const orgs = await json(
+        request(app, "GET", "/v1/me/orgs", { host: PUBLIC, bearer: token }),
+      );
+      expect(orgs.activeOrgId).toBe(me.session.activeOrganizationId);
+      expect(orgs.activeOrgSlug).toBe("cowork");
+    });
+
+    test("device token passes meForDevice", async () => {
+      const s = await startBody(app);
+      await approveAs(app, idp, U1, s.user_code);
+      clock.advance(5_000);
+      const { access_token } = (await poll(app, s)).body;
+      const me = await (
+        await request(app, "GET", "/v1/me", {
+          bearer: access_token,
+          host: PUBLIC,
+        })
+      ).json();
+      const orgs = await (
+        await request(app, "GET", "/v1/me/orgs", {
+          bearer: access_token,
+          host: PUBLIC,
+        })
+      ).json();
+      expect(accepts.meForDevice(me, orgs)).toBe(true);
+    });
+
+    test("active-organization by id and by slug; unknown -> 404; empty -> 400", async () => {
+      const post = (body: object) =>
+        request(app, "POST", "/v1/me/active-organization", {
+          host: PUBLIC,
+          bearer: token,
+          body,
+        });
+      expect(
+        await (await post({ organizationId: "org_cowork" })).json(),
+      ).toEqual({
+        activeOrganizationId: "org_cowork",
+        activeOrgSlug: "cowork",
+      });
+      expect((await sessionRow(db, token)).org_id).toBe("org_cowork");
+      expect((await post({ organizationSlug: "cowork" })).status).toBe(200);
+      const nf = await post({ organizationId: "nope" });
+      expect(nf.status).toBe(404);
+      expect(await nf.json()).toEqual({ error: "organization_not_found" });
+      const bad = await post({});
+      expect(bad.status).toBe(400);
+      expect((await json(bad)).error).toBe("invalid_request");
+    });
+
+    test("browser cookie works for /v1/me; a cookie write needs a same-site Origin", async () => {
+      const me = await request(app, "GET", "/v1/me", { host: PUBLIC, cookie });
+      expect((await json(me)).user.id).toBe(U1);
+      const ok = await request(app, "POST", "/v1/me/active-organization", {
+        host: PUBLIC,
+        cookie,
+        body: { organizationId: "org_cowork" },
+      });
+      expect(ok.status).toBe(200);
+      const r = await request(app, "POST", "/v1/me/active-organization", {
+        host: PUBLIC,
+        cookie,
+        body: { organizationId: "org_cowork" },
+        headers: { origin: "https://evil.test" },
+      });
+      expect(r.status).toBe(403);
+      expect((await json(r)).error).toBe("bad_origin");
+    });
+
+    test("desktop-config ignores the client's org and sandbox headers", async () => {
+      const r = await request(app, "GET", "/v1/me/desktop-config", {
+        host: PUBLIC,
+        bearer: token,
+        headers: {
+          "x-openwork-org-id": "other",
+          "X-OpenWork-Sandbox-Only": "1",
+          "X-OpenWork-Sandbox-Modes": "a,b",
+        },
+      });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({});
+    });
+
+    test("bearer sign-out revokes; next /v1/me is session_revoked; admin host is 404", async () => {
+      expect(
+        (
+          await request(app, "POST", "/api/auth/sign-out", {
+            host: ADMIN,
+            bearer: token,
+            body: {},
+          })
+        ).status,
+      ).toBe(404);
+      const r = await request(app, "POST", "/api/auth/sign-out", {
+        host: PUBLIC,
+        bearer: token,
+        body: {},
+      });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ success: true });
+      expect(await lastAuditOf(db, "desktop.session.ended")).toMatchObject({
+        actorSub: U1,
+        actorKind: "user",
+        result: "ok",
+      });
+      const me = await request(app, "GET", "/v1/me", {
+        host: PUBLIC,
+        bearer: token,
+      });
+      expect(me.status).toBe(401);
+      const body = await json(me);
+      expect(body.error).toBe("session_revoked");
+      expect(isSessionEnding(401, body)).toBe(true);
+    });
+
+    test("cookie sign-out still reaches Better Auth", async () => {
+      const r = await request(app, "POST", "/api/auth/sign-out", {
+        host: PUBLIC,
+        cookie,
+        body: {},
+      });
+      expect(r.status).toBe(200);
+      const me = await request(app, "GET", "/v1/me", { host: PUBLIC, cookie });
+      expect(me.status).toBe(401);
+    });
+
+    test("unimplemented client routes are 404 not_found, not 401", async () => {
+      for (const p of [
+        "/v1/app-version",
+        "/v1/org",
+        "/v1/me/activation",
+        "/v1/notifications?limit=20",
+        "/v1/resources",
+        "/v1/llm-providers",
+        "/v1/marketplaces?status=active&limit=100",
+      ]) {
+        const r = await request(app, "GET", p, { host: PUBLIC, bearer: token });
+        expect(r.status).toBe(404);
+        expect(await r.json()).toEqual({ error: "not_found" });
+      }
+    });
+  },
+  {
+    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] }],
+  },
+);

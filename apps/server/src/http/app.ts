@@ -8,10 +8,11 @@ import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { hostGate, isAdminHost } from "./host.js";
-import { requireUser } from "./principal.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
 import { desktopAuthRoutes } from "./routes/desktop-auth.js";
 import { healthRoutes } from "./routes/health.js";
+import { meRoutes } from "./routes/me.js";
+import { publicRoutes } from "./routes/public.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -102,7 +103,7 @@ export function createApp(
   );
 
   app.route("/", healthRoutes(deps));
-  // P2: public, then desktopAuth.
+  app.route("/", publicRoutes(deps));
   app.route("/", desktopAuthRoutes(deps));
   // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
   app.all("/api/auth/*", (c) =>
@@ -110,9 +111,8 @@ export function createApp(
       c.req.raw,
     ),
   );
-  // P2, P4, P5: v1. P4: mcp.
-  // new code: a stub that answers the principal until P2 Task 9 replaces it.
-  app.get("/v1/me", requireUser(deps), (c) => c.json(c.var.principal));
+  app.route("/", meRoutes(deps));
+  // P4, P5: the rest of v1. P4: mcp.
   // P6: the rest of admin, each behind requireAdmin.
   app.route("/", adminMeRoutes(deps));
 
