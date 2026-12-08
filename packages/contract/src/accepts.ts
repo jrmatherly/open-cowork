@@ -17,6 +17,10 @@ import {
   deviceTokenApproved,
   enrollChecks,
 } from "./openwork-client/device-login.js";
+import {
+  getDenExternalMcpConnections,
+  getDenMcpConnectionConnectStart,
+} from "./openwork-client/mcp-connections.js";
 
 // The client's checks throw where it rejects a body; here that means "not accepted".
 function passes(check: () => unknown): boolean {
@@ -50,6 +54,13 @@ export const accepts = {
   deviceToken: (body: unknown) =>
     deviceTokenApproved({ response: { ok: true } }, body),
   mcpToken: (body: unknown) => parseDenMcpToken(body) !== null,
+  // The client drops an item it cannot parse; a dropped item counts as refused.
+  mcpConnections: (body: unknown) =>
+    isRecord(body) &&
+    Array.isArray(body.connections) &&
+    getDenExternalMcpConnections(body).length === body.connections.length,
+  mcpConnectStart: (body: unknown) =>
+    getDenMcpConnectionConnectStart(body) !== null,
   // normalizeDesktopConfig isn't self-contained (zod plus ~15 schemas), so only the record check is copied.
   desktopConfig: (body: unknown) => isRecord(body),
 };

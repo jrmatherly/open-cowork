@@ -1,0 +1,36 @@
+{
+  "connections": [
+    {
+      "id": "linear",
+      "name": "Linear",
+      "url": "https://mcp.example.test/mcp",
+      "authType": "oauth",
+      "credentialMode": "per_member",
+      "exposeDirectly": false,
+      "connected": true,
+      "connectedForMe": true,
+      "connectedAt": "2026-12-08T12:00:00.000Z",
+      "needsReconnect": false,
+      "credentialHealth": "ready",
+      "reconnectActionOwner": "member",
+      "grantedScopes": ["read", "write"],
+      "externalAccountId": "acct-1"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "url": "https://mcp.example.test/slack",
+      "authType": "oauth",
+      "credentialMode": "per_member",
+      "exposeDirectly": false,
+      "connected": true,
+      "connectedForMe": false,
+      "connectedAt": null,
+      "needsReconnect": false,
+      "credentialHealth": "unknown",
+      "reconnectActionOwner": "member",
+      "grantedScopes": [],
+      "externalAccountId": null
+    }
+  ]
+}

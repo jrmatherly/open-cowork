@@ -2,6 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 
 export { accepts, isSessionEnding, SESSION_ENDING_CODES } from "./accepts.js";
 export { parseDenAuthDeepLink } from "./openwork-client/links.js";
+export {
+  connectionNeedsReconnect,
+  connectPollOutcome,
+} from "./openwork-client/mcp-connections.js";
 
 // Read at runtime so src/ (tests) and dist/ (consumers) share the one fixtures/ folder.
 const dir = new URL("../fixtures/", import.meta.url);

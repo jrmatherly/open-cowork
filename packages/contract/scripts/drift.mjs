@@ -97,6 +97,45 @@ const COPIES = [
     61,
     "isSupportedDeepLinkProtocol, parseDenAuthDeepLink",
   ],
+  // P4 Task 20: the connections contract. Each row names its full source path.
+  ["mcp-connections.ts", `${LIB}/den.ts`, 428, 457, "DenExternalMcpConnection"],
+  ["mcp-connections.ts", `${LIB}/den.ts`, 459, 467, "DenExternalMcpPreset"],
+  [
+    "mcp-connections.ts",
+    `${LIB}/den.ts`,
+    469,
+    472,
+    "DenMcpConnectionConnectStart",
+  ],
+  ["mcp-connections.ts", `${LIB}/den.ts`, 605, 609, "readStringArray"],
+  [
+    "mcp-connections.ts",
+    `${LIB}/den.ts`,
+    2085,
+    2105,
+    "CONNECTION_READINESS_FAILURES, parseConnectionReadiness",
+  ],
+  [
+    "mcp-connections.ts",
+    `${LIB}/den.ts`,
+    2107,
+    2205,
+    "connection, preset and connect-start parsers",
+  ],
+  [
+    "mcp-connections.ts",
+    "apps/app/src/react-app/domains/connections/connection-sign-in-problem.ts",
+    3,
+    82,
+    "providerSettingsLink, problemFrom, connectPollOutcome",
+  ],
+  [
+    "mcp-connections.ts",
+    "packages/types/src/den/connection-state.ts",
+    31,
+    33,
+    "connectionNeedsReconnect",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

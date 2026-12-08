@@ -17,6 +17,8 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "device-token": accepts.deviceToken,
   "desktop-config": accepts.desktopConfig,
   "mcp-token": accepts.mcpToken,
+  "mcp-connections": accepts.mcpConnections,
+  "mcp-connect-start": accepts.mcpConnectStart,
   "error-session": (body) => isSessionEnding(401, body),
 };
 
@@ -107,3 +109,14 @@ test("deep link without a grant is rejected", () =>
       "openwork://den-auth?denBaseUrl=https://cowork.example.test",
     ),
   ).toBeNull());
+
+test("mcp connections refuse an item the client would drop", () => {
+  const good = fixtures["mcp-connections"] as { connections: object[] };
+  expect(
+    accepts.mcpConnections({
+      connections: [...good.connections, { id: "x", name: "X" }],
+    }),
+  ).toBe(false);
+  expect(accepts.mcpConnections({})).toBe(false);
+  expect(accepts.mcpConnectStart({ status: "pending" })).toBe(false);
+});

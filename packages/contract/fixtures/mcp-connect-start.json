@@ -1,0 +1,4 @@
+{
+  "status": "needs_auth",
+  "authorizeUrl": "https://cowork.example.test/oauth/upstream/start?t=ticket-placeholder"
+}

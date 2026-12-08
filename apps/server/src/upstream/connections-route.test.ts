@@ -1,0 +1,274 @@
+import {
+  accepts,
+  connectionNeedsReconnect,
+  connectPollOutcome,
+} from "@open-cowork/contract";
+import { beforeEach, expect, test } from "vitest";
+import {
+  createDesktopSessionRow,
+  seedUser,
+  U1,
+  U2,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+import { providerRow } from "../testing/upstream.js";
+import { seedProviders } from "./providers.js";
+import { saveConnection } from "./store.js";
+
+// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+const json = async (r: Response): Promise<any> => r.json();
+
+forEachServerEngine("v1 mcp connections", ({ db, config, app }) => {
+  let bearer: string;
+
+  const enable = (...ids: string[]) =>
+    db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ enabled: true })
+      .where("id", "in", ids)
+      .execute();
+  const grant = (backend: string, subject = "cowork_users") =>
+    db.kysely
+      .insertInto("app.mcp_grants")
+      .values({
+        subject_type: "group",
+        subject,
+        backend,
+        effect: "permit",
+        actions: ["call"],
+        created_by: "admin",
+      })
+      .execute();
+  const connect = (userId = U1, at = new Date()) =>
+    saveConnection(
+      {
+        db,
+        keyring: config.keyring,
+        providers: async () => providerRow("linear"),
+        now: () => at,
+        log: () => {},
+      },
+      userId,
+      "linear",
+      {
+        accessToken: "a",
+        accessExpiresAt: null,
+        refreshToken: null,
+        refreshExpiresAt: null,
+        scopes: ["read"],
+        account: { id: "acct", label: "Acme" },
+      },
+    );
+  const list = async () =>
+    json(
+      await request(app, "GET", "/v1/mcp-connections?scope=usable", { bearer }),
+    );
+
+  beforeEach(async () => {
+    for (const t of [
+      "app.upstream_connect_states",
+      "app.upstream_connections",
+      "app.mcp_grants",
+      "app.sessions_desktop",
+    ] as const) {
+      await db.kysely.deleteFrom(t).execute();
+    }
+    await db.kysely.deleteFrom("app.users").execute();
+    await db.kysely.deleteFrom("app.upstream_providers").execute();
+    await seedProviders(db, config);
+    await seedUser(db, U1);
+    await seedUser(db, U2);
+    bearer = await createDesktopSessionRow(db, U1);
+    await enable("linear", "slack", "notion");
+    await grant("linear");
+    await grant("slack");
+  });
+
+  test("list_body_accepted_by_mit_parser", async () => {
+    await connect();
+    const body = await list();
+    expect(accepts.mcpConnections(body)).toBe(true);
+    const linear = body.connections.find(
+      (c: { id: string }) => c.id === "linear",
+    );
+    expect(linear).toMatchObject({
+      name: "Linear",
+      authType: "oauth",
+      credentialMode: "per_member",
+      exposeDirectly: false,
+      connected: true,
+      connectedForMe: true,
+      needsReconnect: false,
+      credentialHealth: "ready",
+      reconnectActionOwner: "member",
+      grantedScopes: ["read"],
+      externalAccountId: "acct",
+    });
+    expect(typeof linear.connectedAt).toBe("string");
+  });
+
+  test("list_hides_disabled_and_ungranted_providers", async () => {
+    await grant("github");
+    const ids = (await list()).connections
+      .map((c: { id: string }) => c.id)
+      .sort();
+    // github: granted, not enabled; notion: enabled, not granted.
+    expect(ids).toEqual(["linear", "slack"]);
+  });
+
+  test("needs_reconnect_maps_from_reconnect_required", async () => {
+    await connect();
+    await db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ status: "reconnect_required" })
+      .execute();
+    const linear = (await list()).connections.find(
+      (c: { id: string }) => c.id === "linear",
+    );
+    expect(linear).toMatchObject({
+      needsReconnect: true,
+      credentialHealth: "reconnect_required",
+      connectedForMe: false,
+    });
+    expect(connectionNeedsReconnect(linear)).toBe(true);
+  });
+
+  test("connect_start_needs_auth_returns_one_time_ticket_url", async () => {
+    const res = await request(
+      app,
+      "GET",
+      "/v1/mcp-connections/linear/connect/start",
+      { bearer },
+    );
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(accepts.mcpConnectStart(body)).toBe(true);
+    expect(body.status).toBe("needs_auth");
+    const url = new URL(body.authorizeUrl);
+    expect(url.origin + url.pathname).toBe(
+      `${config.publicUrl}/oauth/upstream/start`,
+    );
+    expect(url.searchParams.get("t")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const rows = await db.kysely
+      .selectFrom("app.upstream_connect_states")
+      .selectAll()
+      .execute();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      user_id: U1,
+      provider: "linear",
+      ticket_used_at: null,
+    });
+    const state = rows[0];
+    if (state === undefined) throw new Error("no state row");
+    expect(state.expires_at.getTime() - state.created_at.getTime()).toBe(
+      600_000,
+    );
+    expect(JSON.stringify(rows[0])).not.toContain(url.searchParams.get("t"));
+  });
+
+  test("connect_start_connected_returns_null_url", async () => {
+    await connect();
+    const body = await json(
+      await request(app, "GET", "/v1/mcp-connections/linear/connect/start", {
+        bearer,
+      }),
+    );
+    expect(body).toEqual({ status: "connected", authorizeUrl: null });
+  });
+
+  test("poll_outcome_flips_to_connected_on_new_connectedAt", async () => {
+    await connect(U1, new Date(Date.now() - 60_000));
+    const before = (await list()).connections.find(
+      (c: { id: string }) => c.id === "linear",
+    );
+    const startedAt = Date.now();
+    await connect(U1, new Date());
+    const after = (await list()).connections.find(
+      (c: { id: string }) => c.id === "linear",
+    );
+    const options = (match: typeof after) => ({
+      previousConnectedAt: before.connectedAt,
+      reconnectPending: connectionNeedsReconnect(match),
+    });
+    expect(
+      connectPollOutcome(
+        before,
+        { startedAt, previousCheckedAt: null },
+        options(before),
+      ),
+    ).toEqual({ kind: "waiting" });
+    expect(
+      connectPollOutcome(
+        after,
+        { startedAt, previousCheckedAt: null },
+        options(after),
+      ),
+    ).toEqual({ kind: "connected" });
+  });
+
+  test("my_credential_route_is_not_served", async () => {
+    const res = await request(
+      app,
+      "PUT",
+      "/v1/mcp-connections/linear/my-credential",
+      { bearer, body: { apiKey: "x" } },
+    );
+    expect(res.status).toBe(404);
+    expect(await json(res)).toEqual({ error: "not_found" });
+  });
+
+  test("disconnect_removes_and_list_shows_connectedForMe_false", async () => {
+    await connect();
+    for (const path of [
+      "/v1/mcp-connections/linear/disconnect-my-account",
+      "/v1/oauth-providers/linear/disconnect",
+    ]) {
+      const res = await request(app, "POST", path, { bearer });
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ ok: true });
+      const linear = (await list()).connections.find(
+        (c: { id: string }) => c.id === "linear",
+      );
+      expect(linear.connectedForMe).toBe(false);
+      await connect();
+    }
+  });
+
+  test("presets_are_empty", async () => {
+    expect(
+      await json(
+        await request(app, "GET", "/v1/mcp-connections/presets", { bearer }),
+      ),
+    ).toEqual({ presets: [] });
+  });
+
+  test("unknown_id_is_404_not_found", async () => {
+    for (const path of [
+      "/v1/mcp-connections/jira/connect/start",
+      "/v1/mcp-connections/notion/connect/start",
+    ]) {
+      const res = await request(app, "GET", path, { bearer });
+      expect(res.status).toBe(404);
+      expect(await json(res)).toEqual({ error: "not_found" });
+    }
+    expect(
+      (
+        await request(
+          app,
+          "POST",
+          "/v1/mcp-connections/jira/disconnect-my-account",
+          { bearer },
+        )
+      ).status,
+    ).toBe(404);
+  });
+
+  test("no_session_is_401", async () => {
+    expect((await request(app, "GET", "/v1/mcp-connections")).status).toBe(401);
+    expect(
+      (await request(app, "GET", "/v1/mcp-connections/linear/connect/start"))
+        .status,
+    ).toBe(401);
+  });
+});

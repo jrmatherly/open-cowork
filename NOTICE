@@ -109,3 +109,6 @@ packages/contract/src/openwork-client/den-parsers.ts | apps/app/src/app/lib/den.
 packages/contract/src/openwork-client/device-login.ts | apps/app/src/app/lib/den-device-login.ts | verbatim function bodies
 packages/contract/src/openwork-client/device-login.ts | apps/app/src/app/lib/device-login-flow.ts | verbatim function bodies
 packages/contract/src/openwork-client/links.ts | apps/app/src/app/lib/openwork-links.ts | verbatim function bodies
+packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
+packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/react-app/domains/connections/connection-sign-in-problem.ts | verbatim function bodies
+packages/contract/src/openwork-client/mcp-connections.ts | packages/types/src/den/connection-state.ts | verbatim function bodies
