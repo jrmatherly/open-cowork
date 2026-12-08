@@ -1,0 +1,304 @@
+import type { Config } from "@open-cowork/core";
+import { beforeEach, expect, test, vi } from "vitest";
+import { createApp } from "../http/app.js";
+import { seedUser, U1, U2 } from "../testing/identity.js";
+import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import { introspectionResponse } from "./introspect-route.js";
+import {
+  findActiveMcpToken,
+  mintCliToken,
+  mintDesktopToken,
+  mintMcpToken,
+} from "./tokens.js";
+
+vi.mock("./tokens.js", async (importOriginal) => {
+  const m = await importOriginal<typeof import("./tokens.js")>();
+  return { ...m, findActiveMcpToken: vi.fn(m.findActiveMcpToken) };
+});
+
+const CLUSTER = "open-cowork.open-cowork.svc.cluster.local:8080";
+const SECRET = "intro-secret-with:colon+plus%";
+const T0 = new Date("2026-12-08T12:00:00Z");
+const MIN = 60_000;
+const at = (ms: number) => new Date(T0.getTime() + ms);
+const BOTH = ["mcp:read", "mcp:write"] as const;
+
+const basic = (id: string, secret: string) =>
+  `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`;
+
+const withMcp = (config: Config): Config => ({
+  ...config,
+  mcp: {
+    introspection: { clientId: "vmcp-tools", clientSecret: SECRET },
+    namespace: "mcp",
+    policyName: "mcp-policy",
+    vmcpName: "tools",
+    internalPort: 8081,
+  },
+});
+
+forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
+  const cfg = () => withMcp(config);
+  const mcpApp = () => createApp(makeTestDeps({ db, config: cfg() }));
+  const BASE = () => new URL(config.publicUrl).origin;
+
+  // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+  const introspect = async (
+    token: string,
+    auth = basic("vmcp-tools", SECRET),
+  ): Promise<any> => {
+    const res = await request(mcpApp(), "POST", "/oauth/introspect", {
+      host: CLUSTER,
+      form: { token, token_type_hint: "access_token" },
+      headers: { authorization: auth },
+    });
+    return res.json();
+  };
+
+  const setGroups = async (userId: string, groups: string[]) => {
+    await db.kysely
+      .deleteFrom("app.user_groups")
+      .where("user_id", "=", userId)
+      .execute();
+    await db.kysely
+      .insertInto("app.groups")
+      .values(groups.map((name) => ({ name, friendly_name: name })))
+      .onConflict((oc) => oc.column("name").doNothing())
+      .execute();
+    await db.kysely
+      .insertInto("app.user_groups")
+      .values(groups.map((group_name) => ({ user_id: userId, group_name })))
+      .execute();
+  };
+
+  const expiresOf = async (tokenId: string) =>
+    await db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select(["expires_at", "revoked_at"])
+      .where("id", "=", tokenId)
+      .executeTakeFirstOrThrow();
+
+  beforeEach(async () => {
+    await db.kysely.deleteFrom("app.mcp_tokens").execute();
+    await db.kysely.deleteFrom("app.users").execute();
+    await seedUser(db, U1);
+    await seedUser(db, U2);
+    vi.mocked(findActiveMcpToken).mockClear();
+  });
+
+  test("introspect_active_returns_spec_fields_and_live_groups", async () => {
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "desktop",
+      subjectRef: null,
+      scopes: [...BOTH],
+    });
+    await setGroups(U1, ["cowork_users", "Domain Admins"]);
+    const body = await introspect(token);
+    expect(body).toMatchObject({
+      active: true,
+      sub: U1,
+      iss: BASE(),
+      aud: `${BASE()}/mcp/agent/connections/tools`,
+      client_id: "openwork-desktop",
+      scope: "mcp:read mcp:write",
+      email: `${U1}@x.test`,
+      name: U1,
+    });
+    expect(typeof body.exp).toBe("number");
+    expect(typeof body.iat).toBe("number");
+    expect(body.groups).toEqual(["Domain Admins", "cowork_users"].sort());
+    await setGroups(U1, ["cowork_users", "eng"]);
+    expect((await introspect(token)).groups).toEqual(["cowork_users", "eng"]);
+  });
+
+  test("introspect_iss_has_no_trailing_slash", async () => {
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "cli",
+      subjectRef: null,
+      scopes: [...BOTH],
+    });
+    const slashed = { ...cfg(), publicUrl: `${config.publicUrl}/` };
+    const body = await introspectionResponse(db, slashed, token);
+    if (!body.active) throw new Error("inactive");
+    expect(body.iss).toBe(BASE());
+    expect(body.aud).toBe(`${BASE()}/mcp/agent/connections/tools`);
+    expect(body.aud).not.toContain("//mcp");
+  });
+
+  test("introspect_inactive_when_user_left_cowork_users", async () => {
+    const { token } = await mintCliToken(db, U1);
+    await setGroups(U1, ["eng"]);
+    expect(await introspect(token)).toEqual({ active: false });
+  });
+
+  test("introspect_inactive_when_user_disabled_or_deleted", async () => {
+    const a = await mintCliToken(db, U1);
+    await db.kysely
+      .updateTable("app.users")
+      .set({ status: "disabled" })
+      .where("id", "=", U1)
+      .execute();
+    expect(await introspect(a.token)).toEqual({ active: false });
+    const b = await mintCliToken(db, U2);
+    await db.kysely
+      .deleteFrom("app.user_groups")
+      .where("user_id", "=", U2)
+      .execute();
+    await db.kysely.deleteFrom("app.users").where("id", "=", U2).execute();
+    expect(await introspect(b.token)).toEqual({ active: false });
+  });
+
+  test("introspect_inactive_for_unknown_revoked_or_expired", async () => {
+    expect(await introspect(`ocw_m_${"a".repeat(43)}`)).toEqual({
+      active: false,
+    });
+    expect(await introspect("garbage")).toEqual({ active: false });
+    const r = await mintCliToken(db, U1);
+    await db.kysely
+      .updateTable("app.mcp_tokens")
+      .set({ revoked_at: new Date() })
+      .where("id", "=", r.tokenId)
+      .execute();
+    expect(await introspect(r.token)).toEqual({ active: false });
+    const old = await mintCliToken(
+      db,
+      U1,
+      new Date(Date.now() - 73 * 3600_000),
+    );
+    expect(await introspect(old.token)).toEqual({ active: false });
+  });
+
+  test("introspect_rejects_bad_client_auth_without_lookup", async () => {
+    const { token } = await mintCliToken(db, U1);
+    for (const auth of [
+      undefined,
+      basic("vmcp-tools", "wrong"),
+      basic("other", SECRET),
+      "Bearer x",
+    ]) {
+      const res = await request(mcpApp(), "POST", "/oauth/introspect", {
+        host: CLUSTER,
+        form: { token },
+        ...(auth !== undefined && { headers: { authorization: auth } }),
+      });
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "invalid_client" });
+      expect(res.headers.get("www-authenticate")).toBe(
+        'Basic realm="open-cowork"',
+      );
+    }
+    expect(findActiveMcpToken).not.toHaveBeenCalled();
+    expect((await introspect(token)).active).toBe(true);
+  });
+
+  test("introspect_without_mcp_config_is_401_invalid_client", async () => {
+    const { token } = await mintCliToken(db, U1);
+    const res = await request(app, "POST", "/oauth/introspect", {
+      host: CLUSTER,
+      form: { token },
+      headers: { authorization: basic("vmcp-tools", SECRET) },
+    });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "invalid_client" });
+  });
+
+  test("introspect_workload_client_ids", async () => {
+    const cli = await mintCliToken(db, U1);
+    const ws = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "workspace",
+      subjectRef: U1,
+      scopes: [...BOTH],
+    });
+    const auto = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "automation",
+      subjectRef: "a1",
+      scopes: [...BOTH],
+    });
+    expect((await introspect(cli.token)).client_id).toBe("opencode-cli");
+    expect((await introspect(ws.token)).client_id).toBe(`workspace:${U1}`);
+    const a = await introspect(auto.token);
+    expect(a.client_id).toBe("automation:a1");
+    expect(a.sub).toBe(U1);
+  });
+
+  test("jwks_is_empty_key_set", async () => {
+    const res = await request(app, "GET", "/oauth/jwks", { host: CLUSTER });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ keys: [] });
+  });
+
+  test("desktop_successor_first_use_bounds_older_same_session", async () => {
+    const t1 = await mintDesktopToken(db, U1, "A", [...BOTH], T0);
+    const t2 = await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    const t3 = await mintDesktopToken(db, U1, "B", [...BOTH], at(2000));
+    expect(
+      (await introspectionResponse(db, cfg(), t1.token, at(16 * MIN))).active,
+    ).toBe(true);
+    await introspectionResponse(db, cfg(), t2.token, at(3000));
+    expect(
+      (await introspectionResponse(db, cfg(), t1.token, at(16 * MIN))).active,
+    ).toBe(false);
+    const r1 = await expiresOf(t1.tokenId);
+    expect(r1.expires_at.getTime()).toBe(at(3000 + 15 * MIN).getTime());
+    expect(r1.revoked_at).toBeNull();
+    expect(
+      (await introspectionResponse(db, cfg(), t2.token, at(16 * MIN))).active,
+    ).toBe(true);
+    expect(
+      (await introspectionResponse(db, cfg(), t3.token, at(16 * MIN))).active,
+    ).toBe(true);
+  });
+
+  test("older_token_survives_when_successor_never_used", async () => {
+    const t1 = await mintDesktopToken(db, U1, "A", [...BOTH], T0);
+    await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    await introspectionResponse(db, cfg(), t1.token, at(2000));
+    expect(
+      (await introspectionResponse(db, cfg(), t1.token, at(71 * 60 * MIN)))
+        .active,
+    ).toBe(true);
+  });
+
+  test("cap_runs_once_per_token", async () => {
+    const t1 = await mintDesktopToken(db, U1, "A", [...BOTH], T0);
+    const t2 = await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    await introspectionResponse(db, cfg(), t2.token, at(2000));
+    await introspectionResponse(db, cfg(), t2.token, at(2000 + 2 * MIN));
+    expect((await expiresOf(t1.tokenId)).expires_at.getTime()).toBe(
+      at(2000 + 15 * MIN).getTime(),
+    );
+  });
+
+  test("first_use_bound_skips_cli_workload_and_other_users", async () => {
+    const cli = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "cli",
+      subjectRef: "A",
+      scopes: [...BOTH],
+      now: T0,
+    });
+    const ws = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "workspace",
+      subjectRef: "A",
+      scopes: [...BOTH],
+      now: T0,
+    });
+    const other = await mintDesktopToken(db, U2, "A", [...BOTH], T0);
+    const before = await Promise.all(
+      [cli, ws, other].map((t) => expiresOf(t.tokenId)),
+    );
+    const t2 = await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    await introspectionResponse(db, cfg(), t2.token, at(2000));
+    const after = await Promise.all(
+      [cli, ws, other].map((t) => expiresOf(t.tokenId)),
+    );
+    expect(after.map((r) => r.expires_at.getTime())).toEqual(
+      before.map((r) => r.expires_at.getTime()),
+    );
+  });
+});

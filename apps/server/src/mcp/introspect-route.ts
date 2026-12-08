@@ -1,0 +1,160 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { type Config, type Db, sql, withTx } from "@open-cowork/core";
+import { Hono } from "hono";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { accessOf } from "../identity/access.js";
+import { findActiveMcpToken, type McpTokenRow } from "./tokens.js";
+
+export type IntrospectionActive = {
+  active: true;
+  sub: string;
+  iss: string;
+  aud: string;
+  exp: number;
+  iat: number;
+  client_id: string;
+  scope: string;
+  groups: string[];
+  email: string;
+  name: string | null;
+};
+
+const INACTIVE = { active: false } as const;
+const TOUCH_EVERY_MS = 60_000;
+const SESSION_BOUND_MS = 15 * 60_000;
+
+const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
+
+/**
+ * Records use at most once a minute. A desktop token's first use also bounds
+ * the older live desktop tokens of its own session: the stock desktop keeps
+ * only its newest token, so once that one reaches vMCP the rest are dead weight.
+ */
+async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
+  const last = row.last_used_at;
+  if (last !== null && now.getTime() - last.getTime() < TOUCH_EVERY_MS) return;
+  await withTx(db, async (t) => {
+    if (last !== null) {
+      await t
+        .updateTable("app.mcp_tokens")
+        .set({ last_used_at: now })
+        .where("id", "=", row.id)
+        .execute();
+      return;
+    }
+    // Only the introspection that sets last_used_at first runs the bound.
+    const first = await t
+      .updateTable("app.mcp_tokens")
+      .set({ last_used_at: now })
+      .where("id", "=", row.id)
+      .where("last_used_at", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    if (
+      first === undefined ||
+      row.client_kind !== "desktop" ||
+      row.subject_ref === null
+    ) {
+      return;
+    }
+    const bound = new Date(now.getTime() + SESSION_BOUND_MS);
+    await t
+      .updateTable("app.mcp_tokens")
+      .set({ expires_at: sql<Date>`least(expires_at, ${bound})` })
+      .where("client_kind", "=", "desktop")
+      .where("user_id", "=", row.user_id)
+      .where("subject_ref", "=", row.subject_ref)
+      .where("created_at", "<", row.created_at)
+      .where("revoked_at", "is", null)
+      .where("expires_at", ">", now)
+      .execute();
+  });
+}
+
+/** RFC 7662 answer for `token`, with live groups; inactive unless the owner is a current member. */
+export async function introspectionResponse(
+  db: Db,
+  config: Config,
+  token: string,
+  now: Date = new Date(),
+): Promise<IntrospectionActive | typeof INACTIVE> {
+  const row = await findActiveMcpToken(db, token, now);
+  if (row === null) return INACTIVE;
+  const access = await accessOf(db, config, row.user_id);
+  if (access === null || !access.isMember) return INACTIVE;
+  await recordUse(db, row, now);
+  const origin = new URL(config.publicUrl).origin;
+  return {
+    active: true,
+    sub: row.user_id,
+    iss: origin,
+    aud: `${origin}/mcp/agent/connections/tools`,
+    exp: seconds(row.expires_at),
+    iat: seconds(row.created_at),
+    client_id: row.client_id,
+    scope: row.scopes.join(" "),
+    // Code-point order, so the claim doesn't depend on the database's collation.
+    groups: [...access.groups].sort(),
+    email: access.user.email,
+    name: access.user.name,
+  };
+}
+
+const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
+const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
+
+/** The `id:secret` pair of an HTTP Basic header, each half URL-decoded (RFC 6749 §2.3.1). */
+function basicCredentials(
+  header: string | undefined,
+): { id: string; secret: string } | null {
+  const m = /^Basic ([A-Za-z0-9+/=]+)$/i.exec(header ?? "");
+  if (m === null) return null;
+  const pair = Buffer.from(m[1] as string, "base64").toString("utf8");
+  const colon = pair.indexOf(":");
+  if (colon < 0) return null;
+  try {
+    return {
+      id: decodeURIComponent(pair.slice(0, colon)),
+      secret: decodeURIComponent(pair.slice(colon + 1)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** `POST /oauth/introspect` for vMCP, and the empty `GET /oauth/jwks` that lets it skip OIDC discovery. */
+export function introspectRoutes(deps: ServerDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.post("/oauth/introspect", async (c) => {
+    const mcp = deps.config.mcp;
+    const creds = basicCredentials(c.req.header("authorization"));
+    const ok =
+      mcp !== undefined &&
+      creds !== null &&
+      // Both run, so the timing never says which half was wrong.
+      [
+        same(creds.id, mcp.introspection.clientId),
+        same(creds.secret, mcp.introspection.clientSecret),
+      ].every(Boolean);
+    if (!ok) {
+      return c.json({ error: "invalid_client" }, 401, {
+        "www-authenticate": 'Basic realm="open-cowork"',
+      });
+    }
+    const form = new URLSearchParams(await c.req.text());
+    const token = form.get("token") ?? "";
+    return c.json(
+      await introspectionResponse(
+        deps.db,
+        deps.config,
+        token,
+        new Date(deps.now()),
+      ),
+    );
+  });
+
+  app.get("/oauth/jwks", (c) => c.json({ keys: [] }));
+
+  return app;
+}
