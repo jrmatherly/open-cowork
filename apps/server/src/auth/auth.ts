@@ -11,6 +11,46 @@ import {
 } from "../identity/claims.js";
 import { linkAccount } from "../identity/login.js";
 
+// new code: Better Auth's own bound for the discovery retry a sign-in runs.
+const DISCOVERY_TIMEOUT_MS = 10_000;
+
+// new code: Better Auth 1.7.29 has no startup discovery timeout option.
+/**
+ * Bounds genericOAuth's startup discovery, which Better Auth runs with no
+ * timeout while every request awaits it: a Pocket ID that accepts and never
+ * answers would hold them all. Past the bound, init leaves every provider to
+ * the plugin's own retry, which the next sign-in runs with a 10 s timeout.
+ */
+function boundDiscovery<P extends ReturnType<typeof genericOAuth>>(
+  plugin: P,
+  ms: number,
+): P {
+  const { init } = plugin;
+  return {
+    ...plugin,
+    init: (ctx) => {
+      let timer: NodeJS.Timeout | undefined;
+      const timedOut = new Promise<Awaited<ReturnType<typeof init>>>((r) => {
+        timer = setTimeout(() => {
+          ctx.logger.warn(
+            "Pocket ID discovery timed out; sign-in will retry it",
+          );
+          r({
+            context: {
+              genericOAuthPendingDiscovery: new Map(
+                plugin.options.config.map((c) => [c.providerId, c]),
+              ),
+            },
+          } as Awaited<ReturnType<typeof init>>);
+        }, ms);
+      });
+      return Promise.race([init(ctx), timedOut]).finally(() =>
+        clearTimeout(timer),
+      );
+    },
+  };
+}
+
 /**
  * A Better Auth instance for one host, with no password sign-in. With
  * `onLogin` it signs in through Pocket ID; without it (migrations) no
@@ -23,36 +63,40 @@ export function createAuth(deps: {
   cookiePrefix?: "ocw" | "ocw-admin";
   log?: (line: string) => void;
   onLogin?: (c: PocketClaims) => Promise<unknown>;
+  discoveryTimeoutMs?: number;
 }) {
   const { config, db, log, baseURL, onLogin } = deps;
   const cookiePrefix = deps.cookiePrefix ?? "ocw";
   const trustedProxies = config.clientIpTrustedProxies;
   // new code: Pocket ID through genericOAuth; the claims and the membership gate are ours.
   const pocketId = (login: (c: PocketClaims) => Promise<unknown>) =>
-    genericOAuth({
-      config: [
-        {
-          providerId: POCKET_PROVIDER_ID,
-          clientId: config.pocketId.clientId,
-          clientSecret: config.pocketId.clientSecret,
-          discoveryUrl: `${config.pocketId.issuer}/.well-known/openid-configuration`,
-          scopes: [...OIDC_SCOPES],
-          pkce: true,
-          authentication: "basic",
-          requireIdTokenVerification: true,
-          // Never throws: a throw here is a bare 500, not a redirect. The gate is user.validateUserInfo below.
-          mapProfileToUser: async (profile) => {
-            const c = parsePocketClaims(profile);
-            if (c) await login(c);
-            return {
-              email: c?.email ?? String(profile.email ?? ""),
-              name: c?.name ?? c?.email ?? "",
-              emailVerified: profile.email_verified === true,
-            };
+    boundDiscovery(
+      genericOAuth({
+        config: [
+          {
+            providerId: POCKET_PROVIDER_ID,
+            clientId: config.pocketId.clientId,
+            clientSecret: config.pocketId.clientSecret,
+            discoveryUrl: `${config.pocketId.issuer}/.well-known/openid-configuration`,
+            scopes: [...OIDC_SCOPES],
+            pkce: true,
+            authentication: "basic",
+            requireIdTokenVerification: true,
+            // Never throws: a throw here is a bare 500, not a redirect. The gate is user.validateUserInfo below.
+            mapProfileToUser: async (profile) => {
+              const c = parsePocketClaims(profile);
+              if (c) await login(c);
+              return {
+                email: c?.email ?? String(profile.email ?? ""),
+                name: c?.name ?? c?.email ?? "",
+                emailVerified: profile.email_verified === true,
+              };
+            },
           },
-        },
-      ],
-    });
+        ],
+      }),
+      deps.discoveryTimeoutMs ?? DISCOVERY_TIMEOUT_MS,
+    );
   return betterAuth({
     // Its messages only: an argument can be an error carrying database text or
     // a value. A message is quoted, so a request value in it with a newline
