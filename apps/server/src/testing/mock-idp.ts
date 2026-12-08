@@ -28,6 +28,8 @@ type Grant = {
 
 export type MockIdp = {
   issuer: string;
+  // new code: the users authorize picks from; a test may change them between logins.
+  users: MockUser[];
   // new code: what each authorize request asked for, oldest first.
   authorizeRequests: Record<string, string>[];
   close(): Promise<void>;
@@ -207,6 +209,7 @@ export async function startMockIdp(opts: {
   issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     issuer,
+    users: opts.users,
     authorizeRequests,
     close: () =>
       new Promise<void>((resolve, reject) =>
@@ -240,7 +243,10 @@ export async function runLogin(
   authorizeRequest: Record<string, string>;
 }> {
   lastIp += 1;
-  const headers = { [testConfig.clientIpHeader]: `10.0.0.${lastIp}` };
+  const n = lastIp;
+  const headers = {
+    [testConfig.clientIpHeader]: `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}`,
+  };
   const { host } = opts;
   let authorizeUrl: string | null;
   let started: Response;

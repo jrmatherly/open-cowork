@@ -83,6 +83,23 @@ forEachServerEngine(
       // auth reads ocw.session_token only.
       expect(await (await get(PUBLIC)).json()).toBeNull();
     });
+
+    test("a returning member who lost cowork-users is not_member and gets no session", async () => {
+      await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      const u1 = idp.users.find((u) => u.sub === U1);
+      if (u1 === undefined) throw new Error("U1 missing from the mock");
+      const groups = u1.groups;
+      u1.groups = [];
+      try {
+        const before = await authSessions(db);
+        const r = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+        expect(r.location).toMatch(/^\/auth\/error\?error=not_member/);
+        expect(r.cookie).toBeNull();
+        expect(await authSessions(db)).toBe(before);
+      } finally {
+        u1.groups = groups;
+      }
+    });
   },
   {
     idp: [

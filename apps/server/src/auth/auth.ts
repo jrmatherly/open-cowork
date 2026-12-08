@@ -82,7 +82,7 @@ export function createAuth(deps: {
     },
     emailAndPassword: { enabled: false },
     plugins: onLogin ? [pocketId(onLogin)] : [],
-    // Runs inside Better Auth's user+account transaction, so it never touches db (PGlite would deadlock).
+    // new code: the membership gate. It runs inside Better Auth's user+account transaction, so it never touches db (PGlite would deadlock).
     user: {
       validateUserInfo: ({ source }) => {
         const c = parsePocketClaims(source.oauth?.profile);
@@ -95,7 +95,7 @@ export function createAuth(deps: {
     account: {
       // Encrypts the provider's access and refresh tokens at rest; the ID token stays plaintext.
       encryptOAuthTokens: true,
-      // A reused email lands on account_not_linked instead of joining another sub's user.
+      // new code: a reused email lands on account_not_linked instead of joining another sub's user.
       accountLinking: { disableImplicitLinking: true },
     },
     session: {
@@ -105,6 +105,7 @@ export function createAuth(deps: {
     },
     rateLimit: { enabled: true, storage: "database" },
     advanced: {
+      // new code: distinct cookie names per host, so one instance never reads the other's session.
       cookiePrefix,
       useSecureCookies: !isLocalhost(baseURL),
       ipAddress: {

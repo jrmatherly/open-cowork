@@ -8,6 +8,7 @@ export type ServerDeps = {
   db: Db;
   /** The public host's instance: cookies `ocw.*`. */
   auth: Auth;
+  // new code: the admin host has its own Better Auth instance.
   /** The admin host's instance: cookies `ocw-admin.*`. */
   adminAuth: Auth;
   log: (line: string) => void;
