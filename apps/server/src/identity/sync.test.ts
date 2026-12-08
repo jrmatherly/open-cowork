@@ -26,6 +26,11 @@ import { recordLogin } from "./login.js";
 import { createPocketIdAdmin, PocketIdError } from "./pocket-id.js";
 import { startDirectorySync, syncDirectory } from "./sync.js";
 
+const bound = (t: object, key: string | symbol): unknown => {
+  const v: unknown = Reflect.get(t, key);
+  return typeof v === "function" ? v.bind(t) : v;
+};
+
 forEachServerEngine("sync", ({ deps, db, config }) => {
   afterEach(() => {
     deps.accessRevoked.length = 0;
@@ -221,6 +226,34 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
       ended.find((r) => r.targetId === id)?.after;
     expect(reasonOf(U5)).toEqual({ reason: "disabled" });
     expect(reasonOf(U4)).toEqual({ reason: "not_member" });
+  });
+
+  test("a failing convergence query still ends the run's own users", async () => {
+    await recordLogin(deps, member(U1));
+    await recordLogin(deps, member(U2));
+    await createDesktopSessionRow(db, U1);
+    const lines: string[] = [];
+    const k = deps.db.kysely;
+    // Only the convergence query reads "app.users as u".
+    const kysely = new Proxy(k, {
+      get: (t, key) =>
+        key === "selectFrom"
+          ? (from: string) => {
+              if (from === "app.users as u") throw new TypeError("db down");
+              return t.selectFrom(from as "app.users");
+            }
+          : bound(t, key),
+    });
+    deps.pocketId = fakePocket([pocketUser(U2, { groups: ["cowork-users"] })]);
+    const r = await syncDirectory({
+      ...deps,
+      db: { ...deps.db, kysely },
+      log: (l) => lines.push(l),
+    });
+    expect(r.ok && r.ended).toContain(U1);
+    expect(await liveDesktopSessions(db, U1)).toBe(0);
+    expect(lines).toContain("error: identity.sync converge TypeError");
+    expect(lines.join("\n")).not.toContain("db down");
   });
 
   test("overlapping runs are skipped", async () => {

@@ -152,7 +152,7 @@ export function pocketUser(
   };
 }
 
-/** An active user with `groups`, written directly, with no login audit row. */
+/** A user (active unless `status` is given) with `groups`, written directly, with no login audit row. */
 export async function seedUser(
   db: Db,
   id: string,

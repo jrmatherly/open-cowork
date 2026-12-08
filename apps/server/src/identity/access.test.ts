@@ -1,3 +1,4 @@
+import { hashToken } from "@open-cowork/core";
 import { afterEach, expect, test } from "vitest";
 import {
   betterAuthSessions,
@@ -13,6 +14,7 @@ import {
   seedUser,
   U1,
   U2,
+  U3,
   U5,
 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
@@ -96,6 +98,37 @@ forEachServerEngine(
         after: { reason: "removed" },
         result: "ok",
       });
+    });
+
+    test("endAccess keeps a used grant, a pending code and a denied code", async () => {
+      await seedUser(db, U3);
+      const used = await insertGrant(db, U3);
+      await db.kysely
+        .updateTable("app.handoff_grants")
+        .set({ used_at: new Date() })
+        .where("sha256", "=", hashToken(used))
+        .execute();
+      const pending = await insertDeviceCode(db);
+      const denied = await insertDeviceCode(db, {
+        userId: U3,
+        status: "denied",
+      });
+      await endAccess(deps, U3, "removed");
+      expect(
+        await db.kysely
+          .selectFrom("app.handoff_grants")
+          .select("used_at")
+          .where("sha256", "=", hashToken(used))
+          .executeTakeFirst(),
+      ).toMatchObject({ used_at: expect.any(Date) });
+      const codes = await db.kysely
+        .selectFrom("app.device_codes")
+        .select("user_code")
+        .where("user_code", "in", [pending, denied])
+        .execute();
+      expect(codes.map((c) => c.user_code).sort()).toEqual(
+        [pending, denied].sort(),
+      );
     });
   },
   {

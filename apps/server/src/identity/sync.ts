@@ -267,9 +267,14 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
   deps.log(line);
 
   const done = new Set(ended.map((e) => e.id));
-  const leftover = (await unrevokedNonMembers(deps)).filter(
-    (e) => !done.has(e.id),
-  );
+  let leftover: Ended[] = [];
+  try {
+    leftover = (await unrevokedNonMembers(deps)).filter((e) => !done.has(e.id));
+  } catch (err) {
+    // The next run converges; this run's own users must still be ended.
+    const name = err instanceof Error ? err.name : "unknown";
+    deps.log(`error: identity.sync converge ${name}`);
+  }
   const all = [...ended, ...leftover];
   for (const e of all) {
     try {
