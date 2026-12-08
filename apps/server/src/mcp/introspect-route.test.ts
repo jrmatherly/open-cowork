@@ -42,10 +42,10 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
   const mcpApp = () => createApp(makeTestDeps({ db, config: cfg() }));
   const BASE = () => new URL(config.publicUrl).origin;
 
-  // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
   const introspect = async (
     token: string,
     auth = basic("vmcp-tools", SECRET),
+    // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
   ): Promise<any> => {
     const res = await request(mcpApp(), "POST", "/oauth/introspect", {
       host: CLUSTER,

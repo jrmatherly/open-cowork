@@ -3,7 +3,11 @@ import { type Config, type Db, sql, withTx } from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
-import { findActiveMcpToken, type McpTokenRow } from "./tokens.js";
+import {
+  findActiveMcpToken,
+  MCP_TOOLS_URL,
+  type McpTokenRow,
+} from "./tokens.js";
 
 export type IntrospectionActive = {
   active: true;
@@ -88,7 +92,7 @@ export async function introspectionResponse(
     active: true,
     sub: row.user_id,
     iss: origin,
-    aud: `${origin}/mcp/agent/connections/tools`,
+    aud: MCP_TOOLS_URL(origin),
     exp: seconds(row.expires_at),
     iat: seconds(row.created_at),
     client_id: row.client_id,

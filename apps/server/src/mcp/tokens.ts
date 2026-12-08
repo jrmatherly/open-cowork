@@ -132,3 +132,75 @@ export async function findActiveMcpToken(
     .executeTakeFirst();
   return row ?? null;
 }
+
+export type WorkloadSubject =
+  | { kind: "workspace"; userId: string }
+  | { kind: "automation"; userId: string; automationId: string };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `<origin>/mcp/agent/connections/tools`: the `tools` MCP entry and the token audience. */
+export function MCP_TOOLS_URL(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/mcp/agent/connections/tools`;
+}
+
+/** A token for a workspace or automation pod. Earlier tokens keep their 72 h: a running pod still holds one. */
+export function mintWorkloadToken(
+  db: Db,
+  subject: WorkloadSubject,
+  now?: Date,
+): Promise<MintedToken> {
+  return mintMcpToken(db, {
+    userId: subject.userId,
+    clientKind: subject.kind,
+    subjectRef:
+      subject.kind === "workspace" ? subject.userId : subject.automationId,
+    scopes: [...MCP_SCOPES],
+    now,
+  });
+}
+
+/** Revokes every live token of one workspace or automation now; returns how many. */
+export async function revokeWorkloadTokens(
+  db: Db,
+  subject: { kind: "workspace" | "automation"; subjectRef: string },
+  now: Date = new Date(),
+): Promise<number> {
+  const r = await db.kysely
+    .updateTable("app.mcp_tokens")
+    .set({ revoked_at: now })
+    .where("client_kind", "=", subject.kind)
+    .where("subject_ref", "=", subject.subjectRef)
+    .where("revoked_at", "is", null)
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows);
+}
+
+/** Workloads whose newest live token ends within `marginMs` of `now`. */
+export async function workloadTokensDueForRotation(
+  db: Db,
+  now: Date,
+  marginMs: number = DAY_MS,
+): Promise<WorkloadSubject[]> {
+  const rows = await db.kysely
+    .selectFrom("app.mcp_tokens")
+    .select(["client_kind", "user_id", "subject_ref"])
+    .select((eb) => eb.fn.max("expires_at").as("newest"))
+    .where("client_kind", "in", ["workspace", "automation"])
+    .where("revoked_at", "is", null)
+    .where("expires_at", ">", now)
+    .groupBy(["client_kind", "user_id", "subject_ref"])
+    .execute();
+  const cutoff = now.getTime() + marginMs;
+  return rows
+    .filter((r) => new Date(r.newest).getTime() <= cutoff)
+    .map((r) =>
+      r.client_kind === "workspace"
+        ? { kind: "workspace" as const, userId: r.user_id }
+        : {
+            kind: "automation" as const,
+            userId: r.user_id,
+            automationId: r.subject_ref ?? "",
+          },
+    );
+}
