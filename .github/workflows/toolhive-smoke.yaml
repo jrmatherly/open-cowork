@@ -51,3 +51,6 @@ jobs:
           install_only: true
       - run: apps/server/test/toolhive-smoke/setup.sh "$TOOLHIVE_VERSION"
       - run: node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
+      # The token-exchange spike (Task 15) on the same cluster: the upgrade guard for per-user upstream OAuth.
+      - run: apps/server/test/toolhive-smoke/exchange/setup.sh
+      - run: node --experimental-strip-types apps/server/test/toolhive-smoke/exchange/run.ts

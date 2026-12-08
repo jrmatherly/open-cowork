@@ -1,0 +1,242 @@
+# Token-exchange spike (P4 Task 15). Namespace `xchg` must exist, with ConfigMaps
+# `xchg-stubs` (stub-introspect.mjs, stub-sts.mjs, echo-mcp.mjs) and `smoke-helper`
+# (helper-rpc.js, helper-entry.mjs); see ../README.md.
+apiVersion: v1
+kind: Secret
+metadata: { name: mcp-introspection, namespace: xchg }
+stringData: { client-secret: smoke-secret, exchange-client-secret: xchg-secret }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: stub-introspect, namespace: xchg }
+spec:
+  selector: { matchLabels: { app: stub-introspect } }
+  template:
+    metadata: { labels: { app: stub-introspect } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/stub-introspect.mjs]
+          ports: [{ containerPort: 8080 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: xchg-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: stub-introspect, namespace: xchg }
+spec:
+  selector: { app: stub-introspect }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: stub-sts, namespace: xchg }
+spec:
+  selector: { matchLabels: { app: stub-sts } }
+  template:
+    metadata: { labels: { app: stub-sts } }
+    spec:
+      containers:
+        - name: sts
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/stub-sts.mjs]
+          ports: [{ containerPort: 8081 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: xchg-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: stub-sts, namespace: xchg }
+spec:
+  selector: { app: stub-sts }
+  ports: [{ port: 8081, targetPort: 8081 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: echo-mcp, namespace: xchg }
+spec:
+  selector: { matchLabels: { app: echo-mcp } }
+  template:
+    metadata: { labels: { app: echo-mcp } }
+    spec:
+      containers:
+        - name: echo
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/echo-mcp.mjs]
+          ports: [{ containerPort: 8080 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: xchg-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: echo-mcp, namespace: xchg }
+spec:
+  selector: { app: echo-mcp }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: smoke-helper, namespace: xchg }
+spec:
+  selector: { matchLabels: { app: smoke-helper } }
+  template:
+    metadata: { labels: { app: smoke-helper } }
+    spec:
+      containers:
+        - name: helper
+          image: docker.io/library/node:24-slim
+          command: [node, /helper/helper-entry.mjs]
+          ports: [{ containerPort: 8081 }]
+          volumeMounts: [{ name: helper, mountPath: /helper }]
+      volumes: [{ name: helper, configMap: { name: smoke-helper } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: smoke-helper, namespace: xchg }
+spec:
+  selector: { app: smoke-helper }
+  ports: [{ port: 8081, targetPort: 8081 }]
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPGroup
+metadata: { name: tools, namespace: xchg }
+spec: { description: Exchange spike }
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPExternalAuthConfig
+metadata: { name: upstream-a, namespace: xchg }
+spec:
+  type: tokenExchange
+  tokenExchange:
+    tokenUrl: http://stub-sts.xchg.svc.cluster.local:8081/oauth/token
+    clientId: vmcp-tools
+    clientSecretRef: { name: mcp-introspection, key: exchange-client-secret }
+    audience: urn:open-cowork:upstream:a
+    subjectTokenType: access_token
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPExternalAuthConfig
+metadata: { name: upstream-b, namespace: xchg }
+spec:
+  type: tokenExchange
+  tokenExchange:
+    tokenUrl: http://stub-sts.xchg.svc.cluster.local:8081/oauth/token
+    clientId: vmcp-tools
+    clientSecretRef: { name: mcp-introspection, key: exchange-client-secret }
+    audience: urn:open-cowork:upstream:b
+    subjectTokenType: access_token
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: echo-a, namespace: xchg }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://echo-mcp.xchg.svc.cluster.local:8080/mcp
+  allowPrivateEndpoint: true
+  externalAuthConfigRef: { name: upstream-a }
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: echo-b, namespace: xchg }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://echo-mcp.xchg.svc.cluster.local:8080/mcp
+  allowPrivateEndpoint: true
+  externalAuthConfigRef: { name: upstream-b }
+---
+# Stands in for deepwiki and context7: no auth config, so vMCP must send no bearer.
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: echo-plain, namespace: xchg }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://echo-mcp.xchg.svc.cluster.local:8080/mcp
+  allowPrivateEndpoint: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: openwork-helper, namespace: xchg }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://smoke-helper.xchg.svc.cluster.local:8081/mcp/helper
+  allowPrivateEndpoint: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPOIDCConfig
+metadata: { name: open-cowork, namespace: xchg }
+spec:
+  type: inline
+  inline:
+    issuer: https://cowork.example.com
+    introspectionUrl: http://stub-introspect.xchg.svc.cluster.local:8080/oauth/introspect
+    jwksUrl: http://stub-introspect.xchg.svc.cluster.local:8080/oauth/jwks
+    clientId: vmcp-tools
+    clientSecretRef: { name: mcp-introspection, key: client-secret }
+    jwksAllowPrivateIP: true
+    insecureAllowHTTP: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPAuthzConfig
+metadata: { name: mcp-policy, namespace: xchg }
+spec:
+  type: cedarv1
+  config:
+    policies:
+      - '@id("default-deny-anchor") permit(principal, action, resource) when { false };'
+    entities_json: "[]"
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: VirtualMCPServer
+metadata: { name: tools, namespace: xchg }
+spec:
+  groupRef: { name: tools }
+  config:
+    aggregation:
+      conflictResolution: prefix
+      conflictResolutionConfig: { prefixFormat: "{workload}_" }
+      tools:
+        - { workload: openwork-helper, excludeAll: true }
+    compositeTools:
+      - name: search_capabilities
+        description: Search the tools your organization granted you.
+        parameters:
+          type: object
+          properties: { query: { type: string }, intent: { type: string } }
+        steps:
+          - id: s
+            tool: openwork-helper.search_capabilities
+            arguments:
+              { query: "{{.params.query}}", intent: "{{.params.intent}}" }
+      - name: execute_capability
+        description: Run one granted tool by name.
+        parameters:
+          type: object
+          properties: { name: { type: string }, arguments: { type: object } }
+          required: [name]
+        steps:
+          - id: e
+            tool: openwork-helper.execute_capability
+            arguments:
+              {
+                name: "{{.params.name}}",
+                arguments: "{{json .params.arguments}}",
+              }
+  incomingAuth:
+    type: oidc
+    oidcConfigRef:
+      name: open-cowork
+      audience: https://cowork.example.com/mcp/agent/connections/tools
+      resourceUrl: https://cowork.example.com/mcp/agent/connections/tools
+    authzConfigRef: { name: mcp-policy }
+  outgoingAuth: { source: discovered }
+  podTemplateSpec:
+    spec:
+      containers:
+        - name: vmcp
+          env:
+            - { name: INSECURE_DISABLE_URL_VALIDATION, value: "true" }

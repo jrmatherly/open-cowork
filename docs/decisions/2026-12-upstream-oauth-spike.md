@@ -1,0 +1,33 @@
+# Upstream OAuth: token-exchange spike results
+
+This page records what the ToolHive token-exchange spike measured, and which fallback each result chose. The spike runs vMCP against a stub token service in kind, from `apps/server/test/toolhive-smoke/exchange/`, and its runner is the guard for every ToolHive upgrade.
+
+## Setup
+
+- ToolHive operator and CRD charts 0.77.0, in kind, with Envoy Gateway v1.10.0 installed by the shared smoke set-up.
+- Three backends behind one `VirtualMCPServer`: two with a `tokenExchange` auth config (audiences `urn:open-cowork:upstream:a` and `…:b`), and one with none, standing in for the shared-credential backends.
+- A stub token service on plain HTTP. It answers user A's token for audience `a` only, refuses user B for both audiences with `invalid_grant`, and answers `client_credentials` with a non-secret probe token.
+
+## Results (2026-12-08)
+
+| Item | Result | What it means |
+|---|---|---|
+| `subject_token` | Pass | vMCP sends the caller's own bearer as `subject_token`, with `subject_token_type` in URN form, a `requested_token_type`, the configured `audience` and HTTP Basic client authentication. |
+| `injected_bearer` | Pass | The backend receives `Bearer <exchanged token>`. |
+| `plain_backend_gets_no_bearer` | Pass | A backend with no auth config receives no `Authorization` header, so a user's open-cowork token never reaches a third-party host. |
+| `failure_isolation` | Pass | A backend whose exchange fails (`invalid_grant`) is left out of that user's `tools/list`; the session stays usable for the others. No placeholder token is needed. |
+| `all_backends_fail` | Pass | With every exchange refused, `initialize` still answers 200 and the session lists the two composite tools only. No shared-credential backend is needed to keep sessions alive. |
+| `composites_beside_exchange_backends` | Pass | The composite tools sit beside exchange backends, the desktop probe replay passes, and the helper gets no exchange. |
+| `http_token_url` | Pass | An `http://` token URL is accepted and used. No certificate is needed for the internal token service. |
+| `exchange_per_call` | Pass | No caching: 18 exchanges for 3 tool calls, about 6 per call, because vMCP exchanges on every backend HTTP request. Revocation takes effect on the next request. |
+| `health_probe` | Info | About 16 `client_credentials` requests a minute for two exchange backends. The token service must answer them at once and without a database lookup. |
+| `cedar_backend_id` | Pass | Cedar's `Backend::"<id>"` is the `MCPServerEntry` name: removing the grant on one entry gives 403 on its tools, and restoring it gives 200. |
+
+## Fallbacks taken
+
+None. Every item that had a fallback passed, so the token service answers `invalid_grant` for a user who has not connected, uses plain HTTP, and needs no shared-credential backend.
+
+## Not measured here
+
+- The workspace's own Connections panel: there is no workspace image yet, so this is deferred to the workspaces work. Until then `/connections` is the workspace path.
+- Real providers, which the live acceptance run covers.
