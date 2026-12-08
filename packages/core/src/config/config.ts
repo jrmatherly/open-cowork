@@ -30,6 +30,25 @@ export type Config = {
   port: number;
   clientIpHeader: string;
   clientIpTrustedProxies: string[];
+  /** Present only when MCP_INTROSPECTION_CLIENT_SECRET is set; absent turns the MCP control plane off. */
+  mcp?: {
+    introspection: { clientId: string; clientSecret: string };
+    namespace: string;
+    policyName: string;
+    vmcpName: string;
+    exchangeClientSecret?: string;
+    internalPort: number;
+  };
+  /** One block per provider whose client id and secret are both set. */
+  upstream?: UpstreamClients;
+};
+
+export type UpstreamClient = { clientId: string; clientSecret: string };
+export type UpstreamClients = {
+  github?: UpstreamClient;
+  google?: UpstreamClient;
+  microsoft?: UpstreamClient & { tenantId: string };
+  slack?: UpstreamClient;
 };
 
 const AUTH_SECRET_ENTRY = /^(\d+):(.{32,})$/;
@@ -142,6 +161,22 @@ const schema = z
       .default("")
       .transform(list)
       .pipe(z.array(ipOrCidr)),
+    MCP_INTROSPECTION_CLIENT_ID: nonEmpty.default("vmcp-tools"),
+    MCP_INTROSPECTION_CLIENT_SECRET: nonEmpty.optional(),
+    MCP_NAMESPACE: nonEmpty.default("mcp"),
+    MCP_POLICY_NAME: nonEmpty.default("mcp-policy"),
+    MCP_VMCP_NAME: nonEmpty.default("tools"),
+    MCP_EXCHANGE_CLIENT_SECRET: nonEmpty.optional(),
+    INTERNAL_PORT: z.coerce.number().int().min(1).max(65535).default(8081),
+    UPSTREAM_GITHUB_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_GITHUB_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_GOOGLE_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_GOOGLE_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_MICROSOFT_TENANT_ID: z.uuid().optional(),
+    UPSTREAM_MICROSOFT_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_MICROSOFT_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_SLACK_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_SLACK_CLIENT_SECRET: nonEmpty.optional(),
   })
   .superRefine((v, ctx) => {
     // A failed field refine doesn't stop this from running, so the raw value can still be unparsable.
@@ -154,6 +189,39 @@ const schema = z
       });
     }
   });
+
+function client(
+  clientId: string | undefined,
+  clientSecret: string | undefined,
+): UpstreamClient | undefined {
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
+}
+
+type Env = z.output<typeof schema>;
+
+function upstreamOf(v: Env): UpstreamClients | undefined {
+  const ms = client(
+    v.UPSTREAM_MICROSOFT_CLIENT_ID,
+    v.UPSTREAM_MICROSOFT_CLIENT_SECRET,
+  );
+  const all: UpstreamClients = {
+    github: client(
+      v.UPSTREAM_GITHUB_CLIENT_ID,
+      v.UPSTREAM_GITHUB_CLIENT_SECRET,
+    ),
+    google: client(
+      v.UPSTREAM_GOOGLE_CLIENT_ID,
+      v.UPSTREAM_GOOGLE_CLIENT_SECRET,
+    ),
+    microsoft:
+      ms && v.UPSTREAM_MICROSOFT_TENANT_ID
+        ? { ...ms, tenantId: v.UPSTREAM_MICROSOFT_TENANT_ID }
+        : undefined,
+    slack: client(v.UPSTREAM_SLACK_CLIENT_ID, v.UPSTREAM_SLACK_CLIENT_SECRET),
+  };
+  const set = Object.entries(all).filter(([, c]) => c !== undefined);
+  return set.length > 0 ? Object.fromEntries(set) : undefined;
+}
 
 /** Reads and validates the whole environment. Errors name variables, never values. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -181,5 +249,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: v.PORT,
     clientIpHeader: v.CLIENT_IP_HEADER,
     clientIpTrustedProxies: v.CLIENT_IP_TRUSTED_PROXIES,
+    mcp: v.MCP_INTROSPECTION_CLIENT_SECRET
+      ? {
+          introspection: {
+            clientId: v.MCP_INTROSPECTION_CLIENT_ID,
+            clientSecret: v.MCP_INTROSPECTION_CLIENT_SECRET,
+          },
+          namespace: v.MCP_NAMESPACE,
+          policyName: v.MCP_POLICY_NAME,
+          vmcpName: v.MCP_VMCP_NAME,
+          exchangeClientSecret: v.MCP_EXCHANGE_CLIENT_SECRET,
+          internalPort: v.INTERNAL_PORT,
+        }
+      : undefined,
+    upstream: upstreamOf(v),
   };
 }

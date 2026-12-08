@@ -189,3 +189,59 @@ test("error names variables, never values", () => {
     expect(String(e)).toMatch(/POCKET_ID_CLIENT_SECRET/);
   }
 });
+
+test("mcp_config_absent_without_introspection_secret", () => {
+  expect(loadConfig(base).mcp).toBeUndefined();
+  expect(loadConfig({ ...base, MCP_NAMESPACE: "x" }).mcp).toBeUndefined();
+});
+
+test("mcp_config_defaults_and_file_variants", () => {
+  const c = loadConfig({
+    ...base,
+    MCP_INTROSPECTION_CLIENT_SECRET_FILE: secretFile("intro-secret\n"),
+  });
+  expect(c.mcp).toEqual({
+    introspection: { clientId: "vmcp-tools", clientSecret: "intro-secret" },
+    namespace: "mcp",
+    policyName: "mcp-policy",
+    vmcpName: "tools",
+    exchangeClientSecret: undefined,
+    internalPort: 8081,
+  });
+  const d = loadConfig({
+    ...base,
+    MCP_INTROSPECTION_CLIENT_SECRET: "s",
+    MCP_EXCHANGE_CLIENT_SECRET: "x",
+    INTERNAL_PORT: "9091",
+  });
+  expect(d.mcp?.exchangeClientSecret).toBe("x");
+  expect(d.mcp?.internalPort).toBe(9091);
+});
+
+test("upstream_config_per_provider_and_tenant_uuid", () => {
+  expect(loadConfig(base).upstream).toBeUndefined();
+  const c = loadConfig({
+    ...base,
+    UPSTREAM_GITHUB_CLIENT_ID: "gh-id",
+    UPSTREAM_GITHUB_CLIENT_SECRET: "gh-secret",
+    UPSTREAM_SLACK_CLIENT_ID: "only-id",
+  });
+  expect(c.upstream).toEqual({
+    github: { clientId: "gh-id", clientSecret: "gh-secret" },
+  });
+  const tenantId = "0b6f3c1e-2a4d-4c8e-9f10-1234567890ab";
+  const m = loadConfig({
+    ...base,
+    UPSTREAM_MICROSOFT_TENANT_ID: tenantId,
+    UPSTREAM_MICROSOFT_CLIENT_ID: "ms-id",
+    UPSTREAM_MICROSOFT_CLIENT_SECRET: "ms-secret",
+  });
+  expect(m.upstream?.microsoft).toEqual({
+    tenantId,
+    clientId: "ms-id",
+    clientSecret: "ms-secret",
+  });
+  expect(() =>
+    loadConfig({ ...base, UPSTREAM_MICROSOFT_TENANT_ID: "not-a-uuid" }),
+  ).toThrow(ConfigError);
+});

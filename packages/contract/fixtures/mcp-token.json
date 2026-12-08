@@ -1,0 +1,8 @@
+{
+  "token": "ocw_m_fixture-not-a-real-token_xxxxxxxxxxxxxxxxxx",
+  "expiresAt": "2026-12-11T12:00:00.000Z",
+  "organizationId": "org_cowork",
+  "resource": "https://cowork.example.test/mcp",
+  "scopes": ["mcp:read", "mcp:write"],
+  "tokenType": "Bearer"
+}

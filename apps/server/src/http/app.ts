@@ -6,6 +6,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { tokenRoute } from "../mcp/token-route.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
@@ -117,7 +118,8 @@ export function createApp(
   );
   // new code: P2's /v1/me routes, not the source's.
   app.route("/", meRoutes(deps));
-  // P4, P5: the rest of v1. P4: mcp.
+  // P4, P5: the rest of v1.
+  app.route("/", tokenRoute(deps));
   // P6: the rest of admin, each behind requireAdmin.
   // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));

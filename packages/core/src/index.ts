@@ -15,6 +15,8 @@ export {
   loadConfig,
   parseAuthSecrets,
   parseKeyring,
+  type UpstreamClient,
+  type UpstreamClients,
 } from "./config/config.js";
 export { isLocalhost } from "./config/env.js";
 export { DecryptError, open, type Sealed, seal } from "./crypto/aead.js";

@@ -16,6 +16,7 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "device-code": accepts.deviceCode,
   "device-token": accepts.deviceToken,
   "desktop-config": accepts.desktopConfig,
+  "mcp-token": accepts.mcpToken,
   "error-session": (body) => isSessionEnding(401, body),
 };
 
