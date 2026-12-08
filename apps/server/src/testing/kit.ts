@@ -157,6 +157,8 @@ export type RequestInit = {
   host?: string;
   bearer?: string;
   body?: unknown;
+  /** Sent URL-encoded, as an HTML form posts. */
+  form?: Record<string, string>;
   cookie?: string;
   headers?: Record<string, string>;
 };
@@ -179,12 +181,18 @@ export function request(
   else headers.authorization = `Bearer ${init.bearer}`;
   if (init.cookie !== undefined) headers.cookie = init.cookie;
   if (init.body !== undefined) headers["content-type"] = "application/json";
+  if (init.form !== undefined) {
+    headers["content-type"] = "application/x-www-form-urlencoded";
+  }
   Object.assign(headers, init.headers);
   return Promise.resolve(
     app.request(`${origin}${path}`, {
       method,
       headers,
       ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+      ...(init.form !== undefined && {
+        body: new URLSearchParams(init.form).toString(),
+      }),
     }),
   );
 }

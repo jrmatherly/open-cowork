@@ -15,6 +15,7 @@ import type { AppEnv } from "../deps.js";
 import type { PocketClaims } from "../identity/claims.js";
 import type { PocketIdAdmin, PocketUser } from "../identity/pocket-id.js";
 import { request } from "./kit.js";
+import { type MockIdp, runLogin } from "./mock-idp.js";
 
 const DAY_MS = 86_400_000;
 const later = () => new Date(Date.now() + DAY_MS);
@@ -296,4 +297,70 @@ export async function insertDeviceCode(
     })
     .execute();
   return userCode;
+}
+
+export type DeviceStart = {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+};
+
+/** Starts a device sign-in on the public host; fails unless it answers 200. */
+export async function startBody(app: Hono<AppEnv>): Promise<DeviceStart> {
+  const r = await request(app, "POST", "/api/auth/device/code", {
+    body: { client_id: "openwork-desktop-device" },
+    host: PUBLIC,
+  });
+  if (r.status !== 200) throw new Error(`device start returned ${r.status}`);
+  return (await r.json()) as DeviceStart;
+}
+
+/** One token poll for `s` on the public host; `override` replaces body fields. */
+export async function poll(
+  app: Hono<AppEnv>,
+  s: Pick<DeviceStart, "device_code">,
+  override: Record<string, string> = {},
+): Promise<{
+  status: number;
+  // biome-ignore lint/suspicious/noExplicitAny: tests read either body shape.
+  body: any;
+}> {
+  const r = await request(app, "POST", "/api/auth/device/token", {
+    body: {
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      device_code: s.device_code,
+      client_id: "openwork-desktop-device",
+      ...override,
+    },
+    host: PUBLIC,
+  });
+  return { status: r.status, body: await r.json() };
+}
+
+/** Signs `sub` in and approves `userCode` on the verification page. */
+export async function approveAs(
+  app: Hono<AppEnv>,
+  idp: MockIdp,
+  sub: string,
+  userCode: string,
+): Promise<Response> {
+  const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub });
+  if (cookie === null) throw new Error(`${sub} did not sign in`);
+  return request(app, "POST", "/device", {
+    host: PUBLIC,
+    cookie,
+    form: { user_code: userCode, decision: "approve" },
+  });
+}
+
+/** The `device_codes` row for `deviceCode`. */
+export function deviceRow(db: Db, deviceCode: string) {
+  return db.kysely
+    .selectFrom("app.device_codes")
+    .selectAll()
+    .where("device_sha256", "=", hashToken(deviceCode))
+    .executeTakeFirstOrThrow();
 }

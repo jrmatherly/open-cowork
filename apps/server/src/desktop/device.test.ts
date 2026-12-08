@@ -1,0 +1,229 @@
+import { accepts } from "@open-cowork/contract";
+import { expect, test } from "vitest";
+import {
+  ADMIN,
+  approveAs,
+  deviceRow,
+  lastAuditOf,
+  PUBLIC,
+  poll,
+  startBody,
+  U1,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+import { runLogin } from "../testing/mock-idp.js";
+import { DEVICE_CLIENT_ID, decideDevice, normaliseUserCode } from "./device.js";
+
+test("user code normalisation", () => {
+  expect(normaliseUserCode("bcdf-2345")).toBe("BCDF2345");
+  expect(normaliseUserCode(" BCDF 2345 ")).toBe("BCDF2345");
+  expect(normaliseUserCode("BCDF234")).toBeNull();
+});
+
+forEachServerEngine(
+  "device flow",
+  ({ deps, db, app, idp, clock }) => {
+    test("start returns a body the client accepts", async () => {
+      const s = await startBody(app);
+      expect(accepts.deviceCode(s)).toBe(true);
+      expect(s).toMatchObject({
+        verification_uri: `${deps.config.publicUrl}/device`,
+        verification_uri_complete: `${deps.config.publicUrl}/device?user_code=${s.user_code}`,
+        expires_in: 600,
+        interval: 5,
+      });
+      expect(s.device_code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(s.user_code).toMatch(/^[A-Z0-9]{8}$/);
+    });
+
+    test("unknown client_id is invalid_client; admin host is 404", async () => {
+      const r = await request(app, "POST", "/api/auth/device/code", {
+        body: { client_id: "openwork-cli" },
+        host: PUBLIC,
+      });
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ error: "invalid_client" });
+      for (const path of ["/api/auth/device/code", "/api/auth/device/token"]) {
+        const a = await request(app, "POST", path, {
+          body: { client_id: DEVICE_CLIENT_ID },
+          host: ADMIN,
+        });
+        expect(a.status).toBe(404);
+      }
+      expect(
+        (await request(app, "GET", "/device", { host: ADMIN })).status,
+      ).toBe(404);
+    });
+
+    test("happy path: pending -> approve -> token the client accepts, then invalid_grant", async () => {
+      const s = await startBody(app);
+      expect((await poll(app, s)).body.error).toBe("authorization_pending");
+      const approved = await approveAs(app, idp, U1, s.user_code);
+      expect(approved.status).toBe(200);
+      expect(await approved.text()).toContain("You can return to OpenWork.");
+      expect(await lastAuditOf(db, "desktop.device.approved")).toMatchObject({
+        actorSub: U1,
+        actorKind: "user",
+        result: "ok",
+      });
+      clock.advance(5_000);
+      const ok = await poll(app, s);
+      expect(ok.status).toBe(200);
+      expect(accepts.deviceToken(ok.body)).toBe(true);
+      expect(ok.body).toMatchObject({
+        token_type: "Bearer",
+        expires_in: 2592000,
+      });
+      expect(ok.body.access_token).toMatch(/^ocw_s_/);
+      expect((await deviceRow(db, s.device_code)).status).toBe("consumed");
+      // Task 5 stub; meForDevice is Task 9.
+      const me = await request(app, "GET", "/v1/me", {
+        bearer: ok.body.access_token,
+        host: PUBLIC,
+      });
+      expect(me.status).toBe(200);
+      clock.advance(5_000);
+      expect((await poll(app, s)).body.error).toBe("invalid_grant");
+    });
+
+    test("device polling errors", async () => {
+      const s = await startBody(app);
+      expect((await poll(app, s)).body.error).toBe("authorization_pending");
+      clock.advance(4_500); // interval − 0.5 s
+      expect((await poll(app, s)).body.error).toBe("authorization_pending");
+      clock.advance(3_000);
+      const slow = await poll(app, s);
+      expect(slow).toMatchObject({ status: 400, body: { error: "slow_down" } });
+      expect((await deviceRow(db, s.device_code)).interval_seconds).toBe(10);
+      expect(
+        await decideDevice(deps, {
+          userCode: s.user_code,
+          userId: U1,
+          decision: "deny",
+        }),
+      ).toBe("ok");
+      clock.advance(10_000);
+      expect(await poll(app, s)).toMatchObject({
+        status: 400,
+        body: { error: "access_denied" },
+      });
+      const late = await startBody(app);
+      clock.advance(601_000);
+      expect(await poll(app, late)).toMatchObject({
+        status: 400,
+        body: { error: "expired_token" },
+      });
+      expect(
+        await decideDevice(deps, {
+          userCode: late.user_code,
+          userId: U1,
+          decision: "approve",
+        }),
+      ).toBe("expired");
+      expect(
+        await poll(app, { ...late, device_code: "A".repeat(43) }),
+      ).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
+      expect(
+        await poll(app, late, { client_id: "openwork-cli" }),
+      ).toMatchObject({ status: 400, body: { error: "invalid_client" } });
+      expect(await poll(app, late, { grant_type: "password" })).toMatchObject({
+        status: 400,
+        body: { error: "unsupported_grant_type" },
+      });
+    });
+
+    test("verification page requires a member session, warns, and throttles guesses", async () => {
+      const s = await startBody(app);
+      const anon = await request(
+        app,
+        "GET",
+        `/device?user_code=${s.user_code}`,
+        {
+          host: PUBLIC,
+        },
+      );
+      expect(anon.status).toBe(302);
+      expect(anon.headers.get("location")).toMatch(/^\/auth\/sign-in\?next=/);
+      const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (cookie === null) throw new Error("U1 did not sign in");
+      const page = await request(
+        app,
+        "GET",
+        `/device?user_code=${s.user_code}`,
+        {
+          host: PUBLIC,
+          cookie,
+        },
+      );
+      expect(page.status).toBe(200);
+      expect(page.headers.get("cache-control")).toBe("no-store");
+      const html = await page.text();
+      expect(html).toContain(
+        `${s.user_code.slice(0, 4)}-${s.user_code.slice(4)}`,
+      );
+      expect(html).toContain(
+        "Approve only if you just started sign-in on your own device",
+      );
+      expect(html).toContain("CoWork");
+      expect(html).toContain("a@x.test");
+      expect(html).not.toMatch(/<script|<style|style=/);
+      const entry = await request(app, "GET", "/device", {
+        host: PUBLIC,
+        cookie,
+      });
+      expect(entry.status).toBe(200);
+      expect(await entry.text()).toContain('name="user_code"');
+      for (let i = 0; i < 5; i++) {
+        await request(app, "GET", "/device?user_code=ZZZZ0000", {
+          host: PUBLIC,
+          cookie,
+        });
+      }
+      for (let i = 0; i < 5; i++) {
+        await request(app, "POST", "/device", {
+          host: PUBLIC,
+          cookie,
+          form: { user_code: "ZZZZ0000", decision: "approve" },
+        });
+      }
+      const throttled = await request(
+        app,
+        "GET",
+        "/device?user_code=ZZZZ0001",
+        { host: PUBLIC, cookie },
+      );
+      expect(throttled.status).toBe(429);
+      expect(throttled.headers.get("content-type")).toMatch(/text\/html/);
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "removed" })
+        .where("id", "=", U1)
+        .execute();
+      const removed = await request(
+        app,
+        "GET",
+        `/device?user_code=${s.user_code}`,
+        { host: PUBLIC, cookie },
+      );
+      expect(removed.status).toBe(403);
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "active" })
+        .where("id", "=", U1)
+        .execute();
+    });
+
+    test("POST /device without same-origin Origin is refused", async () => {
+      const r = await request(app, "POST", "/device", {
+        host: PUBLIC,
+        form: { user_code: "BCDF2345", decision: "approve" },
+        headers: { origin: "https://evil.test" },
+      });
+      expect(r.status).toBe(403);
+      expect(await r.json()).toMatchObject({ error: "bad_origin" });
+    });
+  },
+  {
+    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] }],
+  },
+);

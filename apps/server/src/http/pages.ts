@@ -49,3 +49,48 @@ export const handoffPage = (deepLink: string) =>
 <p>If OpenWork does not open, <a href="${deepLink}">Open OpenWork</a>.</p>`,
     html`<meta http-equiv="refresh" content="0;url=${deepLink}">`,
   );
+
+const codeForm = (notice: string | null) => html`<h1>Connect a device</h1>
+${notice === null ? "" : html`<p>${notice}</p>`}
+<form method="get" action="/device">
+<label for="user_code">Enter the code shown on your device</label>
+<input id="user_code" name="user_code" autocomplete="off" autocapitalize="characters" required>
+<button type="submit">Continue</button>
+</form>`;
+
+export const deviceEntryPage = (notice: string | null = null) =>
+  layout("Connect a device", codeForm(notice));
+
+export const deviceApprovePage = (opts: {
+  userCode: string;
+  shownCode: string;
+  age: string;
+  orgName: string;
+  email: string;
+}) =>
+  layout(
+    "Approve sign-in",
+    html`<h1>Approve sign-in to ${opts.orgName}</h1>
+<p>Code: <strong>${opts.shownCode}</strong> (started ${opts.age})</p>
+<p>Signed in as ${opts.email}.</p>
+<p>Approve only if you just started sign-in on your own device.</p>
+<form method="post" action="/device">
+<input type="hidden" name="user_code" value="${opts.userCode}">
+<button type="submit" name="decision" value="approve">Approve</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</form>`,
+  );
+
+export const deviceDonePage = () =>
+  layout(
+    "Done",
+    html`<h1>Done</h1>
+<p>You can return to OpenWork.</p>`,
+  );
+
+export const tooManyAttemptsPage = () =>
+  layout(
+    "Too many attempts",
+    html`<h1>Too many attempts</h1>
+<p>Too many codes were not found. Wait a few minutes, then try again.</p>`,
+  );

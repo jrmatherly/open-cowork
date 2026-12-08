@@ -1,21 +1,34 @@
 import { appendAudit, parseToken, withTx } from "@open-cowork/core";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
+import {
+  DEVICE_CLIENT_ID,
+  decideDevice,
+  displayUserCode,
+  normaliseUserCode,
+  pendingDevice,
+  pollDevice,
+  startDevice,
+} from "../../desktop/device.js";
 import {
   exchangeGrant,
   isDesktopScheme,
   mintGrant,
   safeNext,
 } from "../../desktop/handoff.js";
-import { accessOf } from "../../identity/access.js";
+import { type Access, accessOf } from "../../identity/access.js";
 import { clientIp } from "../client-ip.js";
 import { HttpError } from "../errors.js";
 import { isAdminHost } from "../host.js";
 import {
   badSchemePage,
+  deviceApprovePage,
+  deviceDonePage,
+  deviceEntryPage,
   handoffPage,
   notMemberPage,
   signInFailedPage,
+  tooManyAttemptsPage,
 } from "../pages.js";
 
 const EXCHANGE_LIMIT = 20;
@@ -48,6 +61,48 @@ function slidingWindow(now: () => number, limit: number, windowMs: number) {
   };
 }
 
+const GUESS_LIMIT = 10;
+const GUESS_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Failed user-code lookups per user, in memory like the window above.
+ * Only failures count, so checking does not record a hit.
+ */
+function guessCounter(now: () => number) {
+  const fails = new Map<string, number[]>();
+  const recent = (key: string) => {
+    const t = now();
+    const list = (fails.get(key) ?? []).filter((h) => h > t - GUESS_WINDOW_MS);
+    fails.set(key, list);
+    return list;
+  };
+  return {
+    blocked: (key: string) => recent(key).length >= GUESS_LIMIT,
+    fail: (key: string) => {
+      if (fails.size > SWEEP_AT) {
+        for (const k of [...fails.keys()]) {
+          if (recent(k).length === 0) fails.delete(k);
+        }
+      }
+      recent(key).push(now());
+    },
+  };
+}
+
+const field = (raw: unknown, name: string): string | undefined =>
+  typeof raw === "object" &&
+  raw !== null &&
+  name in raw &&
+  typeof (raw as Record<string, unknown>)[name] === "string"
+    ? ((raw as Record<string, unknown>)[name] as string)
+    : undefined;
+
+function ageOf(createdAt: Date, now: number): string {
+  const minutes = Math.floor((now - createdAt.getTime()) / 60_000);
+  if (minutes < 1) return "less than a minute ago";
+  return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
+}
+
 const grantOf = (raw: unknown): string | null =>
   typeof raw === "object" &&
   raw !== null &&
@@ -57,14 +112,36 @@ const grantOf = (raw: unknown): string | null =>
     : null;
 
 /**
- * The desktop sign-in entry, the sign-in and error pages, the handoff page
- * and the grant exchange. The host gate keeps all but /auth/sign-in and
- * /auth/error off the admin host.
+ * The desktop sign-in entry, the sign-in and error pages, the handoff page,
+ * the grant exchange, and the RFC 8628 device flow. The host gate keeps all
+ * but /auth/sign-in, /auth/error and /api/auth/* off the admin host; the
+ * device endpoints refuse it themselves.
  */
 export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   const { config } = deps;
   const limited = slidingWindow(deps.now, EXCHANGE_LIMIT, WINDOW_MS);
+  const guesses = guessCounter(deps.now);
   const app = new Hono<AppEnv>();
+
+  /** The public-host browser session's member access, read fresh. */
+  const memberAccess = async (
+    c: Context,
+  ): Promise<Access | "signed_out" | "not_member"> => {
+    // The 60 s cookie cache would keep a session endAccess deleted alive.
+    const found = await deps.auth.api.getSession({
+      headers: c.req.raw.headers,
+      query: { disableCookieCache: true },
+    });
+    if (found === null) return "signed_out";
+    const user = await deps.db.kysely
+      .selectFrom("app.users")
+      .select("id")
+      .where("ba_user_id", "=", found.user.id)
+      .executeTakeFirst();
+    const access =
+      user === undefined ? null : await accessOf(deps.db, config, user.id);
+    return access === null || !access.isMember ? "not_member" : access;
+  };
 
   app.use("/auth/*", async (c, next) => {
     await next();
@@ -106,25 +183,12 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get("/auth/desktop-handoff", async (c) => {
     const scheme = c.req.query("scheme");
     if (!isDesktopScheme(scheme)) return c.html(badSchemePage(), 400);
-    // The 60 s cookie cache would keep a session endAccess deleted alive.
-    const found = await deps.auth.api.getSession({
-      headers: c.req.raw.headers,
-      query: { disableCookieCache: true },
-    });
-    if (found === null) {
+    const access = await memberAccess(c);
+    if (access === "signed_out") {
       const here = `/auth/desktop-handoff?scheme=${scheme}`;
       return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
     }
-    const user = await deps.db.kysely
-      .selectFrom("app.users")
-      .select("id")
-      .where("ba_user_id", "=", found.user.id)
-      .executeTakeFirst();
-    const access =
-      user === undefined ? null : await accessOf(deps.db, config, user.id);
-    if (access === null || !access.isMember) {
-      return c.html(notMemberPage(), 403);
-    }
+    if (access === "not_member") return c.html(notMemberPage(), 403);
     const userId = access.user.id;
     const grant = await mintGrant(deps, {
       userId,
@@ -178,6 +242,98 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     );
     deps.log(line);
     return c.json(body);
+  });
+
+  // The host gate passes /api/auth/* on the admin host for Better Auth; the device flow is public only.
+  app.use("/api/auth/device/*", async (c, next) => {
+    if (isAdminHost(c, config)) throw new HttpError(404, "not_found");
+    await next();
+  });
+
+  // The client posts JSON with credentials omitted and follows no redirect; every error is a 400.
+  app.post("/api/auth/device/code", async (c) => {
+    const raw: unknown = await c.req.json().catch(() => null);
+    if (field(raw, "client_id") !== DEVICE_CLIENT_ID) {
+      return c.json({ error: "invalid_client" }, 400);
+    }
+    return c.json(await startDevice(deps, DEVICE_CLIENT_ID));
+  });
+
+  app.post("/api/auth/device/token", async (c) => {
+    const raw: unknown = await c.req.json().catch(() => null);
+    const r = await pollDevice(
+      deps,
+      {
+        grantType: field(raw, "grant_type") ?? "",
+        deviceCode: field(raw, "device_code") ?? "",
+        clientId: field(raw, "client_id") ?? "",
+      },
+      c.req.header("user-agent"),
+    );
+    return c.json(r.body, r.status);
+  });
+
+  app.use("/device", async (c, next) => {
+    await next();
+    c.header("cache-control", "no-store");
+  });
+
+  app.get("/device", async (c) => {
+    const raw = c.req.query("user_code");
+    const access = await memberAccess(c);
+    if (access === "signed_out") {
+      const here =
+        raw === undefined
+          ? "/device"
+          : `/device?user_code=${encodeURIComponent(raw)}`;
+      return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
+    }
+    if (access === "not_member") return c.html(notMemberPage(), 403);
+    if (raw === undefined || raw === "") return c.html(deviceEntryPage());
+    const userId = access.user.id;
+    if (guesses.blocked(userId)) return c.html(tooManyAttemptsPage(), 429);
+    const code = normaliseUserCode(raw);
+    const found = code === null ? null : await pendingDevice(deps, code);
+    if (found === null) {
+      guesses.fail(userId);
+      return c.html(deviceEntryPage("That code was not found or has expired."));
+    }
+    return c.html(
+      deviceApprovePage({
+        userCode: found.userCode,
+        shownCode: displayUserCode(found.userCode),
+        age: ageOf(found.createdAt, deps.now()),
+        orgName: config.org.name,
+        email: access.user.email,
+      }),
+    );
+  });
+
+  app.post("/device", async (c) => {
+    const form = await c.req.parseBody();
+    const raw = typeof form.user_code === "string" ? form.user_code : "";
+    const access = await memberAccess(c);
+    if (access === "signed_out") {
+      const here = `/device?user_code=${encodeURIComponent(raw)}`;
+      return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
+    }
+    if (access === "not_member") return c.html(notMemberPage(), 403);
+    const userId = access.user.id;
+    if (guesses.blocked(userId)) return c.html(tooManyAttemptsPage(), 429);
+    const decision = form.decision;
+    if (decision !== "approve" && decision !== "deny") {
+      return c.html(deviceEntryPage("Choose Approve or Deny."), 400);
+    }
+    const code = normaliseUserCode(raw);
+    const result =
+      code === null
+        ? "not_found"
+        : await decideDevice(deps, { userCode: code, userId, decision });
+    if (result !== "ok") {
+      guesses.fail(userId);
+      return c.html(deviceEntryPage("That code was not found or has expired."));
+    }
+    return c.html(deviceDonePage());
   });
 
   return app;
