@@ -1,6 +1,13 @@
 export const VERSION = "0.1.0";
 
 export {
+  type AuditEvent,
+  type AuditRow,
+  appendAudit,
+  listAudit,
+  verifyAuditChain,
+} from "./audit/audit.js";
+export {
   type AuthSecret,
   type Config,
   ConfigError,
