@@ -215,7 +215,9 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.redirect(response.url);
   });
 
-  app.get("/auth/error", (c) => c.html(signInFailedPage()));
+  app.get("/auth/error", (c) =>
+    c.html(signInFailedPage(config.pocketId.usersGroup)),
+  );
 
   app.get("/auth/desktop-handoff", async (c) => {
     const scheme = c.req.query("scheme");
@@ -225,7 +227,8 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
       const here = `/auth/desktop-handoff?scheme=${scheme}`;
       return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
     }
-    if (access === "not_member") return c.html(notMemberPage(), 403);
+    if (access === "not_member")
+      return c.html(notMemberPage(config.pocketId.usersGroup), 403);
     const userId = access.user.id;
     const grant = await mintGrant(deps, {
       userId,
@@ -355,7 +358,8 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
           : `/device?user_code=${encodeURIComponent(raw)}`;
       return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
     }
-    if (access === "not_member") return c.html(notMemberPage(), 403);
+    if (access === "not_member")
+      return c.html(notMemberPage(config.pocketId.usersGroup), 403);
     if (raw === undefined || raw === "") return c.html(deviceEntryPage());
     const userId = access.user.id;
     if (guesses.blocked(userId)) return c.html(tooManyAttemptsPage(), 429);
@@ -384,7 +388,8 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
       const here = `/device?user_code=${encodeURIComponent(raw)}`;
       return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
     }
-    if (access === "not_member") return c.html(notMemberPage(), 403);
+    if (access === "not_member")
+      return c.html(notMemberPage(config.pocketId.usersGroup), 403);
     const userId = access.user.id;
     if (guesses.blocked(userId)) return c.html(tooManyAttemptsPage(), 429);
     const decision = form.decision;

@@ -25,8 +25,8 @@ test("defaults", () => {
   const c = loadConfig(base);
   expect(c.pocketId).toMatchObject({
     clientId: "open-cowork",
-    usersGroup: "cowork-users",
-    adminsGroup: "cowork-admins",
+    usersGroup: "cowork_users",
+    adminsGroup: "cowork_admins",
     syncSeconds: 300,
   });
   expect(c.org).toEqual({ id: "org_cowork", slug: "cowork", name: "CoWork" });

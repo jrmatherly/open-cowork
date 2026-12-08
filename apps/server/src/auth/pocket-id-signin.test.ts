@@ -84,7 +84,7 @@ forEachServerEngine(
       expect(await (await get(PUBLIC)).json()).toBeNull();
     });
 
-    test("a returning member who lost cowork-users is not_member and gets no session", async () => {
+    test("a returning member who lost cowork_users is not_member and gets no session", async () => {
       await runLogin(app, idp, { host: PUBLIC, sub: U1 });
       const u1 = idp.users.find((u) => u.sub === U1);
       if (u1 === undefined) throw new Error("U1 missing from the mock");
@@ -103,17 +103,17 @@ forEachServerEngine(
   },
   {
     idp: [
-      { sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] },
+      { sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] },
       { sub: U2, email: "b@x.test", name: "B", groups: [] },
-      { sub: U3, email: null, name: "C", groups: ["cowork-users"] },
+      { sub: U3, email: null, name: "C", groups: ["cowork_users"] },
       {
         sub: U4,
         email: "d@x.test",
         name: "D",
-        groups: ["cowork-users"],
+        groups: ["cowork_users"],
         groupsOnlyInUserinfo: true,
       },
-      { sub: U5, email: "a@x.test", name: "A2", groups: ["cowork-users"] },
+      { sub: U5, email: "a@x.test", name: "A2", groups: ["cowork_users"] },
     ],
   },
 );

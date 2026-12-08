@@ -71,8 +71,8 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     await recordLogin(deps, member(U1));
     await recordLogin(deps, member(U2));
     deps.pocketId = fakePocket([
-      pocketUser(U1, { disabled: true, groups: ["cowork-users"] }),
-      pocketUser(U2, { groups: ["cowork-users", "cowork-admins"] }),
+      pocketUser(U1, { disabled: true, groups: ["cowork_users"] }),
+      pocketUser(U2, { groups: ["cowork_users", "cowork_admins"] }),
     ]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true, ended: [U1] });
     expect((await rowOf(db, "users", U1))?.status).toBe("disabled");
@@ -92,8 +92,8 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
   test("member without email is skipped, not fatal", async () => {
     await recordLogin(deps, member(U1));
     deps.pocketId = fakePocket([
-      pocketUser(U1, { email: null, groups: ["cowork-users"] }),
-      pocketUser(U4, { email: null, groups: ["cowork-users"] }),
+      pocketUser(U1, { email: null, groups: ["cowork_users"] }),
+      pocketUser(U4, { email: null, groups: ["cowork_users"] }),
     ]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true });
     expect(await rowOf(db, "users", U4)).toBeUndefined();
@@ -106,7 +106,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
   test("absent from Pocket ID is removed and ends access", async () => {
     await recordLogin(deps, member(U1));
     await recordLogin(deps, member(U2));
-    deps.pocketId = fakePocket([pocketUser(U1, { groups: ["cowork-users"] })]);
+    deps.pocketId = fakePocket([pocketUser(U1, { groups: ["cowork_users"] })]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true, ended: [U2] });
     expect((await rowOf(db, "users", U2))?.status).toBe("removed");
     expect(await lastAuditOf(db, "identity.access_ended")).toMatchObject({
@@ -119,14 +119,14 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     await recordLogin(deps, member(U1));
     const g = (name: string) => ({ id: "g-eng", name, friendlyName: name });
     deps.pocketId = fakePocket([
-      pocketUser(U1, { groups: ["cowork-users"], extra: [g("eng")] }),
+      pocketUser(U1, { groups: ["cowork_users"], extra: [g("eng")] }),
     ]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true });
     deps.pocketId = fakePocket([
-      pocketUser(U1, { groups: ["cowork-users"], extra: [g("engineering")] }),
+      pocketUser(U1, { groups: ["cowork_users"], extra: [g("engineering")] }),
     ]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true });
-    expect(await groupsOf(db, U1)).toEqual(["cowork-users", "engineering"]);
+    expect(await groupsOf(db, U1)).toEqual(["cowork_users", "engineering"]);
   });
 
   test("a listing stuck on one page fails and changes nothing", async () => {
@@ -194,7 +194,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
       }
       lines.push(line);
     };
-    deps.pocketId = fakePocket([pocketUser(U3, { groups: ["cowork-users"] })]);
+    deps.pocketId = fakePocket([pocketUser(U3, { groups: ["cowork_users"] })]);
     expect(await syncDirectory({ ...deps, log })).toMatchObject({
       ok: true,
       ended: [U1, U2],
@@ -211,9 +211,9 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     await seedUser(db, U4, { groups: [] });
     await insertMcpToken(db, U4);
     deps.pocketId = fakePocket([
-      pocketUser(U3, { groups: ["cowork-users"] }),
+      pocketUser(U3, { groups: ["cowork_users"] }),
       pocketUser(U4, { groups: ["eng"] }),
-      pocketUser(U5, { disabled: true, groups: ["cowork-users"] }),
+      pocketUser(U5, { disabled: true, groups: ["cowork_users"] }),
     ]);
     expect(await syncDirectory(deps)).toMatchObject({ ok: true });
     expect(await liveDesktopSessions(db, U5)).toBe(0);
@@ -244,7 +244,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
             }
           : bound(t, key),
     });
-    deps.pocketId = fakePocket([pocketUser(U2, { groups: ["cowork-users"] })]);
+    deps.pocketId = fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]);
     const r = await syncDirectory({
       ...deps,
       db: { ...deps.db, kysely },

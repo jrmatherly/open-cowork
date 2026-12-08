@@ -33,7 +33,7 @@ export const WS = "ws-0123456789.test";
 /** Claims for `sub` as a member of `groups`. */
 export function member(
   sub: string,
-  groups: string[] = ["cowork-users"],
+  groups: string[] = ["cowork_users"],
 ): PocketClaims {
   return { sub, email: `${sub}@x.test`, name: sub, groups };
 }
@@ -158,7 +158,7 @@ export async function seedUser(
   id: string,
   opts: { groups?: string[]; status?: "active" | "disabled" | "removed" } = {},
 ): Promise<void> {
-  const groups = opts.groups ?? ["cowork-users"];
+  const groups = opts.groups ?? ["cowork_users"];
   await db.kysely
     .insertInto("app.users")
     .values({ id, email: `${id}@x.test`, name: id, status: opts.status })

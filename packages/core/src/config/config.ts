@@ -114,8 +114,8 @@ const schema = z
     POCKET_ID_CLIENT_ID: nonEmpty.default("open-cowork"),
     POCKET_ID_CLIENT_SECRET: nonEmpty,
     POCKET_ID_API_KEY: nonEmpty,
-    POCKET_ID_USERS_GROUP: nonEmpty.default("cowork-users"),
-    POCKET_ID_ADMINS_GROUP: nonEmpty.default("cowork-admins"),
+    POCKET_ID_USERS_GROUP: nonEmpty.default("cowork_users"),
+    POCKET_ID_ADMINS_GROUP: nonEmpty.default("cowork_admins"),
     POCKET_ID_SYNC_SECONDS: z.coerce
       .number()
       .int()

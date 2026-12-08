@@ -20,8 +20,8 @@
       "disabled": true,
       "userGroups": [
         {
-          "id": "g-cowork-users",
-          "name": "cowork-users",
+          "id": "g-cowork_users",
+          "name": "cowork_users",
           "friendlyName": "CoWork users"
         }
       ]

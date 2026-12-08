@@ -98,7 +98,7 @@ forEachServerEngine(
         expect(r.headers.get("content-type")).toMatch(/text\/html/);
         expect(r.headers.get("cache-control")).toBe("no-store");
         expect(await r.text()).toContain(
-          "Sign-in failed. Ask an administrator to add you to cowork-users.",
+          "Sign-in failed. Ask an administrator to add you to cowork_users.",
         );
       }
       const cb = await request(
@@ -282,8 +282,8 @@ forEachServerEngine(
   },
   {
     idp: [
-      { sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] },
-      { sub: U2, email: "b@x.test", name: "B", groups: ["cowork-users"] },
+      { sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] },
+      { sub: U2, email: "b@x.test", name: "B", groups: ["cowork_users"] },
     ],
   },
 );

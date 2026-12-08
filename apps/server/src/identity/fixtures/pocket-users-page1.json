@@ -10,8 +10,8 @@
       "disabled": false,
       "userGroups": [
         {
-          "id": "g-cowork-users",
-          "name": "cowork-users",
+          "id": "g-cowork_users",
+          "name": "cowork_users",
           "friendlyName": "CoWork users"
         }
       ]
@@ -26,13 +26,13 @@
       "disabled": false,
       "userGroups": [
         {
-          "id": "g-cowork-users",
-          "name": "cowork-users",
+          "id": "g-cowork_users",
+          "name": "cowork_users",
           "friendlyName": "CoWork users"
         },
         {
-          "id": "g-cowork-admins",
-          "name": "cowork-admins",
+          "id": "g-cowork_admins",
+          "name": "cowork_admins",
           "friendlyName": "CoWork admins"
         }
       ]

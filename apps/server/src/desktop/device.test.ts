@@ -338,6 +338,6 @@ forEachServerEngine(
     });
   },
   {
-    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] }],
+    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],
   },
 );

@@ -93,7 +93,7 @@ forEachServerEngine(
       sub,
       email: `${sub}@x.test`,
       name: sub,
-      groups: ["cowork-users"],
+      groups: ["cowork_users"],
     })),
   },
 );

@@ -21,7 +21,7 @@ forEachServerEngine(
       expect(
         await recordLogin(
           deps,
-          member(U1, ["cowork-users", "cowork-admins", "eng"]),
+          member(U1, ["cowork_users", "cowork_admins", "eng"]),
         ),
       ).toBe("ok");
       expect(await rowOf(db, "users", U1)).toMatchObject({
@@ -29,8 +29,8 @@ forEachServerEngine(
         is_admin: true,
       });
       expect(await groupsOf(db, U1)).toEqual([
-        "cowork-admins",
-        "cowork-users",
+        "cowork_admins",
+        "cowork_users",
         "eng",
       ]);
       expect(await roleOf(db, U1, "org_cowork")).toBe("admin");
@@ -42,10 +42,10 @@ forEachServerEngine(
     });
 
     test("a later login replaces groups", async () => {
-      await recordLogin(deps, member(U1, ["cowork-users", "cowork-admins"]));
-      await recordLogin(deps, member(U1, ["cowork-users"]));
+      await recordLogin(deps, member(U1, ["cowork_users", "cowork_admins"]));
+      await recordLogin(deps, member(U1, ["cowork_users"]));
       expect(await rowOf(db, "users", U1)).toMatchObject({ is_admin: false });
-      expect(await groupsOf(db, U1)).toEqual(["cowork-users"]);
+      expect(await groupsOf(db, U1)).toEqual(["cowork_users"]);
       expect(await roleOf(db, U1, "org_cowork")).toBe("member");
     });
 
@@ -96,6 +96,6 @@ forEachServerEngine(
     });
   },
   {
-    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] }],
+    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],
   },
 );

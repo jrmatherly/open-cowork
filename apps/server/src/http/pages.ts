@@ -21,11 +21,11 @@ ${body}
 </body>
 </html>`;
 
-export const signInFailedPage = () =>
+export const signInFailedPage = (usersGroup: string) =>
   layout(
     "Sign-in failed",
     html`<h1>Sign-in failed</h1>
-<p>Sign-in failed. Ask an administrator to add you to cowork-users.</p>`,
+<p>Sign-in failed. Ask an administrator to add you to ${usersGroup}.</p>`,
   );
 
 export const badSchemePage = () =>
@@ -35,11 +35,11 @@ export const badSchemePage = () =>
 <p>This sign-in link names an app this server does not support.</p>`,
   );
 
-export const notMemberPage = () =>
+export const notMemberPage = (usersGroup: string) =>
   layout(
     "No access",
     html`<h1>No access</h1>
-<p>Your account does not have access. Ask an administrator to add you to cowork-users.</p>`,
+<p>Your account does not have access. Ask an administrator to add you to ${usersGroup}.</p>`,
   );
 
 export const handoffPage = (deepLink: string) =>

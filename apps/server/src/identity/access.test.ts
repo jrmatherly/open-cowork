@@ -35,7 +35,7 @@ forEachServerEngine(
         isMember: true,
         isAdmin: false,
       });
-      await seedUser(db, U2, { groups: ["cowork-admins"] });
+      await seedUser(db, U2, { groups: ["cowork_admins"] });
       expect(await accessOf(db, config, U2)).toMatchObject({
         isMember: false,
         isAdmin: false,
@@ -50,10 +50,10 @@ forEachServerEngine(
     });
 
     test("liveGroups is sorted names", async () => {
-      await recordLogin(deps, member(U1, ["zeta", "cowork-users", "alpha"]));
+      await recordLogin(deps, member(U1, ["zeta", "cowork_users", "alpha"]));
       expect(await liveGroups(db, U1)).toEqual([
         "alpha",
-        "cowork-users",
+        "cowork_users",
         "zeta",
       ]);
     });
@@ -132,6 +132,6 @@ forEachServerEngine(
     });
   },
   {
-    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] }],
+    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],
   },
 );

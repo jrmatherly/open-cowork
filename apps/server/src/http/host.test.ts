@@ -220,7 +220,7 @@ forEachServerEngine(
       expect(await ok.json()).toEqual({
         user: { id: U1, email: `${U1}@x.test`, name: U1 },
         isAdmin: true,
-        groups: ["cowork-admins", "cowork-users"],
+        groups: ["cowork_admins", "cowork_users"],
       });
       expect(
         (
@@ -259,8 +259,8 @@ forEachServerEngine(
       const admin = (await runLogin(app, idp, { host: ADMIN, sub: U1 }))
         .cookie as string;
       deps.pocketId = fakePocket([
-        pocketUser(U1, { groups: ["cowork-users"] }),
-        pocketUser(U2, { groups: ["cowork-users"] }),
+        pocketUser(U1, { groups: ["cowork_users"] }),
+        pocketUser(U2, { groups: ["cowork_users"] }),
       ]);
       await syncDirectory(deps);
       const r = await request(app, "GET", "/api/admin/me", {
@@ -276,9 +276,9 @@ forEachServerEngine(
         sub: U1,
         email: `${U1}@x.test`,
         name: U1,
-        groups: ["cowork-users", "cowork-admins"],
+        groups: ["cowork_users", "cowork_admins"],
       },
-      { sub: U2, email: `${U2}@x.test`, name: U2, groups: ["cowork-users"] },
+      { sub: U2, email: `${U2}@x.test`, name: U2, groups: ["cowork_users"] },
     ],
   },
 );

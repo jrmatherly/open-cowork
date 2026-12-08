@@ -219,7 +219,7 @@ forEachEngine("schema 0003-0006", ({ db }) => {
   });
   const grant = () => ({
     subject_type: "group",
-    subject: "cowork-users",
+    subject: "cowork_users",
     backend: "github",
     effect: "permit",
     created_by: "sub-admin",

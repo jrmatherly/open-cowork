@@ -34,8 +34,8 @@ test("adapter pages, sorts, maps names and sends X-API-Key", async () => {
   expect(users.find((u) => u.id === U2)).toMatchObject({
     name: "Bea Ng",
     groups: [
-      { id: "g-cowork-users", name: "cowork-users" },
-      { id: "g-cowork-admins", name: "cowork-admins" },
+      { id: "g-cowork_users", name: "cowork_users" },
+      { id: "g-cowork_admins", name: "cowork_admins" },
     ],
   });
   const u3 = users.find((u) => u.id === U3);

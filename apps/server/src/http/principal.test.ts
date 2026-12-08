@@ -74,7 +74,7 @@ forEachServerEngine(
       expect(await r.json()).toMatchObject({
         userId: U1,
         email: `${U1}@x.test`,
-        groups: ["cowork-users"],
+        groups: ["cowork_users"],
         isAdmin: false,
         orgId: "org_cowork",
         via: "desktop",
@@ -234,7 +234,7 @@ forEachServerEngine(
       await insertMcpToken(db, U1);
       deps.pocketId = fakePocket([
         pocketUser(U1, { groups: [] }),
-        pocketUser(U2, { groups: ["cowork-users"] }),
+        pocketUser(U2, { groups: ["cowork_users"] }),
       ]);
       expect(await syncDirectory(deps)).toMatchObject({
         ok: true,
@@ -261,7 +261,7 @@ forEachServerEngine(
       sub,
       email: `${sub}@x.test`,
       name: sub,
-      groups: ["cowork-users"],
+      groups: ["cowork_users"],
     })),
   },
 );
