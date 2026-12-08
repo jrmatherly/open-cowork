@@ -36,18 +36,21 @@ export function makeTestDeps(
 ): ServerDeps {
   const { db, config } = ctx;
   const { onLogin } = opts;
+  // Passed to Better Auth too, so its lines reach the test's log, not the console.
+  const log = overrides.log ?? (() => {});
   return {
     config,
     db,
-    auth: createAuth({ config, db, baseURL: config.publicUrl, onLogin }),
+    auth: createAuth({ config, db, baseURL: config.publicUrl, log, onLogin }),
     adminAuth: createAuth({
       config,
       db,
       baseURL: config.adminUrl,
       cookiePrefix: "ocw-admin",
+      log,
       onLogin,
     }),
-    log: () => {},
+    log,
     now: Date.now,
     accessRevoked: [],
     pocketId: {

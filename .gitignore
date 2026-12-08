@@ -47,3 +47,6 @@ mise.local.toml
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Vitest JSON reporter output
+.vitest/
