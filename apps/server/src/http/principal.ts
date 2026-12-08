@@ -1,0 +1,152 @@
+import type { Context, MiddlewareHandler } from "hono";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { resolveDesktopSession } from "../desktop/sessions.js";
+import { accessOf } from "../identity/access.js";
+import { HttpError } from "./errors.js";
+
+export type Principal = {
+  userId: string;
+  email: string;
+  name: string | null;
+  groups: string[];
+  isAdmin: boolean;
+  orgId: string;
+  via: "desktop" | "browser";
+  sessionId: string;
+};
+
+/** The four 401 codes the server sends; each one signs the client out. */
+export const SESSION_CODES = {
+  unauthorized: "unauthorized",
+  invalid_token: "invalid_token",
+  session_expired: "session_expired",
+  session_revoked: "session_revoked",
+} as const;
+
+type SessionCode = keyof typeof SESSION_CODES;
+
+const MESSAGES: Record<SessionCode, string> = {
+  unauthorized: "Sign in first",
+  invalid_token: "Sign in again",
+  session_expired: "Sign in again",
+  session_revoked: "Your access has ended",
+};
+
+const ended = (code: SessionCode) =>
+  new HttpError(401, SESSION_CODES[code], MESSAGES[code]);
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+const BEARER = /^Bearer (.+)$/;
+
+async function principalOf(
+  deps: ServerDeps,
+  userId: string,
+  orgId: string | null,
+  via: Principal["via"],
+  sessionId: string,
+): Promise<Principal> {
+  const access = await accessOf(deps.db, deps.config, userId);
+  if (access === null || !access.isMember) throw ended("session_revoked");
+  return {
+    userId,
+    email: access.user.email,
+    name: access.user.name,
+    groups: access.groups,
+    isAdmin: access.isAdmin,
+    orgId: orgId ?? deps.config.org.id,
+    via,
+    sessionId,
+  };
+}
+
+async function fromBearer(
+  deps: ServerDeps,
+  header: string,
+): Promise<Principal> {
+  const token = BEARER.exec(header)?.[1];
+  if (token === undefined) throw ended("invalid_token");
+  const r = await resolveDesktopSession(deps, token);
+  if (!r.ok) throw ended(r.code);
+  const { session } = r;
+  return principalOf(
+    deps,
+    session.userId,
+    session.orgId,
+    "desktop",
+    session.id,
+  );
+}
+
+async function fromCookie(
+  deps: ServerDeps,
+  which: "public" | "admin",
+  c: Context<AppEnv>,
+): Promise<Principal> {
+  const auth = which === "admin" ? deps.adminAuth : deps.auth;
+  // The 60 s cookie cache would keep a session endAccess deleted alive.
+  const found = await auth.api.getSession({
+    headers: c.req.raw.headers,
+    query: { disableCookieCache: true },
+  });
+  if (found === null) throw ended("unauthorized");
+  const user = await deps.db.kysely
+    .selectFrom("app.users")
+    .select("id")
+    .where("ba_user_id", "=", found.user.id)
+    .executeTakeFirst();
+  if (user === undefined) throw ended("session_revoked");
+  const principal = await principalOf(
+    deps,
+    user.id,
+    null,
+    "browser",
+    found.session.id,
+  );
+  // /v1 is exempt from the app-wide origin check, so cookie writes are checked here.
+  if (!SAFE_METHODS.has(c.req.method)) {
+    const origins = [deps.config.publicUrl, deps.config.adminUrl].map(
+      (u) => new URL(u).origin,
+    );
+    const sent = c.req.header("origin");
+    if (sent === undefined || !origins.includes(sent)) {
+      throw new HttpError(403, "bad_origin");
+    }
+  }
+  return principal;
+}
+
+/** A desktop bearer only. */
+export function requireDesktop(deps: ServerDeps): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const header = c.req.header("authorization");
+    if (header === undefined) throw ended("unauthorized");
+    c.set("principal", await fromBearer(deps, header));
+    await next();
+  };
+}
+
+/** The `which` host's Better Auth cookie, from a current member. */
+export function requireBrowser(
+  deps: ServerDeps,
+  which: "public" | "admin",
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    c.set("principal", await fromCookie(deps, which, c));
+    await next();
+  };
+}
+
+/** A desktop bearer when `Authorization` is sent, otherwise the public cookie. */
+export function requireUser(deps: ServerDeps): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const header = c.req.header("authorization");
+    c.set(
+      "principal",
+      header === undefined
+        ? await fromCookie(deps, "public", c)
+        : await fromBearer(deps, header),
+    );
+    await next();
+  };
+}

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   type AuditRow,
   type Db,
+  hashToken,
   listAudit,
   mintToken,
   randomUserCode,
@@ -166,6 +167,15 @@ export async function createDesktopSessionRow(
     .values({ sha256, user_id: userId, via: "handoff", expires_at: later() })
     .execute();
   return token;
+}
+
+/** The `sessions_desktop` row for `token`. */
+export function sessionRow(db: Db, token: string) {
+  return db.kysely
+    .selectFrom("app.sessions_desktop")
+    .selectAll()
+    .where("sha256", "=", hashToken(token))
+    .executeTakeFirstOrThrow();
 }
 
 /** How many unrevoked desktop sessions `userId` has. */

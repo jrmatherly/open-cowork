@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import type { Config, Db } from "@open-cowork/core";
 import type { Auth } from "./auth/auth.js";
+import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
 
 export type ServerDeps = {
@@ -21,5 +22,5 @@ export type ServerDeps = {
   pocketId: PocketIdAdmin;
 };
 
-// new code: P2 replaces `unknown` with its Principal.
-export type AppEnv = { Variables: { principal?: unknown } };
+// new code: P2's Principal, set by the require* middleware.
+export type AppEnv = { Variables: { principal?: Principal } };

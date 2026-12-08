@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",
+    "@open-cowork/contract": "workspace:*",
     "jose": "6.3.0"
   }
 }

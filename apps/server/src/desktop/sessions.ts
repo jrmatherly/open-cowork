@@ -1,0 +1,116 @@
+import { hashToken, mintToken, parseToken, type Tx } from "@open-cowork/core";
+import type { ServerDeps } from "../deps.js";
+
+export const DESKTOP_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+/** Extend at most once a day, so a busy client does not write on every request. */
+export const SLIDE_AFTER_MS = 24 * 3600 * 1000;
+
+export type DesktopSession = {
+  id: string;
+  userId: string;
+  orgId: string | null;
+  via: "handoff" | "device";
+  expiresAt: Date;
+};
+
+/** Mints an `ocw_s_` token and stores only its hash. */
+export async function createDesktopSession(
+  deps: Pick<ServerDeps, "db" | "now">,
+  opts: {
+    userId: string;
+    orgId: string;
+    via: "handoff" | "device";
+    userAgent?: string;
+  },
+  trx?: Tx,
+): Promise<{ token: string; expiresAt: Date }> {
+  const now = new Date(deps.now());
+  const expiresAt = new Date(now.getTime() + DESKTOP_SESSION_TTL_MS);
+  const { token, sha256 } = mintToken("session");
+  await (trx ?? deps.db.kysely)
+    .insertInto("app.sessions_desktop")
+    .values({
+      sha256,
+      user_id: opts.userId,
+      org_id: opts.orgId,
+      via: opts.via,
+      user_agent: opts.userAgent ?? null,
+      created_at: now,
+      last_used_at: now,
+      expires_at: expiresAt,
+    })
+    .execute();
+  return { token, expiresAt };
+}
+
+/**
+ * The live session `token` names. A live use slides `expires_at` to now + 30
+ * days and stamps `last_used_at`, at most once per `SLIDE_AFTER_MS`.
+ */
+export async function resolveDesktopSession(
+  deps: Pick<ServerDeps, "db" | "now">,
+  token: string,
+): Promise<
+  | { ok: true; session: DesktopSession }
+  | { ok: false; code: "invalid_token" | "session_expired" | "session_revoked" }
+> {
+  const parsed = parseToken("session", token);
+  if (parsed === null) return { ok: false, code: "invalid_token" };
+  const { db } = deps;
+  const row = await db.kysely
+    .selectFrom("app.sessions_desktop as s")
+    .innerJoin("app.users as u", "u.id", "s.user_id")
+    .select([
+      "s.id",
+      "s.user_id",
+      "s.org_id",
+      "s.via",
+      "s.expires_at",
+      "s.revoked_at",
+      "u.status",
+    ])
+    .where("s.sha256", "=", hashToken(parsed))
+    .executeTakeFirst();
+  if (row === undefined) return { ok: false, code: "invalid_token" };
+  if (row.revoked_at !== null || row.status !== "active") {
+    return { ok: false, code: "session_revoked" };
+  }
+  const now = new Date(deps.now());
+  if (row.expires_at.getTime() <= now.getTime()) {
+    return { ok: false, code: "session_expired" };
+  }
+  let expiresAt = row.expires_at;
+  if (
+    expiresAt.getTime() - now.getTime() <
+    DESKTOP_SESSION_TTL_MS - SLIDE_AFTER_MS
+  ) {
+    expiresAt = new Date(now.getTime() + DESKTOP_SESSION_TTL_MS);
+    await db.kysely
+      .updateTable("app.sessions_desktop")
+      .set({ expires_at: expiresAt, last_used_at: now })
+      .where("id", "=", row.id)
+      .execute();
+  }
+  return {
+    ok: true,
+    session: {
+      id: row.id,
+      userId: row.user_id,
+      orgId: row.org_id,
+      via: row.via,
+      expiresAt,
+    },
+  };
+}
+
+export async function revokeDesktopSession(
+  deps: Pick<ServerDeps, "db" | "now">,
+  sessionId: string,
+): Promise<void> {
+  await deps.db.kysely
+    .updateTable("app.sessions_desktop")
+    .set({ revoked_at: new Date(deps.now()) })
+    .where("id", "=", sessionId)
+    .where("revoked_at", "is", null)
+    .execute();
+}

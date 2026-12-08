@@ -7,6 +7,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, toErrorBody } from "./errors.js";
+import { requireUser } from "./principal.js";
 import { healthRoutes } from "./routes/health.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -108,6 +109,8 @@ export function createApp(
     ),
   );
   // P2, P4, P5: v1. P4: mcp. P6: admin.
+  // new code: a stub that answers the principal until P2 Task 9 replaces it.
+  app.get("/v1/me", requireUser(deps), (c) => c.json(c.var.principal));
 
   // The portal under /admin/, which routes on the client. Without a build
   // (the server's own tests, a dev checkout) its paths fall through to 404.
