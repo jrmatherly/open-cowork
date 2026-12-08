@@ -1,9 +1,11 @@
 import { appendAudit, withTx } from "@open-cowork/core";
 import { type Context, Hono } from "hono";
+import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import { clientIp } from "../../http/client-ip.js";
-import { HttpError } from "../../http/errors.js";
+import { HttpError, readBody } from "../../http/errors.js";
 import { type Principal, requireAdmin } from "../../http/principal.js";
+import { dryRunAsUser } from "./dry-run.js";
 import type { PolicyCluster } from "./k8s.js";
 import {
   getPolicyVersion,
@@ -26,6 +28,27 @@ const versionParam = (raw: string): number => {
   if (!/^[1-9][0-9]{0,9}$/.test(raw)) throw new HttpError(404, "not_found");
   return Number(raw);
 };
+
+const hint = z.boolean().optional();
+const DRY_RUN = z.object({
+  userId: z.string().min(1),
+  clientKind: z.enum(["desktop", "cli", "workspace", "automation"]),
+  automationId: z.string().min(1).optional(),
+  backend: z.string().min(1).nullable(),
+  tool: z.string().min(1),
+  annotations: z
+    .object({
+      readOnlyHint: hint,
+      destructiveHint: hint,
+      idempotentHint: hint,
+      openWorldHint: hint,
+    })
+    .optional(),
+  action: z.enum(["call", "read"]),
+  version: z
+    .union([z.number().int().positive(), z.literal("draft")])
+    .optional(),
+});
 
 /** The MCP policy routes the portal builds on. Publish and rollback answer 202 and apply in the background. */
 export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -88,6 +111,12 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
       );
     },
   );
+
+  app.post("/api/admin/mcp/policy/dry-run", admin, async (c) => {
+    cluster();
+    const input = await readBody(c, DRY_RUN);
+    return c.json(await dryRunAsUser(deps.db, input));
+  });
 
   app.get("/api/admin/mcp/backends", admin, async (c) => {
     cluster();

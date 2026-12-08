@@ -210,6 +210,41 @@ forEachServerEngine(
       ).toBe("rolled_back");
     });
 
+    test("dry_run_route_answers_decision", async () => {
+      await call("POST", "/api/admin/mcp/backends/sync");
+      await grant("context7", "cowork_users");
+      const body = {
+        userId: U2,
+        clientKind: "desktop",
+        backend: "context7",
+        tool: "search",
+        action: "call",
+        version: "draft",
+      };
+      const res = await request(app, "POST", "/api/admin/mcp/policy/dry-run", {
+        host: ADMIN,
+        cookie: admin,
+        body,
+      });
+      expect(res.status).toBe(200);
+      expect(await json(res)).toMatchObject({
+        decision: "allow",
+        groups: ["cowork_users"],
+      });
+      const auto = await request(app, "POST", "/api/admin/mcp/policy/dry-run", {
+        host: ADMIN,
+        cookie: admin,
+        body: { ...body, clientKind: "automation", automationId: "a1" },
+      });
+      expect((await json(auto)).decision).toBe("deny");
+      const bad = await request(app, "POST", "/api/admin/mcp/policy/dry-run", {
+        host: ADMIN,
+        cookie: admin,
+        body: { ...body, action: "delete" },
+      });
+      expect(bad.status).toBe(400);
+    });
+
     test("get_one_version_returns_view_and_404s_unknown", async () => {
       const missing = await call(
         "GET",
@@ -241,6 +276,7 @@ forEachServerEngine(
         ["POST", "/api/admin/mcp/policy/versions/1/apply"],
         ["GET", "/api/admin/mcp/backends"],
         ["POST", "/api/admin/mcp/backends/sync"],
+        ["POST", "/api/admin/mcp/policy/dry-run"],
       ] as const) {
         expect((await call(method, path, member)).status).toBe(403);
         // The public host never serves admin routes.
@@ -260,6 +296,7 @@ forEachServerEngine(
         ["POST", "/api/admin/mcp/policy/versions/1/apply"],
         ["GET", "/api/admin/mcp/backends"],
         ["POST", "/api/admin/mcp/backends/sync"],
+        ["POST", "/api/admin/mcp/policy/dry-run"],
       ] as const) {
         const res = await call(method, path);
         expect(res.status).toBe(503);
