@@ -44,7 +44,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      # new code: the build is its own gate here; AI-OS builds only in its browser job.
+      # new code: a change that typechecks but fails to build fails here, before the image job spends a runner.
       - run: pnpm build
 
   # new code: the image is built (never pushed) and checked as it would ship, on every push and pull request.

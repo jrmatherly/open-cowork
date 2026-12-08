@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
           # The whole history, so the tagged commit can be found on main.
           fetch-depth: 0
-      # new code: AI-OS runs this in deploy/release-check.sh, with a server-v prefix and a changelog check.
+      # new code: a v<version> tag publishes the image as <version>, so the tag must be the server's version.
       - name: The tag is the server's version
         run: |
           version="$(jq -r .version apps/server/package.json)"
