@@ -12,7 +12,12 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
-import { DEVICE_CLIENT_ID, decideDevice, normaliseUserCode } from "./device.js";
+import {
+  DEVICE_CLIENT_ID,
+  decideDevice,
+  normaliseUserCode,
+  startDevice,
+} from "./device.js";
 
 test("user code normalisation", () => {
   expect(normaliseUserCode("bcdf-2345")).toBe("BCDF2345");
@@ -243,6 +248,42 @@ forEachServerEngine(
       });
       expect(r.status).toBe(403);
       expect(await r.json()).toMatchObject({ error: "bad_origin" });
+    });
+
+    test("device start is rate limited per client address", async () => {
+      const send = (ip: string) =>
+        request(app, "POST", "/api/auth/device/code", {
+          body: { client_id: DEVICE_CLIENT_ID },
+          host: PUBLIC,
+          headers: { "x-forwarded-for": ip },
+        });
+      for (let i = 0; i < 10; i++) {
+        expect((await send("7.7.7.7")).status).toBe(200);
+      }
+      const r = await send("7.7.7.7");
+      expect(r.status).toBe(429);
+      expect(await r.json()).toEqual({ error: "rate_limited" });
+      expect(r.headers.get("retry-after")).toMatch(/^\d+$/);
+      expect((await send("8.8.8.8")).status).toBe(200);
+      clock.advance(60_000);
+      expect((await send("7.7.7.7")).status).toBe(200);
+    });
+
+    test("a user_code collision retries once with a fresh code", async () => {
+      const fixed = (...codes: string[]) => {
+        let i = 0;
+        return () => codes[Math.min(i++, codes.length - 1)] as string;
+      };
+      await startDevice(deps, DEVICE_CLIENT_ID, fixed("QQQQ2222"));
+      const s = await startDevice(
+        deps,
+        DEVICE_CLIENT_ID,
+        fixed("QQQQ2222", "QQQQ3333"),
+      );
+      expect(s.user_code).toBe("QQQQ3333");
+      await expect(
+        startDevice(deps, DEVICE_CLIENT_ID, fixed("QQQQ2222")),
+      ).rejects.toThrow();
     });
 
     test("POST /device without same-origin Origin is refused", async () => {

@@ -1,5 +1,6 @@
 import { appendAudit, type Db, withTx } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
+import { sweepExpired } from "../desktop/sweep.js";
 import { endAccess } from "./access.js";
 import { PocketIdError, type PocketUser } from "./pocket-id.js";
 
@@ -282,8 +283,9 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
 }
 
 /**
- * Runs `syncDirectory` 10 s from now, then every `syncSeconds`, skipping a run
- * while the previous one is going. The timers never keep the process alive.
+ * Runs `syncDirectory`, then `sweepExpired`, 10 s from now and then every
+ * `syncSeconds`, skipping a run while the previous one is going. The timers
+ * never keep the process alive.
  */
 export function startDirectorySync(deps: ServerDeps): () => void {
   let running = false;
@@ -295,6 +297,11 @@ export function startDirectorySync(deps: ServerDeps): () => void {
       .catch((e: unknown) => {
         const name = e instanceof Error ? e.name : "unknown";
         deps.log(`error: identity.sync ${name}`);
+      })
+      .then(() => sweepExpired(deps))
+      .catch((e: unknown) => {
+        const name = e instanceof Error ? e.name : "unknown";
+        deps.log(`error: desktop.sweep ${name}`);
       })
       .finally(() => {
         running = false;

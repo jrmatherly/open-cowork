@@ -53,25 +53,38 @@ export function normaliseUserCode(raw: string): string | null {
 export const displayUserCode = (code: string) =>
   `${code.slice(0, 4)}-${code.slice(4)}`;
 
+const isUniqueViolation = (e: unknown) =>
+  typeof e === "object" && e !== null && "code" in e && e.code === "23505";
+
+/** `newUserCode` is a seam for tests; a `user_code` collision retries once with a fresh one. */
 export async function startDevice(
   deps: Pick<ServerDeps, "db" | "now" | "config">,
   clientId: string,
+  newUserCode: () => string = randomUserCode,
 ): Promise<DeviceCodeBody> {
   const now = deps.now();
   // No prefix: the client treats it as opaque, and it never travels as a bearer.
   const deviceCode = randomBytes(32).toString("base64url");
-  const userCode = randomUserCode();
-  await deps.db.kysely
-    .insertInto("app.device_codes")
-    .values({
-      device_sha256: hashToken(deviceCode),
-      user_code: userCode,
-      client_id: clientId,
-      interval_seconds: DEVICE_INTERVAL_S,
-      created_at: new Date(now),
-      expires_at: new Date(now + DEVICE_TTL_S * 1000),
-    })
-    .execute();
+  const insert = (userCode: string) =>
+    deps.db.kysely
+      .insertInto("app.device_codes")
+      .values({
+        device_sha256: hashToken(deviceCode),
+        user_code: userCode,
+        client_id: clientId,
+        interval_seconds: DEVICE_INTERVAL_S,
+        created_at: new Date(now),
+        expires_at: new Date(now + DEVICE_TTL_S * 1000),
+      })
+      .execute();
+  let userCode = newUserCode();
+  try {
+    await insert(userCode);
+  } catch (e) {
+    if (!isUniqueViolation(e)) throw e;
+    userCode = newUserCode();
+    await insert(userCode);
+  }
   const page = `${deps.config.publicUrl}/device`;
   return {
     device_code: deviceCode,

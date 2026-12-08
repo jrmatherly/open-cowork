@@ -34,6 +34,8 @@ import {
 import { type Principal, requireDesktop } from "../principal.js";
 
 const EXCHANGE_LIMIT = 20;
+// The only anonymous write; one person starting sign-in never needs more.
+const DEVICE_START_LIMIT = 10;
 const WINDOW_MS = 60_000;
 // Past this many tracked clients, stale ones are swept so the map cannot grow without bound.
 const SWEEP_AT = 10_000;
@@ -122,6 +124,7 @@ const grantOf = (raw: unknown): string | null =>
 export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   const { config } = deps;
   const limited = slidingWindow(deps.now, EXCHANGE_LIMIT, WINDOW_MS);
+  const deviceStarts = slidingWindow(deps.now, DEVICE_START_LIMIT, WINDOW_MS);
   const guesses = guessCounter(deps.now);
   const app = new Hono<AppEnv>();
 
@@ -276,6 +279,12 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // The client posts JSON with credentials omitted and follows no redirect; every error is a 400.
   app.post("/api/auth/device/code", async (c) => {
+    const wait = deviceStarts(clientIp(c, config) ?? "unknown");
+    if (wait > 0) {
+      return c.json({ error: "rate_limited" }, 429, {
+        "retry-after": String(wait),
+      });
+    }
     const raw: unknown = await c.req.json().catch(() => null);
     if (field(raw, "client_id") !== DEVICE_CLIENT_ID) {
       return c.json({ error: "invalid_client" }, 400);
