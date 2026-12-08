@@ -1,0 +1,60 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself.",
+  "enabledManagers": ["dockerfile", "github-actions", "mise", "npm"],
+  "timezone": "America/New_York",
+  "schedule": ["before 7am on monday"],
+  "minimumReleaseAge": "7 days",
+  "prHourlyLimit": 3,
+  "prConcurrentLimit": 5,
+  "labels": ["dependencies"],
+  "ignorePaths": ["**/node_modules/**"],
+  "packageRules": [
+    {
+      "description": "Renovate finds no conda package postgresql (dry run); the major follows postgres:18 by hand",
+      "matchManagers": ["mise"],
+      "matchPackageNames": ["conda:postgresql"],
+      "enabled": false
+    },
+    {
+      "description": "npm is enabled only for pnpm itself (package.json packageManager), so it moves with mise.toml",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["!packageManager"],
+      "enabled": false
+    },
+    {
+      "description": "A rebuilt tag (Docker Hub rebuilds node:24-slim often): one grouped PR a week",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "groupName": "container digests"
+    },
+    {
+      "description": "Majors wait for approval on the Dependency Dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "pnpm: mise.toml and packageManager move together",
+      "matchPackageNames": ["pnpm"],
+      "groupName": "pnpm"
+    },
+    {
+      "description": "Workflow actions: one PR, each pinned to a commit with its tag in a comment",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "groupName": "GitHub Actions",
+      "semanticCommitType": "ci"
+    },
+    {
+      "description": "Runner images stay ubuntu-latest",
+      "matchDatasources": ["github-runners"],
+      "enabled": false
+    }
+  ]
+}

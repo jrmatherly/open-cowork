@@ -1,0 +1,16 @@
+# Copied from AI-OS-MultiUser .dockerignore @ ff1417a8 (adapted).
+# Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages/core
+!packages/contract
+!apps/server
+!apps/web
+**/node_modules
+**/dist
+**/.turbo
+**/.pglite
+**/*.tsbuildinfo

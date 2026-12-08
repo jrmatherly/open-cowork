@@ -1,0 +1,14 @@
+# Contributing to Open CoWork
+
+## Clean-room rule
+
+> Do not open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or package built from it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`), its public docs, the fixtures and copied parsers in `packages/contract`, and the maintainers' interop notes. If you have read `ee/` code, say so in your PR and don't write the matching server code. Copied files keep the header shown in `NOTICE`. AI-OS-MultiUser is read-only: copy from it, never change it.
+
+## Development
+
+Requires Node 24 and pnpm 12.23 (`mise install` sets both up).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```

@@ -1,0 +1,62 @@
+Open CoWork
+Copyright (c) 2026 The Open CoWork authors. MIT License; see LICENSE.
+
+This project includes files copied from other MIT-licensed projects. Each
+copied file that can hold a comment starts with a header naming its source.
+The tables below list every copied file as: destination | source | mode.
+"verbatim" means byte-for-byte plus the header; "adapted" means copied, then
+trimmed or renamed, with new logic marked "new code".
+
+================================================================================
+AI-OS-MultiUser, commit ff1417a8b129982191c4298d670e036bb3880b7c
+================================================================================
+
+MIT License
+
+Copyright (c) 2026 Nate Herk
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+The Three Ms of AI™ is a trademark of Nate Herk. The framework content in
+references/3ms-framework.md is shared under the same MIT terms; the trademark
+on the name is reserved.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+destination | source | mode
+tsconfig.base.json | tsconfig.base.json | verbatim
+vitest.base.ts | vitest.base.ts | verbatim
+vitest.tmp.ts | vitest.tmp.ts | verbatim
+package.json | package.json | adapted
+pnpm-workspace.yaml | pnpm-workspace.yaml | adapted
+turbo.json | turbo.json | adapted
+biome.json | biome.json | adapted
+mise.toml | mise.toml | adapted
+renovate.json | renovate.json | adapted
+.dockerignore | .dockerignore | adapted
+packages/core/tsconfig.json | packages/core/tsconfig.json | verbatim
+packages/core/tsconfig.build.json | packages/core/tsconfig.build.json | verbatim
+packages/core/vitest.config.ts | packages/core/vitest.config.ts | verbatim
+packages/core/package.json | packages/core/package.json | adapted
+
+================================================================================
+OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb
+Copyright (c) 2026 Different AI. MIT License.
+Only apps/app, apps/desktop, apps/server and packages/* are used; never ee/.
+================================================================================
+
+destination | source | mode

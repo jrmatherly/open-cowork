@@ -1,0 +1,6 @@
+[tools]
+node = "24"
+pnpm = "12.23.0"
+# pg_dump and psql for tests; the major version follows the postgres:18 image.
+"conda:postgresql" = "18"
+lefthook = "2.3.1"

@@ -1,0 +1,7 @@
+# Copied from AI-OS-MultiUser pnpm-workspace.yaml @ ff1417a8 (adapted).
+# Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+packages:
+  - packages/core
+  - packages/contract
+  - apps/server
+  - apps/web
