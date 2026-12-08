@@ -1,0 +1,346 @@
+import { expect, test } from "vitest";
+import { fakeAs, idToken, providerRow } from "../testing/upstream.js";
+import {
+  buildAuthorizeUrl,
+  exchangeCode,
+  refresh,
+  revokeAtProvider,
+  validateCallback,
+} from "./oauth-client.js";
+
+const NOW = new Date("2026-12-08T12:00:00Z");
+const DAY = 86_400_000;
+const REDIRECT = "https://cowork.example.test/oauth/upstream/callback/x";
+
+test("authorize_url_has_state_pkce_s256_scopes_and_redirect", () => {
+  const p = providerRow("linear");
+  const u = buildAuthorizeUrl(p, {
+    state: "st",
+    codeChallenge: "ch",
+    redirectUri: REDIRECT,
+  });
+  expect(u.origin + u.pathname).toBe("https://as.example.test/authorize");
+  expect(Object.fromEntries(u.searchParams)).toMatchObject({
+    response_type: "code",
+    client_id: "linear-client",
+    redirect_uri: REDIRECT,
+    state: "st",
+    code_challenge: "ch",
+    code_challenge_method: "S256",
+    scope: "read write",
+  });
+});
+
+test("slack_authorize_has_no_code_challenge", () => {
+  const u = buildAuthorizeUrl(providerRow("slack"), {
+    state: "st",
+    codeChallenge: null,
+    redirectUri: REDIRECT,
+  });
+  expect(u.searchParams.has("code_challenge")).toBe(false);
+  expect(u.searchParams.get("scope")).toContain("chat:write");
+});
+
+test("google_authorize_adds_access_type_offline_and_prompt_consent", () => {
+  const u = buildAuthorizeUrl(providerRow("google"), {
+    state: "st",
+    codeChallenge: "ch",
+    redirectUri: REDIRECT,
+  });
+  expect(u.searchParams.get("access_type")).toBe("offline");
+  expect(u.searchParams.get("prompt")).toBe("consent");
+});
+
+test("dcr_authorize_and_token_send_resource", async () => {
+  const p = providerRow("atlassian", {
+    mcpResourceUrl: "https://mcp.atlassian.com/v2/mcp",
+  });
+  const u = buildAuthorizeUrl(p, {
+    state: "st",
+    codeChallenge: "ch",
+    redirectUri: REDIRECT,
+  });
+  expect(u.searchParams.get("resource")).toBe(
+    "https://mcp.atlassian.com/v2/mcp",
+  );
+  const as = fakeAs((app) =>
+    app.post("/token", (c) =>
+      c.json({
+        access_token: "a",
+        token_type: "Bearer",
+        expires_in: 3600,
+        refresh_token: "r",
+      }),
+    ),
+  );
+  await exchangeCode(
+    p,
+    { code: "c", codeVerifier: "v".repeat(43), redirectUri: REDIRECT },
+    as.fetch,
+    { now: NOW },
+  );
+  await refresh(p, "r", as.fetch, { now: NOW });
+  for (const s of as.seen)
+    expect(s.form.get("resource")).toBe("https://mcp.atlassian.com/v2/mcp");
+  expect(as.seen.map((s) => s.form.get("grant_type"))).toEqual([
+    "authorization_code",
+    "refresh_token",
+  ]);
+  expect(as.seen[0]?.form.get("code_verifier")).toBe("v".repeat(43));
+});
+
+test("validate_callback_checks_state_and_iss", () => {
+  const p = providerRow("google");
+  const ok = validateCallback(
+    p,
+    new URLSearchParams({
+      code: "c",
+      state: "st",
+      iss: "https://accounts.google.com",
+    }),
+    "st",
+  );
+  expect(ok).toEqual({ ok: true, code: "c" });
+  expect(
+    validateCallback(
+      p,
+      new URLSearchParams({ code: "c", state: "other" }),
+      "st",
+    ).ok,
+  ).toBe(false);
+  expect(
+    validateCallback(
+      p,
+      new URLSearchParams({ code: "c", state: "st", iss: "https://evil.test" }),
+      "st",
+    ).ok,
+  ).toBe(false);
+  const denied = validateCallback(
+    p,
+    new URLSearchParams({ error: "access_denied", state: "st" }),
+    "st",
+  );
+  expect(denied).toEqual({ ok: false, error: "access_denied" });
+});
+
+test("microsoft_account_id_is_oid_from_id_token", async () => {
+  const p = providerRow("microsoft");
+  const as = fakeAs((app) =>
+    app.post("/t1/oauth2/v2.0/token", (c) =>
+      c.json({
+        access_token: "a",
+        token_type: "Bearer",
+        expires_in: 3600,
+        refresh_token: "r",
+        scope: "User.Read Mail.Send",
+        id_token: idToken({
+          iss: "https://login.microsoftonline.com/t1/v2.0",
+          aud: "microsoft-client",
+          sub: "pairwise",
+          oid: "object-id",
+          preferred_username: "a@example.test",
+        }),
+      }),
+    ),
+  );
+  const t = await exchangeCode(
+    { ...p, tokenUrl: "https://as.example.test/t1/oauth2/v2.0/token" },
+    { code: "c", codeVerifier: "v".repeat(43), redirectUri: REDIRECT },
+    as.fetch,
+    { now: NOW },
+  );
+  expect(t.account).toEqual({ id: "object-id", label: "a@example.test" });
+  expect(t.scopes).toEqual(["User.Read", "Mail.Send"]);
+  expect(t.accessExpiresAt?.getTime()).toBe(NOW.getTime() + 3_600_000);
+  expect(t.refreshExpiresAt?.getTime()).toBe(NOW.getTime() + 90 * DAY);
+});
+
+test("id_token_issuer_mismatch_is_error", async () => {
+  for (const id of ["google", "microsoft"] as const) {
+    const as = fakeAs((app) =>
+      app.post("/token", (c) =>
+        c.json({
+          access_token: "a",
+          token_type: "Bearer",
+          id_token: idToken({
+            iss: "https://evil.test",
+            aud: `${id}-client`,
+            sub: "s",
+          }),
+        }),
+      ),
+    );
+    const p = providerRow(id, { tokenUrl: "https://as.example.test/token" });
+    await expect(
+      exchangeCode(
+        p,
+        { code: "c", codeVerifier: null, redirectUri: REDIRECT },
+        as.fetch,
+      ),
+    ).rejects.toThrow(/id_token/);
+  }
+});
+
+test("google_refresh_without_refresh_token_keeps_old", async () => {
+  const as = fakeAs((app) =>
+    app.post("/token", (c) =>
+      c.json({ access_token: "a2", token_type: "Bearer", expires_in: 3599 }),
+    ),
+  );
+  const r = await refresh(
+    providerRow("google", { tokenUrl: "https://as.example.test/token" }),
+    "r-old",
+    as.fetch,
+    { now: NOW },
+  );
+  expect(r).toMatchObject({
+    ok: true,
+    tokens: { accessToken: "a2", refreshToken: "r-old" },
+  });
+});
+
+test("invalid_grant_400_is_dead_and_5xx_is_transient", async () => {
+  const p = providerRow("linear");
+  const dead = fakeAs((app) =>
+    app.post("/token", (c) => c.json({ error: "invalid_grant" }, 400)),
+  );
+  expect(await refresh(p, "r", dead.fetch)).toEqual({
+    ok: false,
+    dead: true,
+    error: "invalid_grant",
+  });
+  const down = fakeAs((app) => app.post("/token", (c) => c.text("oops", 503)));
+  expect(await refresh(p, "r", down.fetch)).toMatchObject({
+    ok: false,
+    dead: false,
+  });
+});
+
+test("refresh_times_out_after_10_s_as_transient", async () => {
+  const hang = ((_: unknown, init?: RequestInit) =>
+    new Promise((_r, reject) =>
+      init?.signal?.addEventListener("abort", () =>
+        reject(init.signal?.reason),
+      ),
+    )) as typeof fetch;
+  const r = await refresh(providerRow("linear"), "r", hang, { timeoutMs: 20 });
+  expect(r).toEqual({ ok: false, dead: false, error: "timeout" });
+});
+
+test("linear_refresh_sets_refresh_expires_25_days_from_now", async () => {
+  const as = fakeAs((app) =>
+    app.post("/token", (c) =>
+      c.json({
+        access_token: "a",
+        token_type: "Bearer",
+        expires_in: 86399,
+        refresh_token: "r2",
+      }),
+    ),
+  );
+  const r = await refresh(providerRow("linear"), "r", as.fetch, { now: NOW });
+  expect(r.ok && r.tokens.refreshExpiresAt?.getTime()).toBe(
+    NOW.getTime() + 25 * DAY,
+  );
+  // GitHub's own refresh_token_expires_in wins over the window.
+  const gh = fakeAs((app) =>
+    app.post("/login/oauth/access_token", (c) =>
+      c.json({
+        access_token: "ghu_x",
+        token_type: "bearer",
+        expires_in: 28800,
+        refresh_token: "ghr_y",
+        refresh_token_expires_in: 15811200,
+        scope: "",
+      }),
+    ),
+  );
+  const g = await refresh(
+    providerRow("github", {
+      tokenUrl: "https://as.example.test/login/oauth/access_token",
+    }),
+    "ghr_old",
+    gh.fetch,
+    { now: NOW },
+  );
+  expect(g.ok && g.tokens.refreshExpiresAt?.getTime()).toBe(
+    NOW.getTime() + 15811200_000,
+  );
+});
+
+test("github_revoke_uses_basic_and_json_body", async () => {
+  const as = fakeAs((app) => {
+    app.delete("/applications/:client/grant", (c) => c.body(null, 204));
+    app.post("/login/oauth/access_token", (c) =>
+      c.json({
+        access_token: "ghu_new",
+        token_type: "bearer",
+        expires_in: 28800,
+        refresh_token: "ghr_new",
+      }),
+    );
+  });
+  const p = providerRow("github", {
+    revokeUrl: "https://as.example.test/applications/{client_id}/grant",
+    tokenUrl: "https://as.example.test/login/oauth/access_token",
+  });
+  await revokeAtProvider(
+    p,
+    {
+      access: "ghu_live",
+      refresh: "ghr_x",
+      accessExpiresAt: new Date(Date.now() + 3_600_000),
+    },
+    as.fetch,
+  );
+  const del = as.seen.find((s) => s.method === "DELETE");
+  expect(del?.url.pathname).toBe("/applications/github-client/grant");
+  expect(del?.headers.get("authorization")).toBe(
+    `Basic ${Buffer.from("github-client:github-secret").toString("base64")}`,
+  );
+  expect(del?.json).toEqual({ access_token: "ghu_live" });
+  // An expired access token is refreshed first, then revoked.
+  const again = fakeAs((app) => {
+    app.delete("/applications/:client/grant", (c) => c.body(null, 204));
+    app.post("/login/oauth/access_token", (c) =>
+      c.json({
+        access_token: "ghu_new",
+        token_type: "bearer",
+        refresh_token: "ghr_new",
+      }),
+    );
+  });
+  await revokeAtProvider(
+    p,
+    {
+      access: "ghu_old",
+      refresh: "ghr_x",
+      accessExpiresAt: new Date(Date.now() - 1000),
+    },
+    again.fetch,
+  );
+  expect(again.seen.map((s) => s.method)).toEqual(["POST", "DELETE"]);
+  expect(again.seen[1]?.json).toEqual({ access_token: "ghu_new" });
+});
+
+test("revoke_swallows_errors", async () => {
+  const boom = (() => Promise.reject(new Error("network"))) as typeof fetch;
+  for (const id of [
+    "github",
+    "google",
+    "slack",
+    "linear",
+    "microsoft",
+  ] as const) {
+    await expect(
+      revokeAtProvider(
+        providerRow(id, {
+          revokeUrl:
+            providerRow(id).revokeUrl ?? "https://as.example.test/revoke",
+        }),
+        { access: "a", refresh: "r", accessExpiresAt: null },
+        boom,
+      ),
+    ).resolves.toBeUndefined();
+  }
+});

@@ -1,4 +1,4 @@
-import type { Config, Db } from "@open-cowork/core";
+import { type Config, type Db, open } from "@open-cowork/core";
 
 export type ProviderId =
   | "github"
@@ -290,3 +290,91 @@ export async function seedProviders(db: Db, config: Config): Promise<void> {
       .execute();
   }
 }
+
+/** A provider as the OAuth client uses it: the stored row plus its resolved client credentials. */
+export type ProviderRow = {
+  id: ProviderId;
+  displayName: string;
+  kind: "static" | "mcp_dcr";
+  mcpResourceUrl: string | null;
+  displayUrl: string;
+  vmcpBackends: string[];
+  authorizeUrl: string | null;
+  tokenUrl: string | null;
+  revokeUrl: string | null;
+  issuer: string | null;
+  scopes: string[];
+  extraAuthParams: Record<string, string>;
+  tokenAuthMethod: string;
+  pkce: boolean;
+  refreshWindowDays: number | null;
+  refreshMaxDays: number | null;
+  enabled: boolean;
+  allowAutomationsDefault: boolean;
+  dcrRegisteredAt: Date | null;
+  /** `<publicUrl>/oauth/upstream/callback/<id>`, registered with the provider. */
+  redirectUri: string;
+  /** From config for static providers; the registered DCR client otherwise; null when not configured. */
+  client: { id: string; secret: string } | null;
+};
+
+/** The provider's row, with its client: `config.upstream` for static ones, the sealed DCR secret for the rest. */
+export async function loadProvider(
+  db: Db,
+  config: Config,
+  id: ProviderId,
+): Promise<ProviderRow> {
+  const r = await db.kysely
+    .selectFrom("app.upstream_providers")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  let client: ProviderRow["client"] = null;
+  if (r.kind === "static") {
+    const c = config.upstream?.[id as keyof NonNullable<Config["upstream"]>];
+    client =
+      c === undefined ? null : { id: c.clientId, secret: c.clientSecret };
+  } else if (
+    r.dcr_client_id !== null &&
+    r.dcr_client_secret_enc !== null &&
+    r.dcr_client_secret_nonce !== null &&
+    r.dcr_client_secret_key_id !== null
+  ) {
+    const secret = await open(
+      config.keyring,
+      {
+        ciphertext: Buffer.from(r.dcr_client_secret_enc),
+        nonce: Buffer.from(r.dcr_client_secret_nonce),
+        keyId: r.dcr_client_secret_key_id,
+      },
+      dcrSecretAad(id),
+    );
+    client = { id: r.dcr_client_id, secret: secret.toString("utf8") };
+  }
+  return {
+    id,
+    displayName: r.display_name,
+    kind: r.kind,
+    mcpResourceUrl: r.mcp_resource_url,
+    displayUrl: r.display_url,
+    vmcpBackends: r.vmcp_backends,
+    authorizeUrl: r.authorize_url,
+    tokenUrl: r.token_url,
+    revokeUrl: r.revoke_url,
+    issuer: r.issuer,
+    scopes: r.scopes,
+    extraAuthParams: (r.extra_auth_params ?? {}) as Record<string, string>,
+    tokenAuthMethod: r.token_auth_method,
+    pkce: r.pkce,
+    refreshWindowDays: r.refresh_window_days,
+    refreshMaxDays: r.refresh_max_days,
+    enabled: r.enabled,
+    allowAutomationsDefault: r.allow_automations_default,
+    dcrRegisteredAt: r.dcr_registered_at,
+    redirectUri: redirectUriFor(config.publicUrl, id),
+    client,
+  };
+}
+
+export const dcrSecretAad = (id: ProviderId) =>
+  Buffer.from(`upstream-dcr:${id}`);
