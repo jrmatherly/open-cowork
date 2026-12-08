@@ -1,0 +1,660 @@
+// ToolHive policy and route smoke test (P4 Task 14). Run after README.md's set-up:
+//   node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
+// Prints one `ITEM=<name> PASS|FAIL <detail>` line per assertion; exits 1 if any fails.
+import { execFileSync, spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
+import { KubeConfig } from "@kubernetes/client-node";
+import { compilePolicy, type Grant } from "../../dist/mcp/cedar/compile.js";
+import { k8sPolicyCluster } from "../../dist/mcp/policy/k8s.js";
+import { replayDesktopProbe } from "./probe-replay.ts";
+
+const NS = "smoke";
+const HOST = "cowork.example.com";
+const PORT = Number(process.env.SMOKE_PORT ?? 18080);
+const VERSION = process.env.TOOLHIVE_VERSION ?? "0.77.0";
+const AGENT = "/mcp/agent";
+const TOOLS = "/mcp/agent/connections/tools";
+
+const results: { name: string; ok: boolean; detail: string }[] = [];
+function item(name: string, ok: boolean, detail = ""): void {
+  results.push({ name, ok, detail });
+  console.log(`ITEM=${name} ${ok ? "PASS" : "FAIL"} ${detail}`);
+}
+async function check(
+  name: string,
+  fn: () => Promise<string | true>,
+): Promise<void> {
+  try {
+    const r = await fn();
+    item(name, r === true, r === true ? "" : r);
+  } catch (e) {
+    item(name, false, e instanceof Error ? e.message : String(e));
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const kubectl = (...args: string[]) =>
+  execFileSync("kubectl", ["-n", NS, ...args], { encoding: "utf8" });
+const kjson = (...args: string[]) => JSON.parse(kubectl(...args, "-o", "json"));
+
+// --- HTTP through the port-forwarded gateway, with the Host header the route matches ---
+
+type Reply = { status: number; headers: Record<string, string>; text: string };
+
+function http(
+  method: string,
+  path: string,
+  headers: Record<string, string> = {},
+  body?: string,
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port: PORT,
+        method,
+        path,
+        headers: { host: HOST, ...headers },
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => {
+          text += c;
+          // A GET event stream stays open; its status and headers are enough.
+          if (method === "GET") res.destroy();
+        });
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers as Record<string, string>,
+            text,
+          }),
+        );
+        res.on("close", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers as Record<string, string>,
+            text,
+          }),
+        );
+      },
+    );
+    req.setTimeout(30_000, () =>
+      req.destroy(new Error(`timeout ${method} ${path}`)),
+    );
+    req.on("error", reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+/** A fetch on top of `http`, for the probe replay. */
+const gatewayFetch = (async (url: string | URL, init?: RequestInit) => {
+  const u = new URL(String(url));
+  const r = await http(
+    init?.method ?? "GET",
+    u.pathname + u.search,
+    init?.headers as Record<string, string>,
+    init?.body as string,
+  );
+  return new Response(r.text === "" ? null : r.text, {
+    status: r.status === 0 ? 599 : r.status,
+    headers: r.headers,
+  });
+}) as typeof fetch;
+
+function parse(r: Reply): Record<string, unknown> | null {
+  const raw = r.text;
+  if (raw.trim() === "") return null;
+  const data = /^data:/m.test(raw)
+    ? raw
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim())
+        .find((d) => d.includes('"id"'))
+    : raw;
+  return data === undefined ? null : JSON.parse(data);
+}
+
+class Session {
+  id: string | null = null;
+  next = 1;
+  readonly path: string;
+  readonly token: string | null;
+  // No parameter properties: node's strip-only TypeScript refuses them.
+  constructor(path: string, token: string | null) {
+    this.path = path;
+    this.token = token;
+  }
+  headers(): Record<string, string> {
+    return {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      ...(this.token === null ? {} : { authorization: `Bearer ${this.token}` }),
+      ...(this.id === null ? {} : { "mcp-session-id": this.id }),
+    };
+  }
+  async call(
+    method: string,
+    params: unknown = {},
+  ): Promise<{ r: Reply; body: Record<string, unknown> | null }> {
+    const r = await http(
+      "POST",
+      this.path,
+      this.headers(),
+      JSON.stringify({ jsonrpc: "2.0", id: this.next++, method, params }),
+    );
+    return { r, body: r.status === 200 ? parse(r) : null };
+  }
+  async init(
+    version = "2025-06-18",
+  ): Promise<{ r: Reply; body: Record<string, unknown> | null }> {
+    const out = await this.call("initialize", {
+      protocolVersion: version,
+      capabilities: {},
+      clientInfo: { name: "smoke", version: "1" },
+    });
+    this.id = out.r.headers["mcp-session-id"] ?? null;
+    if (out.r.status === 200) {
+      await http(
+        "POST",
+        this.path,
+        this.headers(),
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      );
+    }
+    return out;
+  }
+  async toolNames(): Promise<string[]> {
+    const { body } = await this.call("tools/list");
+    const tools =
+      (body?.result as { tools?: { name: string }[] } | undefined)?.tools ?? [];
+    return tools.map((t) => t.name);
+  }
+}
+
+async function opened(path: string, token: string): Promise<Session> {
+  const s = new Session(path, token);
+  const { r } = await s.init();
+  if (r.status !== 200)
+    throw new Error(`initialize ${r.status} ${r.text.slice(0, 200)}`);
+  return s;
+}
+
+// --- Policy ---
+
+const g = (o: Partial<Grant>): Grant => ({
+  id: "g",
+  subjectType: "group",
+  subject: "smoke-allow",
+  backend: "yardstick",
+  tool: null,
+  effect: "permit",
+  actions: ["call", "read"],
+  conditions: {},
+  ...o,
+});
+const FIXTURE: Grant[] = [
+  g({ id: "a-allow" }),
+  g({
+    id: "b-auto",
+    effect: "forbid",
+    subjectType: "all",
+    subject: null,
+    actions: ["call"],
+    conditions: { clientKind: "automation", readOnlyOnly: true },
+  }),
+];
+
+const kc = new KubeConfig();
+kc.loadFromDefault();
+const cluster = k8sPolicyCluster(kc, {
+  introspection: { clientId: "vmcp-tools", clientSecret: "smoke-secret" },
+  namespace: NS,
+  policyName: "mcp-policy",
+  vmcpName: "tools",
+  internalPort: 8081,
+});
+
+async function applyAndWait(policies: string[]): Promise<string | true> {
+  const { generation } = await cluster.apply({ policies });
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    const s = await cluster.readStatus();
+    if (s.observedGeneration >= generation && s.valid === false)
+      return `Valid=False: ${s.message ?? ""}`;
+    if (
+      s.observedGeneration >= generation &&
+      s.valid === true &&
+      s.configHash !== null &&
+      s.vmcpAuthzConfigHash === s.configHash &&
+      s.rolloutComplete
+    ) {
+      // The Service may still point at the old pod for a moment.
+      await sleep(3_000);
+      return true;
+    }
+    await sleep(1_000);
+  }
+  return "no completed rollout within 180 s";
+}
+
+async function waitFor(
+  what: string,
+  ok: () => Promise<boolean>,
+  ms = 180_000,
+): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await ok().catch(() => false)) return;
+    await sleep(2_000);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+function helperHealthy(): boolean {
+  const vmcp = kjson("get", "virtualmcpserver", "tools");
+  const backends: { name?: string; status?: string; health?: string }[] =
+    vmcp.status?.discoveredBackends ?? vmcp.status?.backends ?? [];
+  const helper = backends.find((b) => b.name === "openwork-helper");
+  return (
+    helper !== undefined &&
+    /healthy|ready|running/i.test(
+      `${helper.status ?? ""}${helper.health ?? ""}`,
+    ) &&
+    !/unhealthy/i.test(`${helper.status ?? ""}${helper.health ?? ""}`)
+  );
+}
+
+// --- Run ---
+
+const svc = execFileSync(
+  "kubectl",
+  [
+    "get",
+    "svc",
+    "-n",
+    "envoy-gateway-system",
+    "-l",
+    `gateway.envoyproxy.io/owning-gateway-name=smoke-gw,gateway.envoyproxy.io/owning-gateway-namespace=${NS}`,
+    "-o",
+    "jsonpath={.items[0].metadata.name}",
+  ],
+  { encoding: "utf8" },
+).trim();
+const forward = spawn(
+  "kubectl",
+  ["port-forward", "-n", "envoy-gateway-system", `svc/${svc}`, `${PORT}:80`],
+  { stdio: "ignore" },
+);
+await sleep(3_000);
+
+try {
+  await check("env_reaches_pod", async () => {
+    const deploy = kjson("get", "deploy", "tools");
+    const vmcp = deploy.spec.template.spec.containers.find(
+      (c: { name: string }) => c.name === "vmcp",
+    );
+    const env = (vmcp?.env ?? []).find(
+      (e: { name: string }) => e.name === "INSECURE_DISABLE_URL_VALIDATION",
+    );
+    const oidc = kjson("get", "mcpoidcconfig", "open-cowork");
+    const valid = (oidc.status?.conditions ?? []).find(
+      (c: { type: string }) => c.type === "Valid",
+    );
+    if (env?.value !== "true") return `env ${JSON.stringify(env)}`;
+    if (valid?.status !== "True") return `MCPOIDCConfig Valid=${valid?.status}`;
+    return true;
+  });
+
+  await check("apply_waits_for_rollout", () =>
+    applyAndWait(compilePolicy(FIXTURE).policies),
+  );
+
+  await check("agent_endpoint", async () => {
+    for (const v of ["2025-06-18", "2025-03-26"]) {
+      const s = new Session(AGENT, "t-allow");
+      const { r, body } = await s.init(v);
+      const got = (body?.result as { protocolVersion?: string } | undefined)
+        ?.protocolVersion;
+      if (r.status !== 200 || got !== v)
+        return `initialize ${v}: ${r.status} ${got}`;
+    }
+    const s = new Session(AGENT, "t-allow");
+    await s
+      .call("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "smoke", version: "1" },
+      })
+      .then(({ r }) => {
+        s.id = r.headers["mcp-session-id"] ?? null;
+      });
+    const note = await http(
+      "POST",
+      AGENT,
+      s.headers(),
+      JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    );
+    if (note.status !== 202 || note.text !== "")
+      return `notification ${note.status} ${JSON.stringify(note.text)}`;
+    const names = await s.toolNames();
+    const yard = names.filter((n) => n.startsWith("yardstick_"));
+    if (
+      yard.length === 0 ||
+      !names.includes("search_capabilities") ||
+      !names.includes("execute_capability")
+    )
+      return `tools ${names.join(",")}`;
+    const call = await s.call("tools/call", {
+      name: yard[0],
+      arguments: { input: "smoke" },
+    });
+    if (call.r.status !== 200 || call.body?.result === undefined)
+      return `tools/call ${call.r.status} ${call.r.text.slice(0, 200)}`;
+    // Measured on 0.77.0: HTTP 403, JSON-RPC error 403 "read denied by authorization policy". The plugin treats any
+    // non-2xx index read as failed and falls back to its last list or [] (MIT packages/opencode-plugin mcp.ts:171).
+    const read = await s.call("resources/read", {
+      uri: "openwork://connect/mcp-servers/index.json",
+    });
+    const contents = (
+      parse(read.r)?.result as { contents?: unknown } | undefined
+    )?.contents;
+    if (read.r.status === 200 && contents !== undefined)
+      return `resources/read served an index: ${read.r.text.slice(0, 200)}`;
+    console.log(
+      `  resources/read shape: ${read.r.status} ${read.r.text.slice(0, 160)}`,
+    );
+    const sse = await http("GET", AGENT, {
+      ...s.headers(),
+      accept: "text/event-stream",
+    });
+    if (
+      sse.status !== 200 ||
+      !String(sse.headers["content-type"]).includes("text/event-stream")
+    )
+      return `GET ${sse.status} ${sse.headers["content-type"]}`;
+    const cm = await http(
+      "POST",
+      `${AGENT}?codemode=false`,
+      s.headers(),
+      JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/list" }),
+    );
+    if (cm.status !== 200) return `codemode=false ${cm.status}`;
+    const del = await http("DELETE", AGENT, s.headers());
+    if (del.status !== 200) return `DELETE ${del.status}`;
+    return true;
+  });
+
+  await check("connections_tools_path", async () => {
+    const s = await opened(TOOLS, "t-allow");
+    const names = await s.toolNames();
+    return names.some((n) => n.startsWith("yardstick_")) &&
+      names.includes("search_capabilities")
+      ? true
+      : `tools ${names.join(",")}`;
+  });
+
+  await check("route_fallthrough", async () => {
+    for (const p of [
+      "/mcp/agent/",
+      "/mcp/agentx",
+      "/mcp/agent/connections/toolsX",
+    ]) {
+      const r = await http(
+        "POST",
+        p,
+        { "content-type": "application/json" },
+        "{}",
+      );
+      if (r.headers["x-smoke-echo"] !== "1")
+        return `${p} ${r.status} reached vMCP`;
+    }
+    return true;
+  });
+
+  await check("operator_renders_composites", async () => {
+    const maps = kubectl("get", "configmap", "-o", "yaml");
+    for (const needle of [
+      "search_capabilities",
+      "execute_capability",
+      "excludeAll",
+      "openwork-helper",
+    ]) {
+      if (!maps.includes(needle)) return `rendered config lacks ${needle}`;
+    }
+    return helperHealthy()
+      ? true
+      : "openwork-helper not healthy in VirtualMCPServer status";
+  });
+
+  await check("desktop_probe_names", async () => {
+    const names = await (await opened(AGENT, "t-allow")).toolNames();
+    return names.includes("search_capabilities") &&
+      names.includes("execute_capability") &&
+      names.some((n) => n.startsWith("yardstick_"))
+      ? true
+      : `tools ${names.join(",")}`;
+  });
+
+  await check("desktop_probe_replay", async () => {
+    for (const t of ["t-allow", "t-deny", "t-auto"]) {
+      const r = await replayDesktopProbe(
+        `http://${HOST}${AGENT}`,
+        t,
+        gatewayFetch,
+      );
+      if (!r.ok) return `${t}: ${r.failure} ${r.names.join(",")}`;
+    }
+    return true;
+  });
+
+  await check("composite_call", async () => {
+    const s = await opened(AGENT, "t-allow");
+    const ex = await s.call("tools/call", {
+      name: "execute_capability",
+      arguments: { name: "yardstick:x", arguments: {} },
+    });
+    const exText = JSON.stringify(ex.body);
+    console.log(`  execute_capability shape: ${exText.slice(0, 400)}`);
+    if (ex.r.status !== 200 || !exText.includes("yardstick_x"))
+      return `execute_capability ${ex.r.status} ${exText.slice(0, 200)}`;
+    const se = await s.call("tools/call", {
+      name: "search_capabilities",
+      arguments: { query: "slack" },
+    });
+    return se.r.status === 200 &&
+      JSON.stringify(se.body).includes("already listed")
+      ? true
+      : `search_capabilities ${se.r.status} ${se.r.text.slice(0, 200)}`;
+  });
+
+  await check("helper_hidden", async () => {
+    const s = await opened(AGENT, "t-allow");
+    const names = await s.toolNames();
+    if (names.some((n) => n.startsWith("openwork-helper_")))
+      return `listed ${names.join(",")}`;
+    const call = await s.call("tools/call", {
+      name: "openwork-helper_search_capabilities",
+      arguments: {},
+    });
+    return call.body?.result !== undefined &&
+      !JSON.stringify(call.body).includes("isError")
+      ? `raw helper tool callable: ${call.r.text.slice(0, 200)}`
+      : true;
+  });
+
+  await check("t-deny", async () => {
+    const s = await opened(AGENT, "t-deny");
+    const names = await s.toolNames();
+    if (names.sort().join(",") !== "execute_capability,search_capabilities")
+      return `tools ${names.join(",")}`;
+    const call = await http(
+      "POST",
+      AGENT,
+      s.headers(),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "yardstick_echo", arguments: {} },
+      }),
+    );
+    return call.status === 403
+      ? true
+      : `tools/call ${call.status} ${call.text.slice(0, 200)}`;
+  });
+
+  await check("t-auto", async () => {
+    const s = await opened(AGENT, "t-auto");
+    const names = await s.toolNames();
+    if (names.some((n) => n.startsWith("yardstick_")))
+      return `yardstick listed for automation: ${names.join(",")}`;
+    if (!names.includes("search_capabilities"))
+      return `composites missing: ${names.join(",")}`;
+    const call = await http(
+      "POST",
+      AGENT,
+      s.headers(),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "yardstick_echo", arguments: {} },
+      }),
+    );
+    return call.status === 403
+      ? true
+      : `tools/call ${call.status} ${call.text.slice(0, 200)}`;
+  });
+
+  await check("unauthenticated", async () => {
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {},
+    });
+    const none = await http(
+      "POST",
+      AGENT,
+      { "content-type": "application/json" },
+      body,
+    );
+    const www = String(none.headers["www-authenticate"] ?? "");
+    if (
+      none.status !== 401 ||
+      !/^Bearer/.test(www) ||
+      !www.includes("resource_metadata=")
+    )
+      return `no bearer ${none.status} ${www}`;
+    const unknown = await http(
+      "POST",
+      AGENT,
+      { "content-type": "application/json", authorization: "Bearer t-unknown" },
+      body,
+    );
+    return unknown.status === 401 ? true : `unknown token ${unknown.status}`;
+  });
+
+  await check("session_renewal", async () => {
+    const s = await opened(AGENT, "t-allow");
+    const same = new Session(AGENT, "t-allow-2");
+    same.id = s.id;
+    const ok = await same.call("tools/list");
+    const other = new Session(AGENT, "t-other");
+    other.id = s.id;
+    const no = await other.call("tools/list");
+    return ok.r.status === 200 && no.r.status === 404
+      ? true
+      : `same sub ${ok.r.status}, other sub ${no.r.status}`;
+  });
+
+  await check("publish_drops_sessions", async () => {
+    const s = await opened(AGENT, "t-allow");
+    const changed = compilePolicy([
+      ...FIXTURE,
+      g({ id: "c-extra", subject: "smoke-extra" }),
+    ]).policies;
+    const applied = await applyAndWait(changed);
+    if (applied !== true) return applied;
+    const old = await s.call("tools/list");
+    const fresh = new Session(AGENT, "t-allow");
+    const { r } = await fresh.init();
+    console.log(
+      `  old session after publish: ${old.r.status} ${old.r.text.slice(0, 120)}`,
+    );
+    return old.r.status !== 200 || old.body?.error !== undefined
+      ? r.status === 200
+        ? true
+        : `new initialize ${r.status}`
+      : "old session still served";
+  });
+
+  await check("action_names_negative", async () => {
+    const wrong = compilePolicy(FIXTURE).policies.map((p) =>
+      p
+        .replaceAll('"call_tool"', '"tools/call"')
+        .replaceAll('"read_tool"', '"tools/list"'),
+    );
+    const applied = await applyAndWait(wrong);
+    if (applied !== true) return applied;
+    const s = await opened(AGENT, "t-allow");
+    const names = (await s.toolNames()).filter((n) =>
+      n.startsWith("yardstick_"),
+    );
+    const call = await http(
+      "POST",
+      AGENT,
+      s.headers(),
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "yardstick_echo", arguments: {} },
+      }),
+    );
+    const restored = await applyAndWait(compilePolicy(FIXTURE).policies);
+    if (restored !== true) return `restore: ${restored}`;
+    return names.length === 0 && call.status === 403
+      ? true
+      : `wrong names still allow: listed ${names.join(",")}, call ${call.status}`;
+  });
+
+  if (VERSION !== "0.77.0") {
+    console.log(
+      "NOTE introspection_http_without_env: re-deploy without INSECURE_DISABLE_URL_VALIDATION by hand and record whether t-allow gets 200.",
+    );
+  }
+
+  await check("helper_down_hides_composites", async () => {
+    kubectl("scale", "deploy/smoke-helper", "--replicas=0");
+    await waitFor("openwork-helper unhealthy", async () => !helperHealthy());
+    const down = await replayDesktopProbe(
+      `http://${HOST}${AGENT}`,
+      "t-allow",
+      gatewayFetch,
+    );
+    kubectl("scale", "deploy/smoke-helper", "--replicas=1");
+    await waitFor("openwork-helper healthy", async () => helperHealthy());
+    const up = await replayDesktopProbe(
+      `http://${HOST}${AGENT}`,
+      "t-allow",
+      gatewayFetch,
+    );
+    if (down.ok || down.failure !== "cloud_tools_missing")
+      return `with the helper down: ${JSON.stringify(down)}`;
+    return up.ok ? true : `after scale-up: ${JSON.stringify(up)}`;
+  });
+
+  console.log(
+    `DEPLOYMENT=${kubectl("get", "deploy", "-o", "jsonpath={.items[*].metadata.name}")}`,
+  );
+} finally {
+  forward.kill();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`SUMMARY ${results.length - failed.length}/${results.length} PASS`);
+process.exit(failed.length === 0 ? 0 : 1);

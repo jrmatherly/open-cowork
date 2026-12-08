@@ -1,0 +1,53 @@
+# Every action is pinned to a commit: a tag can be moved.
+# The ToolHive smoke test (P4 Task 14): open-cowork's Cedar compiler, policy
+# client and composite helper against a real ToolHive operator and vMCP in kind.
+# It gates every ToolHive bump, so run it by hand with the new version first.
+name: ToolHive smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      toolhive_version:
+        description: ToolHive operator and CRD chart version
+        default: "0.77.0"
+        required: true
+  pull_request:
+    paths:
+      - apps/server/src/mcp/cedar/**
+      - apps/server/src/mcp/policy/**
+      - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/test/toolhive-smoke/**
+      - .github/workflows/toolhive-smoke.yaml
+  push:
+    branches: [main]
+    paths:
+      - apps/server/src/mcp/cedar/**
+      - apps/server/src/mcp/policy/**
+      - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/test/toolhive-smoke/**
+      - .github/workflows/toolhive-smoke.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TOOLHIVE_VERSION: ${{ inputs.toolhive_version || '0.77.0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      # setup.sh creates the cluster itself.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - run: apps/server/test/toolhive-smoke/setup.sh "$TOOLHIVE_VERSION"
+      - run: node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts

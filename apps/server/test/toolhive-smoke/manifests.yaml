@@ -1,0 +1,230 @@
+# ToolHive policy and route smoke test (P4 Task 14). Namespace `smoke` must exist,
+# with ConfigMaps `smoke-helper` (helper-rpc.js, helper-entry.mjs) and
+# `smoke-stubs` (stub-introspect.mjs, echo.mjs); see README.md.
+apiVersion: v1
+kind: Secret
+metadata: { name: mcp-introspection, namespace: smoke }
+stringData: { client-secret: smoke-secret }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: stub-introspect, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: stub-introspect } }
+  template:
+    metadata: { labels: { app: stub-introspect } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/stub-introspect.mjs]
+          env: [{ name: CLIENT_SECRET, value: smoke-secret }]
+          ports: [{ containerPort: 8080 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: stub-introspect, namespace: smoke }
+spec:
+  selector: { app: stub-introspect }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: smoke-helper, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: smoke-helper } }
+  template:
+    metadata: { labels: { app: smoke-helper } }
+    spec:
+      containers:
+        - name: helper
+          image: docker.io/library/node:24-slim
+          command: [node, /helper/helper-entry.mjs]
+          ports: [{ containerPort: 8081 }]
+          volumeMounts: [{ name: helper, mountPath: /helper }]
+      volumes: [{ name: helper, configMap: { name: smoke-helper } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: smoke-helper, namespace: smoke }
+spec:
+  selector: { app: smoke-helper }
+  ports: [{ port: 8081, targetPort: 8081 }]
+---
+# Stands in for open-cowork behind the `/` rule.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: echo, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: echo } }
+  template:
+    metadata: { labels: { app: echo } }
+    spec:
+      containers:
+        - name: echo
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/echo.mjs]
+          ports: [{ containerPort: 8080 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: echo, namespace: smoke }
+spec:
+  selector: { app: echo }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPGroup
+metadata: { name: tools, namespace: smoke }
+spec: { description: Smoke tools }
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServer
+metadata: { name: yardstick, namespace: smoke }
+spec:
+  groupRef: { name: tools }
+  image: ghcr.io/stackloklabs/yardstick/yardstick-server:1.1.1
+  transport: streamable-http
+  env: [{ name: TRANSPORT, value: streamable-http }]
+  proxyPort: 8080
+  mcpPort: 8080
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: openwork-helper, namespace: smoke }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://smoke-helper.smoke.svc.cluster.local:8081/mcp/helper
+  allowPrivateEndpoint: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPOIDCConfig
+metadata: { name: open-cowork, namespace: smoke }
+spec:
+  type: inline
+  inline:
+    issuer: https://cowork.example.com
+    introspectionUrl: http://stub-introspect.smoke.svc.cluster.local:8080/oauth/introspect
+    jwksUrl: http://stub-introspect.smoke.svc.cluster.local:8080/oauth/jwks
+    clientId: vmcp-tools
+    clientSecretRef: { name: mcp-introspection, key: client-secret }
+    jwksAllowPrivateIP: true
+    insecureAllowHTTP: true
+---
+# The Git seed of Task 3: compilePolicy([]).
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPAuthzConfig
+metadata: { name: mcp-policy, namespace: smoke }
+spec:
+  type: cedarv1
+  config:
+    policies:
+      - '@id("default-deny-anchor") permit(principal, action, resource) when { false };'
+      - '@id("composite-execute_capability") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"execute_capability");'
+      - '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");'
+      - '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"search_capabilities" };'
+    entities_json: "[]"
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: VirtualMCPServer
+metadata: { name: tools, namespace: smoke }
+spec:
+  groupRef: { name: tools }
+  config:
+    aggregation:
+      conflictResolution: prefix
+      conflictResolutionConfig: { prefixFormat: "{workload}_" }
+      tools:
+        - { workload: openwork-helper, excludeAll: true }
+    compositeTools:
+      - name: search_capabilities
+        description: Search the tools your organization granted you.
+        parameters:
+          type: object
+          properties: { query: { type: string }, intent: { type: string } }
+        steps:
+          - id: s
+            tool: openwork-helper.search_capabilities
+            arguments:
+              { query: "{{.params.query}}", intent: "{{.params.intent}}" }
+      - name: execute_capability
+        description: Run one granted tool by name.
+        parameters:
+          type: object
+          properties: { name: { type: string }, arguments: { type: object } }
+          required: [name]
+        steps:
+          - id: e
+            tool: openwork-helper.execute_capability
+            arguments:
+              {
+                name: "{{.params.name}}",
+                arguments: "{{json .params.arguments}}",
+              }
+  incomingAuth:
+    type: oidc
+    oidcConfigRef:
+      name: open-cowork
+      audience: https://cowork.example.com/mcp/agent/connections/tools
+      resourceUrl: https://cowork.example.com/mcp/agent/connections/tools
+    authzConfigRef: { name: mcp-policy }
+  outgoingAuth: { source: discovered }
+  podTemplateSpec:
+    spec:
+      containers:
+        - name: vmcp
+          env:
+            - { name: INSECURE_DISABLE_URL_VALIDATION, value: "true" }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: { name: smoke-eg }
+spec: { controllerName: gateway.envoyproxy.io/gatewayclass-controller }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: smoke-gw, namespace: smoke }
+spec:
+  gatewayClassName: smoke-eg
+  listeners:
+    - {
+        name: http,
+        protocol: HTTP,
+        port: 80,
+        allowedRoutes: { namespaces: { from: Same } },
+      }
+---
+# Task 4's two rules, plus `/` to the echo standing in for open-cowork.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: cowork-mcp-tools, namespace: smoke }
+spec:
+  hostnames: ["cowork.example.com"]
+  parentRefs: [{ name: smoke-gw }]
+  rules:
+    - matches: [{ path: { type: Exact, value: /mcp/agent } }]
+      filters:
+        - {
+            type: URLRewrite,
+            urlRewrite:
+              { path: { type: ReplaceFullPath, replaceFullPath: /mcp } },
+          }
+      backendRefs: [{ name: vmcp-tools, port: 4483 }]
+      timeouts: { request: 360s }
+    - matches:
+        [{ path: { type: PathPrefix, value: /mcp/agent/connections/tools } }]
+      filters:
+        - {
+            type: URLRewrite,
+            urlRewrite:
+              { path: { type: ReplacePrefixMatch, replacePrefixMatch: /mcp } },
+          }
+      backendRefs: [{ name: vmcp-tools, port: 4483 }]
+      timeouts: { request: 360s }
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: echo, port: 8080 }]

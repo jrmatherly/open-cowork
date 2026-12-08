@@ -1,0 +1,64 @@
+// Stands in for open-cowork's RFC 7662 endpoint in the ToolHive smoke test.
+import { createServer } from "node:http";
+
+const ISS = "https://cowork.example.com";
+const AUD = `${ISS}/mcp/agent/connections/tools`;
+const SECRET = process.env.CLIENT_SECRET ?? "smoke-secret";
+const member = ["cowork_users", "smoke-allow"];
+const TOKENS = {
+  "t-allow": { sub: "u-allow", client_id: "openwork-desktop", groups: member },
+  "t-allow-2": {
+    sub: "u-allow",
+    client_id: "openwork-desktop",
+    groups: member,
+  },
+  "t-other": { sub: "u-other", client_id: "openwork-desktop", groups: member },
+  "t-deny": {
+    sub: "u-deny",
+    client_id: "openwork-desktop",
+    groups: ["cowork_users"],
+  },
+  "t-auto": { sub: "u-allow", client_id: "automation:a1", groups: member },
+  "t-alice": { sub: "u-alice", client_id: "openwork-desktop", groups: member },
+  "t-bob": {
+    sub: "u-bob",
+    client_id: "openwork-desktop",
+    groups: ["cowork_users"],
+  },
+};
+
+const expected = `Basic ${Buffer.from(`vmcp-tools:${SECRET}`).toString("base64")}`;
+
+createServer((req, res) => {
+  const send = (status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (req.method === "GET" && req.url === "/oauth/jwks")
+    return send(200, { keys: [] });
+  if (req.method !== "POST" || req.url !== "/oauth/introspect")
+    return send(404, { error: "not_found" });
+  if (req.headers.authorization !== expected)
+    return send(401, { error: "invalid_client" });
+  let raw = "";
+  req.on("data", (c) => {
+    raw += c;
+  });
+  req.on("end", () => {
+    const token = new URLSearchParams(raw).get("token") ?? "";
+    const claims = TOKENS[token];
+    if (claims === undefined) return send(200, { active: false });
+    const now = Math.floor(Date.now() / 1000);
+    send(200, {
+      active: true,
+      iss: ISS,
+      aud: AUD,
+      exp: now + 3600,
+      iat: now,
+      scope: "mcp:read mcp:write",
+      email: `${claims.sub}@example.com`,
+      name: claims.sub,
+      ...claims,
+    });
+  });
+}).listen(8080);

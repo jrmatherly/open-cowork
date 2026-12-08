@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Builds the kind cluster for the ToolHive smoke test (P4 Task 14). Run from the repo root.
+# Usage: apps/server/test/toolhive-smoke/setup.sh [toolhive_version]
+set -euo pipefail
+
+version=${1:-0.77.0}
+here=apps/server/test/toolhive-smoke
+
+# kind copies the host's proxy settings into the node; a proxy on the host's loopback is unreachable there.
+env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy kind create cluster --name thv-smoke
+helm install crds oci://ghcr.io/stacklok/toolhive/toolhive-operator-crds --version "$version"
+helm install op oci://ghcr.io/stacklok/toolhive/toolhive-operator --version "$version" \
+  -n toolhive-system --create-namespace \
+  --set 'operator.env[0].name=TOOLHIVE_SKIP_UPDATE_CHECK' --set-string 'operator.env[0].value=true'
+helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
+  -n envoy-gateway-system --create-namespace --wait --timeout 15m
+pnpm -C apps/server build
+kubectl create ns smoke
+kubectl create configmap smoke-helper -n smoke \
+  --from-file=apps/server/dist/mcp/helper-rpc.js --from-file="$here/helper-entry.mjs"
+kubectl create configmap smoke-stubs -n smoke \
+  --from-file="$here/stub-introspect.mjs" --from-file="$here/echo.mjs"
+kubectl wait --for=condition=Available deploy --all -n toolhive-system --timeout=300s
+kubectl apply -f "$here/manifests.yaml"
+# The operator creates the vMCP and yardstick Deployments after the CRs exist.
+for d in tools yardstick; do
+  until kubectl get deploy "$d" -n smoke >/dev/null 2>&1; do sleep 2; done
+done
+kubectl wait --for=condition=Available deploy --all -n smoke --timeout=600s
