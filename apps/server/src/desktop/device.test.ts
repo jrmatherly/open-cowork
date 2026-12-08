@@ -91,6 +91,7 @@ forEachServerEngine(
     });
 
     test("device polling errors", async () => {
+      await runLogin(app, idp, { host: PUBLIC, sub: U1 });
       const s = await startBody(app);
       expect((await poll(app, s)).body.error).toBe("authorization_pending");
       clock.advance(4_500); // interval − 0.5 s
@@ -284,6 +285,31 @@ forEachServerEngine(
       await expect(
         startDevice(deps, DEVICE_CLIENT_ID, fixed("QQQQ2222")),
       ).rejects.toThrow();
+    });
+
+    test("approve and deny audits carry the client address", async () => {
+      // Past the guess window an earlier test filled.
+      clock.advance(10 * 60_000 + 1);
+      const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (cookie === null) throw new Error("U1 did not sign in");
+      for (const decision of ["approve", "deny"] as const) {
+        const s = await startBody(app);
+        const r = await request(app, "POST", "/device", {
+          host: PUBLIC,
+          cookie,
+          form: { user_code: s.user_code, decision },
+          headers: { "x-forwarded-for": "6.6.6.6" },
+        });
+        expect(r.status).toBe(200);
+        const action =
+          decision === "approve"
+            ? "desktop.device.approved"
+            : "desktop.device.denied";
+        expect(await lastAuditOf(db, action)).toMatchObject({
+          actorSub: U1,
+          ip: "6.6.6.6",
+        });
+      }
     });
 
     test("POST /device without same-origin Origin is refused", async () => {

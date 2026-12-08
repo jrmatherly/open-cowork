@@ -214,7 +214,12 @@ export async function pendingDevice(
 /** Approves or denies a pending code for `userId`. A code already decided is `not_found`. */
 export async function decideDevice(
   deps: Deps,
-  opts: { userCode: string; userId: string; decision: "approve" | "deny" },
+  opts: {
+    userCode: string;
+    userId: string;
+    decision: "approve" | "deny";
+    ip?: string;
+  },
 ): Promise<"ok" | "not_found" | "expired"> {
   const now = new Date(deps.now());
   const result = await withTx(deps.db, async (t) => {
@@ -243,6 +248,7 @@ export async function decideDevice(
         opts.decision === "approve"
           ? "desktop.device.approved"
           : "desktop.device.denied",
+      ip: opts.ip,
       result: "ok",
     });
   });

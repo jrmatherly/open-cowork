@@ -364,7 +364,12 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     const result =
       code === null
         ? "not_found"
-        : await decideDevice(deps, { userCode: code, userId, decision });
+        : await decideDevice(deps, {
+            userCode: code,
+            userId,
+            decision,
+            ip: clientIp(c, config),
+          });
     if (result !== "ok") {
       guesses.fail(userId);
       return c.html(deviceEntryPage("That code was not found or has expired."));
