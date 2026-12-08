@@ -40,7 +40,7 @@ const ended = (code: SessionCode) =>
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-const BEARER = /^Bearer (.+)$/;
+const BEARER = /^Bearer (.+)$/i;
 
 async function principalOf(
   deps: ServerDeps,
@@ -86,6 +86,16 @@ async function fromCookie(
   which: "public" | "admin",
   c: Context<AppEnv>,
 ): Promise<Principal> {
+  // /v1 is exempt from the app-wide origin check, so cookie writes are checked here, before any lookup.
+  if (!SAFE_METHODS.has(c.req.method)) {
+    const origins = [deps.config.publicUrl, deps.config.adminUrl].map(
+      (u) => new URL(u).origin,
+    );
+    const sent = c.req.header("origin");
+    if (sent === undefined || !origins.includes(sent)) {
+      throw new HttpError(403, "bad_origin");
+    }
+  }
   const auth = which === "admin" ? deps.adminAuth : deps.auth;
   // The 60 s cookie cache would keep a session endAccess deleted alive.
   const found = await auth.api.getSession({
@@ -99,24 +109,7 @@ async function fromCookie(
     .where("ba_user_id", "=", found.user.id)
     .executeTakeFirst();
   if (user === undefined) throw ended("session_revoked");
-  const principal = await principalOf(
-    deps,
-    user.id,
-    null,
-    "browser",
-    found.session.id,
-  );
-  // /v1 is exempt from the app-wide origin check, so cookie writes are checked here.
-  if (!SAFE_METHODS.has(c.req.method)) {
-    const origins = [deps.config.publicUrl, deps.config.adminUrl].map(
-      (u) => new URL(u).origin,
-    );
-    const sent = c.req.header("origin");
-    if (sent === undefined || !origins.includes(sent)) {
-      throw new HttpError(403, "bad_origin");
-    }
-  }
-  return principal;
+  return principalOf(deps, user.id, null, "browser", found.session.id);
 }
 
 /** A desktop bearer only. */

@@ -169,6 +169,43 @@ forEachServerEngine(
       expect(bearer.status).toBe(200);
     });
 
+    test("a cross-site cookie-less write is bad_origin before any session lookup", async () => {
+      let lookups = 0;
+      const counting = {
+        ...deps,
+        auth: {
+          ...deps.auth,
+          api: {
+            ...deps.auth.api,
+            getSession: (...a: Parameters<typeof deps.auth.api.getSession>) => {
+              lookups++;
+              return deps.auth.api.getSession(...a);
+            },
+          },
+        },
+      } as typeof deps;
+      const r = await request(guarded(requireUser(counting)), "POST", "/x", {
+        headers: { origin: "https://evil.test" },
+      });
+      expect(r.status).toBe(403);
+      expect(await r.json()).toEqual({ error: "bad_origin" });
+      expect(lookups).toBe(0);
+    });
+
+    test("the Bearer scheme matches in any case", async () => {
+      await recordLogin(deps, member(U1));
+      const { token } = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "device",
+      });
+      const r = await request(guarded(requireUser(deps)), "GET", "/x", {
+        headers: { authorization: `bearer ${token}` },
+      });
+      expect(r.status).toBe(200);
+      expect(await field(r, "userId")).toBe(U1);
+    });
+
     test("requireBrowser reads only its own host's cookie", async () => {
       const admin = await runLogin(app, idp, { host: ADMIN, sub: U1 });
       const pub = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
