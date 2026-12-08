@@ -1,0 +1,102 @@
+import { testConfig } from "@open-cowork/core/testing";
+import { expect, test } from "vitest";
+import {
+  ADMIN,
+  authSessions,
+  PUBLIC,
+  sessionOf,
+  U1,
+  U2,
+  U3,
+  U4,
+  U5,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+import { runLogin } from "../testing/mock-idp.js";
+
+forEachServerEngine(
+  "pocket-id sign-in",
+  ({ deps, app, db, idp }) => {
+    test("member signs in on the public host with PKCE and the four scopes", async () => {
+      const { cookie, authorizeRequest } = await runLogin(app, idp, {
+        host: PUBLIC,
+        sub: U1,
+      });
+      expect(authorizeRequest.code_challenge_method).toBe("S256");
+      expect(authorizeRequest.scope?.split(" ").sort()).toEqual([
+        "email",
+        "groups",
+        "openid",
+        "profile",
+      ]);
+      expect(authorizeRequest.redirect_uri).toBe(
+        `${testConfig.publicUrl}/api/auth/callback/pocket-id`,
+      );
+      expect(await sessionOf(deps.auth, cookie ?? "")).not.toBeNull();
+    });
+
+    test("non-member gets no session and lands on /auth/error?error=not_member", async () => {
+      const before = await authSessions(db);
+      const r = await runLogin(app, idp, { host: PUBLIC, sub: U2 });
+      expect(r.location).toMatch(/^\/auth\/error\?error=not_member/);
+      expect(r.cookie).toBeNull();
+      expect(await authSessions(db)).toBe(before);
+    });
+
+    test("groups only in userinfo is bad_claims", async () => {
+      expect(
+        (await runLogin(app, idp, { host: PUBLIC, sub: U4 })).location,
+      ).toMatch(/^\/auth\/error\?error=bad_claims/);
+    });
+
+    test("a user without email is email_not_found", async () => {
+      const r = await runLogin(app, idp, { host: PUBLIC, sub: U3 });
+      expect(r.location).toMatch(/^\/auth\/error\?error=email_not_found/);
+      expect(r.cookie).toBeNull();
+    });
+
+    test("a second sub with an existing email is account_not_linked", async () => {
+      await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      const r = await runLogin(app, idp, { host: PUBLIC, sub: U5 });
+      expect(r.location).toMatch(/^\/auth\/error\?error=account_not_linked/);
+      expect(r.cookie).toBeNull();
+    });
+
+    test("each host is served by its own instance and cookie name", async () => {
+      const admin = await runLogin(app, idp, { host: ADMIN, sub: U1 });
+      expect(admin.authorizeRequest.redirect_uri).toBe(
+        `${testConfig.adminUrl}/api/auth/callback/pocket-id`,
+      );
+      const session = admin.setCookie.find((c) =>
+        /ocw-admin\.session_token=/.test(c),
+      );
+      expect(session).toBeDefined();
+      expect(session).not.toMatch(/;\s*domain=/i);
+      const get = (host: string) =>
+        request(app, "GET", "/api/auth/get-session", {
+          host,
+          cookie: admin.cookie ?? "",
+        });
+      expect(await (await get(ADMIN)).json()).toMatchObject({
+        user: { email: "a@x.test" },
+      });
+      // auth reads ocw.session_token only.
+      expect(await (await get(PUBLIC)).json()).toBeNull();
+    });
+  },
+  {
+    idp: [
+      { sub: U1, email: "a@x.test", name: "A", groups: ["cowork-users"] },
+      { sub: U2, email: "b@x.test", name: "B", groups: [] },
+      { sub: U3, email: null, name: "C", groups: ["cowork-users"] },
+      {
+        sub: U4,
+        email: "d@x.test",
+        name: "D",
+        groups: ["cowork-users"],
+        groupsOnlyInUserinfo: true,
+      },
+      { sub: U5, email: "a@x.test", name: "A2", groups: ["cowork-users"] },
+    ],
+  },
+);

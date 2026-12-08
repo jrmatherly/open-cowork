@@ -222,6 +222,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.1
         version: 0.6.1
+      jose:
+        specifier: 6.3.0
+        version: 6.3.0
 
   apps/web:
     dependencies:

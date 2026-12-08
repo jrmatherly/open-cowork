@@ -2,19 +2,56 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import { type Config, type Db, isLocalhost } from "@open-cowork/core";
 import { betterAuth } from "better-auth";
+import { genericOAuth } from "better-auth/plugins/generic-oauth";
+import {
+  OIDC_SCOPES,
+  POCKET_PROVIDER_ID,
+  type PocketClaims,
+  parsePocketClaims,
+} from "../identity/claims.js";
 
 /**
- * The base Better Auth instance: no plugins, no password sign-in. P2 adds
- * Pocket ID. `baseURL` is a parameter so the admin host can have its own.
+ * A Better Auth instance for one host, with no password sign-in. With
+ * `onLogin` it signs in through Pocket ID; without it (migrations) no
+ * provider is configured, so creating it reaches no network.
  */
 export function createAuth(deps: {
   config: Config;
   db: Db;
-  log?: (line: string) => void;
   baseURL: string;
+  cookiePrefix?: "ocw" | "ocw-admin";
+  log?: (line: string) => void;
+  onLogin?: (c: PocketClaims) => Promise<unknown>;
 }) {
-  const { config, db, log, baseURL } = deps;
+  const { config, db, log, baseURL, onLogin } = deps;
+  const cookiePrefix = deps.cookiePrefix ?? "ocw";
   const trustedProxies = config.clientIpTrustedProxies;
+  // new code: Pocket ID through genericOAuth; the claims and the membership gate are ours.
+  const pocketId = (login: (c: PocketClaims) => Promise<unknown>) =>
+    genericOAuth({
+      config: [
+        {
+          providerId: POCKET_PROVIDER_ID,
+          clientId: config.pocketId.clientId,
+          clientSecret: config.pocketId.clientSecret,
+          discoveryUrl: `${config.pocketId.issuer}/.well-known/openid-configuration`,
+          scopes: [...OIDC_SCOPES],
+          pkce: true,
+          authentication: "basic",
+          requireIdTokenVerification: true,
+          // Never throws: a throw here is a bare 500, not a redirect. The gate is user.validateUserInfo below.
+          mapProfileToUser: async (profile) => {
+            const c = parsePocketClaims(profile);
+            if (c) await login(c);
+            return {
+              email: c?.email ?? String(profile.email ?? ""),
+              name: c?.name ?? c?.email ?? "",
+              emailVerified: profile.email_verified === true,
+            };
+          },
+        },
+      ],
+    });
   return betterAuth({
     // Its messages only: an argument can be an error carrying database text or
     // a value. A message is quoted, so a request value in it with a newline
@@ -44,8 +81,23 @@ export function createAuth(deps: {
       transaction: true,
     },
     emailAndPassword: { enabled: false },
-    // Encrypts the provider's access and refresh tokens at rest.
-    account: { encryptOAuthTokens: true },
+    plugins: onLogin ? [pocketId(onLogin)] : [],
+    // Runs inside Better Auth's user+account transaction, so it never touches db (PGlite would deadlock).
+    user: {
+      validateUserInfo: ({ source }) => {
+        const c = parsePocketClaims(source.oauth?.profile);
+        if (!c) return { error: "bad_claims" };
+        if (!c.groups.includes(config.pocketId.usersGroup)) {
+          return { error: "not_member" };
+        }
+      },
+    },
+    account: {
+      // Encrypts the provider's access and refresh tokens at rest; the ID token stays plaintext.
+      encryptOAuthTokens: true,
+      // A reused email lands on account_not_linked instead of joining another sub's user.
+      accountLinking: { disableImplicitLinking: true },
+    },
     session: {
       expiresIn: 604800,
       updateAge: 86400,
@@ -53,6 +105,7 @@ export function createAuth(deps: {
     },
     rateLimit: { enabled: true, storage: "database" },
     advanced: {
+      cookiePrefix,
       useSecureCookies: !isLocalhost(baseURL),
       ipAddress: {
         ipAddressHeaders: [config.clientIpHeader],

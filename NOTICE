@@ -78,6 +78,7 @@ apps/server/src/migrate-all.ts | apps/server/src/migrate-all.ts | adapted
 apps/server/src/migrate-all.test.ts | apps/server/src/migrate-all.test.ts | adapted
 apps/server/src/main.ts | apps/server/src/main.ts | adapted
 apps/server/src/deps.ts | apps/server/src/deps.ts | adapted
+apps/server/src/testing/mock-idp.ts | apps/server/src/testing/mock-idp.ts | adapted
 apps/web/package.json | apps/web/package.json | adapted
 apps/web/tsconfig.json | apps/web/tsconfig.json | adapted
 apps/web/vitest.config.ts | apps/web/vitest.config.ts | adapted

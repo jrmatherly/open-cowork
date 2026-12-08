@@ -24,8 +24,24 @@ export function buildDeps(
   db: Db,
   log: (line: string) => void,
 ): ServerDeps {
-  const auth = createAuth({ config, db, log, baseURL: config.publicUrl });
-  return { config, db, auth, log, now: Date.now };
+  // new code: Task 2 replaces this with the login upsert.
+  const onLogin = async () => {};
+  const auth = createAuth({
+    config,
+    db,
+    log,
+    baseURL: config.publicUrl,
+    onLogin,
+  });
+  const adminAuth = createAuth({
+    config,
+    db,
+    log,
+    baseURL: config.adminUrl,
+    cookiePrefix: "ocw-admin",
+    onLogin,
+  });
+  return { config, db, auth, adminAuth, log, now: Date.now };
 }
 
 /** Migrates, starts the server and stops it on SIGINT or SIGTERM. */

@@ -11,6 +11,10 @@ import { healthRoutes } from "./routes/health.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+// new code: a Host as browsers send it, without the scheme's default port.
+const hostOf = (url: string) =>
+  new URL(url).host.toLowerCase().replace(/:(80|443)$/, "");
+
 // new code: Better Auth checks its own routes' origin; /v1 and /oauth clients send a bearer and no Origin.
 const ORIGIN_EXEMPT = /^\/(api\/auth|v1|oauth)(\/|$)/;
 
@@ -42,6 +46,7 @@ export function createApp(
   const origins = new Set(
     [deps.config.publicUrl, deps.config.adminUrl].map((u) => new URL(u).origin),
   );
+  const adminHost = hostOf(deps.config.adminUrl);
   const app = new Hono<AppEnv>();
 
   // On every response, so no HTML answer can miss them.
@@ -96,7 +101,12 @@ export function createApp(
 
   app.route("/", healthRoutes(deps));
   // P2: public, then desktopAuth.
-  app.all("/api/auth/*", (c) => deps.auth.handler(c.req.raw));
+  // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
+  app.all("/api/auth/*", (c) =>
+    (hostOf(c.req.url) === adminHost ? deps.adminAuth : deps.auth).handler(
+      c.req.raw,
+    ),
+  );
   // P2, P4, P5: v1. P4: mcp. P6: admin.
 
   // The portal under /admin/, which routes on the client. Without a build

@@ -6,7 +6,10 @@ import type { Auth } from "./auth/auth.js";
 export type ServerDeps = {
   config: Config;
   db: Db;
+  /** The public host's instance: cookies `ocw.*`. */
   auth: Auth;
+  /** The admin host's instance: cookies `ocw-admin.*`. */
+  adminAuth: Auth;
   log: (line: string) => void;
   now: () => number;
 };
