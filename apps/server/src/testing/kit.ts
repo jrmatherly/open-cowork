@@ -48,6 +48,7 @@ export function makeTestDeps(
     }),
     log: () => {},
     now: Date.now,
+    accessRevoked: [],
     ...overrides,
   };
 }

@@ -1,7 +1,18 @@
-import { type AuditRow, type Db, listAudit, sql } from "@open-cowork/core";
+import { randomBytes } from "node:crypto";
+import {
+  type AuditRow,
+  type Db,
+  listAudit,
+  mintToken,
+  randomUserCode,
+  sql,
+} from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import type { Auth } from "../auth/auth.js";
 import type { PocketClaims } from "../identity/claims.js";
+
+const DAY_MS = 86_400_000;
+const later = () => new Date(Date.now() + DAY_MS);
 
 export const U1 = "00000000-0000-4000-8000-000000000001";
 export const U2 = "00000000-0000-4000-8000-000000000002";
@@ -68,4 +79,134 @@ export async function roleOf(db: Db, userId: string, orgId: string) {
 /** The newest audit row. */
 export async function lastAudit(db: Db): Promise<AuditRow | undefined> {
   return (await listAudit(db, { limit: 1 }))[0];
+}
+
+/** An active user with `groups`, written directly, with no login audit row. */
+export async function seedUser(
+  db: Db,
+  id: string,
+  opts: { groups?: string[]; status?: "active" | "disabled" | "removed" } = {},
+): Promise<void> {
+  const groups = opts.groups ?? ["cowork-users"];
+  await db.kysely
+    .insertInto("app.users")
+    .values({ id, email: `${id}@x.test`, name: id, status: opts.status })
+    .execute();
+  if (groups.length === 0) return;
+  await db.kysely
+    .insertInto("app.groups")
+    .values(groups.map((name) => ({ name, friendly_name: name })))
+    .onConflict((oc) => oc.column("name").doNothing())
+    .execute();
+  await db.kysely
+    .insertInto("app.user_groups")
+    .values(groups.map((group_name) => ({ user_id: id, group_name })))
+    .execute();
+}
+
+/** A live `sessions_desktop` row for `userId`; returns its token. */
+export async function createDesktopSessionRow(
+  db: Db,
+  userId: string,
+): Promise<string> {
+  const { token, sha256 } = mintToken("session");
+  await db.kysely
+    .insertInto("app.sessions_desktop")
+    .values({ sha256, user_id: userId, via: "handoff", expires_at: later() })
+    .execute();
+  return token;
+}
+
+/** How many unrevoked desktop sessions `userId` has. */
+export async function liveDesktopSessions(
+  db: Db,
+  userId: string,
+): Promise<number> {
+  const r = await db.kysely
+    .selectFrom("app.sessions_desktop")
+    .select((eb) => eb.fn.countAll<number>().as("n"))
+    .where("user_id", "=", userId)
+    .where("revoked_at", "is", null)
+    .executeTakeFirstOrThrow();
+  return Number(r.n);
+}
+
+/** An unrevoked MCP token for `userId`; returns the token. */
+export async function insertMcpToken(db: Db, userId: string): Promise<string> {
+  const { token, sha256 } = mintToken("mcp");
+  await db.kysely
+    .insertInto("app.mcp_tokens")
+    .values({
+      sha256,
+      user_id: userId,
+      client_kind: "desktop",
+      client_id: "openwork-desktop",
+      subject_ref: null,
+      expires_at: later(),
+    })
+    .execute();
+  return token;
+}
+
+/** How many unrevoked MCP tokens `userId` has. */
+export async function liveMcpTokens(db: Db, userId: string): Promise<number> {
+  const r = await db.kysely
+    .selectFrom("app.mcp_tokens")
+    .select((eb) => eb.fn.countAll<number>().as("n"))
+    .where("user_id", "=", userId)
+    .where("revoked_at", "is", null)
+    .executeTakeFirstOrThrow();
+  return Number(r.n);
+}
+
+/** How many Better Auth sessions belong to `userId`'s linked Better Auth user. */
+export async function betterAuthSessions(
+  db: Db,
+  userId: string,
+): Promise<number> {
+  const r = await sql<{ n: number }>`
+    select count(*)::int as n from auth.session s
+    join app.users u on u.ba_user_id = s."userId"
+    where u.id = ${userId}`.execute(db.kysely);
+  return r.rows[0]?.n ?? 0;
+}
+
+/** An unused handoff grant for `userId` in the test org; returns the grant. */
+export async function insertGrant(db: Db, userId: string): Promise<string> {
+  const { token, sha256 } = mintToken("grant");
+  await db.kysely
+    .insertInto("app.handoff_grants")
+    .values({
+      sha256,
+      user_id: userId,
+      org_id: testConfig.org.id,
+      desktop_scheme: "openwork",
+      expires_at: later(),
+    })
+    .execute();
+  return token;
+}
+
+/** A device code; `userId` is set only when given. Returns the user code. */
+export async function insertDeviceCode(
+  db: Db,
+  opts: {
+    userId?: string;
+    status?: "pending" | "approved" | "denied" | "consumed";
+  } = {},
+): Promise<string> {
+  const userCode = randomUserCode();
+  await db.kysely
+    .insertInto("app.device_codes")
+    .values({
+      device_sha256: randomBytes(32),
+      user_code: userCode,
+      client_id: "openwork-desktop-device",
+      status: opts.status,
+      user_id: opts.userId ?? null,
+      org_id: opts.userId === undefined ? null : testConfig.org.id,
+      expires_at: later(),
+    })
+    .execute();
+  return userCode;
 }

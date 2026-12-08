@@ -13,6 +13,9 @@ export type ServerDeps = {
   adminAuth: Auth;
   log: (line: string) => void;
   now: () => number;
+  // new code: P2's revocation handlers.
+  /** Run in order after `endAccess` commits; one failing does not stop the next. */
+  accessRevoked: Array<(userId: string) => Promise<void>>;
 };
 
 // new code: P2 replaces `unknown` with its Principal.

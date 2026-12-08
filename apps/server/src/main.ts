@@ -43,7 +43,8 @@ export function buildDeps(
     cookiePrefix: "ocw-admin",
     onLogin,
   });
-  return { config, db, auth, adminAuth, log, now };
+  // new code: P5, P7 and P8 push their revocation handlers.
+  return { config, db, auth, adminAuth, log, now, accessRevoked: [] };
 }
 
 /** Migrates, starts the server and stops it on SIGINT or SIGTERM. */
