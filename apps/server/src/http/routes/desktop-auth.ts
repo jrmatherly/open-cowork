@@ -300,6 +300,9 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.use("/device", async (c, next) => {
     await next();
     c.header("cache-control", "no-store");
+    // Under no-referrer a browser sends `Origin: null` on the approval form's
+    // POST, which the origin check refuses. The page holds no secret to leak.
+    c.header("referrer-policy", "same-origin");
   });
 
   app.get("/device", async (c) => {

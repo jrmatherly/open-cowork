@@ -212,6 +212,39 @@ forEachServerEngine(
         .execute();
     });
 
+    test("device pages send a same-origin referrer policy; others keep no-referrer", async () => {
+      const anon = await request(app, "GET", "/device?user_code=BCDF2345", {
+        host: PUBLIC,
+      });
+      expect(anon.headers.get("referrer-policy")).toBe("same-origin");
+      const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (cookie === null) throw new Error("U1 did not sign in");
+      const page = await request(app, "GET", "/device", {
+        host: PUBLIC,
+        cookie,
+      });
+      expect(page.status).toBe(200);
+      expect(page.headers.get("referrer-policy")).toBe("same-origin");
+      const posted = await request(app, "POST", "/device", {
+        host: PUBLIC,
+        cookie,
+        form: { user_code: "BCDF2345", decision: "nope" },
+      });
+      expect(posted.headers.get("referrer-policy")).toBe("same-origin");
+      const other = await request(app, "GET", "/auth/error", { host: PUBLIC });
+      expect(other.headers.get("referrer-policy")).toBe("no-referrer");
+    });
+
+    test("POST /device with Origin: null is still refused", async () => {
+      const r = await request(app, "POST", "/device", {
+        host: PUBLIC,
+        form: { user_code: "BCDF2345", decision: "approve" },
+        headers: { origin: "null" },
+      });
+      expect(r.status).toBe(403);
+      expect(await r.json()).toMatchObject({ error: "bad_origin" });
+    });
+
     test("POST /device without same-origin Origin is refused", async () => {
       const r = await request(app, "POST", "/device", {
         host: PUBLIC,

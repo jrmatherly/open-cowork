@@ -49,11 +49,12 @@ export function createApp(
   );
   const app = new Hono<AppEnv>();
 
-  // On every response, so no HTML answer can miss them.
+  // On every response, so no HTML answer can miss them. A route's own value
+  // stands: /device needs a looser referrer policy for its form to post.
   app.use(async (c, next) => {
     await next();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-      c.header(name, value);
+      if (!c.res.headers.has(name)) c.header(name, value);
     }
   });
 
