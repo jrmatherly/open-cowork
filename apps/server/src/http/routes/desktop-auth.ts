@@ -18,7 +18,7 @@ import {
 } from "../../desktop/handoff.js";
 import { revokeDesktopSession } from "../../desktop/sessions.js";
 import { type Access, accessOf } from "../../identity/access.js";
-import { clientIp } from "../client-ip.js";
+import { clientIp, limitBucket } from "../client-ip.js";
 import { HttpError } from "../errors.js";
 import { isAdminHost } from "../host.js";
 import {
@@ -130,7 +130,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   /** The limiter key. Clients without a resolvable address share one bucket rather than going unlimited. */
   const limitKey = (c: Context): string => {
     const ip = clientIp(c, config);
-    if (ip !== undefined) return ip;
+    if (ip !== undefined) return limitBucket(ip);
     // A misconfigured CLIENT_IP_HEADER puts the whole org in that one bucket.
     if (!warnedUnknown) {
       warnedUnknown = true;

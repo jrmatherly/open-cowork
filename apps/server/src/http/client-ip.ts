@@ -40,3 +40,31 @@ export function clientIp(c: Context, config: Config): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * The rate-limit bucket for an address: IPv4 whole, IPv6 by its /64, as
+ * Better Auth keys its own limiter. One site usually holds a whole /64.
+ */
+export function limitBucket(ip: string): string {
+  if (isIP(ip) !== 6) return ip;
+  let s = (ip.split("%")[0] as string).toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (mapped?.[1] !== undefined) return mapped[1];
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (dotted !== null) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as number[];
+    const hex = (hi = 0, lo = 0) => ((hi << 8) | lo).toString(16);
+    s = `${s.slice(0, dotted.index)}${hex(a, b)}:${hex(c, d)}`;
+  }
+  const [head = "", tail] = s.split("::");
+  const h = head === "" ? [] : head.split(":");
+  const t = tail === undefined || tail === "" ? [] : tail.split(":");
+  const groups =
+    tail === undefined
+      ? h
+      : [...h, ...Array<string>(8 - h.length - t.length).fill("0"), ...t];
+  const prefix = groups
+    .slice(0, 4)
+    .map((g) => Number.parseInt(g, 16).toString(16));
+  return `${prefix.join(":")}::/64`;
+}

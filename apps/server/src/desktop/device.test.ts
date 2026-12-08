@@ -270,6 +270,21 @@ forEachServerEngine(
       expect((await send("7.7.7.7")).status).toBe(200);
     });
 
+    test("device start keys IPv6 clients by their /64", async () => {
+      const send = (ip: string) =>
+        request(app, "POST", "/api/auth/device/code", {
+          body: { client_id: DEVICE_CLIENT_ID },
+          host: PUBLIC,
+          headers: { "x-forwarded-for": ip },
+        });
+      for (let i = 0; i < 10; i++) {
+        expect((await send(`2001:db8:1:2::${i + 1}`)).status).toBe(200);
+      }
+      expect((await send("2001:db8:1:2:ffff::1")).status).toBe(429);
+      expect((await send("2001:db8:1:3::1")).status).toBe(200);
+      clock.advance(60_000);
+    });
+
     test("a user_code collision retries once with a fresh code", async () => {
       const fixed = (...codes: string[]) => {
         let i = 0;
