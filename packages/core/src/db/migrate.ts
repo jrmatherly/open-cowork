@@ -34,7 +34,10 @@ const LOCK_KEY = 7_301_001;
 export async function migrate(
   db: Db,
   opts: {
-    /** Returns DDL (Better Auth's) to run after the migrations table exists and before any migration, inside the lock. */
+    /**
+     * Returns DDL (Better Auth's) to run after the migrations table exists and before any migration, inside the lock.
+     * It must reach the database only through `db.authDialect`, never `db.kysely`: under PGlite, migrate holds that handle's only connection, so a query on it hangs.
+     */
     before?: (db: Db) => Promise<string[]>;
     /** Applies migrations up to and including this name only. Tests use it to make an older database. */
     until?: string;
