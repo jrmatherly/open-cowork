@@ -1,0 +1,305 @@
+import { EventEmitter, once } from "node:events";
+import { type Db, migrate, openDatabase } from "@open-cowork/core";
+import { freshDatabase, testConfig } from "@open-cowork/core/testing";
+import { beforeEach, describe, expect, test } from "vitest";
+import {
+  lastAuditOf,
+  seedUser,
+  U1,
+  U2,
+  U3,
+  U4,
+  U5,
+} from "../testing/identity.js";
+import { forEachServerEngine } from "../testing/kit.js";
+import { fakeBilling, fakeCpa } from "../testing/models.js";
+import { UpstreamUnavailable } from "./errors.js";
+import { callerScope } from "./key-material.js";
+import { LlmKeyService, lookupModelKey, SeatGate } from "./llm-keys.js";
+
+const U6 = "00000000-0000-4000-8000-000000000006";
+const ADMIN = { kind: "user" as const, userId: U2, isAdmin: true };
+
+async function seedDefaults(db: Db, planId = "plan-default", concurrency = 3) {
+  for (const period of ["week", "day"] as const) {
+    await db.kysely
+      .insertInto("app.budgets")
+      .values({
+        scope: "org",
+        subject: testConfig.org.id,
+        period,
+        limit_usd: period === "week" ? "75" : "30",
+        concurrency: period === "week" ? concurrency : null,
+        kb_plan_id: planId,
+        weekly_reset: period === "week" ? "Wed 13:00" : null,
+      })
+      .execute();
+  }
+}
+
+function service(db: Db, o: { d7Decision?: string | null } = {}) {
+  const cpa = fakeCpa();
+  const billing = fakeBilling();
+  const events = new EventEmitter();
+  const lines: string[] = [];
+  const svc = new LlmKeyService({
+    db,
+    keyring: testConfig.keyring,
+    cpa,
+    billing,
+    seatGate: new SeatGate(),
+    events,
+    log: (l) => lines.push(l),
+    now: Date.now,
+    d7Decision: o.d7Decision ?? null,
+  });
+  return { svc, cpa, billing, events, lines };
+}
+
+forEachServerEngine("llm key lifecycle", ({ db }) => {
+  async function setup(
+    o: { defaults?: null; d7Decision?: string | null } = {},
+  ) {
+    for (const t of ["app.llm_keys", "app.budgets"] as const)
+      await db.kysely.deleteFrom(t).execute();
+    await db.kysely.deleteFrom("app.users").execute();
+    for (const u of [U1, U2, U3, U4, U5]) await seedUser(db, u);
+    if (o.defaults !== null) await seedDefaults(db);
+    return { db, ...service(db, o) };
+  }
+  const liveRows = () =>
+    db.kysely
+      .selectFrom("app.llm_keys")
+      .selectAll()
+      .where("status", "<>", "revoked")
+      .execute();
+
+  beforeEach(async () => {
+    await db.kysely.deleteFrom("app.llm_keys").execute();
+  });
+
+  test("ensureKey creates once, stores no plaintext, binds plan and concurrency 3", async () => {
+    const { svc, cpa, billing } = await setup();
+    const a = await svc.ensureKey(U1);
+    const b = await svc.ensureKey(U1);
+    expect(a.created).toBe(true);
+    expect(b.created).toBe(false);
+    expect(b.llmKeyId).toBe(a.llmKeyId);
+    const row = await db.kysely
+      .selectFrom("app.llm_keys")
+      .selectAll()
+      .executeTakeFirstOrThrow();
+    expect(Buffer.from(row.ciphertext).includes(Buffer.from("ocw_k_"))).toBe(
+      false,
+    );
+    expect(row.pushed_at).not.toBeNull();
+    expect(row.prefix).toMatch(/^ocw_k_.{4}$/);
+    expect(cpa.keys).toHaveLength(1);
+    expect(row.caller_scope).toBe(callerScope(cpa.keys[0] ?? ""));
+    expect(billing.bindings[row.caller_scope ?? ""]).toEqual({
+      planId: "plan-default",
+      concurrency: 3,
+    });
+    expect(billing.synced.at(-1)).toEqual(cpa.keys);
+    expect((await lastAuditOf(db, "model_key.created"))?.targetId).toBe(row.id);
+  });
+
+  test("no key is created while the default budget is unset", async () => {
+    const { svc, cpa } = await setup({ defaults: null });
+    await expect(svc.ensureKey(U1)).rejects.toMatchObject({
+      status: 503,
+      code: "budget_not_configured",
+    });
+    expect(
+      await db.kysely.selectFrom("app.llm_keys").selectAll().execute(),
+    ).toHaveLength(0);
+    expect(cpa.keys).toHaveLength(0);
+  });
+
+  test("rotate is rejected for non-admin callers", async () => {
+    const { svc } = await setup();
+    await svc.ensureKey(U1);
+    await expect(
+      svc.rotate(U1, { kind: "user", userId: U1, isAdmin: false }),
+    ).rejects.toMatchObject({ status: 403, code: "forbidden" });
+  });
+
+  test("rotate keeps one live row, swaps the CPA key and emits key-changed", async () => {
+    const { svc, cpa, billing, events } = await setup();
+    await svc.ensureKey(U1);
+    const before = [...cpa.keys];
+    const oldScope = callerScope(before[0] ?? "");
+    const seen = once(events, "key-changed");
+    await svc.rotate(U1, ADMIN);
+    expect(await liveRows()).toHaveLength(1);
+    expect(cpa.keys).toHaveLength(1);
+    expect(cpa.keys[0]).not.toBe(before[0]);
+    expect(billing.unbound).toContain(oldScope);
+    expect((await seen)[0]).toEqual({ userId: U1, reason: "rotated" });
+    expect((await lastAuditOf(db, "model_key.rotate"))?.actorSub).toBe(U2);
+  });
+
+  test("revoke removes the key from CPA and marks the row revoked", async () => {
+    const { svc, cpa, billing, events } = await setup();
+    await svc.ensureKey(U1);
+    const scope = callerScope(cpa.keys[0] ?? "");
+    const seen = once(events, "key-changed");
+    await svc.revoke(U1, ADMIN);
+    const row = await db.kysely
+      .selectFrom("app.llm_keys")
+      .selectAll()
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("revoked");
+    expect(row.revoked_at).not.toBeNull();
+    expect(cpa.keys).toHaveLength(0);
+    expect(billing.unbound).toContain(scope);
+    expect((await seen)[0]).toEqual({ userId: U1, reason: "revoked" });
+  });
+
+  test("a CPA failure leaves pushed_at null and the key row in place", async () => {
+    const { svc, cpa } = await setup();
+    cpa.fail = new UpstreamUnavailable();
+    await expect(svc.ensureKey(U1)).rejects.toMatchObject({
+      status: 503,
+      code: "upstream_unavailable",
+    });
+    const rows = await liveRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.pushed_at).toBeNull();
+    cpa.fail = undefined;
+    expect((await svc.ensureKey(U1)).created).toBe(false);
+    expect((await liveRows())[0]?.pushed_at).not.toBeNull();
+  });
+
+  test("seat gate blocks the 6th user without a D7 record", async () => {
+    const { svc } = await setup({ d7Decision: null });
+    await seedUser(db, U6);
+    for (const u of [U1, U2, U3, U4, U5]) await svc.ensureKey(u);
+    await expect(svc.ensureKey(U6)).rejects.toMatchObject({
+      status: 403,
+      code: "seat_limit_pending_d7",
+    });
+    await expect(svc.ensureKey(U1)).resolves.toMatchObject({ created: false });
+  });
+
+  test("seat gate admits the 6th user once d7Decision is set", async () => {
+    const { svc } = await setup({ d7Decision: "decisions/x.md" });
+    await seedUser(db, U6);
+    for (const u of [U1, U2, U3, U4, U5]) await svc.ensureKey(u);
+    await expect(svc.ensureKey(U6)).resolves.toMatchObject({ created: true });
+  });
+
+  test("lookupModelKey finds active and revoked keys and rejects malformed ones", async () => {
+    const { svc, cpa } = await setup();
+    const { llmKeyId } = await svc.ensureKey(U1);
+    const key = cpa.keys[0] ?? "";
+    expect(await lookupModelKey(db, key)).toEqual({
+      userId: U1,
+      llmKeyId,
+      status: "active",
+    });
+    await svc.revoke(U1, ADMIN);
+    expect(await lookupModelKey(db, key)).toEqual({
+      userId: U1,
+      llmKeyId,
+      status: "revoked",
+    });
+    expect(await lookupModelKey(db, "ocw_k_short")).toBeNull();
+    expect(await lookupModelKey(db, "svc-main")).toBeNull();
+    expect(await lookupModelKey(db, `ocw_k_${"a".repeat(43)}`)).toBeNull();
+  });
+
+  test("ensureKey for a user with a pushed key takes no lock and calls no port", async () => {
+    const { svc, cpa, billing } = await setup();
+    await svc.ensureKey(U1);
+    const calls = cpa.calls + billing.calls;
+    let transactions = 0;
+    const counted: Db = {
+      ...db,
+      kysely: new Proxy(db.kysely, {
+        get(target, k) {
+          if (k === "transaction") transactions += 1;
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }),
+    };
+    const fast = new LlmKeyService({ ...svc.options, db: counted });
+    expect((await fast.ensureKey(U1)).created).toBe(false);
+    expect(transactions).toBe(0);
+    expect(cpa.calls + billing.calls).toBe(calls);
+  });
+
+  test("anyLiveKeyPlaintext returns a pushed active key or null", async () => {
+    const { svc, cpa } = await setup();
+    expect(await svc.anyLiveKeyPlaintext()).toBeNull();
+    await svc.ensureKey(U1);
+    expect(await svc.anyLiveKeyPlaintext()).toBe(cpa.keys[0]);
+    expect(await svc.getActiveKeyPlaintext(U1)).toBe(cpa.keys[0]);
+    expect(await svc.getActiveKeyPlaintext(U2)).toBeNull();
+    await svc.revoke(U1, ADMIN);
+    expect(await svc.anyLiveKeyPlaintext()).toBeNull();
+  });
+
+  test("audit: a system revoke is actorKind system with no actorSub", async () => {
+    const { svc } = await setup();
+    await svc.ensureKey(U1);
+    await svc.revoke(U1, { kind: "system" });
+    const audit = await lastAuditOf(db, "model_key.revoke");
+    expect(audit).toMatchObject({ actorSub: null, actorKind: "system" });
+  });
+});
+
+const superUrl = process.env.TEST_PG_URL;
+describe.skipIf(!superUrl)("llm key lifecycle on PostgreSQL", () => {
+  async function twoPools() {
+    const url = await freshDatabase(superUrl ?? "");
+    const a = await openDatabase({ url });
+    const b = await openDatabase({ url });
+    await migrate(a);
+    return { a, b };
+  }
+
+  test("concurrent ensureKey creates one key", async () => {
+    const { a, b } = await twoPools();
+    try {
+      await seedUser(a, U1);
+      await seedDefaults(a);
+      const [x, y] = await Promise.all([
+        service(a).svc.ensureKey(U1),
+        service(b).svc.ensureKey(U1),
+      ]);
+      expect(x.llmKeyId).toBe(y.llmKeyId);
+      expect(
+        await a.kysely.selectFrom("app.llm_keys").selectAll().execute(),
+      ).toHaveLength(1);
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+
+  test("concurrent first keys for two users cannot both pass the seat gate at 4", async () => {
+    const { a, b } = await twoPools();
+    try {
+      for (const u of [U1, U2, U3, U4, U5, U6]) await seedUser(a, u);
+      await seedDefaults(a);
+      const sa = service(a).svc;
+      for (const u of [U1, U2, U3, U4]) await sa.ensureKey(u);
+      const results = await Promise.allSettled([
+        sa.ensureKey(U5),
+        service(b).svc.ensureKey(U6),
+      ]);
+      const refused = results.filter(
+        (r) =>
+          r.status === "rejected" &&
+          (r.reason as { code?: string }).code === "seat_limit_pending_d7",
+      );
+      expect(refused).toHaveLength(1);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+});

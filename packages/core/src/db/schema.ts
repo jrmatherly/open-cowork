@@ -1,5 +1,10 @@
 import type { ColumnType, Generated, GeneratedAlways } from "kysely";
 
+type NullableCost = ColumnType<
+  string | null,
+  number | string | null | undefined,
+  number | string | null
+>;
 type CreatedAt = ColumnType<Date, Date | string | undefined, never>;
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type DefaultedTimestamp = ColumnType<
@@ -126,6 +131,7 @@ export type LlmKeysTable = {
   created_at: CreatedAt;
   pushed_at: NullableTimestamp;
   revoked_at: NullableTimestamp;
+  caller_scope: string | null;
 };
 
 export type ModelPricesTable = {
@@ -135,6 +141,7 @@ export type ModelPricesTable = {
   output_per_mtok: Numeric;
   cache_read_per_mtok: DefaultedNumeric;
   cache_write_per_mtok: DefaultedNumeric;
+  source: string | null;
 };
 
 export type UsageEventsTable = {
@@ -148,8 +155,12 @@ export type UsageEventsTable = {
   out_tok: DefaultedInt8;
   cache_read_tok: DefaultedInt8;
   cache_write_tok: DefaultedInt8;
-  cost_usd: DefaultedNumeric;
+  reasoning_tok: DefaultedInt8;
+  /** Null for an unpriced model. */
+  cost_usd: NullableCost;
   request_id: string | null;
+  execution_id: string | null;
+  failed: Generated<boolean>;
 };
 
 export type UsageDailyTable = {
@@ -160,7 +171,9 @@ export type UsageDailyTable = {
   in_tok: DefaultedInt8;
   out_tok: DefaultedInt8;
   cache_tok: DefaultedInt8;
-  cost_usd: DefaultedNumeric;
+  /** Null once any of the day's events had no price. */
+  cost_usd: NullableCost;
+  unpriced_requests: Generated<number>;
 };
 
 export type BudgetsTable = {
@@ -173,6 +186,9 @@ export type BudgetsTable = {
   action: Generated<"warn" | "disable">;
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
+  kb_plan_id: string | null;
+  /** `Wed 13:00`, UTC; set on every `week` row. */
+  weekly_reset: string | null;
 };
 
 export type McpTokensTable = {

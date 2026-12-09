@@ -1,0 +1,369 @@
+import type { EventEmitter } from "node:events";
+import {
+  type AuditEvent,
+  appendAudit,
+  type Db,
+  hashToken,
+  type Keyring,
+  parseToken,
+  sql,
+  type Tx,
+  withTx,
+} from "@open-cowork/core";
+import { HttpError } from "../http/errors.js";
+import { BudgetNotConfigured, SeatLimitError } from "./errors.js";
+import {
+  callerScope,
+  generateModelKey,
+  openKey,
+  sealKey,
+} from "./key-material.js";
+
+export type Actor =
+  | { kind: "system" }
+  | { kind: "user"; userId: string; isAdmin: boolean };
+
+export type CpaKeysPort = {
+  addKeys(keys: string[]): Promise<void>;
+  removeKeys(keys: string[]): Promise<void>;
+  listKeys(): Promise<string[]>;
+  waitForKey(key: string): Promise<boolean>;
+  listModels(key: string): Promise<string[]>;
+};
+
+export type KeyBillingPort = {
+  syncKeys(all: string[]): Promise<void>;
+  bindPlan(scope: string, planId: string): Promise<void>;
+  setConcurrency(scope: string, limit: number): Promise<void>;
+  unbind(scope: string): Promise<void>;
+};
+
+export type KeyChanged = {
+  userId: string;
+  reason: "created" | "rotated" | "revoked";
+};
+
+export type LlmKeyServiceOptions = {
+  db: Db;
+  keyring: Keyring;
+  cpa: CpaKeysPort;
+  billing: KeyBillingPort;
+  seatGate: SeatGate;
+  events: EventEmitter;
+  log: (line: string) => void;
+  now: () => number;
+  /** The D7 decision record; null keeps the seat gate at 5 users. */
+  d7Decision: string | null;
+};
+
+/** Session-free transaction lock for the seat count; always taken before appendAudit's 7_301_003. */
+export const SEAT_LOCK = 7_301_005;
+const SEAT_LIMIT = 5;
+export const CONCURRENCY_DEFAULT = 3;
+
+type Reader = Db["kysely"] | Tx;
+const reader = (db: Db | Tx): Reader => ("kysely" in db ? db.kysely : db);
+
+type KeyRow = {
+  id: string;
+  user_id: string;
+  ciphertext: Uint8Array;
+  nonce: Uint8Array;
+  key_id: string;
+  status: "active" | "disabled" | "revoked";
+  caller_scope: string | null;
+  pushed_at: Date | null;
+};
+
+const KEY_COLUMNS = [
+  "id",
+  "user_id",
+  "ciphertext",
+  "nonce",
+  "key_id",
+  "status",
+  "caller_scope",
+  "pushed_at",
+] as const;
+
+function liveRow(db: Db | Tx, userId: string): Promise<KeyRow | undefined> {
+  return reader(db)
+    .selectFrom("app.llm_keys")
+    .select([...KEY_COLUMNS])
+    .where("user_id", "=", userId)
+    .where("status", "<>", "revoked")
+    .executeTakeFirst();
+}
+
+/** The `week` row that decides a user's plan: their override, else the org default. */
+async function planRow(db: Db | Tx, userId: string) {
+  const rows = await reader(db)
+    .selectFrom("app.budgets")
+    .select(["scope", "kb_plan_id", "concurrency"])
+    .where("period", "=", "week")
+    .where((eb) =>
+      eb.or([
+        eb.and([eb("scope", "=", "user"), eb("subject", "=", userId)]),
+        eb("scope", "=", "org"),
+      ]),
+    )
+    .execute();
+  return (
+    rows.find((r) => r.scope === "user") ?? rows.find((r) => r.scope === "org")
+  );
+}
+
+/** The user's override plan id, else the org default's, else null. */
+export async function resolvePlanId(
+  db: Db | Tx,
+  userId: string,
+): Promise<string | null> {
+  return (await planRow(db, userId))?.kb_plan_id ?? null;
+}
+
+/** Holder lookup by hash. Revoked keys are included so late usage records still count; callers check `status`. */
+export async function lookupModelKey(
+  db: Db,
+  key: string,
+): Promise<{
+  userId: string;
+  llmKeyId: string;
+  status: KeyRow["status"];
+} | null> {
+  const raw = parseToken("key", key);
+  if (raw === null) return null;
+  const row = await db.kysely
+    .selectFrom("app.llm_keys")
+    .select(["id", "user_id", "status"])
+    .where("sha256", "=", hashToken(raw))
+    .executeTakeFirst();
+  return row === undefined
+    ? null
+    : { userId: row.user_id, llmKeyId: row.id, status: row.status };
+}
+
+/**
+ * D7: until the decision is recorded, at most 5 users hold an active key.
+ * Runs inside the insert transaction, after the seat lock.
+ */
+export class SeatGate {
+  async assertSeat(
+    trx: Tx,
+    userId: string,
+    d7Decision: string | null,
+  ): Promise<void> {
+    if (d7Decision !== null) return;
+    const r = await sql<{ n: number }>`
+      select count(distinct user_id)::int as n from app.llm_keys
+      where status = 'active' and user_id <> ${userId}`.execute(trx);
+    if ((r.rows[0]?.n ?? 0) >= SEAT_LIMIT) throw new SeatLimitError();
+  }
+}
+
+const auditActor = (a: Actor): Pick<AuditEvent, "actorSub" | "actorKind"> =>
+  a.kind === "system"
+    ? { actorSub: null, actorKind: "system" }
+    : { actorSub: a.userId, actorKind: "user" };
+
+/**
+ * Each user's one live CPA key: created lazily, written to CPA, synced to
+ * cpa-key-billing and bound to a plan. A row with `pushed_at` null still owes
+ * those CPA steps; `finishPush` (or the reconciler) completes them.
+ */
+export class LlmKeyService {
+  constructor(readonly options: LlmKeyServiceOptions) {}
+
+  private get db() {
+    return this.options.db;
+  }
+
+  async ensureKey(
+    userId: string,
+  ): Promise<{ llmKeyId: string; created: boolean }> {
+    const existing = await liveRow(this.db, userId);
+    if (existing !== undefined) {
+      if (existing.pushed_at === null) await this.finishPush(existing.id);
+      return { llmKeyId: existing.id, created: false };
+    }
+    const now = new Date(this.options.now());
+    const { key, sha256 } = generateModelKey();
+    const sealed = await sealKey(key, userId, this.options.keyring);
+    let line: string | null = null;
+    const out = await withTx(this.db, async (trx) => {
+      await sql`select pg_advisory_xact_lock(${SEAT_LOCK})`.execute(trx);
+      const again = await liveRow(trx, userId);
+      if (again !== undefined) return { row: again, created: false };
+      await this.options.seatGate.assertSeat(
+        trx,
+        userId,
+        this.options.d7Decision,
+      );
+      if ((await resolvePlanId(trx, userId)) === null)
+        throw new BudgetNotConfigured();
+      await trx
+        .insertInto("app.llm_keys")
+        .values({
+          user_id: userId,
+          prefix: key.slice(0, 10),
+          sha256,
+          ciphertext: sealed.ciphertext,
+          nonce: sealed.nonce,
+          key_id: sealed.keyId,
+          caller_scope: callerScope(key),
+          created_at: now,
+        })
+        .onConflict((oc) =>
+          oc.column("user_id").where("status", "<>", "revoked").doNothing(),
+        )
+        .execute();
+      const row = await liveRow(trx, userId);
+      if (row === undefined) throw new Error("llm_keys insert lost");
+      line = await appendAudit(trx, {
+        actorSub: userId,
+        actorKind: "user",
+        action: "model_key.created",
+        targetType: "llm_key",
+        targetId: row.id,
+        result: "ok",
+      });
+      return { row, created: true };
+    });
+    if (line !== null) this.options.log(line);
+    if (out.row.pushed_at === null) await this.finishPush(out.row.id);
+    if (out.created) this.emit({ userId, reason: "created" });
+    return { llmKeyId: out.row.id, created: out.created };
+  }
+
+  /** CPA write, plugin sync and plan bind, then `pushed_at`. Idempotent; any failure leaves `pushed_at` null. */
+  async finishPush(llmKeyId: string): Promise<void> {
+    const row = await this.db.kysely
+      .selectFrom("app.llm_keys")
+      .select([...KEY_COLUMNS])
+      .where("id", "=", llmKeyId)
+      .executeTakeFirstOrThrow();
+    const key = await openKey(row, row.user_id, this.options.keyring);
+    const { cpa, billing, log } = this.options;
+    await cpa.addKeys([key]);
+    // CPA reloads its access list after a write; until then the key answers 401.
+    if (!(await cpa.waitForKey(key))) log("warn: cpa_key_not_live");
+    await billing.syncKeys(await cpa.listKeys());
+    const plan = await planRow(this.db, row.user_id);
+    if (plan?.kb_plan_id == null) throw new BudgetNotConfigured();
+    const scope = row.caller_scope ?? callerScope(key);
+    await billing.bindPlan(scope, plan.kb_plan_id);
+    await billing.setConcurrency(
+      scope,
+      plan.concurrency ?? CONCURRENCY_DEFAULT,
+    );
+    await this.db.kysely
+      .updateTable("app.llm_keys")
+      .set({ pushed_at: new Date(this.options.now()) })
+      .where("id", "=", llmKeyId)
+      .execute();
+  }
+
+  async getActiveKeyPlaintext(userId: string): Promise<string | null> {
+    const row = await liveRow(this.db, userId);
+    if (row === undefined || row.status !== "active") return null;
+    return openKey(row, userId, this.options.keyring);
+  }
+
+  /** Any pushed active key, oldest first; only for reading CPA's model catalog with no caller at hand. */
+  async anyLiveKeyPlaintext(): Promise<string | null> {
+    const row = await this.db.kysely
+      .selectFrom("app.llm_keys")
+      .select([...KEY_COLUMNS])
+      .where("status", "=", "active")
+      .where("pushed_at", "is not", null)
+      .orderBy("created_at")
+      .executeTakeFirst();
+    return row === undefined
+      ? null
+      : openKey(row, row.user_id, this.options.keyring);
+  }
+
+  /** Admin only: a new key is a new plugin scope, so rotating resets the user's spent windows. */
+  async rotate(userId: string, actor: Actor): Promise<{ llmKeyId: string }> {
+    if (actor.kind !== "user" || !actor.isAdmin)
+      throw new HttpError(403, "forbidden");
+    const old = await liveRow(this.db, userId);
+    if (old === undefined) throw new HttpError(404, "no_model_key");
+    const oldKey = await openKey(old, userId, this.options.keyring);
+    const now = new Date(this.options.now());
+    const { key, sha256 } = generateModelKey();
+    const sealed = await sealKey(key, userId, this.options.keyring);
+    let fresh = "";
+    const line = await withTx(this.db, async (trx) => {
+      await trx
+        .updateTable("app.llm_keys")
+        .set({ status: "revoked", revoked_at: now })
+        .where("id", "=", old.id)
+        .execute();
+      const inserted = await trx
+        .insertInto("app.llm_keys")
+        .values({
+          user_id: userId,
+          prefix: key.slice(0, 10),
+          sha256,
+          ciphertext: sealed.ciphertext,
+          nonce: sealed.nonce,
+          key_id: sealed.keyId,
+          caller_scope: callerScope(key),
+          created_at: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      fresh = inserted.id;
+      return appendAudit(trx, {
+        ...auditActor(actor),
+        action: "model_key.rotate",
+        targetType: "llm_key",
+        targetId: inserted.id,
+        before: { llmKeyId: old.id },
+        result: "ok",
+      });
+    });
+    this.options.log(line);
+    await this.finishPush(fresh);
+    // The reconciler removes a revoked key still in CPA if this step fails.
+    await this.options.cpa.removeKeys([oldKey]);
+    await this.options.billing.unbind(old.caller_scope ?? callerScope(oldKey));
+    this.emit({ userId, reason: "rotated" });
+    return { llmKeyId: fresh };
+  }
+
+  async revoke(userId: string, actor: Actor): Promise<void> {
+    const row = await liveRow(this.db, userId);
+    if (row === undefined) return;
+    const key = await openKey(row, userId, this.options.keyring);
+    const line = await withTx(this.db, async (trx) => {
+      await trx
+        .updateTable("app.llm_keys")
+        .set({ status: "revoked", revoked_at: new Date(this.options.now()) })
+        .where("id", "=", row.id)
+        .execute();
+      return appendAudit(trx, {
+        ...auditActor(actor),
+        action: "model_key.revoke",
+        targetType: "llm_key",
+        targetId: row.id,
+        result: "ok",
+      });
+    });
+    this.options.log(line);
+    try {
+      await this.options.cpa.removeKeys([key]);
+      await this.options.billing.unbind(row.caller_scope ?? callerScope(key));
+    } catch (e) {
+      // The row is revoked; the reconciler removes the key from CPA on its next pass.
+      this.options.log(
+        `warn: model key revoke left CPA behind (${e instanceof Error ? e.name : "error"})`,
+      );
+    }
+    this.emit({ userId, reason: "revoked" });
+  }
+
+  private emit(payload: KeyChanged): void {
+    this.options.events.emit("key-changed", payload);
+  }
+}

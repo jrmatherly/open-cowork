@@ -64,6 +64,8 @@ test.skipIf(!superUrl)(
       await dropDatabase(superUrl ?? "", url);
     }
   },
+  // Two full migration runs plus the probe's sleep; past Vitest's 5 s default on a loaded host.
+  20_000,
 );
 
 const order: string[] = [];

@@ -9,6 +9,7 @@ import * as mcp from "./migrations/0004_mcp.js";
 import * as workloads from "./migrations/0005_workloads.js";
 import * as orgConfigAudit from "./migrations/0006_org_config_audit.js";
 import * as upstreamOauth from "./migrations/0008_upstream_oauth.js";
+import * as modelsBudgets from "./migrations/0009_models_budgets.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -26,6 +27,8 @@ export const migrations: readonly Migration[] = [
   ["0006_org_config_audit", orgConfigAudit.up],
   // new code: P4's upstream OAuth. 0007 is retired (roadmap ledger); P5's 0009 goes after it.
   ["0008_upstream_oauth", upstreamOauth.up],
+  // new code: P5's model keys and budgets.
+  ["0009_models_budgets", modelsBudgets.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */
