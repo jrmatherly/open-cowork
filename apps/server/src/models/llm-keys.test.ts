@@ -180,6 +180,18 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect((await liveRows())[0]?.pushed_at).not.toBeNull();
   });
 
+  test("a failed plan bind takes the key back out of CPA", async () => {
+    const { svc, cpa, billing } = await setup();
+    billing.fail = new UpstreamUnavailable();
+    await expect(svc.ensureKey(U1)).rejects.toMatchObject({ status: 503 });
+    expect(cpa.keys).toEqual([]);
+    expect((await liveRows())[0]?.pushed_at).toBeNull();
+    billing.fail = undefined;
+    await svc.ensureKey(U1);
+    expect(cpa.keys).toHaveLength(1);
+    expect((await liveRows())[0]?.pushed_at).not.toBeNull();
+  });
+
   test("seat gate blocks the 6th user without a D7 record", async () => {
     const { svc } = await setup({ d7Decision: null });
     await seedUser(db, U6);

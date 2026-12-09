@@ -260,18 +260,27 @@ export class LlmKeyService {
       .executeTakeFirstOrThrow();
     const key = await openKey(row, row.user_id, this.options.keyring);
     const { cpa, billing, log } = this.options;
-    await cpa.addKeys([key]);
-    // CPA reloads its access list after a write; until then the key answers 401.
-    if (!(await cpa.waitForKey(key))) log("warn: cpa_key_not_live");
-    await billing.syncKeys(await cpa.listKeys());
     const plan = await planRow(this.db, row.user_id);
     if (plan?.kb_plan_id == null) throw new BudgetNotConfigured();
+    const planId = plan.kb_plan_id;
     const scope = row.caller_scope ?? callerScope(key);
-    await billing.bindPlan(scope, plan.kb_plan_id);
-    await billing.setConcurrency(
-      scope,
-      plan.concurrency ?? CONCURRENCY_DEFAULT,
-    );
+    await cpa.addKeys([key]);
+    try {
+      // CPA reloads its access list after a write; until then the key answers 401.
+      if (!(await cpa.waitForKey(key))) log("warn: cpa_key_not_live");
+      await billing.syncKeys(await cpa.listKeys());
+      await billing.bindPlan(scope, planId);
+      await billing.setConcurrency(
+        scope,
+        plan.concurrency ?? CONCURRENCY_DEFAULT,
+      );
+    } catch (e) {
+      // The plugin leaves an unbound key unlimited, so it must not stay in CPA.
+      await cpa
+        .removeKeys([key])
+        .catch(() => log("warn: unbound model key left in CPA"));
+      throw e;
+    }
     await this.db.kysely
       .updateTable("app.llm_keys")
       .set({ pushed_at: new Date(this.options.now()) })
