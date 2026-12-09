@@ -15,6 +15,7 @@ import { connectionsRoute } from "../upstream/connections-route.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
+import { budgetAdminRoutes, meBudgetRoute } from "./routes/budgets.js";
 import { desktopAuthRoutes } from "./routes/desktop-auth.js";
 import { healthRoutes } from "./routes/health.js";
 import { llmProvidersRoute } from "./routes/llm-providers.js";
@@ -131,11 +132,13 @@ export function createApp(
   app.route("/", connectionsRoute(deps));
   app.route("/", browserRoutes(deps));
   app.route("/", llmProvidersRoute(deps));
+  app.route("/", meBudgetRoute(deps));
   // P6: the rest of admin, each behind requireAdmin.
   // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));
   app.route("/", policyAdminRoutes(deps));
   app.route("/", upstreamAdminRoutes(deps));
+  app.route("/", budgetAdminRoutes(deps));
 
   // The portal under /admin/, which routes on the client. Without a build
   // (the server's own tests, a dev checkout) its paths fall through to 404.
