@@ -80,8 +80,10 @@ case ${1:-} in
       key=$(mg -O- "$PROXY/v0/management/api-keys" | sed -n "s/.*\"api-keys\":\\[\"\\([^\"]*\\)\".*/\\1/p")
       [ -n "$key" ] || { echo "error: no client key found" >&2; exit 1; }
       models=$(wget -q -O- --header "Authorization: Bearer $key" "$PROXY/v1/models" |
-        grep -o "\"id\":\"[^\"]*\"" | sed "s/\"id\":\"//; s/\"\$//")
+        grep -o "\"id\":\"[^\"]*\"" | sed "s/\"id\":\"//; s/\"\$//" || true)
       unset key
+      # An empty catalog (all upstream logins down) would otherwise look like no gaps.
+      [ -n "$models" ] || { echo "error: /v1/models is empty; check the upstream logins" >&2; exit 1; }
       rows=""
       set -- $models
       while [ $# -gt 0 ]; do
@@ -96,6 +98,7 @@ case ${1:-} in
         rows="$rows
 $(mg -O- "$PROXY/v0/management/plugins/cpa-key-billing/prices?$q" | sed "s/},{/}\n{/g")"
       done
+      gaps=0
       for m in $models; do
         row=$(printf "%s\n" "$rows" | grep -F "\"model_id\":\"$m\"" | head -n 1 || true)
         src=$(printf "%s" "$row" | sed -n "s/.*\"source\":\"\\([^\"]*\\)\".*/\\1/p")
@@ -104,8 +107,10 @@ $(mg -O- "$PROXY/v0/management/plugins/cpa-key-billing/prices?$q" | sed "s/},{/}
         rest=$(printf "%s" "$inp" | tr -d "0.")
         if [ -z "$row" ] || [ "$src" = none ] || [ -z "$rest" ] || [ "${inp#-}" != "$inp" ]; then
           echo "$m"
+          gaps=$((gaps + 1))
         fi
-      done'
+      done
+      echo "$gaps of $(echo $models | wc -w | tr -d " ") offered models unpriced" >&2'
     ;;
   "" | -h | --help) usage ;;
   *)

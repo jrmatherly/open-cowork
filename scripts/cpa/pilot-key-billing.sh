@@ -11,7 +11,8 @@
 #   pilot-key-billing.sh cleanup                unbind and remove the pilot key, then sync
 #
 # Env: COWORK_HOST (the public host, e.g. cowork.example.com) for overshoot,
-# pacer and route; GATEWAY_IP to pin that host to the gateway from the LAN.
+# pacer and route; GATEWAY_IP to pin that host to the gateway from the LAN
+# (the internal gateway while the model route is internal-only).
 # PILOT_STATE (default ~/.cache/ocw-pilot) keeps the throwaway pilot key and
 # plan id, mode 600. Service keys are read inside the manager pod and never
 # printed; only the pilot key (capped at $0.05 a day) and the route check's
@@ -234,14 +235,16 @@ case ${1:-} in
       else
         set -- -X POST -H 'Content-Type: application/json' --data "$body"
       fi
-      for check in "bearer=carrier (404)" "x-goog-api-key (401)" "x-api-key (401)" "?key= (404)" "?auth_token= (404)" "?%6Bey= (not 2xx)"; do
+      for check in "bearer=carrier (404)" "x-goog-api-key (401)" "x-api-key (401)" "?key= (404)" "?auth_token= (404)" "?%6Bey= (not 2xx)" "?k%65y= (not 2xx)" "?%61uth_token= (not 2xx)"; do
         case $check in
           bearer*) got=$(st "$@" -H "Authorization: Bearer $carrier" "$u") ;;
           x-goog*) got=$(st "$@" -H "Authorization: Bearer $fake" -H "X-Goog-Api-Key: $carrier" "$u") ;;
           x-api*) got=$(st "$@" -H "Authorization: Bearer $fake" -H "X-Api-Key: $carrier" "$u") ;;
           "?key="*) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?key=$carrier") ;;
           "?auth_token="*) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?auth_token=$carrier") ;;
-          *) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?%6Bey=$carrier") ;;
+          "?%6Bey="*) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?%6Bey=$carrier") ;;
+          "?k%65y="*) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?k%65y=$carrier") ;;
+          *) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?%61uth_token=$carrier") ;;
         esac
         case $got in 2*) echo "FAIL $path $check: $got" ;; *) echo "ok   $path $check: $got" ;; esac
       done
