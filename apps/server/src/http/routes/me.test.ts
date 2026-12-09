@@ -233,7 +233,6 @@ forEachServerEngine(
         "/v1/me/activation",
         "/v1/notifications?limit=20",
         "/v1/resources",
-        "/v1/llm-providers",
         "/v1/marketplaces?status=active&limit=100",
       ]) {
         const r = await request(app, "GET", p, { host: PUBLIC, bearer: token });

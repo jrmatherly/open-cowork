@@ -1,4 +1,9 @@
 import {
+  parseProviderConnection,
+  parseProviderList,
+} from "./openwork-client/cloud-provider-sync.js";
+import { getDenOrgLlmProviders } from "./openwork-client/den-llm-providers.js";
+import {
   DEN_SESSION_TERMINATION_CODES,
   DenApiError,
   deploymentFeatures,
@@ -61,6 +66,19 @@ export const accepts = {
     getDenExternalMcpConnections(body).length === body.connections.length,
   mcpConnectStart: (body: unknown) =>
     getDenMcpConnectionConnectStart(body) !== null,
+  // Both readers: the server's provider sync throws on any bad provider; the app's list drops one.
+  llmProviders: (body: unknown) =>
+    passes(() => parseProviderList(body)) &&
+    isRecord(body) &&
+    Array.isArray(body.llmProviders) &&
+    getDenOrgLlmProviders(body).length === body.llmProviders.length,
+  // `listed` is the provider as the list returned it; the connect id must equal it.
+  llmProviderConnect: (connect: unknown, listed: unknown) =>
+    passes(() => {
+      const [provider] = parseProviderList({ llmProviders: [listed] });
+      if (provider === undefined) throw new Error("no listed provider");
+      parseProviderConnection(connect, provider);
+    }),
   // normalizeDesktopConfig isn't self-contained (zod plus ~15 schemas), so only the record check is copied.
   desktopConfig: (body: unknown) => isRecord(body),
 };

@@ -112,3 +112,5 @@ packages/contract/src/openwork-client/links.ts | apps/app/src/app/lib/openwork-l
 packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
 packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/react-app/domains/connections/connection-sign-in-problem.ts | verbatim function bodies
 packages/contract/src/openwork-client/mcp-connections.ts | packages/types/src/den/connection-state.ts | verbatim function bodies
+packages/contract/src/openwork-client/cloud-provider-sync.ts | apps/server/src/cloud-provider-sync.ts | verbatim function bodies
+packages/contract/src/openwork-client/den-llm-providers.ts | apps/app/src/app/lib/den.ts | verbatim function bodies

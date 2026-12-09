@@ -6,6 +6,7 @@ import {
   LlmKeyService,
   SeatGate,
 } from "./llm-keys.js";
+import { makeOfferedModels } from "./offered.js";
 
 /** The models service set; also registers the key revoke for when a user's access ends. */
 export function buildModels(
@@ -27,5 +28,11 @@ export function buildModels(
   const revokeModelKeyOnAccessEnd = (userId: string) =>
     keys.revoke(userId, { kind: "system" });
   deps.accessRevoked.push(revokeModelKeyOnAccessEnd);
-  return { keys, billing: ports.billing, events };
+  const offeredModels = makeOfferedModels({
+    ...ports,
+    keys,
+    db: deps.db,
+    now: deps.now,
+  });
+  return { keys, billing: ports.billing, events, offeredModels };
 }

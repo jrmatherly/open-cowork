@@ -15,6 +15,10 @@ export function fakeCpa(): CpaKeysPort & {
   fail: Error | undefined;
   calls: number;
   liveAfterAdd: boolean;
+  /** Never answer: every call stays pending. */
+  hang: boolean;
+  /** The bearer of each `/v1/models` read. */
+  modelKeys: string[];
 } {
   const state = {
     keys: [] as string[],
@@ -22,30 +26,34 @@ export function fakeCpa(): CpaKeysPort & {
     fail: undefined as Error | undefined,
     calls: 0,
     liveAfterAdd: true,
+    hang: false,
+    modelKeys: [] as string[],
   };
-  const call = () => {
+  const call = async () => {
     state.calls += 1;
     if (state.fail !== undefined) throw state.fail;
+    if (state.hang) await new Promise(() => {});
   };
   return Object.assign(state, {
     async addKeys(keys: string[]) {
-      call();
+      await call();
       for (const k of keys) if (!state.keys.includes(k)) state.keys.push(k);
     },
     async removeKeys(keys: string[]) {
-      call();
+      await call();
       state.keys = state.keys.filter((k) => !keys.includes(k));
     },
     async listKeys() {
-      call();
+      await call();
       return [...state.keys];
     },
     async waitForKey(key: string) {
-      call();
+      await call();
       return state.liveAfterAdd && state.keys.includes(key);
     },
-    async listModels(_key: string) {
-      call();
+    async listModels(key: string) {
+      await call();
+      state.modelKeys.push(key);
       return [...state.models];
     },
   });

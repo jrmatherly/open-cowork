@@ -33,6 +33,8 @@ export type ServerDeps = {
     billing: BillingClient;
     /** `key-changed` with `{userId, reason}` after a key is created, rotated or revoked. */
     events: EventEmitter;
+    /** Model ids on offer as `key` sees them (any live key when omitted); see `makeOfferedModels`. */
+    offeredModels: (key?: string) => Promise<string[]>;
   };
 };
 

@@ -7,6 +7,9 @@ import {
   SESSION_ENDING_CODES,
 } from "./index.js";
 
+const listedProvider = () =>
+  (fixtures["llm-providers"] as { llmProviders: object[] }).llmProviders[0];
+
 const expectations: Record<string, (body: unknown) => boolean> = {
   "runtime-config": accepts.runtimeConfig,
   features: accepts.features,
@@ -19,6 +22,9 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "mcp-token": accepts.mcpToken,
   "mcp-connections": accepts.mcpConnections,
   "mcp-connect-start": accepts.mcpConnectStart,
+  "llm-providers": accepts.llmProviders,
+  "llm-provider-connect": (body) =>
+    accepts.llmProviderConnect(body, listedProvider()),
   "error-session": (body) => isSessionEnding(401, body),
 };
 
@@ -119,4 +125,31 @@ test("mcp connections refuse an item the client would drop", () => {
   ).toBe(false);
   expect(accepts.mcpConnections({})).toBe(false);
   expect(accepts.mcpConnectStart({ status: "pending" })).toBe(false);
+});
+
+test("llm providers refuse what the desktop's sync would", () => {
+  const list = fixtures["llm-providers"] as {
+    llmProviders: Record<string, unknown>[];
+  };
+  const p = list.llmProviders[0] ?? {};
+  expect(
+    accepts.llmProviders({ llmProviders: [{ ...p, id: "ocw_llms" }] }),
+  ).toBe(false);
+  expect(
+    accepts.llmProviders({
+      llmProviders: [{ ...p, models: [{ id: "m", name: "m" }] }],
+    }),
+  ).toBe(false);
+  // The app's parser drops a provider whose source it does not know; a dropped one counts as refused.
+  expect(
+    accepts.llmProviders({ llmProviders: [{ ...p, source: "cpa" }] }),
+  ).toBe(false);
+  expect(accepts.llmProviders({})).toBe(false);
+  const connect = fixtures["llm-provider-connect"] as { llmProvider: object };
+  expect(
+    accepts.llmProviderConnect(
+      { llmProvider: { ...connect.llmProvider, id: "lpr_other" } },
+      p,
+    ),
+  ).toBe(false);
 });

@@ -1,0 +1,26 @@
+{
+  "llmProvider": {
+    "id": "lpr_ocw_llms",
+    "providerId": "ocw-llms",
+    "name": "Open CoWork",
+    "source": "custom",
+    "updatedAt": "2026-12-08T15:00:00.000Z",
+    "providerConfig": {
+      "npm": "@ai-sdk/openai-compatible",
+      "env": ["OCW_LLMS_API_KEY"],
+      "options": {
+        "baseURL": "https://cowork.example.test/llm/v1"
+      }
+    },
+    "models": [
+      {
+        "id": "claude-sonnet-5-5",
+        "name": "claude-sonnet-5-5",
+        "config": {
+          "tool_call": true
+        }
+      }
+    ],
+    "apiKey": "ocw_k_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}

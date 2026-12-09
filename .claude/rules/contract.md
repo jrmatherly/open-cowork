@@ -8,7 +8,9 @@ paths:
 - This package is the only allowed source for "what the stock OpenWork desktop app accepts".
   - Function bodies are copied **verbatim** from the MIT client at `cd51d80`, with only local stubs for imports. List each stub in a comment.
   - Never rewrite a copied body to make a test pass. Fix the server response instead.
-- **`accepts.*`** functions take one body, except `meForDevice(me, orgs)`, which checks `/v1/me` and `/v1/me/orgs` together, matching `den-device-login.ts:115-123`.
+- **`accepts.*`** functions take one body, with two exceptions:
+  - `meForDevice(me, orgs)` checks `/v1/me` and `/v1/me/orgs` together, matching `den-device-login.ts:115-123`.
+  - `llmProviderConnect(connect, listed)` checks a connect body against the provider the list returned, matching `cloud-provider-sync.ts` `parseProviderConnection`.
 - **`desktopConfig`** checks `isRecord` only. `normalizeDesktopConfig` isn't self-contained, so it isn't copied.
 - **Fixtures** use placeholder hosts (`*.example.test`) and never real tokens.
 - **Drift:**

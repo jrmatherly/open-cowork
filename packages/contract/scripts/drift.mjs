@@ -136,6 +136,43 @@ const COPIES = [
     33,
     "connectionNeedsReconnect",
   ],
+  // P5 Task 8: the LLM provider contract. Each row names its full source path.
+  [
+    "cloud-provider-sync.ts",
+    "apps/server/src/cloud-provider-sync.ts",
+    38,
+    38,
+    "JsonRecord",
+  ],
+  [
+    "cloud-provider-sync.ts",
+    "apps/server/src/cloud-provider-sync.ts",
+    120,
+    145,
+    "DenProviderModel, DenProvider, DenProviderConnection",
+  ],
+  [
+    "cloud-provider-sync.ts",
+    "apps/server/src/cloud-provider-sync.ts",
+    213,
+    337,
+    "isRecord .. parseProviderConnection",
+  ],
+  [
+    "den-llm-providers.ts",
+    `${LIB}/den.ts`,
+    398,
+    426,
+    "DenOrgLlmProviderModel, DenOrgLlmProviderAccess, DenOrgLlmProvider",
+  ],
+  ["den-llm-providers.ts", `${LIB}/den.ts`, 2313, 2316, "parseStringList"],
+  [
+    "den-llm-providers.ts",
+    `${LIB}/den.ts`,
+    1913,
+    1991,
+    "parseJsonRecord .. getDenOrgLlmProviders",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

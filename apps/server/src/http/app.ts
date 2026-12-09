@@ -17,6 +17,7 @@ import { hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
 import { desktopAuthRoutes } from "./routes/desktop-auth.js";
 import { healthRoutes } from "./routes/health.js";
+import { llmProvidersRoute } from "./routes/llm-providers.js";
 import { meRoutes } from "./routes/me.js";
 import { publicRoutes } from "./routes/public.js";
 
@@ -129,6 +130,7 @@ export function createApp(
   app.route("/", introspectRoutes(deps));
   app.route("/", connectionsRoute(deps));
   app.route("/", browserRoutes(deps));
+  app.route("/", llmProvidersRoute(deps));
   // P6: the rest of admin, each behind requireAdmin.
   // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));
