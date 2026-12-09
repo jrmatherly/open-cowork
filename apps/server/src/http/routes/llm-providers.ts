@@ -42,7 +42,9 @@ async function provider(deps: ServerDeps, models: Models, userId: string) {
     .select("created_at")
     .where("user_id", "=", userId)
     .where("status", "=", "active")
-    .executeTakeFirstOrThrow();
+    .executeTakeFirst();
+  // Revoked between the two reads.
+  if (row === undefined) throw new UpstreamUnavailable();
   return {
     key,
     body: {

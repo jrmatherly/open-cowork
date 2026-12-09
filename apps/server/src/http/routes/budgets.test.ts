@@ -153,6 +153,35 @@ forEachServerEngine(
       });
     });
 
+    test("a key the plugin does not list yet reports the user's own concurrency", async () => {
+      await withDefault();
+      await models().keys.ensureKey(U2);
+      expect(
+        (
+          await call("PUT", `/api/admin/budgets/${U2}`, {
+            weeklyUsd: 10,
+            dailyUsd: 5,
+            concurrency: 2,
+          })
+        ).status,
+      ).toBe(204);
+      billing.keyRows = [];
+      const body = await json(
+        await request(app, "GET", "/v1/me/budget", { bearer }),
+      );
+      expect(body.concurrency).toEqual({ limit: 2, inUse: 0 });
+    });
+
+    test("a budget for an unknown user is 404", async () => {
+      await withDefault();
+      const ghost = "00000000-0000-4000-8000-0000000000ff";
+      for (const b of [{ weeklyUsd: 10, dailyUsd: 5 }, null]) {
+        const res = await call("PUT", `/api/admin/budgets/${ghost}`, b);
+        expect(res.status).toBe(404);
+        expect(await json(res)).toEqual({ error: "not_found" });
+      }
+    });
+
     test("a window that has not started reports resetsAt null", async () => {
       await withDefault();
       await models().keys.ensureKey(U2);
@@ -438,7 +467,13 @@ forEachServerEngine(
           )
         ).rows,
       ).toHaveLength(3);
+      expect(
+        (await call("GET", "/api/admin/usage?from=2026-09-01&to=2026-12-01"))
+          .status,
+      ).toBe(200);
       for (const q of [
+        "from=2026-09-01&to=2026-12-02",
+        "from=2026-02-01&to=2026-02-31",
         "from=2026-12-07&to=2026-12-01",
         "from=2026-01-01&to=2026-12-07",
         "from=12/01&to=2026-12-07",

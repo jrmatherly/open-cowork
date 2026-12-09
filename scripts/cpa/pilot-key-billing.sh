@@ -14,7 +14,8 @@
 # pacer and route; GATEWAY_IP to pin that host to the gateway from the LAN.
 # PILOT_STATE (default ~/.cache/ocw-pilot) keeps the throwaway pilot key and
 # plan id, mode 600. Service keys are read inside the manager pod and never
-# printed; only the pilot key, which is capped at $0.05 a day, leaves it.
+# printed; only the pilot key (capped at $0.05 a day) and the route check's
+# throwaway carrier key (removed when the check ends) leave it.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -218,31 +219,33 @@ case ${1:-} in
     for p in /llm/v0/management/config /llm/v1/tunnel /anthropic/callback; do
       echo "$p (404): $(st -H "Authorization: Bearer $key" "https://$COWORK_HOST$p")"
     done
-    echo "service-key carriers, sent from the manager pod (expect no 2xx):"
-    # shellcheck disable=SC2016 # expanded inside the pod
-    in_pod '
-      set -eu
-      host=$1 fake=$2
-      k=$(wget -q -O- --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$PROXY/v0/management/api-keys" |
-        sed -n "s/.*\"api-keys\":\\[\"\\([^\"]*\\)\".*/\\1/p")
-      [ -n "$k" ] || { echo "no service key found" >&2; exit 1; }
-      code() { wget -q -S -O /dev/null --content-on-error "$@" 2>&1 | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1; }
-      body="{\"model\":\"claude-haiku-5-5\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
-      for path in /llm/v1/chat/completions /llm/v1/models; do
-        if [ "$path" = /llm/v1/models ]; then post=""; else post="--method=POST --header Content-Type:application/json --body-data=$body"; fi
-        u="https://$host$path"
-        # shellcheck disable=SC2086
-        set -- \
-          "bearer=service (404):$(code $post --header "Authorization: Bearer $k" "$u")" \
-          "x-goog-api-key (401):$(code $post --header "Authorization: Bearer $fake" --header "X-Goog-Api-Key: $k" "$u")" \
-          "x-api-key (401):$(code $post --header "Authorization: Bearer $fake" --header "X-Api-Key: $k" "$u")" \
-          "?key= (404):$(code $post --header "Authorization: Bearer $fake" "$u?key=$k")" \
-          "?auth_token= (404):$(code $post --header "Authorization: Bearer $fake" "$u?auth_token=$k")" \
-          "?%6Bey= (not 2xx):$(code $post --header "Authorization: Bearer $fake" "$u?%6Bey=$k")"
-        for r in "$@"; do
-          case ${r##*:} in 2*) echo "FAIL $path $r" ;; *) echo "ok   $path $r" ;; esac
-        done
-      done' "$COWORK_HOST" "$fake"
+    # A throwaway CPA client key stands in for a service key, so no real key ever
+    # goes into a public URL or header (Cloudflare and Envoy log query strings).
+    carrier="pilot-carrier-$(head -c 64 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-40)"
+    edit_cpa_key add "$carrier"
+    "$MGMT" sync-keys >/dev/null
+    trap 'edit_cpa_key remove "$carrier" >/dev/null; "$MGMT" sync-keys >/dev/null' EXIT
+    echo "service-key carriers with a throwaway client key (expect no 2xx):"
+    body='{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}'
+    for path in /llm/v1/chat/completions /llm/v1/models; do
+      u="https://$COWORK_HOST$path"
+      if [ "$path" = /llm/v1/models ]; then
+        set --
+      else
+        set -- -X POST -H 'Content-Type: application/json' --data "$body"
+      fi
+      for check in "bearer=carrier (404)" "x-goog-api-key (401)" "x-api-key (401)" "?key= (404)" "?auth_token= (404)" "?%6Bey= (not 2xx)"; do
+        case $check in
+          bearer*) got=$(st "$@" -H "Authorization: Bearer $carrier" "$u") ;;
+          x-goog*) got=$(st "$@" -H "Authorization: Bearer $fake" -H "X-Goog-Api-Key: $carrier" "$u") ;;
+          x-api*) got=$(st "$@" -H "Authorization: Bearer $fake" -H "X-Api-Key: $carrier" "$u") ;;
+          "?key="*) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?key=$carrier") ;;
+          "?auth_token="*) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?auth_token=$carrier") ;;
+          *) got=$(st "$@" -H "Authorization: Bearer $fake" "$u?%6Bey=$carrier") ;;
+        esac
+        case $got in 2*) echo "FAIL $path $check: $got" ;; *) echo "ok   $path $check: $got" ;; esac
+      done
+    done
     if [ "${2:-}" = --long ]; then
       echo "long non-stream past 125 s (200; Cloudflare 524 otherwise):"
       chat "$key" 16000 'Think step by step at great length, then write a 6000-word story about a lighthouse keeper.'

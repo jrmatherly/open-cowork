@@ -70,6 +70,8 @@ export function startUsageSubscriber(
     let authFailed = false;
     const s = connect({ host: o.host, port: o.port });
     sock = s;
+    // The client only reads, so a peer that vanished without FIN or RST is noticed only by TCP keepalive.
+    s.setKeepAlive(true, 30_000);
     s.on("connect", () => s.write(encodeCommand(["AUTH", o.managementKey])));
     s.on("data", (chunk) => {
       let values: RespValue[];

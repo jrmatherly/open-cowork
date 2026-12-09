@@ -81,6 +81,23 @@ forEachServerEngine("price mirror", ({ db, config }) => {
     expect((await rows()).filter((r) => r.model === "b")).toHaveLength(2);
   });
 
+  test("a price finer than the column's six decimals does not add a row every run", async () => {
+    const m = await setup();
+    await m.models.keys.ensureKey(U1);
+    m.billing.prices = [
+      {
+        model_id: "a",
+        input_per_1m: 0.1234567,
+        output_per_1m: 1,
+        source: "reference",
+        in_models: true,
+      },
+    ];
+    expect(await syncPrices(m.deps)).toBe(1);
+    t += 60_000;
+    expect(await syncPrices(m.deps)).toBe(0);
+  });
+
   test("syncPrices skips the run when no live key exists", async () => {
     const m = await setup();
     expect(await syncPrices(m.deps)).toBe(0);

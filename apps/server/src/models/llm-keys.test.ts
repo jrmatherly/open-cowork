@@ -156,6 +156,15 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect((await seen)[0]).toEqual({ userId: U1, reason: "revoked" });
   });
 
+  test("revoke still unbinds the plugin scope when CPA removal fails", async () => {
+    const { svc, cpa, billing } = await setup();
+    await svc.ensureKey(U1);
+    const scope = callerScope(cpa.keys[0] ?? "");
+    cpa.fail = new UpstreamUnavailable();
+    await svc.revoke(U1, ADMIN);
+    expect(billing.unbound).toContain(scope);
+  });
+
   test("a CPA failure leaves pushed_at null and the key row in place", async () => {
     const { svc, cpa } = await setup();
     cpa.fail = new UpstreamUnavailable();

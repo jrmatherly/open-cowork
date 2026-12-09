@@ -234,8 +234,9 @@ async function markReconnect(
 /**
  * The user's live provider token, refreshed first when it ends within 120 s.
  * The refresh runs under a per-user, per-provider transaction lock, so two
- * callers never redeem one rotating refresh token twice. No in-process cache:
- * a disconnect takes effect on the next call.
+ * callers never redeem one rotating refresh token twice. Callers in this
+ * process share only a refresh already under way; nothing is cached after it,
+ * so a disconnect takes effect on the next call.
  */
 export async function tokenForUse(
   deps: StoreDeps,

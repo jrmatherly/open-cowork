@@ -77,9 +77,21 @@ export async function reconcileOnce(
       .where("status", "in", ["active", "revoked"])
       .execute();
 
+    // One bad row is logged and skipped; only an auth refusal ends the pass.
+    const perRow = async (id: string, step: () => Promise<void>) => {
+      try {
+        await step();
+      } catch (e) {
+        if (e instanceof CpaAuthFailed) throw e;
+        deps.log(
+          `error: reconcile row ${id} ${e instanceof Error ? e.name : "unknown"}`,
+        );
+      }
+    };
+
     for (const row of rows)
       if (row.status === "active" && row.pushed_at === null)
-        await keys.finishPush(row.id);
+        await perRow(row.id, () => keys.finishPush(row.id));
 
     const inCpa = new Map<string, string>();
     for (const k of await cpa.listKeys()) {
@@ -91,7 +103,9 @@ export async function reconcileOnce(
     for (const row of rows) {
       const present = inCpa.get(Buffer.from(row.sha256).toString("hex"));
       if (row.status === "active" && present === undefined)
-        add.push(await openKey(row, row.user_id, keyring));
+        await perRow(row.id, async () => {
+          add.push(await openKey(row, row.user_id, keyring));
+        });
       if (row.status === "revoked" && present !== undefined)
         remove.push(present);
     }
@@ -99,14 +113,24 @@ export async function reconcileOnce(
     if (remove.length > 0) await cpa.removeKeys(remove);
     r.readded = add.length;
     r.removed = remove.length;
-    if (add.length + remove.length > 0)
-      await billing.syncKeys(await cpa.listKeys());
-
-    const bound = new Map(
-      (await billing.listKeys())
-        .filter((k) => k.deleted_at === undefined)
-        .map((k) => [k.scope, k] as const),
+    const readBound = async () =>
+      new Map(
+        (await billing.listKeys())
+          .filter((k) => k.deleted_at === undefined)
+          .map((k) => [k.scope, k] as const),
+      );
+    let bound = await readBound();
+    // A plugin that lost its state still has every key in CPA; binding needs the keys synced first.
+    const unknownScope = rows.some(
+      (row) =>
+        row.status === "active" &&
+        row.caller_scope !== null &&
+        !bound.has(row.caller_scope),
     );
+    if (add.length + remove.length > 0 || unknownScope) {
+      await billing.syncKeys(await cpa.listKeys());
+      bound = await readBound();
+    }
     const want = await desiredBindings(deps);
     for (const row of rows) {
       const w = want.get(row.user_id);
@@ -116,17 +140,16 @@ export async function reconcileOnce(
         w === undefined
       )
         continue;
-      const has = bound.get(row.caller_scope);
-      let changed = false;
-      if (has?.plan_id !== w.planId) {
-        await billing.bindPlan(row.caller_scope, w.planId);
-        changed = true;
-      }
-      if (has?.concurrency_limit !== w.concurrency) {
-        await billing.setConcurrency(row.caller_scope, w.concurrency);
-        changed = true;
-      }
-      if (changed) r.rebound += 1;
+      const scope = row.caller_scope;
+      const has = bound.get(scope);
+      if (has?.plan_id === w.planId && has?.concurrency_limit === w.concurrency)
+        continue;
+      await perRow(row.id, async () => {
+        if (has?.plan_id !== w.planId) await billing.bindPlan(scope, w.planId);
+        if (has?.concurrency_limit !== w.concurrency)
+          await billing.setConcurrency(scope, w.concurrency);
+        r.rebound += 1;
+      });
     }
   } catch (e) {
     if (e instanceof CpaAuthFailed)

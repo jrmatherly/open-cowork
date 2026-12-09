@@ -134,7 +134,26 @@ export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
       .executeTakeFirst();
     if (key?.caller_scope == null) throw new HttpError(404, "no_model_key");
     const row = (await pluginRows(d)).get(key.caller_scope);
-    return c.json(statusOf(row, CONCURRENCY_DEFAULT));
+    if (row !== undefined) return c.json(statusOf(row, CONCURRENCY_DEFAULT));
+    // Not listed by the plugin yet: the limit is what the user's plan will set.
+    const plans = await d.db.kysely
+      .selectFrom("app.budgets")
+      .select(["scope", "concurrency"])
+      .where("period", "=", "week")
+      .where((eb) =>
+        eb.or([
+          eb.and([eb("scope", "=", "user"), eb("subject", "=", p.userId)]),
+          eb.and([
+            eb("scope", "=", "org"),
+            eb("subject", "=", d.config.org.id),
+          ]),
+        ]),
+      )
+      .execute();
+    const own =
+      plans.find((x) => x.scope === "user") ??
+      plans.find((x) => x.scope === "org");
+    return c.json(statusOf(undefined, own?.concurrency ?? CONCURRENCY_DEFAULT));
   });
   return app;
 }
@@ -191,6 +210,12 @@ export function budgetAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.put("/api/admin/budgets/:userId", admin, async (c) => {
     const d = modelsOf(deps);
     const b = await readBody(c, UserBody);
+    const known = await d.db.kysely
+      .selectFrom("app.users")
+      .select("id")
+      .where("id", "=", c.req.param("userId"))
+      .executeTakeFirst();
+    if (known === undefined) throw new HttpError(404, "not_found");
     await setUserBudget(
       d,
       c.req.param("userId"),
@@ -231,7 +256,11 @@ export function budgetAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
       Number.isNaN(start) ||
       Number.isNaN(end) ||
       end < start ||
-      (end - start) / 86_400_000 > MAX_USAGE_DAYS
+      // Date.parse accepts 2026-02-31; PostgreSQL does not.
+      new Date(start).toISOString().slice(0, 10) !== from ||
+      new Date(end).toISOString().slice(0, 10) !== to ||
+      // At most 92 days, both ends included.
+      (end - start) / 86_400_000 >= MAX_USAGE_DAYS
     ) {
       throw new HttpError(
         400,

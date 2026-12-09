@@ -152,4 +152,28 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
       .executeTakeFirstOrThrow();
     expect(row.pushed_at).not.toBeNull();
   });
+
+  test("one row that cannot be opened does not stop the others being re-added", async () => {
+    const { deps, cpa, key } = await setupWithUsers([U1, U2]);
+    await db.kysely
+      .updateTable("app.llm_keys")
+      .set({ ciphertext: Buffer.from("not a sealed key") })
+      .where("user_id", "=", U1)
+      .execute();
+    const lines: string[] = [];
+    cpa.keys = ["svc-main"];
+    const r = await reconcileOnce({ ...deps, log: (l) => lines.push(l) });
+    expect(r.readded).toBe(1);
+    expect(cpa.keys).toContain(key(U2));
+    expect(lines.some((l) => l.startsWith("error: reconcile row"))).toBe(true);
+  });
+
+  test("a plugin that lost its state gets a sync before the keys are bound again", async () => {
+    const { deps, billing } = await setupWithUsers([U1, U2]);
+    const syncs = billing.synced.length;
+    billing.bindings = {};
+    const r = await reconcileOnce(deps);
+    expect(billing.synced.length).toBe(syncs + 1);
+    expect(r.rebound).toBe(2);
+  });
 });

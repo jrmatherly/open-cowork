@@ -8,7 +8,7 @@
 #   mgmt.sh sync-keys                           CPA's client keys into the plugin; prints only the counts
 #   mgmt.sh price-gaps                          offered models the plugin cannot price
 #
-# GET is refused for the paths that return client keys or the whole config.
+# Only the runbook's paths are allowed (allowed_path); the rest can print secrets.
 # Needs the manager image's GNU wget (busybox wget has no --method) and kubectl
 # pointed at the cluster.
 set -eu
@@ -28,12 +28,19 @@ usage() {
   exit 2
 }
 
-# Paths whose GET answers with client keys or the whole config, keys included.
-secret_path() {
-  case $1 in
-    /v0/management/api-keys* | /v0/management/config | /v0/management/config\?* | /v0/management/config.yaml*) return 0 ;;
-    /v8/management/config | /v8/management/config\?* | /v8/management/config/ | /v8/management/config.yaml*) return 0 ;;
-    /v8/management/config/access*) return 0 ;;
+# The runbook's paths, for every method. Anything else (client or provider keys,
+# OAuth files, the config, logs) can print a secret, so it is refused.
+allowed_path() {
+  case ${1%%\?*} in
+    *..* | *%*) return 1 ;;
+    /healthz | /v0/management/plugin-store | /v0/management/plugin-store/cpa-key-billing/install) return 0 ;;
+    /v0/management/plugins | /v0/management/plugins/claude-seat-pacer/status) return 0 ;;
+    /v8/management/config/plugins/configs | /v8/management/config/plugins/configs/cpa-key-billing) return 0 ;;
+    # keys/sync echoes the plugin's answer; the sync-keys subcommand prints only its counts.
+    /v0/management/plugins/cpa-key-billing/keys/sync) return 1 ;;
+    /v0/management/plugins/cpa-key-billing/keys | /v0/management/plugins/cpa-key-billing/keys/*) return 0 ;;
+    /v0/management/plugins/cpa-key-billing/plans | /v0/management/plugins/cpa-key-billing/routes) return 0 ;;
+    /v0/management/plugins/cpa-key-billing/prices | /v0/management/plugins/cpa-key-billing/prices/*) return 0 ;;
   esac
   return 1
 }
@@ -105,8 +112,8 @@ $(mg -O- "$PROXY/v0/management/plugins/cpa-key-billing/prices?$q" | sed "s/},{/}
     [ $# -ge 2 ] || usage
     method=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')
     path=$2
-    if [ "$method" = GET ] && secret_path "${path%%#*}"; then
-      echo "refused: GET $path returns client keys or the whole config" >&2
+    if ! allowed_path "$path"; then
+      echo "refused: $path is not one of the runbook's paths (see allowed_path)" >&2
       exit 1
     fi
     # shellcheck disable=SC2016 # expanded inside the pod

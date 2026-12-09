@@ -11,11 +11,13 @@ type Rates = {
   source: string;
 };
 
+// The columns are numeric(12,6): compare at that precision, or a finer price adds a row every run.
+const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const same = (a: Rates, b: Rates) =>
-  a.input === b.input &&
-  a.output === b.output &&
-  a.cacheRead === b.cacheRead &&
-  a.cacheWrite === b.cacheWrite &&
+  r6(a.input) === r6(b.input) &&
+  r6(a.output) === r6(b.output) &&
+  r6(a.cacheRead) === r6(b.cacheRead) &&
+  r6(a.cacheWrite) === r6(b.cacheWrite) &&
   a.source === b.source;
 
 /**

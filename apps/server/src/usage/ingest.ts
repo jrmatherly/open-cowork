@@ -78,12 +78,14 @@ async function priceAt(db: Db, model: string, at: Date): Promise<Price | null> {
       "output_per_mtok",
       "cache_read_per_mtok",
       "cache_write_per_mtok",
+      "source",
     ])
     .where("model", "=", model)
     .where("effective_from", "<=", at)
     .orderBy("effective_from", "desc")
     .executeTakeFirst();
-  if (row === undefined) return null;
+  // The plugin lists a model it cannot price as source none: unpriced, not free.
+  if (row === undefined || row.source === "none") return null;
   return {
     input: Number(row.input_per_mtok),
     output: Number(row.output_per_mtok),

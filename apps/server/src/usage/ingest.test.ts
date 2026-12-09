@@ -199,6 +199,23 @@ forEachServerEngine("usage ingest", ({ db, config }) => {
     ).toBeNull();
   });
 
+  test("a price row with source none counts as unpriced", async () => {
+    await setup();
+    await db.kysely
+      .insertInto("app.model_prices")
+      .values({
+        model: "free-ish",
+        effective_from: new Date("2026-12-01T00:00:00Z"),
+        input_per_mtok: "0",
+        output_per_mtok: "0",
+        source: "none",
+      })
+      .execute();
+    await ingestUsageRecord(db, rec({ model: "free-ish" }));
+    expect((await events())[0]?.cost_usd).toBeNull();
+    expect((await daily())[0]?.unpriced_requests).toBe(1);
+  });
+
   test("a price that starts after the record does not apply", async () => {
     await setup();
     await db.kysely

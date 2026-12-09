@@ -368,14 +368,18 @@ export class LlmKeyService {
       });
     });
     this.options.log(line);
-    try {
-      await this.options.cpa.removeKeys([key]);
-      await this.options.billing.unbind(row.caller_scope ?? callerScope(key));
-    } catch (e) {
-      // The row is revoked; the reconciler removes the key from CPA on its next pass.
-      this.options.log(
-        `warn: model key revoke left CPA behind (${e instanceof Error ? e.name : "error"})`,
-      );
+    // The row is revoked; the reconciler removes a key left in CPA on its next pass.
+    for (const step of [
+      () => this.options.cpa.removeKeys([key]),
+      () => this.options.billing.unbind(row.caller_scope ?? callerScope(key)),
+    ]) {
+      try {
+        await step();
+      } catch (e) {
+        this.options.log(
+          `warn: model key revoke left CPA behind (${e instanceof Error ? e.name : "error"})`,
+        );
+      }
     }
     this.emit({ userId, reason: "revoked" });
   }
