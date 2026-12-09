@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { ServerDeps } from "../deps.js";
+import { AuthBackoff } from "./auth-backoff.js";
 import {
   type BillingClient,
   type CpaKeysPort,
@@ -11,7 +12,7 @@ import { makeOfferedModels } from "./offered.js";
 /** The models service set; also registers the key revoke for when a user's access ends. */
 export function buildModels(
   deps: ServerDeps,
-  ports: { cpa: CpaKeysPort; billing: BillingClient },
+  ports: { cpa: CpaKeysPort; billing: BillingClient; backoff?: AuthBackoff },
 ): NonNullable<ServerDeps["models"]> {
   const events = new EventEmitter();
   const keys = new LlmKeyService({
@@ -34,5 +35,7 @@ export function buildModels(
     db: deps.db,
     now: deps.now,
   });
-  return { keys, billing: ports.billing, events, offeredModels };
+  const authBackoff =
+    ports.backoff ?? new AuthBackoff({ now: deps.now, log: deps.log });
+  return { keys, billing: ports.billing, events, offeredModels, authBackoff };
 }

@@ -6,6 +6,7 @@ import type { Auth } from "./auth/auth.js";
 import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
+import type { AuthBackoff } from "./models/auth-backoff.js";
 import type { BillingClient, LlmKeyService } from "./models/llm-keys.js";
 
 export type ServerDeps = {
@@ -35,6 +36,8 @@ export type ServerDeps = {
     events: EventEmitter;
     /** Model ids on offer as `key` sees them (any live key when omitted); see `makeOfferedModels`. */
     offeredModels: (key?: string) => Promise<string[]>;
+    /** One per process: CPA bans an address after repeated management-key failures on HTTP or RESP. */
+    authBackoff: AuthBackoff;
   };
 };
 

@@ -28,6 +28,7 @@ import { migrateAll } from "./migrate-all.js";
 import { AuthBackoff } from "./models/auth-backoff.js";
 import { CpaClient } from "./models/cpa-client.js";
 import { KeyBillingClient } from "./models/key-billing-client.js";
+import type { ModelsDeps } from "./models/plans.js";
 import { startReconciler } from "./models/reconcile.js";
 import { buildModels } from "./models/wiring.js";
 import {
@@ -35,6 +36,9 @@ import {
   startKeepAlive,
 } from "./upstream/keepalive.js";
 import { seedProviders } from "./upstream/providers.js";
+import { pruneUsageEvents } from "./usage/ingest.js";
+import { startPriceSync } from "./usage/prices.js";
+import { startUsageSubscriber } from "./usage/subscriber.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
 const STOP_GRACE_MS = 25_000;
@@ -107,6 +111,7 @@ export function buildDeps(
     deps.models = buildModels(deps, {
       cpa: new CpaClient(http),
       billing: new KeyBillingClient(http),
+      backoff,
     });
   }
   return deps;
@@ -146,6 +151,36 @@ export function startListeners(deps: ServerDeps): {
   };
 }
 
+/** new code: P5's usage pipeline; CPA serves RESP on its HTTP port. Returns a stop that waits for the record in hand. */
+function startUsage(
+  deps: ModelsDeps,
+  cpa: NonNullable<Config["cpa"]>,
+): () => Promise<void> {
+  const stopPrices = startPriceSync(deps);
+  const url = new URL(cpa.baseUrl);
+  const stopSubscriber = startUsageSubscriber({
+    host: url.hostname,
+    port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
+    managementKey: cpa.managementKey,
+    db: deps.db,
+    log: deps.log,
+    now: deps.now,
+    backoff: deps.models.authBackoff,
+  });
+  const prune = () =>
+    pruneUsageEvents(deps.db).catch((e: unknown) =>
+      deps.log(`warn: usage prune ${e instanceof Error ? e.name : "error"}`),
+    );
+  void prune();
+  const pruneTimer = setInterval(() => void prune(), 86_400_000);
+  pruneTimer.unref();
+  return async () => {
+    stopPrices();
+    clearInterval(pruneTimer);
+    await stopSubscriber();
+  };
+}
+
 /** Migrates, starts the server and stops it on SIGINT or SIGTERM. */
 export async function run(): Promise<void> {
   // As process 1 in a container, node ignores a signal it has no handler for, so a pod
@@ -175,16 +210,23 @@ export async function run(): Promise<void> {
   const { models } = deps;
   const stopReconciler =
     models === undefined ? () => {} : startReconciler({ ...deps, models });
+  // new code: P5's price mirror, usage subscriber and usage prune.
+  const stopUsage =
+    models === undefined || config.cpa === undefined
+      ? async () => {}
+      : startUsage({ ...deps, models }, config.cpa);
   const stop = () => {
     stopSync();
     stopKeepAlive();
     stopReconciler();
+    const usageStopped = stopUsage();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
     // new code: a policy apply under way finishes, or gives up, before the pool closes.
     void Promise.all([
       listeners.close(STOP_GRACE_MS),
       waitForApplies(STOP_GRACE_MS),
+      usageStopped,
     ])
       .then(() => db.close())
       .then(() => process.exit(0));
