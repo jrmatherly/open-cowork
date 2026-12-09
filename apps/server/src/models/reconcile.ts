@@ -102,7 +102,12 @@ export async function reconcileOnce(
     const remove: string[] = [];
     for (const row of rows) {
       const present = inCpa.get(Buffer.from(row.sha256).toString("hex"));
-      if (row.status === "active" && present === undefined)
+      // An unpushed row belongs to finishPush above: re-adding it would leave it unbound, so unlimited.
+      if (
+        row.status === "active" &&
+        row.pushed_at !== null &&
+        present === undefined
+      )
         await perRow(row.id, async () => {
           add.push(await openKey(row, row.user_id, keyring));
         });

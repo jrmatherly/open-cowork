@@ -82,8 +82,8 @@ case ${1:-} in
       models=$(wget -q -O- --header "Authorization: Bearer $key" "$PROXY/v1/models" |
         grep -o "\"id\":\"[^\"]*\"" | sed "s/\"id\":\"//; s/\"\$//" || true)
       unset key
-      # An empty catalog (all upstream logins down) would otherwise look like no gaps.
-      [ -n "$models" ] || { echo "error: /v1/models is empty; check the upstream logins" >&2; exit 1; }
+      # An empty catalog would otherwise look like no gaps.
+      [ -n "$models" ] || { echo "error: /v1/models listed no models (request failed, or every upstream login is down)" >&2; exit 1; }
       rows=""
       set -- $models
       while [ $# -gt 0 ]; do

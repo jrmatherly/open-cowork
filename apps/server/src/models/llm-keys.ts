@@ -278,7 +278,7 @@ export class LlmKeyService {
       // The plugin leaves an unbound key unlimited, so it must not stay in CPA.
       await cpa
         .removeKeys([key])
-        .catch(() => log("warn: unbound model key left in CPA"));
+        .catch(() => log("warn: cpa_unbound_key_left"));
       throw e;
     }
     await this.db.kysely

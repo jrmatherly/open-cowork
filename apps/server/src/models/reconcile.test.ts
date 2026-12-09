@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { withModels } from "../testing/models.js";
+import { UpstreamUnavailable } from "./errors.js";
 import { setDefaultBudget, setUserBudget } from "./plans.js";
 import { reconcileOnce } from "./reconcile.js";
 
@@ -151,6 +152,17 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
       .select("pushed_at")
       .executeTakeFirstOrThrow();
     expect(row.pushed_at).not.toBeNull();
+  });
+
+  test("a row whose plan bind still fails is not re-added to CPA unbound", async () => {
+    const { deps, cpa, billing } = await setupWithUsers([]);
+    billing.bindPlan = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await expect(deps.models.keys.ensureKey(U1)).rejects.toThrow();
+    const k = (await deps.models.keys.getActiveKeyPlaintext(U1)) ?? "";
+    await reconcileOnce(deps);
+    expect(cpa.keys).not.toContain(k);
   });
 
   test("one row that cannot be opened does not stop the others being re-added", async () => {
