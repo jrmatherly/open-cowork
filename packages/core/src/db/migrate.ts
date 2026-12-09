@@ -10,6 +10,7 @@ import * as workloads from "./migrations/0005_workloads.js";
 import * as orgConfigAudit from "./migrations/0006_org_config_audit.js";
 import * as upstreamOauth from "./migrations/0008_upstream_oauth.js";
 import * as modelsBudgets from "./migrations/0009_models_budgets.js";
+import * as providerScopeOverride from "./migrations/0012_provider_scope_override.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -29,6 +30,8 @@ export const migrations: readonly Migration[] = [
   ["0008_upstream_oauth", upstreamOauth.up],
   // new code: P5's model keys and budgets.
   ["0009_models_budgets", modelsBudgets.up],
+  // new code: P4 Task 22a. P7's 0010 and P8's 0011 go before it.
+  ["0012_provider_scope_override", providerScopeOverride.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

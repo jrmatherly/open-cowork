@@ -256,6 +256,81 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
   ),
 };
 
+type ScopeRule =
+  | { editable: false }
+  | {
+      editable: true;
+      /** null: any scope the forbidden patterns allow. */
+      allowed: readonly string[] | null;
+      required: readonly string[];
+    };
+
+// GitHub takes App permissions (D16); Notion and Linear register by DCR, where `scope` may be ignored.
+// Microsoft needs id_token oid/preferred_username and a refresh token; Google id_token sub/email.
+const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
+  github: { editable: false },
+  notion: { editable: false },
+  linear: { editable: false },
+  atlassian: {
+    editable: true,
+    allowed: ATLASSIAN_SCOPES,
+    required: ["offline_access"],
+  },
+  microsoft: {
+    editable: true,
+    allowed: null,
+    required: ["openid", "profile", "offline_access"],
+  },
+  google: { editable: true, allowed: null, required: ["openid", "email"] },
+  slack: { editable: true, allowed: null, required: [] },
+};
+
+export type ScopeOverrideError = {
+  error: "scopes_not_editable" | "scope_forbidden" | "scope_required";
+  message: string;
+};
+
+/** Why an admin's scope override (null resets it) is refused for this provider, or null when it is allowed. */
+export function checkScopeOverride(
+  id: ProviderId,
+  scopes: string[] | null,
+): ScopeOverrideError | null {
+  const rule = SCOPE_RULES[id];
+  if (!rule.editable)
+    return {
+      error: "scopes_not_editable",
+      message: `The ${id} scopes cannot be changed`,
+    };
+  if (scopes === null) return null;
+  // The authorize URL joins scopes with a space (a comma for Slack), so one element must never carry two.
+  const forbidden = scopes.find(
+    (s) =>
+      /[\s,*]/.test(s) ||
+      (id === "microsoft" && /(^|\/)\.default$/i.test(s)) ||
+      (rule.allowed !== null && !rule.allowed.includes(s)),
+  );
+  if (forbidden !== undefined)
+    return {
+      error: "scope_forbidden",
+      message: `The scope ${forbidden} is not allowed for ${id}`,
+    };
+  if (scopes.length === 0)
+    return { error: "scope_required", message: "The scope list is empty" };
+  const missing = rule.required.find((s) => !scopes.includes(s));
+  if (missing !== undefined)
+    return {
+      error: "scope_required",
+      message: `The scope ${missing} is required for ${id}`,
+    };
+  return null;
+}
+
+/** The admin's override when one is set, else the catalogue default. */
+export const effectiveScopes = (r: {
+  scopes: string[];
+  scopes_override: string[] | null;
+}): string[] => r.scopes_override ?? r.scopes;
+
 const AUDIENCE_PREFIX = "urn:open-cowork:upstream:";
 
 export function audienceFor(p: ProviderId): string {
@@ -280,7 +355,7 @@ export function redirectUriFor(publicUrl: string, p: ProviderId): string {
 
 /**
  * Upserts the catalogue's non-secret columns. It never touches `enabled`,
- * `allow_automations_default` or the DCR columns, and on a DCR row never the
+ * `allow_automations_default`, the scope override or the DCR columns, and on a DCR row never the
  * endpoints and auth method its registration wrote.
  */
 export async function seedProviders(db: Db, config: Config): Promise<void> {
@@ -398,7 +473,7 @@ export async function loadProvider(
     tokenUrl: r.token_url,
     revokeUrl: r.revoke_url,
     issuer: r.issuer,
-    scopes: r.scopes,
+    scopes: effectiveScopes(r),
     extraAuthParams: (r.extra_auth_params ?? {}) as Record<string, string>,
     tokenAuthMethod: r.token_auth_method,
     pkce: r.pkce,

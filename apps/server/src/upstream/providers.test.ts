@@ -1,8 +1,11 @@
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test } from "vitest";
 import { forEachServerEngine } from "../testing/kit.js";
+import { buildAuthorizeUrl } from "./oauth-client.js";
 import {
   audienceFor,
+  checkScopeOverride,
+  loadProvider,
   PROVIDER_CATALOGUE,
   type ProviderId,
   providerFromAudience,
@@ -156,4 +159,142 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
     expect(r.refresh_window_days).toBeNull();
     expect(PROVIDER_CATALOGUE.linear.refreshWindowDays).toBe(25);
   });
+
+  const override = (id: ProviderId, scopes: string[], base: string[]) =>
+    db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ scopes_override: scopes, scopes_override_base: base })
+      .where("id", "=", id)
+      .execute();
+
+  test("seed_keeps_an_override_across_restarts", async () => {
+    await seedProviders(db, config);
+    await override("slack", ["chat:write"], PROVIDER_CATALOGUE.slack.scopes);
+    await seedProviders(db, config);
+    const r = await row("slack");
+    expect(r.scopes_override).toEqual(["chat:write"]);
+    expect(r.scopes_override_base).toEqual(PROVIDER_CATALOGUE.slack.scopes);
+  });
+
+  test("seed_still_updates_the_default_under_an_override", async () => {
+    await seedProviders(db, config);
+    await override("slack", ["chat:write"], ["old"]);
+    await db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ scopes: ["old"] })
+      .where("id", "=", "slack")
+      .execute();
+    await seedProviders(db, config);
+    const r = await row("slack");
+    expect(r.scopes).toEqual(PROVIDER_CATALOGUE.slack.scopes);
+    expect(r.scopes_override).toEqual(["chat:write"]);
+  });
+
+  test("authorize_uses_the_effective_scopes", async () => {
+    const cfg = withTenant();
+    await seedProviders(db, cfg);
+    const authorize = async () =>
+      buildAuthorizeUrl(await loadProvider(db, cfg, "microsoft"), {
+        state: "st",
+        codeChallenge: "ch",
+        redirectUri: "https://cowork.example.test/cb",
+      }).searchParams.get("scope");
+    expect(await authorize()).toContain("Mail.Send");
+    await override(
+      "microsoft",
+      ["openid", "profile", "offline_access", "Mail.Read"],
+      PROVIDER_CATALOGUE.microsoft.scopes,
+    );
+    expect(await authorize()).toBe("openid profile offline_access Mail.Read");
+  });
+});
+
+test.each([
+  ["github", null, "scopes_not_editable"],
+  ["github", ["offline_access"], "scopes_not_editable"],
+  ["notion", ["read"], "scopes_not_editable"],
+  ["linear", null, "scopes_not_editable"],
+  ["atlassian", ["offline_access", "delete:jira"], "scope_forbidden"],
+  [
+    "atlassian",
+    ["offline_access", "search:rovo:agent-interface"],
+    "scope_forbidden",
+  ],
+  ["slack", ["chat:*"], "scope_forbidden"],
+  [
+    "microsoft",
+    [
+      "openid",
+      "profile",
+      "offline_access",
+      "https://graph.microsoft.com/.default",
+    ],
+    "scope_forbidden",
+  ],
+  [
+    "microsoft",
+    ["openid", "profile", "offline_access", ".default"],
+    "scope_forbidden",
+  ],
+  [
+    "microsoft",
+    [
+      "openid",
+      "profile",
+      "offline_access",
+      "https://graph.microsoft.com/.default Mail.Read",
+    ],
+    "scope_forbidden",
+  ],
+  [
+    "microsoft",
+    [
+      "openid",
+      "profile",
+      "offline_access",
+      "https://graph.microsoft.com/.DEFAULT",
+    ],
+    "scope_forbidden",
+  ],
+  [
+    "microsoft",
+    ["openid", "profile", "offline_access", "Mail.Read "],
+    "scope_forbidden",
+  ],
+  ["slack", ["chat:write,files:write"], "scope_forbidden"],
+  ["slack", [], "scope_required"],
+  ["microsoft", ["openid", "offline_access", "Mail.Read"], "scope_required"],
+  ["microsoft", ["openid", "profile", "Mail.Read"], "scope_required"],
+  [
+    "google",
+    ["openid", "https://www.googleapis.com/auth/drive.readonly"],
+    "scope_required",
+  ],
+  ["google", ["email"], "scope_required"],
+  ["atlassian", ["read:me"], "scope_required"],
+] as const)("check_scope_override %s %j is %s", (id, scopes, error) => {
+  const r = checkScopeOverride(id, scopes === null ? null : [...scopes]);
+  expect(r?.error).toBe(error);
+});
+
+test("check_scope_override_names_the_scope", () => {
+  expect(
+    checkScopeOverride("atlassian", ["offline_access", "manage:jira"]),
+  ).toEqual({
+    error: "scope_forbidden",
+    message: expect.stringContaining("manage:jira"),
+  });
+  expect(checkScopeOverride("google", ["openid"])?.message).toContain("email");
+});
+
+test.each([
+  ["slack", null],
+  ["slack", ["chat:write"]],
+  ["google", ["openid", "email"]],
+  ["microsoft", ["openid", "profile", "offline_access"]],
+  ["atlassian", ["offline_access", "read:jira:agent-interface"]],
+] as const)("check_scope_override %s %j passes", (id, scopes) => {
+  expect(
+    checkScopeOverride(id, scopes === null ? null : [...scopes]),
+  ).toBeNull();
 });

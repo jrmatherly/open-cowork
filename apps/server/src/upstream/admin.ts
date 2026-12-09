@@ -9,6 +9,8 @@ import { type Principal, requireAdmin } from "../http/principal.js";
 import { registerDcrClient } from "./dcr.js";
 import {
   type ConnectionStatus,
+  checkScopeOverride,
+  effectiveScopes,
   isProviderId,
   loadProvider,
   type ProviderId,
@@ -36,7 +38,12 @@ export type ProviderAdminView = {
   kind: "static" | "mcp_dcr";
   enabled: boolean;
   allowAutomationsDefault: boolean;
+  /** The override when one is set, else the catalogue default. */
   scopes: string[];
+  defaultScopes: string[];
+  scopesOverridden: boolean;
+  /** The catalogue default moved after the override was saved. */
+  defaultChangedSinceOverride: boolean;
   vmcpBackends: string[];
   /** Static: `config.upstream` has the client; DCR: a client is registered. Secrets are never reported. */
   clientConfigured: boolean;
@@ -108,15 +115,27 @@ export async function revokeUpstreamConnection(
   });
 }
 
-export async function listUpstreamProviders(
+const sameSet = (a: readonly string[], b: readonly string[]) => {
+  const s = new Set(a);
+  return s.size === new Set(b).size && b.every((x) => s.has(x));
+};
+
+export function listUpstreamProviders(
   db: Db,
   config: Config,
 ): Promise<ProviderAdminView[]> {
-  const rows = await db.kysely
-    .selectFrom("app.upstream_providers")
-    .selectAll()
-    .orderBy("id")
-    .execute();
+  return providerViews(db.kysely, config);
+}
+
+/** Takes a transaction too, so the PATCH audits the view it just wrote. */
+async function providerViews(
+  k: Db["kysely"],
+  config: Config,
+  id?: ProviderId,
+): Promise<ProviderAdminView[]> {
+  let q = k.selectFrom("app.upstream_providers").selectAll().orderBy("id");
+  if (id !== undefined) q = q.where("id", "=", id);
+  const rows = await q.execute();
   return rows
     .filter((r) => isProviderId(r.id))
     .map((r) => ({
@@ -125,7 +144,12 @@ export async function listUpstreamProviders(
       kind: r.kind,
       enabled: r.enabled,
       allowAutomationsDefault: r.allow_automations_default,
-      scopes: r.scopes,
+      scopes: effectiveScopes(r),
+      defaultScopes: r.scopes,
+      scopesOverridden: r.scopes_override !== null,
+      defaultChangedSinceOverride:
+        r.scopes_override !== null &&
+        !sameSet(r.scopes_override_base ?? [], r.scopes),
       vmcpBackends: r.vmcp_backends,
       clientConfigured:
         r.kind === "static"
@@ -142,9 +166,34 @@ const PATCH = z
   .object({
     enabled: z.boolean().optional(),
     allowAutomationsDefault: z.boolean().optional(),
-    scopes: z.array(z.string().min(1).max(200)).max(100).optional(),
+    scopes: z.array(z.string().min(1).max(200)).max(100).nullable().optional(),
+    requireReconnect: z.literal(true).optional(),
   })
   .strict();
+
+/** The stored override columns for a requested list: null when it resets or equals the default. */
+function overrideColumns(scopes: string[] | null, defaults: string[]) {
+  if (scopes === null || sameSet(scopes, defaults))
+    return { scopes_override: null, scopes_override_base: null };
+  return { scopes_override: scopes, scopes_override_base: defaults };
+}
+
+/** The audited fields: the body's keys, with `scopes` as the effective list beside `scopesOverridden`. */
+function auditFields(
+  keys: string[],
+  v: ProviderAdminView,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    keys.flatMap((k) =>
+      k === "scopes"
+        ? [
+            ["scopes", v.scopes],
+            ["scopesOverridden", v.scopesOverridden],
+          ]
+        : [[k, v[k as keyof ProviderAdminView]]],
+    ),
+  );
+}
 
 /** Can the provider's metadata (DCR) or endpoints (static) be reached? Answers a reason, never a secret. */
 async function reachability(
@@ -217,10 +266,8 @@ export function upstreamAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
       throw new HttpError(404, "not_found");
     return raw;
   };
-  const view = async (id: ProviderId) =>
-    (await listUpstreamProviders(deps.db, deps.config)).find(
-      (p) => p.id === id,
-    );
+  const view = async (id: ProviderId, k = deps.db.kysely) =>
+    (await providerViews(k, deps.config, id))[0];
 
   app.get("/api/admin/upstream-providers", admin, async (c) =>
     c.json({ providers: await listUpstreamProviders(deps.db, deps.config) }),
@@ -229,10 +276,33 @@ export function upstreamAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.patch("/api/admin/upstream-providers/:id", admin, async (c) => {
     const p = c.var.principal as Principal;
     const id = providerId(c.req.param("id"));
-    const body = await readBody(c, PATCH);
-    const before = await view(id);
-    if (before === undefined) throw new HttpError(404, "not_found");
+    const { requireReconnect, ...body } = await readBody(c, PATCH);
+    const scopes =
+      body.scopes === undefined || body.scopes === null
+        ? body.scopes
+        : [...new Set(body.scopes)];
+    if (requireReconnect && scopes === undefined)
+      throw new HttpError(
+        400,
+        "invalid_request",
+        "requireReconnect is accepted only with scopes",
+      );
+    if (scopes !== undefined) {
+      const refused = checkScopeOverride(id, scopes);
+      if (refused !== null)
+        throw new HttpError(400, refused.error, refused.message);
+    }
+    const now = new Date(deps.now());
     const line = await withTx(deps.db, async (t) => {
+      // Locked, so a seed landing mid-request can't change the default the override is based on.
+      await t
+        .selectFrom("app.upstream_providers")
+        .select("id")
+        .where("id", "=", id)
+        .forUpdate()
+        .execute();
+      const before = await view(id, t);
+      if (before === undefined) throw new HttpError(404, "not_found");
       await t
         .updateTable("app.upstream_providers")
         .set({
@@ -240,23 +310,42 @@ export function upstreamAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
           ...(body.allowAutomationsDefault !== undefined && {
             allow_automations_default: body.allowAutomationsDefault,
           }),
-          ...(body.scopes !== undefined && { scopes: body.scopes }),
-          updated_at: new Date(deps.now()),
+          ...(scopes !== undefined &&
+            overrideColumns(scopes, before.defaultScopes)),
+          updated_at: now,
         })
         .where("id", "=", id)
         .execute();
-      const pick = (v: ProviderAdminView) =>
-        Object.fromEntries(
-          Object.keys(body).map((k) => [k, v[k as keyof ProviderAdminView]]),
-        );
+      const reset = requireReconnect
+        ? Number(
+            (
+              await t
+                .updateTable("app.upstream_connections")
+                .set({
+                  status: "reconnect_required",
+                  last_error: "scopes_changed",
+                  updated_at: now,
+                })
+                .where("provider", "=", id)
+                .where("status", "=", "connected")
+                .executeTakeFirst()
+            ).numUpdatedRows,
+          )
+        : undefined;
+      const after = await view(id, t);
+      if (after === undefined) throw new HttpError(404, "not_found");
+      const keys = Object.keys(body);
       return appendAudit(t, {
         actorSub: p.userId,
         actorKind: "user",
         action: "upstream.provider.updated",
         targetType: "upstream_provider",
         targetId: id,
-        before: pick(before),
-        after: body,
+        before: auditFields(keys, before),
+        after: {
+          ...auditFields(keys, after),
+          ...(reset !== undefined && { connectionsReset: reset }),
+        },
         ip: clientIp(c, deps.config),
         result: "ok",
       });

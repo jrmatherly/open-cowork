@@ -8,7 +8,11 @@ import {
   listUpstreamProviders,
   revokeUpstreamConnection,
 } from "./admin.js";
-import { seedProviders } from "./providers.js";
+import {
+  PROVIDER_CATALOGUE,
+  type ProviderId,
+  seedProviders,
+} from "./providers.js";
 import { saveConnection, storeDepsOf } from "./store.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
@@ -72,7 +76,7 @@ forEachServerEngine(
         cookie,
         ...(method !== "GET" && { body: body ?? {} }),
       });
-    const connect = (userId: string, p: "linear" | "github") =>
+    const connect = (userId: string, p: "linear" | "github" | "slack") =>
       saveConnection(
         {
           db,
@@ -149,14 +153,13 @@ forEachServerEngine(
       const res = await call("PATCH", "/api/admin/upstream-providers/linear", {
         enabled: true,
         allowAutomationsDefault: true,
-        scopes: ["read"],
       });
       expect(res.status).toBe(200);
       expect(await json(res)).toMatchObject({
         id: "linear",
         enabled: true,
         allowAutomationsDefault: true,
-        scopes: ["read"],
+        scopes: ["read", "write"],
       });
       const audit = await lastAuditOf(db, "upstream.provider.updated");
       expect(audit).toMatchObject({
@@ -232,6 +235,213 @@ forEachServerEngine(
         await call("POST", "/api/admin/upstream-providers/github/test"),
       );
       expect(notConfigured).toMatchObject({ ok: false });
+    });
+
+    const SLACK = PROVIDER_CATALOGUE.slack.scopes;
+    const patch = (id: string, body: unknown) =>
+      call("PATCH", `/api/admin/upstream-providers/${id}`, body);
+    const stored = (id: ProviderId) =>
+      db.kysely
+        .selectFrom("app.upstream_providers")
+        .select(["scopes", "scopes_override", "scopes_override_base"])
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+
+    test("the_admin_view_and_audit_show_effective_scopes", async () => {
+      const res = await patch("slack", {
+        scopes: ["chat:write", "users:read", "chat:write"],
+      });
+      expect(res.status).toBe(200);
+      expect(await json(res)).toMatchObject({
+        scopes: ["chat:write", "users:read"],
+        defaultScopes: SLACK,
+        scopesOverridden: true,
+        defaultChangedSinceOverride: false,
+      });
+      expect(await stored("slack")).toEqual({
+        scopes: SLACK,
+        scopes_override: ["chat:write", "users:read"],
+        scopes_override_base: SLACK,
+      });
+      const audit = await lastAuditOf(db, "upstream.provider.updated");
+      expect(audit?.before).toEqual({ scopes: SLACK, scopesOverridden: false });
+      expect(audit?.after).toEqual({
+        scopes: ["chat:write", "users:read"],
+        scopesOverridden: true,
+      });
+      const list = await json(
+        await call("GET", "/api/admin/upstream-providers"),
+      );
+      expect(
+        list.providers.find((p: { id: string }) => p.id === "slack").scopes,
+      ).toEqual(["chat:write", "users:read"]);
+    });
+
+    test("null_resets_to_the_default", async () => {
+      await patch("slack", { scopes: ["chat:write"] });
+      const res = await patch("slack", { scopes: null });
+      expect(res.status).toBe(200);
+      expect(await json(res)).toMatchObject({
+        scopes: SLACK,
+        scopesOverridden: false,
+      });
+      expect(await stored("slack")).toMatchObject({
+        scopes_override: null,
+        scopes_override_base: null,
+      });
+      expect(
+        (await lastAuditOf(db, "upstream.provider.updated"))?.after,
+      ).toEqual({ scopes: SLACK, scopesOverridden: false });
+    });
+
+    test("an_override_equal_to_the_default_stores_null", async () => {
+      await patch("slack", { scopes: ["chat:write"] });
+      const res = await patch("slack", { scopes: [...SLACK].reverse() });
+      expect(res.status).toBe(200);
+      expect(await stored("slack")).toMatchObject({
+        scopes_override: null,
+        scopes_override_base: null,
+      });
+      expect((await json(res)).scopesOverridden).toBe(false);
+    });
+
+    test("drift_is_reported_when_the_default_changes", async () => {
+      await patch("slack", { scopes: ["chat:write"] });
+      await db.kysely
+        .updateTable("app.upstream_providers")
+        .set({ scopes: [...SLACK, "bookmarks:read"] })
+        .where("id", "=", "slack")
+        .execute();
+      const view = (await listUpstreamProviders(db, config)).find(
+        (p) => p.id === "slack",
+      );
+      expect(view).toMatchObject({
+        scopes: ["chat:write"],
+        scopesOverridden: true,
+        defaultChangedSinceOverride: true,
+      });
+      // "Keep mine" re-sends the override, which re-bases it.
+      await patch("slack", { scopes: ["chat:write"] });
+      expect(
+        (await listUpstreamProviders(db, config)).find((p) => p.id === "slack")
+          ?.defaultChangedSinceOverride,
+      ).toBe(false);
+    });
+
+    test("require_reconnect_marks_connected_rows_and_audits_the_count", async () => {
+      await connect(U1, "slack");
+      await connect(U2, "slack");
+      await connect(U1, "linear");
+      await db.kysely
+        .updateTable("app.upstream_connections")
+        .set({ status: "revoked" })
+        .where("provider", "=", "slack")
+        .where("user_id", "=", U2)
+        .execute();
+      const res = await patch("slack", {
+        scopes: ["chat:write"],
+        requireReconnect: true,
+      });
+      expect(res.status).toBe(200);
+      const rows = await listUpstreamConnections(db, {});
+      expect(
+        rows
+          .filter((r) => r.provider === "slack")
+          .map((r) => [r.userId, r.status, r.lastError]),
+      ).toEqual([
+        [U1, "reconnect_required", "scopes_changed"],
+        [U2, "revoked", null],
+      ]);
+      expect(rows.find((r) => r.provider === "linear")?.status).toBe(
+        "connected",
+      );
+      expect(
+        (await lastAuditOf(db, "upstream.provider.updated"))?.after,
+      ).toEqual({
+        scopes: ["chat:write"],
+        scopesOverridden: true,
+        connectionsReset: 1,
+      });
+    });
+
+    test("requireReconnect_without_scopes_is_400", async () => {
+      await connect(U1, "slack");
+      const res = await patch("slack", {
+        enabled: true,
+        requireReconnect: true,
+      });
+      expect(res.status).toBe(400);
+      expect((await json(res)).error).toBe("invalid_request");
+      expect((await listUpstreamConnections(db, {}))[0]?.status).toBe(
+        "connected",
+      );
+    });
+
+    const refused = async (id: string, scopes: unknown, error: string) => {
+      const before = await stored(id as ProviderId);
+      const res = await patch(id, { scopes });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toMatchObject({ error });
+      expect(await stored(id as ProviderId)).toEqual(before);
+      return res;
+    };
+
+    test("github_null_is_scopes_not_editable", async () => {
+      await refused("github", null, "scopes_not_editable");
+      await refused("notion", ["read"], "scopes_not_editable");
+      await refused("linear", ["read"], "scopes_not_editable");
+    });
+
+    test("atlassian_override_outside_the_9_is_scope_forbidden", async () => {
+      for (const bad of ["delete:jira-work", "search:rovo:agent-interface"]) {
+        const res = await patch("atlassian", {
+          scopes: ["offline_access", bad],
+        });
+        expect(res.status).toBe(400);
+        expect(await json(res)).toEqual({
+          error: "scope_forbidden",
+          message: expect.stringContaining(bad),
+        });
+      }
+      expect((await stored("atlassian")).scopes_override).toBeNull();
+    });
+
+    test("a_wildcard_or_default_is_scope_forbidden", async () => {
+      await refused("slack", ["chat:*"], "scope_forbidden");
+      await refused(
+        "microsoft",
+        [
+          "openid",
+          "profile",
+          "offline_access",
+          "https://graph.microsoft.com/.default",
+        ],
+        "scope_forbidden",
+      );
+    });
+
+    test("empty_override_is_scope_required", async () => {
+      await refused("slack", [], "scope_required");
+    });
+
+    test("microsoft_override_without_profile_is_scope_required", async () => {
+      await refused(
+        "microsoft",
+        ["openid", "offline_access", "Mail.Read"],
+        "scope_required",
+      );
+    });
+
+    test("google_override_without_email_is_scope_required", async () => {
+      await refused(
+        "google",
+        ["openid", "https://www.googleapis.com/auth/drive.readonly"],
+        "scope_required",
+      );
+    });
+
+    test("atlassian_override_without_offline_access_is_scope_required", async () => {
+      await refused("atlassian", ["read:me"], "scope_required");
     });
 
     test("admin_routes_403_for_non_admin", async () => {

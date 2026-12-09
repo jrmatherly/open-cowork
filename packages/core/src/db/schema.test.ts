@@ -655,6 +655,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  // P4's 0008 now; P5's 0009 once it lands after it.
-  expect(latestMigration).toBe("0009_models_budgets");
+  expect(latestMigration).toBe("0012_provider_scope_override");
 });

@@ -290,6 +290,8 @@ export type UpstreamProvidersTable = {
   dcr_client_secret_key_id: string | null;
   dcr_registered_at: NullableTimestamp;
   scopes: string[];
+  scopes_override: string[] | null;
+  scopes_override_base: string[] | null;
   extra_auth_params: DefaultedJson;
   token_auth_method: string;
   pkce: Generated<boolean>;
