@@ -192,6 +192,24 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect((await liveRows())[0]?.pushed_at).not.toBeNull();
   });
 
+  test("a second push of the same key cannot take the live key back out", async () => {
+    const { svc, cpa, billing } = await setup();
+    cpa.fail = new UpstreamUnavailable();
+    await expect(svc.ensureKey(U1)).rejects.toThrow();
+    cpa.fail = undefined;
+    const id = (await liveRows())[0]?.id ?? "";
+    const bind = billing.bindPlan.bind(billing);
+    let binds = 0;
+    billing.bindPlan = async (scope, planId) => {
+      binds += 1;
+      if (binds > 1) throw new UpstreamUnavailable();
+      return bind(scope, planId);
+    };
+    await Promise.allSettled([svc.finishPush(id), svc.finishPush(id)]);
+    expect(cpa.keys).toContain(await svc.getActiveKeyPlaintext(U1));
+    expect((await liveRows())[0]?.pushed_at).not.toBeNull();
+  });
+
   test("seat gate blocks the 6th user without a D7 record", async () => {
     const { svc } = await setup({ d7Decision: null });
     await seedUser(db, U6);

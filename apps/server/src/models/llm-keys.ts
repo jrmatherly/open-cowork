@@ -101,6 +101,31 @@ const KEY_COLUMNS = [
   "pushed_at",
 ] as const;
 
+/**
+ * One push per key at a time, held across the CPA calls: a second push that
+ * fails after the first made the key live would take the live key back out.
+ * `wait: false` returns false at once when another push holds it, so repeat
+ * requests never queue on a pool connection.
+ */
+async function lockPush(
+  trx: Tx,
+  llmKeyId: string,
+  wait: boolean,
+): Promise<boolean> {
+  if (wait) {
+    await sql`select pg_advisory_xact_lock(hashtext('llm_keys.push'), hashtext(${llmKeyId}))`.execute(
+      trx,
+    );
+    return true;
+  }
+  const r = await sql<{
+    ok: boolean;
+  }>`select pg_try_advisory_xact_lock(hashtext('llm_keys.push'), hashtext(${llmKeyId})) as ok`.execute(
+    trx,
+  );
+  return r.rows[0]?.ok === true;
+}
+
 function liveRow(db: Db | Tx, userId: string): Promise<LlmKeyRow | undefined> {
   return reader(db)
     .selectFrom("app.llm_keys")
@@ -251,41 +276,49 @@ export class LlmKeyService {
     return { llmKeyId: out.row.id, created: out.created };
   }
 
-  /** CPA write, plugin sync and plan bind, then `pushed_at`. Idempotent; any failure leaves `pushed_at` null. */
+  /**
+   * CPA write, plugin sync and plan bind, then `pushed_at`, under the row's
+   * push lock. Idempotent; any failure leaves `pushed_at` null and the key out
+   * of CPA. Returns at once, with nothing done, while another push holds the lock.
+   */
   async finishPush(llmKeyId: string): Promise<void> {
-    const row = await this.db.kysely
-      .selectFrom("app.llm_keys")
-      .select([...KEY_COLUMNS])
-      .where("id", "=", llmKeyId)
-      .executeTakeFirstOrThrow();
-    const key = await openKey(row, row.user_id, this.options.keyring);
     const { cpa, billing, log } = this.options;
-    const plan = await planRow(this.db, row.user_id);
-    if (plan?.kb_plan_id == null) throw new BudgetNotConfigured();
-    const planId = plan.kb_plan_id;
-    const scope = row.caller_scope ?? callerScope(key);
-    await cpa.addKeys([key]);
-    try {
-      // CPA reloads its access list after a write; until then the key answers 401.
-      if (!(await cpa.waitForKey(key))) log("warn: cpa_key_not_live");
-      await billing.syncKeys(await cpa.listKeys());
-      await billing.bindPlan(scope, planId);
-      await billing.setConcurrency(
-        scope,
-        plan.concurrency ?? CONCURRENCY_DEFAULT,
-      );
-    } catch (e) {
-      // The plugin leaves an unbound key unlimited, so it must not stay in CPA.
-      await cpa
-        .removeKeys([key])
-        .catch(() => log("warn: cpa_unbound_key_left"));
-      throw e;
-    }
-    await this.db.kysely
-      .updateTable("app.llm_keys")
-      .set({ pushed_at: new Date(this.options.now()) })
-      .where("id", "=", llmKeyId)
-      .execute();
+    await withTx(this.db, async (trx) => {
+      // Another push of this key is in flight; it or the reconciler finishes the job.
+      if (!(await lockPush(trx, llmKeyId, false))) return;
+      const row = await trx
+        .selectFrom("app.llm_keys")
+        .select([...KEY_COLUMNS])
+        .where("id", "=", llmKeyId)
+        .executeTakeFirstOrThrow();
+      if (row.pushed_at !== null || row.status === "revoked") return;
+      const key = await openKey(row, row.user_id, this.options.keyring);
+      try {
+        const plan = await planRow(trx, row.user_id);
+        if (plan?.kb_plan_id == null) throw new BudgetNotConfigured();
+        const scope = row.caller_scope ?? callerScope(key);
+        await cpa.addKeys([key]);
+        // CPA reloads its access list after a write; until then the key answers 401.
+        if (!(await cpa.waitForKey(key))) log("warn: cpa_key_not_live");
+        await billing.syncKeys(await cpa.listKeys());
+        await billing.bindPlan(scope, plan.kb_plan_id);
+        await billing.setConcurrency(
+          scope,
+          plan.concurrency ?? CONCURRENCY_DEFAULT,
+        );
+      } catch (e) {
+        // The plugin leaves an unbound key unlimited, so it must not stay in CPA.
+        await cpa
+          .removeKeys([key])
+          .catch(() => log("warn: cpa_unbound_key_left"));
+        throw e;
+      }
+      await trx
+        .updateTable("app.llm_keys")
+        .set({ pushed_at: new Date(this.options.now()) })
+        .where("id", "=", llmKeyId)
+        .execute();
+    });
   }
 
   async getActiveKeyPlaintext(userId: string): Promise<string | null> {
@@ -320,6 +353,8 @@ export class LlmKeyService {
     const sealed = await sealKey(key, userId, this.options.keyring);
     let fresh = "";
     const line = await withTx(this.db, async (trx) => {
+      // As in revoke: a push of the old key in flight must not add it back.
+      await lockPush(trx, old.id, true);
       await trx
         .updateTable("app.llm_keys")
         .set({ status: "revoked", revoked_at: now })
@@ -363,6 +398,8 @@ export class LlmKeyService {
     if (row === undefined) return;
     const key = await openKey(row, userId, this.options.keyring);
     const line = await withTx(this.db, async (trx) => {
+      // Waits out a push in flight, so it cannot add the key back after the removal below.
+      await lockPush(trx, row.id, true);
       await trx
         .updateTable("app.llm_keys")
         .set({ status: "revoked", revoked_at: new Date(this.options.now()) })

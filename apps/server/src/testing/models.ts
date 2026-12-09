@@ -1,5 +1,6 @@
 // Vitest-free: P6's e2e server imports these directly.
 import type { ServerDeps } from "../deps.js";
+import { UpstreamUnavailable } from "../models/errors.js";
 import type {
   KeyRow,
   PlanRow,
@@ -32,7 +33,11 @@ export function fakeCpa(): CpaKeysPort & {
   const call = async () => {
     state.calls += 1;
     if (state.fail !== undefined) throw state.fail;
-    if (state.hang) await new Promise(() => {});
+    // The real client gives up after its per-call timeout; a call that never settles would hold finishPush's transaction.
+    if (state.hang) {
+      await new Promise((r) => setTimeout(r, 300));
+      throw new UpstreamUnavailable();
+    }
   };
   return Object.assign(state, {
     async addKeys(keys: string[]) {

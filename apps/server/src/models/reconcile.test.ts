@@ -165,6 +165,18 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     expect(cpa.keys).not.toContain(k);
   });
 
+  test("a re-added key the plugin cannot bind goes back out of CPA", async () => {
+    const { deps, cpa, billing, key } = await setupWithUsers([U1]);
+    cpa.keys = ["svc-main"];
+    billing.bindings = {};
+    billing.bindPlan = async () => {
+      throw new UpstreamUnavailable();
+    };
+    const r = await reconcileOnce(deps);
+    expect(cpa.keys).not.toContain(key(U1));
+    expect(r.readded).toBe(0);
+  });
+
   test("one row that cannot be opened does not stop the others being re-added", async () => {
     const { deps, cpa, key } = await setupWithUsers([U1, U2]);
     await db.kysely

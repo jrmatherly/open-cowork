@@ -1,6 +1,7 @@
 import { hashToken, parseToken } from "@open-cowork/core";
 import { CpaAuthFailed, UpstreamUnavailable } from "./errors.js";
-import { openKey } from "./key-material.js";
+import type { KeyRow } from "./key-billing-client.js";
+import { callerScope, openKey } from "./key-material.js";
 import { CONCURRENCY_DEFAULT } from "./llm-keys.js";
 import { ensurePlans, type ModelsDeps } from "./plans.js";
 
@@ -98,64 +99,78 @@ export async function reconcileOnce(
       const raw = parseToken("key", k);
       if (raw !== null) inCpa.set(hashToken(raw).toString("hex"), k);
     }
-    const add: string[] = [];
+    // Unpushed rows belong to finishPush above; the steps below cover pushed rows only.
+    const pushed = rows.filter(
+      (row) => row.status === "active" && row.pushed_at !== null,
+    );
+    // Re-added keys by caller scope, checked for a plan once binding is done.
+    const readded = new Map<string, string>();
     const remove: string[] = [];
+    for (const row of pushed) {
+      if (inCpa.has(Buffer.from(row.sha256).toString("hex"))) continue;
+      await perRow(row.id, async () => {
+        const k = await openKey(row, row.user_id, keyring);
+        readded.set(row.caller_scope ?? callerScope(k), k);
+      });
+    }
     for (const row of rows) {
       const present = inCpa.get(Buffer.from(row.sha256).toString("hex"));
-      // An unpushed row belongs to finishPush above: re-adding it would leave it unbound, so unlimited.
-      if (
-        row.status === "active" &&
-        row.pushed_at !== null &&
-        present === undefined
-      )
-        await perRow(row.id, async () => {
-          add.push(await openKey(row, row.user_id, keyring));
-        });
       if (row.status === "revoked" && present !== undefined)
         remove.push(present);
     }
+    const add = [...readded.values()];
     if (add.length > 0) await cpa.addKeys(add);
-    if (remove.length > 0) await cpa.removeKeys(remove);
-    r.readded = add.length;
-    r.removed = remove.length;
     const readBound = async () =>
       new Map(
         (await billing.listKeys())
           .filter((k) => k.deleted_at === undefined)
           .map((k) => [k.scope, k] as const),
       );
-    let bound = await readBound();
-    // A plugin that lost its state still has every key in CPA; binding needs the keys synced first.
-    const unknownScope = rows.some(
-      (row) =>
-        row.status === "active" &&
-        row.caller_scope !== null &&
-        !bound.has(row.caller_scope),
-    );
-    if (add.length + remove.length > 0 || unknownScope) {
-      await billing.syncKeys(await cpa.listKeys());
-      bound = await readBound();
+    let bindFailure: unknown = null;
+    try {
+      if (remove.length > 0) await cpa.removeKeys(remove);
+      r.removed = remove.length;
+      let bound = await readBound();
+      // A plugin that lost its state still has every key in CPA; binding needs the keys synced first.
+      const unknownScope = pushed.some(
+        (row) => row.caller_scope !== null && !bound.has(row.caller_scope),
+      );
+      if (add.length + remove.length > 0 || unknownScope) {
+        await billing.syncKeys(await cpa.listKeys());
+        bound = await readBound();
+      }
+      const want = await desiredBindings(deps);
+      for (const row of pushed) {
+        const w = want.get(row.user_id);
+        if (row.caller_scope === null || w === undefined) continue;
+        const scope = row.caller_scope;
+        const has = bound.get(scope);
+        if (
+          has?.plan_id === w.planId &&
+          has?.concurrency_limit === w.concurrency
+        )
+          continue;
+        await perRow(row.id, async () => {
+          if (has?.plan_id !== w.planId)
+            await billing.bindPlan(scope, w.planId);
+          if (has?.concurrency_limit !== w.concurrency)
+            await billing.setConcurrency(scope, w.concurrency);
+          r.rebound += 1;
+        });
+      }
+    } catch (e) {
+      bindFailure = e;
     }
-    const want = await desiredBindings(deps);
-    for (const row of rows) {
-      const w = want.get(row.user_id);
-      if (
-        row.status !== "active" ||
-        row.caller_scope === null ||
-        w === undefined
-      )
-        continue;
-      const scope = row.caller_scope;
-      const has = bound.get(scope);
-      if (has?.plan_id === w.planId && has?.concurrency_limit === w.concurrency)
-        continue;
-      await perRow(row.id, async () => {
-        if (has?.plan_id !== w.planId) await billing.bindPlan(scope, w.planId);
-        if (has?.concurrency_limit !== w.concurrency)
-          await billing.setConcurrency(scope, w.concurrency);
-        r.rebound += 1;
-      });
+    // The plugin leaves an unbound key unlimited: a re-added key with no plan goes back out until a later pass.
+    if (readded.size > 0) {
+      const after = await readBound().catch(() => new Map<string, KeyRow>());
+      const unbound = [...readded]
+        .filter(([scope]) => after.get(scope)?.plan_id == null)
+        .map(([, k]) => k);
+      if (unbound.length > 0) await cpa.removeKeys(unbound);
+      r.readded = add.length - unbound.length;
     }
+    if (bindFailure !== null) throw bindFailure;
   } catch (e) {
     if (e instanceof CpaAuthFailed)
       deps.log("warn: reconcile: cpa_auth_failed");
