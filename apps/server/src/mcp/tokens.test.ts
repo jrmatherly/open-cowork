@@ -8,6 +8,7 @@ import {
   mintCliToken,
   mintDesktopToken,
   mintMcpToken,
+  purgeDeadMcpTokens,
 } from "./tokens.js";
 
 const T0 = new Date("2026-12-08T12:00:00Z");
@@ -109,5 +110,39 @@ forEachServerEngine("mcp tokens", ({ db }) => {
       expect(a?.expires_at.getTime()).toBe(b.expires_at.getTime());
       expect(a?.revoked_at).toBeNull();
     }
+  });
+  test("purge_deletes_only_week_old_dead_tokens", async () => {
+    const DAY = 86_400_000;
+    const now = new Date("2026-12-20T00:00:00Z");
+    const at = (d: number) => new Date(now.getTime() + d * DAY);
+    const mint = async (o: { expires: Date; revoked?: Date }) => {
+      const t = await mintMcpToken(db, {
+        userId: U1,
+        clientKind: "cli",
+        subjectRef: null,
+        scopes: [...BOTH],
+        now: at(-30),
+      });
+      await db.kysely
+        .updateTable("app.mcp_tokens")
+        .set({ expires_at: o.expires, revoked_at: o.revoked ?? null })
+        .where("id", "=", t.tokenId)
+        .execute();
+      return t.tokenId;
+    };
+    const gone = [
+      await mint({ expires: at(-8) }),
+      await mint({ expires: at(10), revoked: at(-8) }),
+    ];
+    const kept = [
+      await mint({ expires: at(-6) }),
+      await mint({ expires: at(10), revoked: at(-6) }),
+      await mint({ expires: new Date(now.getTime() + 15 * 60_000) }),
+      await mint({ expires: at(3) }),
+    ];
+    expect(await purgeDeadMcpTokens(db, now)).toBe(2);
+    const ids = (await rows()).map((r) => r.id);
+    for (const id of gone) expect(ids).not.toContain(id);
+    for (const id of kept) expect(ids).toContain(id);
   });
 });

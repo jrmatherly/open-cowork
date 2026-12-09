@@ -1,0 +1,329 @@
+import { appendAudit, type Config, type Db, withTx } from "@open-cowork/core";
+import { Hono } from "hono";
+import * as oauth from "oauth4webapi";
+import { z } from "zod";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { clientIp } from "../http/client-ip.js";
+import { HttpError, readBody } from "../http/errors.js";
+import { type Principal, requireAdmin } from "../http/principal.js";
+import { registerDcrClient } from "./dcr.js";
+import {
+  type ConnectionStatus,
+  isProviderId,
+  loadProvider,
+  type ProviderId,
+} from "./providers.js";
+import { disconnect, type StoreDeps } from "./store.js";
+
+export type UpstreamConnectionAdminView = {
+  id: string;
+  userId: string;
+  provider: ProviderId;
+  status: ConnectionStatus;
+  externalAccountLabel: string | null;
+  scopes: string[];
+  allowAutomations: boolean;
+  connectedAt: Date;
+  accessExpiresAt: Date | null;
+  refreshExpiresAt: Date | null;
+  lastUsedAt: Date | null;
+  lastError: string | null;
+};
+
+export type ProviderAdminView = {
+  id: ProviderId;
+  displayName: string;
+  kind: "static" | "mcp_dcr";
+  enabled: boolean;
+  allowAutomationsDefault: boolean;
+  scopes: string[];
+  vmcpBackends: string[];
+  /** Static: `config.upstream` has the client; DCR: a client is registered. Secrets are never reported. */
+  clientConfigured: boolean;
+  dcrRegisteredAt: Date | null;
+  refreshWindowDays: number | null;
+  refreshMaxDays: number | null;
+};
+
+/** For P6's connections page; no token field ever leaves this function. */
+export async function listUpstreamConnections(
+  db: Db,
+  filter: { userId?: string; provider?: ProviderId },
+): Promise<UpstreamConnectionAdminView[]> {
+  let q = db.kysely
+    .selectFrom("app.upstream_connections")
+    .select([
+      "id",
+      "user_id",
+      "provider",
+      "status",
+      "external_account_label",
+      "granted_scopes",
+      "allow_automations",
+      "connected_at",
+      "access_expires_at",
+      "refresh_expires_at",
+      "last_used_at",
+      "last_error",
+    ])
+    .orderBy("provider")
+    .orderBy("user_id");
+  if (filter.userId !== undefined) q = q.where("user_id", "=", filter.userId);
+  if (filter.provider !== undefined)
+    q = q.where("provider", "=", filter.provider);
+  return (await q.execute()).map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    provider: r.provider as ProviderId,
+    status: r.status,
+    externalAccountLabel: r.external_account_label,
+    scopes: r.granted_scopes,
+    allowAutomations: r.allow_automations,
+    connectedAt: r.connected_at,
+    accessExpiresAt: r.access_expires_at,
+    refreshExpiresAt: r.refresh_expires_at,
+    lastUsedAt: r.last_used_at,
+    lastError: r.last_error,
+  }));
+}
+
+/** Admin revoke: the row stays as `revoked`, both token pairs cleared. */
+export async function revokeUpstreamConnection(
+  deps: StoreDeps,
+  id: string,
+  actorSub: string,
+): Promise<void> {
+  const row = await deps.db.kysely
+    .selectFrom("app.upstream_connections")
+    .select(["user_id", "provider"])
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (row === undefined || !isProviderId(row.provider)) {
+    throw new HttpError(404, "not_found");
+  }
+  await disconnect(deps, row.user_id, row.provider, {
+    sub: actorSub,
+    kind: "user",
+    via: "admin",
+  });
+}
+
+export async function listUpstreamProviders(
+  db: Db,
+  config: Config,
+): Promise<ProviderAdminView[]> {
+  const rows = await db.kysely
+    .selectFrom("app.upstream_providers")
+    .selectAll()
+    .orderBy("id")
+    .execute();
+  return rows
+    .filter((r) => isProviderId(r.id))
+    .map((r) => ({
+      id: r.id as ProviderId,
+      displayName: r.display_name,
+      kind: r.kind,
+      enabled: r.enabled,
+      allowAutomationsDefault: r.allow_automations_default,
+      scopes: r.scopes,
+      vmcpBackends: r.vmcp_backends,
+      clientConfigured:
+        r.kind === "static"
+          ? config.upstream?.[r.id as keyof NonNullable<Config["upstream"]>] !==
+            undefined
+          : r.dcr_client_id !== null,
+      dcrRegisteredAt: r.dcr_registered_at,
+      refreshWindowDays: r.refresh_window_days,
+      refreshMaxDays: r.refresh_max_days,
+    }));
+}
+
+const PATCH = z
+  .object({
+    enabled: z.boolean().optional(),
+    allowAutomationsDefault: z.boolean().optional(),
+    scopes: z.array(z.string().min(1).max(200)).max(100).optional(),
+  })
+  .strict();
+
+/** Can the provider's metadata (DCR) or endpoints (static) be reached? Answers a reason, never a secret. */
+async function reachability(
+  deps: ServerDeps,
+  id: ProviderId,
+): Promise<{ ok: boolean; detail: string }> {
+  const p = await loadProvider(deps.db, deps.config, id);
+  const fetchImpl = deps.fetch ?? fetch;
+  const signal = AbortSignal.timeout(10_000);
+  try {
+    if (p.kind === "mcp_dcr" && p.mcpResourceUrl !== null) {
+      const resource = new URL(
+        p.mcpResourceUrl.split("?")[0] ?? p.mcpResourceUrl,
+      );
+      const rs = await oauth.processResourceDiscoveryResponse(
+        resource,
+        await oauth.resourceDiscoveryRequest(resource, {
+          [oauth.customFetch]: fetchImpl,
+          signal,
+        }),
+      );
+      const issuer = rs.authorization_servers?.[0];
+      if (issuer === undefined)
+        return {
+          ok: false,
+          detail: "no authorization server in the resource metadata",
+        };
+      await oauth.processDiscoveryResponse(
+        new URL(issuer),
+        await oauth.discoveryRequest(new URL(issuer), {
+          [oauth.customFetch]: fetchImpl,
+          signal,
+          algorithm: "oauth2",
+        }),
+      );
+      return {
+        ok: true,
+        detail:
+          p.client === null
+            ? "metadata reachable; not registered yet"
+            : "metadata reachable; registered",
+      };
+    }
+    if (p.client === null)
+      return { ok: false, detail: "client not configured" };
+    if (p.authorizeUrl === null)
+      return { ok: false, detail: "no authorize URL" };
+    const res = await fetchImpl(p.authorizeUrl, {
+      method: "GET",
+      redirect: "manual",
+      signal,
+    });
+    return res.status < 500
+      ? { ok: true, detail: `authorize endpoint answered ${res.status}` }
+      : { ok: false, detail: `authorize endpoint answered ${res.status}` };
+  } catch (e) {
+    return {
+      ok: false,
+      detail: `unreachable (${e instanceof Error ? e.name : "error"})`,
+    };
+  }
+}
+
+/** `/api/admin/upstream-providers*`: P6's upstream page builds on these. */
+export function upstreamAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  const admin = requireAdmin(deps);
+  const providerId = (raw: string | undefined): ProviderId => {
+    if (raw === undefined || !isProviderId(raw))
+      throw new HttpError(404, "not_found");
+    return raw;
+  };
+  const view = async (id: ProviderId) =>
+    (await listUpstreamProviders(deps.db, deps.config)).find(
+      (p) => p.id === id,
+    );
+
+  app.get("/api/admin/upstream-providers", admin, async (c) =>
+    c.json({ providers: await listUpstreamProviders(deps.db, deps.config) }),
+  );
+
+  app.patch("/api/admin/upstream-providers/:id", admin, async (c) => {
+    const p = c.var.principal as Principal;
+    const id = providerId(c.req.param("id"));
+    const body = await readBody(c, PATCH);
+    const before = await view(id);
+    if (before === undefined) throw new HttpError(404, "not_found");
+    const line = await withTx(deps.db, async (t) => {
+      await t
+        .updateTable("app.upstream_providers")
+        .set({
+          ...(body.enabled !== undefined && { enabled: body.enabled }),
+          ...(body.allowAutomationsDefault !== undefined && {
+            allow_automations_default: body.allowAutomationsDefault,
+          }),
+          ...(body.scopes !== undefined && { scopes: body.scopes }),
+          updated_at: new Date(deps.now()),
+        })
+        .where("id", "=", id)
+        .execute();
+      const pick = (v: ProviderAdminView) =>
+        Object.fromEntries(
+          Object.keys(body).map((k) => [k, v[k as keyof ProviderAdminView]]),
+        );
+      return appendAudit(t, {
+        actorSub: p.userId,
+        actorKind: "user",
+        action: "upstream.provider.updated",
+        targetType: "upstream_provider",
+        targetId: id,
+        before: pick(before),
+        after: body,
+        ip: clientIp(c, deps.config),
+        result: "ok",
+      });
+    });
+    deps.log(line);
+    return c.json(await view(id));
+  });
+
+  app.post("/api/admin/upstream-providers/:id/register", admin, async (c) => {
+    const p = c.var.principal as Principal;
+    const id = providerId(c.req.param("id"));
+    const force = c.req.query("force") === "1";
+    const provider = await loadProvider(deps.db, deps.config, id);
+    if (provider.kind !== "mcp_dcr") return c.json({ error: "not_dcr" }, 400);
+    if (provider.client !== null && !force)
+      return c.json({ error: "already_registered" }, 409);
+    try {
+      await registerDcrClient(
+        deps.db,
+        deps.config.keyring,
+        provider,
+        deps.fetch ?? fetch,
+        { force: true },
+      );
+    } catch (e) {
+      deps.log(
+        `upstream: ${id} registration failed (${e instanceof Error ? e.name : "error"})`,
+      );
+      return c.json({ error: "registration_failed" }, 502);
+    }
+    // A new client orphans every user's grant with the old one.
+    const reset = force
+      ? Number(
+          (
+            await deps.db.kysely
+              .updateTable("app.upstream_connections")
+              .set({
+                status: "reconnect_required",
+                last_error: "client_reregistered",
+                updated_at: new Date(deps.now()),
+              })
+              .where("provider", "=", id)
+              .where("status", "=", "connected")
+              .executeTakeFirst()
+          ).numUpdatedRows,
+        )
+      : 0;
+    deps.log(
+      await withTx(deps.db, (t) =>
+        appendAudit(t, {
+          actorSub: p.userId,
+          actorKind: "user",
+          action: "upstream.provider.registered",
+          targetType: "upstream_provider",
+          targetId: id,
+          after: { force, connectionsReset: reset },
+          ip: clientIp(c, deps.config),
+          result: "ok",
+        }),
+      ),
+    );
+    return c.json(await view(id));
+  });
+
+  app.post("/api/admin/upstream-providers/:id/test", admin, async (c) =>
+    c.json(await reachability(deps, providerId(c.req.param("id")))),
+  );
+
+  return app;
+}

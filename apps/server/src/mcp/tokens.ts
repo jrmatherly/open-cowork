@@ -204,3 +204,17 @@ export async function workloadTokensDueForRotation(
           },
     );
 }
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Deletes tokens dead (expired or revoked) for over a week; returns how many. Only dead credentials, so no audit row. */
+export async function purgeDeadMcpTokens(db: Db, now: Date): Promise<number> {
+  const cutoff = new Date(now.getTime() - WEEK_MS);
+  const r = await db.kysely
+    .deleteFrom("app.mcp_tokens")
+    .where((eb) =>
+      eb.or([eb("expires_at", "<", cutoff), eb("revoked_at", "<", cutoff)]),
+    )
+    .executeTakeFirst();
+  return Number(r.numDeletedRows);
+}

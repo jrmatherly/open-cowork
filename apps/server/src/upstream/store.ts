@@ -258,6 +258,23 @@ export async function tokenForUse(
     return { ok: false, reason: "reconnect_required" };
   }
 
+  const out = await refreshLocked(deps, userId, p, provider, now, false);
+  if ("version" in out) return use(deps, userId, p, out, now);
+  return out;
+}
+
+/**
+ * The refresh under `pg_advisory_xact_lock(provider, user)`. Without `force`
+ * it returns the row unchanged when another caller refreshed meanwhile.
+ */
+async function refreshLocked(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  provider: ProviderRow,
+  now: Date,
+  force: boolean,
+): Promise<TokenForUse | ConnectionRow> {
   let line: string | null = null;
   const out = await withTx(
     deps.db,
@@ -270,7 +287,7 @@ export async function tokenForUse(
       if (again.status !== "connected")
         return { ok: false, reason: "reconnect_required" };
       // Another caller refreshed while this one waited for the lock.
-      if (fresh(again, now)) return again;
+      if (!force && fresh(again, now)) return again;
       const refreshToken = await unseal(
         deps.keyring,
         again.refresh_token_enc,
@@ -344,8 +361,26 @@ export async function tokenForUse(
     },
   );
   if (line !== null) deps.log(line);
-  if ("version" in out) return use(deps, userId, p, out, now);
   return out;
+}
+
+/** Refreshes now, whatever the access token's expiry: the nightly keep-alive's outcome per row. */
+export async function refreshConnection(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+): Promise<"refreshed" | "dead" | "transient" | "not_connected"> {
+  const now = deps.now?.() ?? new Date();
+  const out = await refreshLocked(
+    deps,
+    userId,
+    p,
+    await deps.providers(p),
+    now,
+    true,
+  );
+  if ("version" in out || out.ok) return "refreshed";
+  return out.reason === "reconnect_required" ? "dead" : out.reason;
 }
 
 async function use(

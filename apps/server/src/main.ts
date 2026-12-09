@@ -25,6 +25,10 @@ import {
   waitForApplies,
 } from "./mcp/policy/versions.js";
 import { migrateAll } from "./migrate-all.js";
+import {
+  revokeUpstreamOnAccessEnd,
+  startKeepAlive,
+} from "./upstream/keepalive.js";
 import { seedProviders } from "./upstream/providers.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
@@ -71,7 +75,7 @@ export function buildDeps(
     }
   }
   // new code: P5, P7 and P8 push their revocation handlers.
-  return {
+  const deps: ServerDeps = {
     config,
     db,
     auth,
@@ -82,6 +86,11 @@ export function buildDeps(
     pocketId,
     policyCluster,
   };
+  // new code: P4's upstream connections go with the user's access.
+  if (config.mcp !== undefined) {
+    deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
+  }
+  return deps;
 }
 
 /**
@@ -140,8 +149,12 @@ export async function run(): Promise<void> {
   const listeners = startListeners(deps);
   // new code: P2's directory sync, stopped before the server closes.
   const stopSync = startDirectorySync(deps);
+  // new code: P4's nightly keep-alive and dead-token purge, whenever MCP is on.
+  const stopKeepAlive =
+    config.mcp === undefined ? () => {} : startKeepAlive(deps, { hourUtc: 3 });
   const stop = () => {
     stopSync();
+    stopKeepAlive();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
     // new code: a policy apply under way finishes, or gives up, before the pool closes.

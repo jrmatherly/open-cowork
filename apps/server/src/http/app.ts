@@ -9,6 +9,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
 import { tokenRoute } from "../mcp/token-route.js";
+import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
 import { HttpError, toErrorBody } from "./errors.js";
@@ -132,6 +133,7 @@ export function createApp(
   // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));
   app.route("/", policyAdminRoutes(deps));
+  app.route("/", upstreamAdminRoutes(deps));
 
   // The portal under /admin/, which routes on the client. Without a build
   // (the server's own tests, a dev checkout) its paths fall through to 404.
