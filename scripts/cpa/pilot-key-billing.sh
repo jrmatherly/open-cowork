@@ -55,19 +55,20 @@ scope_of() {
   fi
 }
 
-# curl to the public host, pinned to the gateway when GATEWAY_IP is set.
+# curl to the public host, pinned to the gateway when GATEWAY_IP is set. Never
+# through a proxy: a proxy ignores --resolve and would see the pilot key.
 pub() {
   if [ -n "${GATEWAY_IP:-}" ]; then
-    curl --resolve "$COWORK_HOST:443:$GATEWAY_IP" "$@"
+    curl --noproxy '*' --resolve "$COWORK_HOST:443:$GATEWAY_IP" "$@"
   else
-    curl "$@"
+    curl --noproxy '*' "$@"
   fi
 }
 
 chat() {
-  # chat <bearer|-> <max_tokens> <text> [stream]: prints the HTTP status.
+  # chat <bearer|-> <max_tokens> <text> [stream]: prints the HTTP status; the body goes to $CHAT_BODY.
   bearer=$1 max=$2 text=$3 stream=${4:-false}
-  set -- -sS -o /dev/null -w '%{http_code}' --max-time 300 -H 'Content-Type: application/json' \
+  set -- -sS -o "${CHAT_BODY:-/dev/null}" -w '%{http_code}' --max-time 300 -H 'Content-Type: application/json' \
     --data "{\"model\":\"$MODEL\",\"max_tokens\":$max,\"stream\":$stream,\"messages\":[{\"role\":\"user\",\"content\":\"$text\"}]}"
   [ "$bearer" = - ] || set -- "$@" -H "Authorization: Bearer $bearer"
   pub "$@" "https://$COWORK_HOST/llm/v1/chat/completions"
@@ -103,10 +104,24 @@ edit_cpa_key() {
     exit 1' "$1" "$2"
 }
 
+# A refusal's error code, so a concurrency 429 and a cap 429 can be told apart.
+refusal() {
+  sed -n -e 's/.*"code":"\([^"]*\)".*/\1/p' -e t -e 's/.*"type":"\([^"]*\)".*/\1/p' "$1" | head -n 1
+}
+
 case ${1:-} in
   setup)
     mkdir -p "$STATE"
     chmod 700 "$STATE"
+    # Reusing a plan would skip the only call that binds the scope, and cleanup unbinds it.
+    if [ -e "$STATE/plan" ]; then
+      echo "refused: $STATE holds a plan from an earlier run; delete plan pilot in the plugin's page and remove $STATE" >&2
+      exit 1
+    fi
+    if "$MGMT" GET "$KB/plans" 2>/dev/null | grep -q '"name":"pilot"'; then
+      echo "refused: a plan named pilot already exists; delete it in the plugin's page first" >&2
+      exit 1
+    fi
     if [ ! -s "$STATE/key" ]; then
       # ocw_k_pilot + 38 base64url characters: 43 after the prefix, as the route's bearer match wants.
       tail=$(head -c 64 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-38)
@@ -119,10 +134,11 @@ case ${1:-} in
     if [ -s "$STATE/plan" ]; then
       plan=$(cat "$STATE/plan")
     else
-      resp=$("$MGMT" POST "$KB/plans" "{\"name\":\"pilot\",\"currency\":\"USD\",\"shared_quota\":false,\"windows\":[{\"name\":\"daily\",\"period_seconds\":86400,\"amount\":$CAP}],\"scopes\":[\"$scope\"]}" 2>/dev/null)
+      resp=$("$MGMT" POST "$KB/plans" "{\"name\":\"pilot\",\"currency\":\"USD\",\"shared_quota\":false,\"windows\":[{\"name\":\"daily\",\"period_seconds\":86400,\"amount\":$CAP}],\"scopes\":[\"$scope\"]}" 2>/dev/null) || true
       plan=$(printf '%s' "$resp" | sed -n 's/.*"plan":{"id":"\([^"]*\)".*/\1/p')
       [ -n "$plan" ] || {
         echo "plan create failed: $resp" >&2
+        echo "the pilot key is in CPA: run cleanup" >&2
         exit 1
       }
       printf '%s' "$plan" >"$STATE/plan"
@@ -130,6 +146,7 @@ case ${1:-} in
     "$MGMT" POST "$KB/keys/concurrency" "{\"scope\":\"$scope\",\"concurrency_limit\":3}" 2>/dev/null
     echo
     echo "pilot scope=$scope plan=$plan"
+    echo "stored daily limit: $("$MGMT" GET "$KB/plans" 2>/dev/null | sed -n 's/.*"id":"'"$plan"'"[^]]*"amount":\([0-9.eE+-]*\).*/\1/p') (asked $CAP)"
     ;;
   overshoot)
     need_host
@@ -137,19 +154,31 @@ case ${1:-} in
     for round in 1 2; do
       dir=$(mktemp -d)
       for i in 1 2 3 4 5 6; do
-        (chat "$key" 2000 "Round $round request $i: write a detailed 1500-word essay on the history of bridges." >"$dir/$i") &
+        (CHAT_BODY="$dir/$i.body" chat "$key" 2000 "Round $round request $i: write a detailed 1500-word essay on the history of bridges." >"$dir/$i") &
       done
       wait
       printf 'round %s statuses:' "$round"
-      for i in 1 2 3 4 5 6; do printf ' %s' "$(cat "$dir/$i")"; done
+      for i in 1 2 3 4 5 6; do
+        st=$(cat "$dir/$i")
+        case $st in 2*) printf ' %s' "$st" ;; *) printf ' %s(%s)' "$st" "$(refusal "$dir/$i.body")" ;; esac
+      done
       echo
       rm -rf "$dir"
     done
     echo "waiting 20 s for usage records to settle"
     sleep 20
     echo "pilot key row:"
-    "$MGMT" GET "$KB/keys" 2>/dev/null | sed 's/},{"scope"/}\n{"scope"/g' | grep -F "\"$(scope_of "$key")\"" || echo "(not listed)"
-    printf 'next request: %s (expect 429 once spend >= USD %s)\n' "$(chat "$key" 50 'One more.')" "$CAP"
+    row=$("$MGMT" GET "$KB/keys" 2>/dev/null | sed 's/},{"scope"/}\n{"scope"/g' | grep -F "\"$(scope_of "$key")\"" || echo "(not listed)")
+    printf '%s\n' "$row"
+    used=$(printf '%s' "$row" | sed -n 's/.*"limit":\([0-9.eE+-]*\),"used":\([0-9.eE+-]*\).*/\2/p')
+    limit=$(printf '%s' "$row" | sed -n 's/.*"limit":\([0-9.eE+-]*\),"used":.*/\1/p')
+    if [ -z "$used" ] || awk -v u="$used" -v l="$limit" 'BEGIN { exit !(u < l) }'; then
+      echo "INCONCLUSIVE: used ${used:-?} < limit ${limit:-?}, so the next request cannot show the cap"
+    fi
+    body=$(mktemp)
+    st=$(CHAT_BODY="$body" chat "$key" 50 'One more.')
+    printf 'next request: %s %s (expect 429 once spend >= USD %s)\n' "$st" "$(refusal "$body")" "$CAP"
+    rm -f "$body"
     ;;
   unpriced)
     need_host
@@ -235,9 +264,12 @@ case ${1:-} in
     # A throwaway CPA client key stands in for a service key, so no real key ever
     # goes into a public URL or header (Cloudflare and Envoy log query strings).
     carrier="pilot-carrier-$(head -c 64 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-40)"
+    # Armed first (removing an absent key is harmless) and fully quiet, so a
+    # closed log pipe on Ctrl-C cannot kill the removal.
+    trap 'edit_cpa_key remove "$carrier" >/dev/null 2>&1; "$MGMT" sync-keys >/dev/null 2>&1' EXIT
+    trap 'exit 130' INT TERM HUP
     edit_cpa_key add "$carrier"
     "$MGMT" sync-keys >/dev/null
-    trap 'edit_cpa_key remove "$carrier" >/dev/null; "$MGMT" sync-keys >/dev/null' EXIT
     echo "service-key carriers with a throwaway client key (expect no 2xx):"
     body='{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}'
     for path in /llm/v1/chat/completions /llm/v1/models; do
