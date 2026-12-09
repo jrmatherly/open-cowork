@@ -8,14 +8,19 @@ here=apps/server/test/toolhive-smoke
 
 # kind copies the host's proxy settings into the node; a proxy on the host's loopback is unreachable there.
 env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy kind create cluster --name thv-smoke
+# The operator's namespaced RBAC lands in these at install time, so they exist first.
+kubectl create ns smoke
+kubectl create ns xchg
 helm install crds oci://ghcr.io/stacklok/toolhive/toolhive-operator-crds --version "$version"
+# Namespace-scoped, as home-cluster deploys it: the smoke test guards that shape.
 helm install op oci://ghcr.io/stacklok/toolhive/toolhive-operator --version "$version" \
   -n toolhive-system --create-namespace \
-  --set 'operator.env[0].name=TOOLHIVE_SKIP_UPDATE_CHECK' --set-string 'operator.env[0].value=true'
+  --set 'operator.env[0].name=TOOLHIVE_SKIP_UPDATE_CHECK' --set-string 'operator.env[0].value=true' \
+  --set operator.rbac.scope=namespace --set 'operator.rbac.allowedNamespaces={smoke,xchg}' \
+  --set operator.features.storageVersionMigrator=false
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   -n envoy-gateway-system --create-namespace --wait --timeout 15m
 pnpm -C apps/server build
-kubectl create ns smoke
 kubectl create configmap smoke-helper -n smoke \
   --from-file=apps/server/dist/mcp/helper-rpc.js --from-file="$here/helper-entry.mjs"
 kubectl create configmap smoke-stubs -n smoke \
