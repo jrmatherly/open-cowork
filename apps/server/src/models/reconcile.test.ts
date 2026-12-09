@@ -1,0 +1,155 @@
+import { expect, test } from "vitest";
+import { seedUser, U1, U2 } from "../testing/identity.js";
+import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
+import { withModels } from "../testing/models.js";
+import { setDefaultBudget, setUserBudget } from "./plans.js";
+import { reconcileOnce } from "./reconcile.js";
+
+const SYSTEM = { kind: "system" as const };
+const DEF = {
+  weeklyUsd: 50,
+  dailyUsd: 20,
+  concurrency: 3,
+  weeklyReset: "Wed 13:00",
+};
+
+forEachServerEngine("model key reconciler", ({ db, config }) => {
+  async function setupWithUsers(users: string[]) {
+    for (const t of ["app.llm_keys", "app.budgets", "app.users"] as const)
+      await db.kysely.deleteFrom(t).execute();
+    for (const u of [U1, U2]) await seedUser(db, u);
+    const m = withModels(makeTestDeps({ db, config }));
+    await setDefaultBudget(m.deps, DEF, SYSTEM);
+    const keys: Record<string, string> = {};
+    for (const u of users) {
+      await m.models.keys.ensureKey(u);
+      keys[u] = (await m.models.keys.getActiveKeyPlaintext(u)) ?? "";
+    }
+    const scopeOf = async (u: string) =>
+      (
+        await db.kysely
+          .selectFrom("app.llm_keys")
+          .select("caller_scope")
+          .where("user_id", "=", u)
+          .where("status", "=", "active")
+          .executeTakeFirstOrThrow()
+      ).caller_scope ?? "";
+    return { ...m, key: (u: string) => keys[u] ?? "", scopeOf };
+  }
+  const weekPlan = async (scope: "org" | "user", subject: string) =>
+    (
+      await db.kysely
+        .selectFrom("app.budgets")
+        .select("kb_plan_id")
+        .where("scope", "=", scope)
+        .where("subject", "=", subject)
+        .where("period", "=", "week")
+        .executeTakeFirstOrThrow()
+    ).kb_plan_id;
+
+  test("re-adds missing keys after a re-seed and keeps bindings", async () => {
+    const { deps, cpa, billing, key } = await setupWithUsers([U1, U2]);
+    const bound = structuredClone(billing.bindings);
+    cpa.keys = ["svc-main"]; // a re-seed: CPA loses user keys, the plugin keeps bindings
+    const r = await reconcileOnce(deps);
+    expect(r).toEqual({
+      readded: 2,
+      rebound: 0,
+      removed: 0,
+      plansRecreated: 0,
+    });
+    expect(cpa.keys).toEqual(
+      expect.arrayContaining(["svc-main", key(U1), key(U2)]),
+    );
+    expect(billing.bindings).toEqual(bound);
+  });
+
+  test("recreates the default and override plans when the plugin no longer knows kb_plan_id", async () => {
+    const { deps, billing, scopeOf } = await setupWithUsers([]);
+    await setUserBudget(
+      deps,
+      U1,
+      { weeklyUsd: 10, dailyUsd: 5, concurrency: 2 },
+      SYSTEM,
+    );
+    for (const u of [U1, U2]) await deps.models.keys.ensureKey(u);
+    const oldDefault = await weekPlan("org", config.org.id);
+    const oldOwn = await weekPlan("user", U1);
+    billing.plans = {};
+    const r = await reconcileOnce(deps);
+    expect(r.plansRecreated).toBe(2);
+    const newDefault = await weekPlan("org", config.org.id);
+    const newOwn = await weekPlan("user", U1);
+    expect(newDefault).not.toBe(oldDefault);
+    expect(newOwn).not.toBe(oldOwn);
+    expect(Object.keys(billing.plans).sort()).toEqual(
+      [newDefault, newOwn].sort(),
+    );
+    expect(billing.bindings[await scopeOf(U1)]).toEqual({
+      planId: newOwn,
+      concurrency: 2,
+    });
+    expect(billing.bindings[await scopeOf(U2)]).toEqual({
+      planId: newDefault,
+      concurrency: 3,
+    });
+    expect(r.rebound).toBe(2);
+  });
+
+  test("removes a revoked key that reappeared in CPA", async () => {
+    const { deps, cpa, key } = await setupWithUsers([U1]);
+    const k = key(U1);
+    await deps.models.keys.revoke(U1, SYSTEM);
+    cpa.keys.push(k);
+    expect((await reconcileOnce(deps)).removed).toBe(1);
+    expect(cpa.keys).not.toContain(k);
+  });
+
+  test("never removes keys it does not own", async () => {
+    const { deps, cpa } = await setupWithUsers([U1]);
+    const foreign = `ocw_k_${"b".repeat(43)}`;
+    cpa.keys.push(foreign);
+    expect(await reconcileOnce(deps)).toEqual({
+      readded: 0,
+      rebound: 0,
+      removed: 0,
+      plansRecreated: 0,
+    });
+    expect(cpa.keys).toEqual(expect.arrayContaining(["svc-main", foreign]));
+  });
+
+  test("ignores plugin key rows with deleted_at", async () => {
+    const { deps, billing, scopeOf } = await setupWithUsers([U1]);
+    const scope = await scopeOf(U1);
+    const planId = billing.bindings[scope]?.planId;
+    billing.keyRows = [
+      {
+        scope,
+        in_config: false,
+        deleted_at: "2026-12-08T00:00:00Z",
+        plan_id: planId,
+        concurrency_limit: 3,
+        current_concurrency: 0,
+        blocked: false,
+        unlimited: false,
+        windows: [],
+      },
+    ];
+    delete billing.bindings[scope];
+    expect((await reconcileOnce(deps)).rebound).toBe(1);
+    expect(billing.bindings[scope]).toEqual({ planId, concurrency: 3 });
+  });
+
+  test("finishes a row left with pushed_at null", async () => {
+    const { deps, cpa } = await setupWithUsers([]);
+    cpa.fail = new Error("down");
+    await expect(deps.models.keys.ensureKey(U1)).rejects.toThrow();
+    cpa.fail = undefined;
+    await reconcileOnce(deps);
+    const row = await db.kysely
+      .selectFrom("app.llm_keys")
+      .select("pushed_at")
+      .executeTakeFirstOrThrow();
+    expect(row.pushed_at).not.toBeNull();
+  });
+});

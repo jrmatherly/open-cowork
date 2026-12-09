@@ -1,0 +1,31 @@
+import { EventEmitter } from "node:events";
+import type { ServerDeps } from "../deps.js";
+import {
+  type BillingClient,
+  type CpaKeysPort,
+  LlmKeyService,
+  SeatGate,
+} from "./llm-keys.js";
+
+/** The models service set; also registers the key revoke for when a user's access ends. */
+export function buildModels(
+  deps: ServerDeps,
+  ports: { cpa: CpaKeysPort; billing: BillingClient },
+): NonNullable<ServerDeps["models"]> {
+  const events = new EventEmitter();
+  const keys = new LlmKeyService({
+    db: deps.db,
+    keyring: deps.config.keyring,
+    cpa: ports.cpa,
+    billing: ports.billing,
+    seatGate: new SeatGate(),
+    events,
+    log: deps.log,
+    now: deps.now,
+    d7Decision: deps.config.cpa?.d7Decision ?? null,
+  });
+  const revokeModelKeyOnAccessEnd = (userId: string) =>
+    keys.revoke(userId, { kind: "system" });
+  deps.accessRevoked.push(revokeModelKeyOnAccessEnd);
+  return { keys, billing: ports.billing, events };
+}

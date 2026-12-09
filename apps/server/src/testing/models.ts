@@ -1,5 +1,12 @@
 // Vitest-free: P6's e2e server imports these directly.
-import type { CpaKeysPort, KeyBillingPort } from "../models/llm-keys.js";
+import type { ServerDeps } from "../deps.js";
+import type {
+  KeyRow,
+  PlanRow,
+  PriceRow,
+} from "../models/key-billing-client.js";
+import type { BillingClient, CpaKeysPort } from "../models/llm-keys.js";
+import { buildModels } from "../models/wiring.js";
 
 /** CPA's `access.api-keys` in memory. Set `fail` to make every call throw it. */
 export function fakeCpa(): CpaKeysPort & {
@@ -44,18 +51,33 @@ export function fakeCpa(): CpaKeysPort & {
   });
 }
 
-/** cpa-key-billing's bindings in memory, keyed by caller scope. */
-export function fakeBilling(): KeyBillingPort & {
+/** cpa-key-billing in memory: bindings by caller scope, plans, key rows and prices. Set `fail` to make every call throw it. */
+export function fakeBilling(): BillingClient & {
   bindings: Record<string, { planId: string; concurrency: number }>;
+  plans: Record<string, PlanRow>;
   synced: string[][];
   unbound: string[];
+  /** When set, `listKeys` answers these instead of rows derived from `bindings`. */
+  keyRows: KeyRow[] | null;
+  prices: PriceRow[];
+  /** Every plan create and update, in order. */
+  planCalls: { op: "create" | "update"; id: string; weeklyReset: string }[];
   fail: Error | undefined;
   calls: number;
 } {
+  let n = 0;
   const state = {
     bindings: {} as Record<string, { planId: string; concurrency: number }>,
+    plans: {} as Record<string, PlanRow>,
     synced: [] as string[][],
     unbound: [] as string[],
+    keyRows: null as KeyRow[] | null,
+    prices: [] as PriceRow[],
+    planCalls: [] as {
+      op: "create" | "update";
+      id: string;
+      weeklyReset: string;
+    }[],
     fail: undefined as Error | undefined,
     calls: 0,
   };
@@ -63,6 +85,25 @@ export function fakeBilling(): KeyBillingPort & {
     state.calls += 1;
     if (state.fail !== undefined) throw state.fail;
   };
+  const windows = (
+    p: { weeklyUsd: number; dailyUsd: number; weeklyReset: string },
+    id: string,
+  ) => [
+    {
+      id: `${id}-w`,
+      name: "weekly",
+      period_seconds: 604800,
+      amount: p.weeklyUsd,
+      cycle_anchor_at: p.weeklyReset,
+    },
+    {
+      id: `${id}-d`,
+      name: "daily",
+      period_seconds: 86400,
+      amount: p.dailyUsd,
+      cycle_anchor_at: p.weeklyReset,
+    },
+  ];
   return Object.assign(state, {
     async syncKeys(all: string[]) {
       call();
@@ -87,5 +128,59 @@ export function fakeBilling(): KeyBillingPort & {
       state.unbound.push(scope);
       delete state.bindings[scope];
     },
+    async listKeys(): Promise<KeyRow[]> {
+      call();
+      if (state.keyRows !== null) return state.keyRows;
+      return Object.entries(state.bindings).map(([scope, b]) => ({
+        scope,
+        in_config: true,
+        plan_id: b.planId,
+        concurrency_limit: b.concurrency,
+        current_concurrency: 0,
+        blocked: false,
+        unlimited: false,
+        windows: [],
+      }));
+    },
+    async listPlans() {
+      call();
+      return Object.values(state.plans);
+    },
+    async createPlan(p: {
+      name: string;
+      weeklyUsd: number;
+      dailyUsd: number;
+      weeklyReset: string;
+    }) {
+      call();
+      n += 1;
+      const id = `plan-${n}`;
+      state.plans[id] = { id, name: p.name, windows: windows(p, id) };
+      state.planCalls.push({ op: "create", id, weeklyReset: p.weeklyReset });
+      return id;
+    },
+    async updatePlan(
+      id: string,
+      p: { weeklyUsd: number; dailyUsd: number; weeklyReset: string },
+    ) {
+      call();
+      const plan = state.plans[id];
+      if (plan === undefined) throw new Error(`no plan ${id}`);
+      state.plans[id] = { ...plan, windows: windows(p, id) };
+      state.planCalls.push({ op: "update", id, weeklyReset: p.weeklyReset });
+    },
+    async listPrices(ids: string[]) {
+      call();
+      return state.prices.filter((r) => ids.includes(r.model_id));
+    },
   });
+}
+
+/** `deps` with `models` built on fresh fakes; `cpa` starts holding a service key it does not own. */
+export function withModels(deps: ServerDeps) {
+  const cpa = fakeCpa();
+  cpa.keys = ["svc-main"];
+  const billing = fakeBilling();
+  const models = buildModels(deps, { cpa, billing });
+  return { deps: { ...deps, models }, cpa, billing, models };
 }

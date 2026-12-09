@@ -1,10 +1,12 @@
 // Copied from AI-OS-MultiUser apps/server/src/deps.ts @ ff1417a8 (adapted).
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+import type { EventEmitter } from "node:events";
 import type { Config, Db } from "@open-cowork/core";
 import type { Auth } from "./auth/auth.js";
 import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
+import type { BillingClient, LlmKeyService } from "./models/llm-keys.js";
 
 export type ServerDeps = {
   config: Config;
@@ -25,6 +27,13 @@ export type ServerDeps = {
   policyCluster?: PolicyCluster;
   // new code: P4's outbound calls to upstream OAuth providers; tests inject a fake.
   fetch?: typeof fetch;
+  // new code: P5's model keys and budgets, set only when `config.cpa` is.
+  models?: {
+    keys: LlmKeyService;
+    billing: BillingClient;
+    /** `key-changed` with `{userId, reason}` after a key is created, rotated or revoked. */
+    events: EventEmitter;
+  };
 };
 
 // new code: P2's Principal, set by the require* middleware.

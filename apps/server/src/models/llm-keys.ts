@@ -12,6 +12,12 @@ import {
 } from "@open-cowork/core";
 import { HttpError } from "../http/errors.js";
 import { BudgetNotConfigured, SeatLimitError } from "./errors.js";
+import type {
+  KeyRow,
+  PlanAmounts,
+  PlanRow,
+  PriceRow,
+} from "./key-billing-client.js";
 import {
   callerScope,
   generateModelKey,
@@ -36,6 +42,15 @@ export type KeyBillingPort = {
   bindPlan(scope: string, planId: string): Promise<void>;
   setConcurrency(scope: string, limit: number): Promise<void>;
   unbind(scope: string): Promise<void>;
+};
+
+/** The plugin client as the rest of the server uses it; `KeyBillingClient` is the real one, `fakeBilling` the test one. */
+export type BillingClient = KeyBillingPort & {
+  listKeys(): Promise<KeyRow[]>;
+  listPlans(): Promise<PlanRow[]>;
+  createPlan(p: { name: string } & PlanAmounts): Promise<string>;
+  updatePlan(id: string, p: PlanAmounts): Promise<void>;
+  listPrices(modelIds: string[]): Promise<PriceRow[]>;
 };
 
 export type KeyChanged = {
@@ -64,7 +79,7 @@ export const CONCURRENCY_DEFAULT = 3;
 type Reader = Db["kysely"] | Tx;
 const reader = (db: Db | Tx): Reader => ("kysely" in db ? db.kysely : db);
 
-type KeyRow = {
+type LlmKeyRow = {
   id: string;
   user_id: string;
   ciphertext: Uint8Array;
@@ -86,7 +101,7 @@ const KEY_COLUMNS = [
   "pushed_at",
 ] as const;
 
-function liveRow(db: Db | Tx, userId: string): Promise<KeyRow | undefined> {
+function liveRow(db: Db | Tx, userId: string): Promise<LlmKeyRow | undefined> {
   return reader(db)
     .selectFrom("app.llm_keys")
     .select([...KEY_COLUMNS])
@@ -128,7 +143,7 @@ export async function lookupModelKey(
 ): Promise<{
   userId: string;
   llmKeyId: string;
-  status: KeyRow["status"];
+  status: LlmKeyRow["status"];
 } | null> {
   const raw = parseToken("key", key);
   if (raw === null) return null;
@@ -160,7 +175,9 @@ export class SeatGate {
   }
 }
 
-const auditActor = (a: Actor): Pick<AuditEvent, "actorSub" | "actorKind"> =>
+export const auditActor = (
+  a: Actor,
+): Pick<AuditEvent, "actorSub" | "actorKind"> =>
   a.kind === "system"
     ? { actorSub: null, actorKind: "system" }
     : { actorSub: a.userId, actorKind: "user" };

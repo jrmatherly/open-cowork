@@ -25,6 +25,11 @@ import {
   waitForApplies,
 } from "./mcp/policy/versions.js";
 import { migrateAll } from "./migrate-all.js";
+import { AuthBackoff } from "./models/auth-backoff.js";
+import { CpaClient } from "./models/cpa-client.js";
+import { KeyBillingClient } from "./models/key-billing-client.js";
+import { startReconciler } from "./models/reconcile.js";
+import { buildModels } from "./models/wiring.js";
 import {
   revokeUpstreamOnAccessEnd,
   startKeepAlive,
@@ -90,6 +95,20 @@ export function buildDeps(
   if (config.mcp !== undefined) {
     deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
   }
+  // new code: P5's model keys; both clients share one backoff, since CPA bans an address on repeated auth failures.
+  if (config.cpa !== undefined) {
+    const backoff = new AuthBackoff({ now, log });
+    const http = {
+      baseUrl: config.cpa.baseUrl,
+      managementKey: config.cpa.managementKey,
+      now,
+      backoff,
+    };
+    deps.models = buildModels(deps, {
+      cpa: new CpaClient(http),
+      billing: new KeyBillingClient(http),
+    });
+  }
   return deps;
 }
 
@@ -152,9 +171,14 @@ export async function run(): Promise<void> {
   // new code: P4's nightly keep-alive and dead-token purge, whenever MCP is on.
   const stopKeepAlive =
     config.mcp === undefined ? () => {} : startKeepAlive(deps, { hourUtc: 3 });
+  // new code: P5's reconciler; its first pass also re-creates a missing default plan.
+  const { models } = deps;
+  const stopReconciler =
+    models === undefined ? () => {} : startReconciler({ ...deps, models });
   const stop = () => {
     stopSync();
     stopKeepAlive();
+    stopReconciler();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
     // new code: a policy apply under way finishes, or gives up, before the pool closes.
