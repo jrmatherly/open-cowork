@@ -159,6 +159,14 @@ case ${1:-} in
       echo "no price row to restore; stopping" >&2
       exit 1
     }
+    # A reference price survives the DELETE, and the restore below would leave a custom row behind.
+    case $row in
+      *'"source":"custom"'*) ;;
+      *)
+        echo "$model has no custom price row; pick an offered model whose source is custom" >&2
+        exit 1
+        ;;
+    esac
     "$MGMT" DELETE "$KB/prices?model_id=$model" 2>/dev/null
     echo
     body=$(pub -sS --max-time 60 -H 'Content-Type: application/json' -H "Authorization: Bearer $key" \
