@@ -23,3 +23,10 @@ export const testConfig: Config = {
   clientIpHeader: "x-forwarded-for",
   clientIpTrustedProxies: [],
 };
+
+/** A `cpa` block for tests that turn models on; `testConfig` keeps it absent. */
+export const testCpaConfig: NonNullable<Config["cpa"]> = {
+  baseUrl: "http://cpa.test",
+  managementKey: "test-mgmt",
+  d7Decision: null,
+};

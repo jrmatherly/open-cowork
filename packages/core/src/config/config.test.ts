@@ -245,3 +245,43 @@ test("upstream_config_per_provider_and_tenant_uuid", () => {
     loadConfig({ ...base, UPSTREAM_MICROSOFT_TENANT_ID: "not-a-uuid" }),
   ).toThrow(ConfigError);
 });
+
+test("cpa is absent without CPA_MANAGEMENT_KEY", () => {
+  expect(loadConfig(base).cpa).toBeUndefined();
+});
+
+test("cpa reads defaults", () => {
+  // P3's env plus CPA_MANAGEMENT_KEY only: loads, so an early image never crash-loops.
+  expect(loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m" }).cpa).toEqual({
+    baseUrl: "http://cliproxyapi.llms.svc.cluster.local:8317",
+    managementKey: "m",
+    d7Decision: null,
+  });
+});
+
+test("CPA_BASE_URL accepts http:", () => {
+  expect(
+    loadConfig({
+      ...base,
+      CPA_MANAGEMENT_KEY: "m",
+      CPA_BASE_URL: "http://cpa.test:8317",
+    }).cpa?.baseUrl,
+  ).toBe("http://cpa.test:8317");
+  expect(() =>
+    loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m", CPA_BASE_URL: "ftp://x" }),
+  ).toThrow(ConfigError);
+});
+
+test("empty OCW_D7_DECISION is null; a value is kept", () => {
+  expect(
+    loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m", OCW_D7_DECISION: "" }).cpa
+      ?.d7Decision,
+  ).toBeNull();
+  expect(
+    loadConfig({
+      ...base,
+      CPA_MANAGEMENT_KEY: "m",
+      OCW_D7_DECISION: "decisions/x.md",
+    }).cpa?.d7Decision,
+  ).toBe("decisions/x.md");
+});

@@ -1,4 +1,4 @@
-export { testConfig } from "./config.js";
+export { testConfig, testCpaConfig } from "./config.js";
 export {
   appliedCount,
   dropDatabase,

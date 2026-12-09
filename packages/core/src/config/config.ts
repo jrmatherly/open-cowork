@@ -41,6 +41,8 @@ export type Config = {
   };
   /** One block per provider whose client id and secret are both set. */
   upstream?: UpstreamClients;
+  /** Present only when CPA_MANAGEMENT_KEY is set; absent turns models and budgets off. */
+  cpa?: { baseUrl: string; managementKey: string; d7Decision: string | null };
 };
 
 export type UpstreamClient = { clientId: string; clientSecret: string };
@@ -177,6 +179,12 @@ const schema = z
     UPSTREAM_MICROSOFT_CLIENT_SECRET: nonEmpty.optional(),
     UPSTREAM_SLACK_CLIENT_ID: nonEmpty.optional(),
     UPSTREAM_SLACK_CLIENT_SECRET: nonEmpty.optional(),
+    // In-cluster, so plain http is allowed.
+    CPA_BASE_URL: z
+      .url({ protocol: /^https?$/ })
+      .default("http://cliproxyapi.llms.svc.cluster.local:8317"),
+    CPA_MANAGEMENT_KEY: nonEmpty.optional(),
+    OCW_D7_DECISION: z.string().optional(),
   })
   .superRefine((v, ctx) => {
     // A failed field refine doesn't stop this from running, so the raw value can still be unparsable.
@@ -263,5 +271,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         }
       : undefined,
     upstream: upstreamOf(v),
+    cpa: v.CPA_MANAGEMENT_KEY
+      ? {
+          baseUrl: v.CPA_BASE_URL,
+          managementKey: v.CPA_MANAGEMENT_KEY,
+          d7Decision: v.OCW_D7_DECISION?.trim() || null,
+        }
+      : undefined,
   };
 }
