@@ -1,0 +1,265 @@
+#!/bin/sh
+# The cpa-key-billing live pilot (P5 Task 3). Jason runs it, one step at a time,
+# and records the output in the local results file.
+#
+#   pilot-key-billing.sh setup                  pilot key, sync, a $0.05/day plan, concurrency 3
+#   pilot-key-billing.sh overshoot              6 concurrent Haiku requests, twice, then one more
+#   pilot-key-billing.sh unpriced <model>       remove a custom price, expect 503, restore it
+#   pilot-key-billing.sh pacer                  pacer status around 20 new conversations
+#   pilot-key-billing.sh service-keys [model]   one request per service key, inside the pod
+#   pilot-key-billing.sh route [--long]         the public route checks (Step 6)
+#   pilot-key-billing.sh cleanup                unbind and remove the pilot key, then sync
+#
+# Env: COWORK_HOST (the public host, e.g. cowork.example.com) for overshoot,
+# pacer and route; GATEWAY_IP to pin that host to the gateway from the LAN.
+# PILOT_STATE (default ~/.cache/ocw-pilot) keeps the throwaway pilot key and
+# plan id, mode 600. Service keys are read inside the manager pod and never
+# printed; only the pilot key, which is capped at $0.05 a day, leaves it.
+set -eu
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+MGMT="$HERE/mgmt.sh"
+NS=${CPA_NAMESPACE:-llms}
+POD=${CPA_MANAGER:-deploy/cpa-manager}
+PROXY=${CPA_PROXY_URL:-http://cliproxyapi:8317}
+STATE=${PILOT_STATE:-$HOME/.cache/ocw-pilot}
+KB=/v0/management/plugins/cpa-key-billing
+MODEL=claude-haiku-5-5
+
+in_pod() {
+  script=$1
+  shift
+  kubectl exec -n "$NS" "$POD" -- env PROXY="$PROXY" sh -c "$script" sh "$@"
+}
+
+need_host() {
+  [ -n "${COWORK_HOST:-}" ] || {
+    echo "set COWORK_HOST" >&2
+    exit 2
+  }
+}
+
+pilot_key() { cat "$STATE/key"; }
+
+scope_of() {
+  if command -v sha256sum >/dev/null; then
+    printf 'cli-proxy-api:caller-scope:v1\000%s' "$1" | sha256sum | cut -d' ' -f1
+  else
+    printf 'cli-proxy-api:caller-scope:v1\000%s' "$1" | shasum -a 256 | cut -d' ' -f1
+  fi
+}
+
+# curl to the public host, pinned to the gateway when GATEWAY_IP is set.
+pub() {
+  if [ -n "${GATEWAY_IP:-}" ]; then
+    curl --resolve "$COWORK_HOST:443:$GATEWAY_IP" "$@"
+  else
+    curl "$@"
+  fi
+}
+
+chat() {
+  # chat <bearer|-> <max_tokens> <text> [stream]: prints the HTTP status.
+  bearer=$1 max=$2 text=$3 stream=${4:-false}
+  set -- -sS -o /dev/null -w '%{http_code}' --max-time 300 -H 'Content-Type: application/json' \
+    --data "{\"model\":\"$MODEL\",\"max_tokens\":$max,\"stream\":$stream,\"messages\":[{\"role\":\"user\",\"content\":\"$text\"}]}"
+  [ "$bearer" = - ] || set -- "$@" -H "Authorization: Bearer $bearer"
+  pub "$@" "https://$COWORK_HOST/llm/v1/chat/completions"
+}
+
+# Add or remove one client key in CPA's list, read-modify-write under If-Match.
+edit_cpa_key() {
+  # shellcheck disable=SC2016 # expanded inside the pod
+  in_pod '
+    set -eu
+    op=$1 k=$2
+    url="$PROXY/v8/management/config/access/api-keys"
+    for attempt in 1 2 3; do
+      hdrs=$(wget -q -S -O /dev/null --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$url" 2>&1)
+      etag=$(printf "%s\n" "$hdrs" | sed -n "s/^ *[Ee][Tt][Aa][Gg]: *//p" | tr -d "\r" | tail -n 1)
+      list=$(wget -q -O- --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$url")
+      inner=$(printf "%s" "$list" | sed "s/^\[//; s/\]\$//")
+      quoted="\"$k\""
+      kept=$(printf "%s" "$inner" | tr "," "\n" | grep -vxF "$quoted" | tr "\n" "," | sed "s/,\$//" || true)
+      if [ "$op" = add ]; then
+        case ",$inner," in *",$quoted,"*) echo "already present"; exit 0 ;; esac
+        next="[${kept:+$kept,}$quoted]"
+      else
+        next="[$kept]"
+      fi
+      if wget -q -O /dev/null --method=PUT --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" \
+        --header "Content-Type: application/json" --header "If-Match: $etag" --body-data="$next" "$url"; then
+        echo "$op: ok"
+        exit 0
+      fi
+      echo "attempt $attempt: changed underneath, retrying" >&2
+    done
+    exit 1' "$1" "$2"
+}
+
+case ${1:-} in
+  setup)
+    mkdir -p "$STATE"
+    chmod 700 "$STATE"
+    if [ ! -s "$STATE/key" ]; then
+      # ocw_k_pilot + 38 base64url characters: 43 after the prefix, as the route's bearer match wants.
+      tail=$(head -c 64 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-38)
+      (umask 077 && printf 'ocw_k_pilot%s' "$tail" >"$STATE/key")
+    fi
+    key=$(pilot_key)
+    scope=$(scope_of "$key")
+    edit_cpa_key add "$key"
+    "$MGMT" sync-keys
+    if [ -s "$STATE/plan" ]; then
+      plan=$(cat "$STATE/plan")
+    else
+      resp=$("$MGMT" POST "$KB/plans" "{\"name\":\"pilot\",\"currency\":\"USD\",\"shared_quota\":false,\"windows\":[{\"name\":\"daily\",\"period_seconds\":86400,\"amount\":0.05}],\"scopes\":[\"$scope\"]}" 2>/dev/null)
+      plan=$(printf '%s' "$resp" | sed -n 's/.*"plan":{"id":"\([^"]*\)".*/\1/p')
+      [ -n "$plan" ] || {
+        echo "plan create failed: $resp" >&2
+        exit 1
+      }
+      printf '%s' "$plan" >"$STATE/plan"
+    fi
+    "$MGMT" POST "$KB/keys/concurrency" "{\"scope\":\"$scope\",\"concurrency_limit\":3}" 2>/dev/null
+    echo
+    echo "pilot scope=$scope plan=$plan"
+    ;;
+  overshoot)
+    need_host
+    key=$(pilot_key)
+    for round in 1 2; do
+      dir=$(mktemp -d)
+      for i in 1 2 3 4 5 6; do
+        (chat "$key" 2000 "Round $round request $i: write a detailed 1500-word essay on the history of bridges." >"$dir/$i") &
+      done
+      wait
+      printf 'round %s statuses:' "$round"
+      for i in 1 2 3 4 5 6; do printf ' %s' "$(cat "$dir/$i")"; done
+      echo
+      rm -rf "$dir"
+    done
+    echo "waiting 20 s for usage records to settle"
+    sleep 20
+    echo "pilot key row:"
+    "$MGMT" GET "$KB/keys" 2>/dev/null | sed 's/},{"scope"/}\n{"scope"/g' | grep -F "\"$(scope_of "$key")\"" || echo "(not listed)"
+    printf 'next request: %s (expect 429 once spend >= USD 0.05)\n' "$(chat "$key" 50 'One more.')"
+    ;;
+  unpriced)
+    need_host
+    model=${2:?model id with a custom price row}
+    key=$(pilot_key)
+    row=$("$MGMT" GET "$KB/prices?model=$model&include_custom=true" 2>/dev/null)
+    echo "saved: $row"
+    num() { printf '%s' "$row" | sed -n "s/.*\"$1\":\([0-9.eE+-]*\).*/\1/p"; }
+    in=$(num input_per_1m) out=$(num output_per_1m) cr=$(num cache_read_per_1m) cw=$(num cache_write_per_1m)
+    [ -n "$in" ] && [ -n "$out" ] || {
+      echo "no price row to restore; stopping" >&2
+      exit 1
+    }
+    "$MGMT" DELETE "$KB/prices?model_id=$model" 2>/dev/null
+    echo
+    body=$(pub -sS --max-time 60 -H 'Content-Type: application/json' -H "Authorization: Bearer $key" \
+      --data "{\"model\":\"$model\",\"max_tokens\":20,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" \
+      -w '\nstatus=%{http_code}' "https://$COWORK_HOST/llm/v1/chat/completions" || true)
+    echo "unpriced request (expect 503 model_price_error): $body"
+    restore="{\"model_id\":\"$model\",\"currency\":\"USD\",\"input_per_1m\":$in,\"output_per_1m\":$out${cr:+,\"cache_read_per_1m\":$cr}${cw:+,\"cache_write_per_1m\":$cw}}"
+    "$MGMT" PUT "$KB/prices" "$restore" 2>/dev/null
+    echo
+    echo "restored: $("$MGMT" GET "$KB/prices?model=$model&include_custom=true" 2>/dev/null)"
+    ;;
+  pacer)
+    need_host
+    key=$(pilot_key)
+    echo "pacer before:"
+    "$MGMT" GET /v0/management/plugins/claude-seat-pacer/status 2>/dev/null
+    echo
+    i=1
+    while [ "$i" -le 20 ]; do
+      printf '%s ' "$(chat "$key" 20 "Conversation $i of run $$-$(date +%s): say ok.")"
+      i=$((i + 1))
+    done
+    echo
+    echo "pacer after:"
+    "$MGMT" GET /v0/management/plugins/claude-seat-pacer/status 2>/dev/null
+    echo
+    echo "routes (expect {\"routes\":[]}):"
+    "$MGMT" GET "$KB/routes" 2>/dev/null
+    echo
+    ;;
+  service-keys)
+    # shellcheck disable=SC2016 # expanded inside the pod
+    in_pod '
+      set -eu
+      model=$1
+      keys=$(wget -q -O- --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$PROXY/v0/management/api-keys" |
+        sed -n "s/.*\"api-keys\":\\[\\([^]]*\\)\\].*/\\1/p" | tr "," "\n" | sed "s/^\"//; s/\"\$//")
+      i=0
+      printf "%s\n" "$keys" | while IFS= read -r k; do
+        case $k in "" | ocw_k_*) continue ;; esac
+        i=$((i + 1))
+        hdrs=$(wget -q -S -O /dev/null --method=POST --header "Authorization: Bearer $k" \
+          --header "Content-Type: application/json" \
+          --body-data="{\"model\":\"$model\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":\"say ok\"}]}" \
+          "$PROXY/v1/chat/completions" 2>&1 || true)
+        echo "service key $i: $(printf "%s\n" "$hdrs" | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1) (expect 200)"
+      done' "${2:-$MODEL}"
+    ;;
+  route)
+    need_host
+    key=$(pilot_key)
+    fake="ocw_k_$(head -c 64 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-43)"
+    st() { pub -sS -o /dev/null -w '%{http_code}' --max-time 60 "$@"; }
+    echo "chat non-stream (200): $(chat "$key" 20 'say ok')"
+    echo "chat stream (200): $(chat "$key" 20 'say ok' true)"
+    echo "chat without a key (404): $(chat - 20 'say ok')"
+    echo "models (200): $(st -H "Authorization: Bearer $key" "https://$COWORK_HOST/llm/v1/models")"
+    echo "unknown ocw_k_ (401): $(chat "$fake" 20 'say ok')"
+    for p in /llm/v0/management/config /llm/v1/tunnel /anthropic/callback; do
+      echo "$p (404): $(st -H "Authorization: Bearer $key" "https://$COWORK_HOST$p")"
+    done
+    echo "service-key carriers, sent from the manager pod (expect no 2xx):"
+    # shellcheck disable=SC2016 # expanded inside the pod
+    in_pod '
+      set -eu
+      host=$1 fake=$2
+      k=$(wget -q -O- --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$PROXY/v0/management/api-keys" |
+        sed -n "s/.*\"api-keys\":\\[\"\\([^\"]*\\)\".*/\\1/p")
+      [ -n "$k" ] || { echo "no service key found" >&2; exit 1; }
+      code() { wget -q -S -O /dev/null --content-on-error "$@" 2>&1 | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1; }
+      body="{\"model\":\"claude-haiku-5-5\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+      for path in /llm/v1/chat/completions /llm/v1/models; do
+        if [ "$path" = /llm/v1/models ]; then post=""; else post="--method=POST --header Content-Type:application/json --body-data=$body"; fi
+        u="https://$host$path"
+        # shellcheck disable=SC2086
+        set -- \
+          "bearer=service (404):$(code $post --header "Authorization: Bearer $k" "$u")" \
+          "x-goog-api-key (401):$(code $post --header "Authorization: Bearer $fake" --header "X-Goog-Api-Key: $k" "$u")" \
+          "x-api-key (401):$(code $post --header "Authorization: Bearer $fake" --header "X-Api-Key: $k" "$u")" \
+          "?key= (404):$(code $post --header "Authorization: Bearer $fake" "$u?key=$k")" \
+          "?auth_token= (404):$(code $post --header "Authorization: Bearer $fake" "$u?auth_token=$k")" \
+          "?%6Bey= (not 2xx):$(code $post --header "Authorization: Bearer $fake" "$u?%6Bey=$k")"
+        for r in "$@"; do
+          case ${r##*:} in 2*) echo "FAIL $path $r" ;; *) echo "ok   $path $r" ;; esac
+        done
+      done' "$COWORK_HOST" "$fake"
+    if [ "${2:-}" = --long ]; then
+      echo "long non-stream past 125 s (200; Cloudflare 524 otherwise):"
+      chat "$key" 16000 'Think step by step at great length, then write a 6000-word story about a lighthouse keeper.'
+      echo
+    fi
+    ;;
+  cleanup)
+    key=$(pilot_key)
+    scope=$(scope_of "$key")
+    "$MGMT" POST "$KB/keys/unbind" "{\"scope\":\"$scope\"}" 2>/dev/null || true
+    echo
+    edit_cpa_key remove "$key"
+    "$MGMT" sync-keys
+    echo "No plan delete route is confirmed in v1.5.4: delete plan $(cat "$STATE/plan" 2>/dev/null || echo '?') in the plugin's page, then remove $STATE."
+    ;;
+  *)
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
