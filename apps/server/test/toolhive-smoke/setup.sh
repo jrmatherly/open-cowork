@@ -20,7 +20,8 @@ helm install op oci://ghcr.io/stacklok/toolhive/toolhive-operator --version "$ve
   --set operator.features.storageVersionMigrator=false
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   -n envoy-gateway-system --create-namespace --wait --timeout 15m
-pnpm -C apps/server build
+# Builds the server and the workspace packages it imports, as a clean checkout has neither.
+pnpm turbo run build --filter=@open-cowork/server
 kubectl create configmap smoke-helper -n smoke \
   --from-file=apps/server/dist/mcp/helper-rpc.js --from-file="$here/helper-entry.mjs"
 kubectl create configmap smoke-stubs -n smoke \
