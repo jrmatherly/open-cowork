@@ -165,6 +165,38 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(as.count()).toBe(1);
   });
 
+  test("concurrent_refreshes_in_one_process_share_one_transaction", async () => {
+    const as = counter(50);
+    let transactions = 0;
+    const counted = {
+      ...db,
+      kysely: new Proxy(db.kysely, {
+        get(target, k) {
+          if (k === "transaction") transactions += 1;
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }),
+    };
+    const deps = storeDeps(counted, { fetch: as.fetch });
+    await saveConnection(
+      deps,
+      U1,
+      "linear",
+      tokens({ accessExpiresAt: new Date(T0.getTime() - 1000) }),
+    );
+    transactions = 0;
+    const results = await Promise.all(
+      [1, 2, 3, 4].map(() => tokenForUse(deps, U1, "linear")),
+    );
+    expect(results.every((r) => r.ok && r.accessToken === "access-r1")).toBe(
+      true,
+    );
+    expect(as.count()).toBe(1);
+    // One waiter per user and provider in this process, so a refresh holds one pool connection, not one per caller.
+    expect(transactions).toBe(1);
+  });
+
   test("dead_refresh_marks_reconnect_required", async () => {
     const as = fakeAs((app) =>
       app.post("/token", (c) => c.json({ error: "invalid_grant" }, 400)),
@@ -349,6 +381,25 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       },
     ]);
     expect(await listConnectionsForUser(db, U2)).toEqual([]);
+  });
+
+  test("new_connection_takes_the_provider_automation_default_and_reconnect_keeps_the_choice", async () => {
+    const withDefault = providerRow("linear", {
+      allowAutomationsDefault: true,
+    });
+    const deps = storeDeps(db, { providers: async () => withDefault });
+    await saveConnection(deps, U1, "linear", tokens());
+    expect((await row())?.allow_automations).toBe(true);
+    await setAutomationOptIn(db, U1, "linear", false);
+    await saveConnection(
+      deps,
+      U1,
+      "linear",
+      tokens({ accessToken: "access-2" }),
+    );
+    expect((await row())?.allow_automations).toBe(false);
+    await saveConnection(storeDeps(db), U2, "linear", tokens());
+    expect((await row(U2))?.allow_automations).toBe(false);
   });
 
   test("audit_rows_never_contain_tokens", async () => {

@@ -120,6 +120,11 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     await db.kysely.deleteFrom("app.users").execute();
     await db.kysely.deleteFrom("app.upstream_providers").execute();
     await seedProviders(db, config);
+    await db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ enabled: true })
+      .where("id", "=", "linear")
+      .execute();
     await seedUser(db, U1);
     await seedUser(db, U2);
     vi.mocked(findActiveMcpToken).mockClear();
@@ -324,6 +329,21 @@ forEachServerEngine("internal STS", ({ db, config }) => {
       })
       .execute();
     expect(await json(await exchange(asUser(await token(U1))))).toEqual({
+      error: "invalid_grant",
+    });
+  });
+
+  test("disabled_provider_is_400_invalid_grant", async () => {
+    await grant();
+    await connect(U1);
+    const t = await token(U1);
+    expect((await exchange(asUser(t))).status).toBe(200);
+    await db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ enabled: false })
+      .where("id", "=", "linear")
+      .execute();
+    expect(await json(await exchange(asUser(t)))).toEqual({
       error: "invalid_grant",
     });
   });

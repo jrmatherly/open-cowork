@@ -15,6 +15,8 @@ export type KeepAliveResult = {
   dead: number;
   purged: number;
   tokensPurged: number;
+  /** Connect tickets and states a day past expiry; they hold sealed PKCE verifiers. */
+  statesPurged: number;
 };
 
 /** Best-effort provider revoke of one row's tokens, then the row is deleted. */
@@ -102,6 +104,14 @@ export async function runKeepAlive(
 ): Promise<KeepAliveResult> {
   const store: StoreDeps = { ...storeDepsOf(deps), now: () => now };
   const tokensPurged = await purgeDeadMcpTokens(deps.db, now);
+  const statesPurged = Number(
+    (
+      await deps.db.kysely
+        .deleteFrom("app.upstream_connect_states")
+        .where("expires_at", "<", new Date(now.getTime() - DAY_MS))
+        .executeTakeFirst()
+    ).numDeletedRows,
+  );
 
   const gone = await deps.db.kysely
     .selectFrom("app.upstream_connections as c")
@@ -159,7 +169,7 @@ export async function runKeepAlive(
       );
     }
   }
-  return { refreshed, dead, purged: gone.length, tokensPurged };
+  return { refreshed, dead, purged: gone.length, tokensPurged, statesPurged };
 }
 
 /** One keep-alive under the session lock on a held connection; null when another replica holds it. */

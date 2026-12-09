@@ -7,6 +7,7 @@ import { mintCliToken } from "../mcp/tokens.js";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { fakeAs, providerRow } from "../testing/upstream.js";
+import { createStartTicket } from "./connections-route.js";
 import {
   keepAliveOnce,
   revokeUpstreamOnAccessEnd,
@@ -199,6 +200,31 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
       now,
     );
     expect(r.tokensPurged).toBe(1);
+  });
+
+  test("keepalive_purges_connect_states_a_day_past_expiry", async () => {
+    await createStartTicket(
+      db,
+      U1,
+      "linear",
+      "https://cowork.example.test/cb",
+      new Date(now.getTime() - 2 * DAY),
+    );
+    await createStartTicket(
+      db,
+      U1,
+      "linear",
+      "https://cowork.example.test/cb",
+      new Date(now.getTime() - 60_000),
+    );
+    const r = await runKeepAlive(deps(tokenEndpoint().fetch), now);
+    expect(r.statesPurged).toBe(1);
+    expect(
+      await db.kysely
+        .selectFrom("app.upstream_connect_states")
+        .selectAll()
+        .execute(),
+    ).toHaveLength(1);
   });
 
   test("build_deps_registers_the_access_end_handler", () => {

@@ -102,6 +102,13 @@ export async function exchangeForUpstream(
   if (access === null || !access.isMember) return refuse(400, "invalid_grant");
   const p = providerFromAudience(input.audience);
   if (p === null) return refuse(400, "invalid_target");
+  // A disabled provider is off for everyone, connected or not.
+  const provider = await deps.db.kysely
+    .selectFrom("app.upstream_providers")
+    .select("enabled")
+    .where("id", "=", p)
+    .executeTakeFirst();
+  if (provider?.enabled !== true) return refuse(400, "invalid_grant");
   if (!(await userMayUseProvider(deps.db, row.user_id, access.groups, p))) {
     await auditDenial(deps, row.user_id, p, "no_grant");
     return refuse(400, "invalid_grant");

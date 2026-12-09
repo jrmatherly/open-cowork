@@ -166,7 +166,14 @@ export async function saveConnection(
     };
     await trx
       .insertInto("app.upstream_connections")
-      .values({ user_id: userId, provider: p, ...values, version: 1 })
+      // The provider's default applies to a new connection only; a reconnect keeps the user's choice.
+      .values({
+        user_id: userId,
+        provider: p,
+        ...values,
+        allow_automations: provider.allowAutomationsDefault,
+        version: 1,
+      })
       .onConflict((oc) =>
         oc.columns(["user_id", "provider"]).doUpdateSet({
           ...values,
@@ -258,9 +265,29 @@ export async function tokenForUse(
     return { ok: false, reason: "reconnect_required" };
   }
 
-  const out = await refreshLocked(deps, userId, p, provider, now, false);
+  const out = await singleFlight(`${p}\0${userId}`, () =>
+    refreshLocked(deps, userId, p, provider, now, false),
+  );
   if ("version" in out) return use(deps, userId, p, out, now);
   return out;
+}
+
+const inflight = new Map<string, Promise<TokenForUse | ConnectionRow>>();
+
+/**
+ * Callers in this process share one refresh per user and provider. vMCP
+ * exchanges on every backend request, so without this each concurrent caller
+ * would hold a pool connection while waiting on the advisory lock.
+ */
+function singleFlight(
+  key: string,
+  run: () => Promise<TokenForUse | ConnectionRow>,
+): Promise<TokenForUse | ConnectionRow> {
+  const running = inflight.get(key);
+  if (running !== undefined) return running;
+  const started = run().finally(() => inflight.delete(key));
+  inflight.set(key, started);
+  return started;
 }
 
 /**
