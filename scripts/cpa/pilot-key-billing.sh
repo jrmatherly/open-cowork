@@ -2,7 +2,7 @@
 # The cpa-key-billing live pilot (P5 Task 3). Jason runs it, one step at a time,
 # and records the output in the local results file.
 #
-#   pilot-key-billing.sh setup                  pilot key, sync, a $0.05/day plan, concurrency 3
+#   pilot-key-billing.sh setup                  pilot key, sync, a daily plan of PILOT_CAP_USD, concurrency 3
 #   pilot-key-billing.sh overshoot              6 concurrent Haiku requests, twice, then one more
 #   pilot-key-billing.sh unpriced <model>       remove a custom price, expect 503, restore it
 #   pilot-key-billing.sh pacer                  pacer status around 20 new conversations
@@ -14,8 +14,10 @@
 # pacer and route; GATEWAY_IP to pin that host to the gateway from the LAN
 # (the internal gateway while the model route is internal-only).
 # PILOT_STATE (default ~/.cache/ocw-pilot) keeps the throwaway pilot key and
-# plan id, mode 600. Service keys are read inside the manager pod and never
-# printed; only the pilot key (capped at $0.05 a day) and the route check's
+# plan id, mode 600. PILOT_CAP_USD (default 0.004) is the plan's daily cap;
+# a re-run needs plan "pilot" deleted in the plugin's page and PILOT_STATE
+# removed. Service keys are read inside the manager pod and never printed;
+# only the pilot key (capped at PILOT_CAP_USD a day) and the route check's
 # throwaway carrier key (removed when the check ends) leave it.
 set -eu
 
@@ -27,6 +29,8 @@ PROXY=${CPA_PROXY_URL:-http://cliproxyapi:8317}
 STATE=${PILOT_STATE:-$HOME/.cache/ocw-pilot}
 KB=/v0/management/plugins/cpa-key-billing
 MODEL=claude-haiku-5-5
+# Below what overshoot spends: six ~2k-token Haiku 5.5 answers cost about USD 0.006.
+CAP=${PILOT_CAP_USD:-0.004}
 
 in_pod() {
   script=$1
@@ -115,7 +119,7 @@ case ${1:-} in
     if [ -s "$STATE/plan" ]; then
       plan=$(cat "$STATE/plan")
     else
-      resp=$("$MGMT" POST "$KB/plans" "{\"name\":\"pilot\",\"currency\":\"USD\",\"shared_quota\":false,\"windows\":[{\"name\":\"daily\",\"period_seconds\":86400,\"amount\":0.05}],\"scopes\":[\"$scope\"]}" 2>/dev/null)
+      resp=$("$MGMT" POST "$KB/plans" "{\"name\":\"pilot\",\"currency\":\"USD\",\"shared_quota\":false,\"windows\":[{\"name\":\"daily\",\"period_seconds\":86400,\"amount\":$CAP}],\"scopes\":[\"$scope\"]}" 2>/dev/null)
       plan=$(printf '%s' "$resp" | sed -n 's/.*"plan":{"id":"\([^"]*\)".*/\1/p')
       [ -n "$plan" ] || {
         echo "plan create failed: $resp" >&2
@@ -145,7 +149,7 @@ case ${1:-} in
     sleep 20
     echo "pilot key row:"
     "$MGMT" GET "$KB/keys" 2>/dev/null | sed 's/},{"scope"/}\n{"scope"/g' | grep -F "\"$(scope_of "$key")\"" || echo "(not listed)"
-    printf 'next request: %s (expect 429 once spend >= USD 0.05)\n' "$(chat "$key" 50 'One more.')"
+    printf 'next request: %s (expect 429 once spend >= USD %s)\n' "$(chat "$key" 50 'One more.')" "$CAP"
     ;;
   unpriced)
     need_host
@@ -222,7 +226,7 @@ case ${1:-} in
     st() { pub -sS -o /dev/null -w '%{http_code}' --max-time 60 "$@"; }
     echo "chat non-stream (200): $(chat "$key" 20 'say ok')"
     echo "chat stream (200): $(chat "$key" 20 'say ok' true)"
-    echo "chat without a key (404): $(chat - 20 'say ok')"
+    echo "chat without a key (404; 403 bad_origin for a POST without Origin): $(chat - 20 'say ok')"
     echo "models (200): $(st -H "Authorization: Bearer $key" "https://$COWORK_HOST/llm/v1/models")"
     echo "unknown ocw_k_ (401): $(chat "$fake" 20 'say ok')"
     for p in /llm/v0/management/config /llm/v1/tunnel /anthropic/callback; do
@@ -243,7 +247,7 @@ case ${1:-} in
       else
         set -- -X POST -H 'Content-Type: application/json' --data "$body"
       fi
-      for check in "bearer=carrier (404)" "x-goog-api-key (401)" "x-api-key (401)" "?key= (404)" "?auth_token= (404)" "?%6Bey= (not 2xx)" "?k%65y= (not 2xx)" "?%61uth_token= (not 2xx)"; do
+      for check in "bearer=carrier (404/403)" "x-goog-api-key (401)" "x-api-key (401)" "?key= (404)" "?auth_token= (404)" "?%6Bey= (not 2xx)" "?k%65y= (not 2xx)" "?%61uth_token= (not 2xx)"; do
         case $check in
           bearer*) got=$(st "$@" -H "Authorization: Bearer $carrier" "$u") ;;
           x-goog*) got=$(st "$@" -H "Authorization: Bearer $fake" -H "X-Goog-Api-Key: $carrier" "$u") ;;
@@ -273,7 +277,7 @@ case ${1:-} in
     echo "No plan delete route is confirmed in v1.5.4: delete plan $(cat "$STATE/plan" 2>/dev/null || echo '?') in the plugin's page, then remove $STATE."
     ;;
   *)
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
