@@ -32,7 +32,8 @@ const GrantBody = z.object({
   actions: z
     .array(z.enum(["call", "read"]))
     .min(1)
-    .max(2),
+    .max(2)
+    .refine((a) => new Set(a).size === a.length, "Each action once"),
   conditions: z
     .object({
       clientKind: z.enum(["desktop", "cli", "workspace", "automation"]),

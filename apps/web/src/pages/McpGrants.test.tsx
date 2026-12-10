@@ -372,10 +372,141 @@ it("after a failed restore, Re-apply re-applies the last applied version", async
   expect(statusText(c)).toContain("Version 6 applied.");
 });
 
-it("Re-apply shows only when the newest version is unknown", async () => {
+it("Re-apply stays on the applied row after a failed rollout whose restore failed", async () => {
+  page({
+    "GET /api/admin/mcp/policy/versions": {
+      versions: [
+        version(7, "invalid", "rollout_timeout: no rollout within 120 s"),
+        ...VERSIONS.versions,
+      ],
+    },
+  });
+  const c = await at("/admin/mcp");
+  expect(button(c, "Re-apply version 5")).toBeUndefined();
+  vi.stubGlobal(
+    "confirm",
+    vi.fn(() => false),
+  );
+  await act(async () => button(c, "Re-apply version 6").click());
+  expect(window.confirm).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "If the re-apply fails, vMCP falls back to the Git seed (no grants) until the next publish.",
+    ),
+  );
+});
+
+it("Sync backends syncs, reloads, and enables Add", async () => {
+  let synced: unknown[] = [];
+  const calls = page({
+    "GET /api/admin/mcp/backends": () => ({ backends: synced }),
+    "POST /api/admin/mcp/backends/sync": () => {
+      synced = BACKENDS.backends;
+      return { synced: 2 };
+    },
+  });
+  const c = await at("/admin/mcp");
+  expect(c.textContent).toContain(
+    "No backends are synced yet, so Add is disabled until a sync.",
+  );
+  expect(button(c, "Add grant").disabled).toBe(true);
+  await act(async () => button(c, "Sync backends").click());
+  expect(
+    calls.some((r) => r.method === "POST" && r.url.endsWith("/backends/sync")),
+  ).toBe(true);
+  expect(statusText(c)).toContain("Synced 2 backends.");
+  expect(button(c, "Add grant").disabled).toBe(false);
+  expect(c.textContent).not.toContain("No backends are synced yet");
+});
+
+it("a system row on a backend that is gone can be deleted", async () => {
+  page({
+    "GET /api/admin/mcp/grants": {
+      grants: [ENG, { ...SEEDED, backend: "jira" }],
+    },
+  });
+  const c = await at("/admin/mcp");
+  expect(
+    button(c, "Delete everyone on jira / createConfluenceMauiApp"),
+  ).toBeDefined();
+});
+
+it("polling survives two failed polls", async () => {
+  vi.useFakeTimers();
+  let n = 0;
+  page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": () =>
+      ++n <= 2 ? refuse(500, "internal_error") : version(7, "applied"),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  await tick(6000);
+  expect(statusText(c)).toContain("Version 7 applied.");
+  expect(alertText(c)).toEqual([]);
+});
+
+it("polling gives up after three failed polls in a row", async () => {
+  vi.useFakeTimers();
+  const calls = page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": () => refuse(500, "internal_error"),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  await tick(4000);
+  expect(alertText(c)).toEqual([]);
+  await tick(2000);
+  expect(alertText(c)).toHaveLength(1);
+  expect(statusText(c).join(" ")).not.toContain("Applying version 7");
+  await tick(20_000);
+  expect(polls(calls)).toBe(3);
+});
+
+it("a preview with errors says the draft cannot be published", async () => {
+  page({
+    "POST /api/admin/mcp/policy/preview": {
+      cedar: "",
+      valid: false,
+      errors: ["Grant g3: backend github is not synced"],
+      diff: { added: [], removed: [] },
+    },
+  });
+  const c = await at("/admin/mcp");
+  await act(async () => button(c, "Preview").click());
+  expect(c.querySelector('[aria-label="Preview"] p')?.textContent).toBe(
+    "The draft cannot be published: Grant g3: backend github is not synced",
+  );
+});
+
+it("remove says a published grant stays live until the next publish", async () => {
   page();
   const c = await at("/admin/mcp");
-  expect(button(c, "Re-apply version 6")).toBeUndefined();
+  vi.stubGlobal(
+    "confirm",
+    vi.fn(() => false),
+  );
+  await act(async () =>
+    button(c, "Delete cowork_eng on context7 (all tools)").click(),
+  );
+  expect(window.confirm).toHaveBeenCalledWith(
+    "Remove cowork_eng on context7 (all tools)? If published, it stays live until the next publish.",
+  );
+});
+
+it("Everyone disables the subject input and the actions have their own legend", async () => {
+  page();
+  const c = await at("/admin/mcp");
+  const subjectType = field(c, "Add a grant", "subjectType");
+  await act(async () => {
+    subjectType.value = "all";
+    subjectType.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(field(c, "Add a grant", "subject").disabled).toBe(true);
+  const actions = field(c, "Add a grant", "actions").closest("fieldset");
+  expect(actions?.querySelector("legend")?.textContent).toBe("Actions");
+  for (const th of c.querySelectorAll("th")) {
+    expect(th.textContent || th.getAttribute("aria-label")).toBeTruthy();
+  }
 });
 
 it.each([

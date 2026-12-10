@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { compilePolicy } from "../mcp/cedar/compile.js";
 import type { PolicyCluster } from "../mcp/policy/k8s.js";
-import { ADMIN, lastAuditOf, U1 } from "../testing/identity.js";
+import { ADMIN, lastAuditOf, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 
@@ -229,6 +229,35 @@ forEachServerEngine(
       );
     });
 
+    test("grant with the same action twice is 400 invalid_request", async () => {
+      const res = await add({ ...GRANT, actions: ["call", "call"] });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: "invalid_request",
+        message: expect.stringContaining("actions"),
+      });
+    });
+
+    test("every grants route is 401 without a session and 403 for a member", async () => {
+      const member = (await runLogin(app, idp, { host: ADMIN, sub: U2 }))
+        .cookie as string;
+      for (const [method, path] of [
+        ["GET", "/api/admin/mcp/grants"],
+        ["POST", "/api/admin/mcp/grants"],
+        ["DELETE", `/api/admin/mcp/grants/${crypto.randomUUID()}`],
+        ["POST", "/api/admin/mcp/policy/preview"],
+      ] as const) {
+        const none = await request(app, method, path, { host: ADMIN });
+        expect([path, none.status]).toEqual([path, 401]);
+        const r = await request(app, method, path, {
+          host: ADMIN,
+          cookie: member,
+        });
+        expect([path, r.status]).toEqual([path, 403]);
+        expect(await r.json()).toEqual({ error: "forbidden" });
+      }
+    });
+
     test("delete removes the grant and audits mcp.grant.removed", async () => {
       const g = await json(await add());
       const res = await call("DELETE", `/api/admin/mcp/grants/${g.id}`);
@@ -252,6 +281,12 @@ forEachServerEngine(
         email: `${U1}@x.test`,
         name: "admin",
         groups: ["cowork_users", "cowork_admins"],
+      },
+      {
+        sub: U2,
+        email: `${U2}@x.test`,
+        name: "member",
+        groups: ["cowork_users"],
       },
     ],
   },

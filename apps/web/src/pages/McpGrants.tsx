@@ -50,6 +50,7 @@ type Outcome = { role: "status" | "alert"; text: string };
 const POLL_MS = 2000;
 // 150 s: an apply plus its restore can stay pending for about 240 s.
 const POLL_LIMIT = 75;
+const POLL_FAILS = 3;
 const CLIENT_KINDS: ClientKind[] = [
   "desktop",
   "cli",
@@ -91,10 +92,10 @@ function outcomeOf(v: PolicyVersionView): Outcome {
     return { role: "status", text: `Version ${v.version} applied.` };
   }
   if (v.status === "invalid") {
-    // A Cedar parse failure stops before vMCP is touched; any other failure restores the last applied version.
+    // A Cedar parse failure stops before vMCP is touched; any other failure restores the newest applied row, else the seed.
     const after = v.error?.startsWith("cedar_parse:")
       ? "vMCP was not changed."
-      : "vMCP was sent back to the last applied version; see Audit (mcp.policy.rolled_back or mcp.policy.unknown) for whether that worked.";
+      : "vMCP was sent back to the last applied version, or to the Git seed (no grants) when none is left, as after a failed re-apply; see Audit (mcp.policy.rolled_back or mcp.policy.unknown) for whether that worked.";
     return {
       role: "alert",
       text: `This version was not applied: ${v.error ?? "no reason given"}. ${after}`,
@@ -126,6 +127,7 @@ export function McpGrants() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [dryRun, setDryRun] = useState<DryRun | null>(null);
+  const [everyone, setEveryone] = useState(false);
 
   // Only the newest load may write state; an older answer arriving late is dropped.
   const latest = useRef(0);
@@ -147,7 +149,7 @@ export function McpGrants() {
         (e) => e instanceof ApiError && e.code === "cluster_unavailable",
       ),
     );
-    setErrors(failed.map((e) => errorText(e, TEXT)));
+    setErrors([...new Set(failed.map((e) => errorText(e, TEXT)))]);
     if (g.status === "fulfilled") setGrants(g.value.grants);
     if (b.status === "fulfilled") setBackends(b.value.backends);
     if (u.status === "fulfilled") setUsers(u.value.users);
@@ -167,6 +169,7 @@ export function McpGrants() {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     let polls = 0;
+    let fails = 0;
     const finish = (o: Outcome) => {
       setOutcome(o);
       setRunning(null);
@@ -179,10 +182,17 @@ export function McpGrants() {
           `/api/admin/mcp/policy/versions/${running}`,
         );
       } catch (e) {
-        if (!stopped) finish({ role: "alert", text: errorText(e, TEXT) });
+        if (stopped) return;
+        fails += 1;
+        if (fails >= POLL_FAILS || polls >= POLL_LIMIT) {
+          finish({ role: "alert", text: errorText(e, TEXT) });
+        } else {
+          timer = setTimeout(poll, POLL_MS);
+        }
         return;
       }
       if (stopped) return;
+      fails = 0;
       if (v.status !== "pending") {
         finish(outcomeOf(v));
         void load();
@@ -254,11 +264,27 @@ export function McpGrants() {
     );
   }
 
-  // Re-apply is a rollback to the applied row, after a failed restore left vMCP's state unknown.
+  // Re-apply is a rollback to the applied row, for when a failed restore left vMCP's state in doubt.
   function applyStored(v: number, verb: "Roll back to" | "Re-apply") {
-    ask(`${verb} version ${v}? This ${RESTARTS} ${GRANTS_KEPT}`, () =>
-      startApply(`/api/admin/mcp/policy/versions/${v}/apply`),
+    // P4 restores the newest applied row on failure, and a failed re-apply leaves none.
+    const fallback =
+      verb === "Re-apply"
+        ? " If the re-apply fails, vMCP falls back to the Git seed (no grants) until the next publish."
+        : "";
+    ask(
+      `${verb} version ${v}? This ${RESTARTS}${fallback} ${GRANTS_KEPT}`,
+      () => startApply(`/api/admin/mcp/policy/versions/${v}/apply`),
     );
+  }
+
+  function sync() {
+    void act(async () => {
+      const r = await post<{ synced: number }>(
+        "/api/admin/mcp/backends/sync",
+        {},
+      );
+      return `Synced ${r.synced} backends.`;
+    });
   }
 
   function addGrant(e: FormEvent<HTMLFormElement>) {
@@ -290,7 +316,7 @@ export function McpGrants() {
 
   function remove(g: Grant) {
     ask(
-      `Remove ${rowName(g)}? It stays live until the next publish.`,
+      `Remove ${rowName(g)}? If published, it stays live until the next publish.`,
       async () => {
         await send(`/api/admin/mcp/grants/${encodeURIComponent(g.id)}`, {
           method: "DELETE",
@@ -370,11 +396,9 @@ export function McpGrants() {
       Delete
     </button>
   );
-  const reapply =
-    versions[0]?.status === "unknown"
-      ? versions.find((v) => v.status === "applied")?.version
-      : undefined;
+  const reapply = versions.find((v) => v.status === "applied")?.version;
   const noBackends = !backends?.length;
+  const synced = new Set(backends?.map((b) => b.id));
 
   return (
     <main className="wide">
@@ -407,6 +431,19 @@ export function McpGrants() {
       ) : (
         <>
           <h2>Grants</h2>
+          <button
+            type="button"
+            className="secondary"
+            disabled={locked}
+            onClick={sync}
+          >
+            Sync backends
+          </button>
+          {backends?.length === 0 && (
+            <p className="hint">
+              No backends are synced yet, so Add is disabled until a sync.
+            </p>
+          )}
           {listed.length === 0 ? (
             <p>No grants yet</p>
           ) : (
@@ -420,7 +457,7 @@ export function McpGrants() {
                   <th>Actions</th>
                   <th>Client</th>
                   <th>Added by</th>
-                  <th />
+                  <th aria-label="Row actions" />
                 </tr>
               </thead>
               <tbody>
@@ -441,7 +478,9 @@ export function McpGrants() {
                     </td>
                     <td>{g.createdBy}</td>
                     <td>
-                      {g.createdBy === "system"
+                      {/* A seeded row can only be re-seeded while its backend is synced. */}
+                      {g.createdBy === "system" &&
+                      (backends === null || synced.has(g.backend))
                         ? "Seeded by P4; re-added on the next backend sync"
                         : del(g)}
                     </td>
@@ -450,12 +489,20 @@ export function McpGrants() {
               </tbody>
             </table>
           )}
-          <form aria-label="Add a grant" onSubmit={addGrant}>
+          <form
+            aria-label="Add a grant"
+            onSubmit={addGrant}
+            onReset={() => setEveryone(false)}
+          >
             <fieldset>
               <legend>Add a grant</legend>
               <label>
                 Subject
-                <select name="subjectType" defaultValue="group">
+                <select
+                  name="subjectType"
+                  defaultValue="group"
+                  onChange={(e) => setEveryone(e.target.value === "all")}
+                >
                   <option value="group">Group</option>
                   <option value="user">User (Pocket ID sub)</option>
                   <option value="all">Everyone</option>
@@ -463,7 +510,7 @@ export function McpGrants() {
               </label>
               <label>
                 Group or user
-                <input name="subject" />
+                <input name="subject" disabled={everyone} />
               </label>
               <label>
                 Backend
@@ -482,19 +529,22 @@ export function McpGrants() {
                   <option value="forbid">forbid</option>
                 </select>
               </label>
-              <label>
-                <input
-                  type="checkbox"
-                  name="actions"
-                  value="call"
-                  defaultChecked
-                />
-                Call tools
-              </label>
-              <label>
-                <input type="checkbox" name="actions" value="read" />
-                Read (list) tools
-              </label>
+              <fieldset>
+                <legend>Actions</legend>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="actions"
+                    value="call"
+                    defaultChecked
+                  />
+                  Call tools
+                </label>
+                <label>
+                  <input type="checkbox" name="actions" value="read" />
+                  Read (list) tools
+                </label>
+              </fieldset>
               <label>
                 Client
                 <select name="clientKind" defaultValue="">
@@ -570,7 +620,7 @@ export function McpGrants() {
               <p>
                 {preview.valid
                   ? "The draft policy parses."
-                  : `The draft policy does not parse: ${preview.errors.join("; ")}`}
+                  : `The draft cannot be published: ${preview.errors.join("; ")}`}
               </p>
               <section aria-label="Added policies">
                 <h3>Added against the applied version</h3>
@@ -595,7 +645,7 @@ export function McpGrants() {
                 <th>Error</th>
                 <th>Created</th>
                 <th>Applied</th>
-                <th />
+                <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
