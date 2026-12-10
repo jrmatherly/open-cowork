@@ -26,7 +26,12 @@ export async function send(
   init: RequestInit = {},
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  if (typeof init.body === "string" && !headers.has("content-type")) {
+  // new code: the server refuses a non-GET without this header, body or not (415).
+  const write = (init.method ?? "GET").toUpperCase() !== "GET";
+  if (
+    (write || typeof init.body === "string") &&
+    !headers.has("content-type")
+  ) {
     headers.set("content-type", "application/json");
   }
   const r = await fetch(path, { ...init, headers, credentials: "same-origin" });

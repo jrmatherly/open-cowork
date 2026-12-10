@@ -2,24 +2,129 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import { act } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { nav } from "../api/me";
 import { routes } from "../routes";
 import { renderInto } from "../test-render";
 
+// new code: every test answers /api/admin/me from a stubbed fetch.
+const ME = {
+  user: { id: "u1", email: "a@x", name: "A" },
+  isAdmin: true,
+  groups: ["cowork_admins"],
+};
+const reply = (status: number, body: unknown) =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+    ),
+  );
+async function at(path: string) {
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const { container } = renderInto(<RouterProvider router={router} />);
+  await act(async () => {});
+  return { container, router };
+}
+const navLinks = (container: HTMLElement) => [
+  ...container.querySelectorAll('nav[aria-label="Main"] a'),
+];
+
 afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
 it("Shell renders the nav and the NotFound page at /admin/nope", async () => {
-  const router = createMemoryRouter(routes, {
-    initialEntries: ["/admin/nope"],
-  });
-  const { container } = renderInto(<RouterProvider router={router} />);
-  await act(async () => {});
-  const nav = container.querySelector('nav[aria-label="Main"]');
-  expect(nav).not.toBeNull();
-  expect(
-    [...(nav?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href")),
-  ).toContain("/admin");
+  reply(200, ME);
+  const { container } = await at("/admin/nope");
+  expect(navLinks(container).map((a) => a.getAttribute("href"))).toContain(
+    "/admin/users",
+  );
   expect(container.querySelector("h1")?.textContent).toBe("Not found");
+});
+
+it("shows the nine admin pages in nav order", async () => {
+  reply(200, ME);
+  const { container } = await at("/admin/users");
+  const links = navLinks(container);
+  expect(links.map((a) => a.textContent)).toEqual([
+    "Users & Groups",
+    "Model keys & Budgets",
+    "Usage",
+    "MCP Grants",
+    "Upstream connections",
+    "Workspaces",
+    "Automations",
+    "Org config",
+    "Audit",
+  ]);
+  expect(links[0]?.getAttribute("href")).toBe("/admin/users");
+});
+
+it("/admin redirects to /admin/users", async () => {
+  reply(200, ME);
+  const { router } = await at("/admin");
+  expect(router.state.location.pathname).toBe("/admin/users");
+});
+
+it("401 unauthorized sends the browser to sign-in", async () => {
+  const go = vi.spyOn(nav, "signIn").mockImplementation(() => {});
+  reply(401, { error: "unauthorized" });
+  await at("/admin/users");
+  expect(go).toHaveBeenCalledWith("/admin/users");
+});
+
+it("401 session_revoked shows access ended and does not redirect", async () => {
+  const go = vi.spyOn(nav, "signIn").mockImplementation(() => {});
+  reply(401, { error: "session_revoked" });
+  const { container } = await at("/admin/users");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Your access has ended",
+  );
+  expect(navLinks(container)).toEqual([]);
+  expect(go).not.toHaveBeenCalled();
+});
+
+it("403 forbidden shows the not-admin notice and no nav", async () => {
+  reply(403, { error: "forbidden" });
+  const { container } = await at("/admin/users");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "You are no longer an admin",
+  );
+  expect(navLinks(container)).toEqual([]);
+});
+
+// new code
+it("a network failure on a later navigation keeps the page and nav", async () => {
+  reply(200, ME);
+  const { container, router } = await at("/admin/users");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Promise.reject(new TypeError("offline"))),
+  );
+  await act(async () => {
+    await router.navigate("/admin/usage");
+  });
+  expect(navLinks(container)).toHaveLength(9);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector("h1")?.textContent).toBe("Usage");
+});
+
+it("a 403 on a later navigation ends the page", async () => {
+  reply(200, ME);
+  const { container, router } = await at("/admin/users");
+  reply(403, { error: "forbidden" });
+  await act(async () => {
+    await router.navigate("/admin/usage");
+  });
+  expect(navLinks(container)).toHaveLength(0);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "You are no longer an admin",
+  );
 });
