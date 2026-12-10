@@ -121,6 +121,17 @@ forEachServerEngine(
       expect(providers.find((p) => p.id === "github")?.clientConfigured).toBe(
         false,
       );
+      const rule = (id: ProviderId) => {
+        const p = providers.find((x) => x.id === id);
+        return [p?.scopesEditable, p?.allowedScopes, p?.requiredScopes];
+      };
+      expect(rule("github")).toEqual([false, [], []]);
+      expect(rule("slack")).toEqual([true, null, []]);
+      expect(rule("atlassian")).toEqual([
+        true,
+        PROVIDER_CATALOGUE.atlassian.scopes,
+        ["offline_access"],
+      ]);
     });
 
     test("filter_by_provider", async () => {

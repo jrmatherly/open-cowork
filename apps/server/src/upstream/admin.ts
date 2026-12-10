@@ -14,12 +14,14 @@ import {
   isProviderId,
   loadProvider,
   type ProviderId,
+  scopeRuleOf,
 } from "./providers.js";
 import { disconnect, type StoreDeps } from "./store.js";
 
 export type UpstreamConnectionAdminView = {
   id: string;
   userId: string;
+  userEmail: string;
   provider: ProviderId;
   status: ConnectionStatus;
   externalAccountLabel: string | null;
@@ -42,6 +44,11 @@ export type ProviderAdminView = {
   scopes: string[];
   defaultScopes: string[];
   scopesOverridden: boolean;
+  scopesEditable: boolean;
+  /** null: any scope; else the only scopes an override may hold. */
+  allowedScopes: string[] | null;
+  /** Every override must hold these. */
+  requiredScopes: string[];
   /** The catalogue default moved after the override was saved. */
   defaultChangedSinceOverride: boolean;
   vmcpBackends: string[];
@@ -58,29 +65,32 @@ export async function listUpstreamConnections(
   filter: { userId?: string; provider?: ProviderId },
 ): Promise<UpstreamConnectionAdminView[]> {
   let q = db.kysely
-    .selectFrom("app.upstream_connections")
+    .selectFrom("app.upstream_connections as c")
+    .innerJoin("app.users as u", "u.id", "c.user_id")
     .select([
-      "id",
-      "user_id",
-      "provider",
-      "status",
-      "external_account_label",
-      "granted_scopes",
-      "allow_automations",
-      "connected_at",
-      "access_expires_at",
-      "refresh_expires_at",
-      "last_used_at",
-      "last_error",
+      "c.id",
+      "c.user_id",
+      "u.email",
+      "c.provider",
+      "c.status",
+      "c.external_account_label",
+      "c.granted_scopes",
+      "c.allow_automations",
+      "c.connected_at",
+      "c.access_expires_at",
+      "c.refresh_expires_at",
+      "c.last_used_at",
+      "c.last_error",
     ])
-    .orderBy("provider")
-    .orderBy("user_id");
-  if (filter.userId !== undefined) q = q.where("user_id", "=", filter.userId);
+    .orderBy("c.provider")
+    .orderBy("c.user_id");
+  if (filter.userId !== undefined) q = q.where("c.user_id", "=", filter.userId);
   if (filter.provider !== undefined)
-    q = q.where("provider", "=", filter.provider);
+    q = q.where("c.provider", "=", filter.provider);
   return (await q.execute()).map((r) => ({
     id: r.id,
     userId: r.user_id,
+    userEmail: r.email,
     provider: r.provider as ProviderId,
     status: r.status,
     externalAccountLabel: r.external_account_label,
@@ -147,6 +157,7 @@ async function providerViews(
       scopes: effectiveScopes(r),
       defaultScopes: r.scopes,
       scopesOverridden: r.scopes_override !== null,
+      ...scopeRuleOf(r.id as ProviderId),
       defaultChangedSinceOverride:
         r.scopes_override !== null &&
         !sameSet(r.scopes_override_base ?? [], r.scopes),

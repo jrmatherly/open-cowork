@@ -20,3 +20,9 @@ export function useEditorFocus<T>(editing: T | null) {
   }, [editing]);
   return { heading, opener };
 }
+
+/** A server timestamp in the viewer's locale and zone, or "—" for none. */
+export const when = (iso: string | null) =>
+  iso === null
+    ? "—"
+    : new Date(iso).toLocaleString(undefined, { timeZoneName: "short" });

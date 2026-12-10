@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireAdmin } from "../http/principal.js";
+import { isUuid } from "../http/uuid.js";
 import { compilePolicy, type Grant, GrantError } from "../mcp/cedar/compile.js";
 import { validateCedar } from "../mcp/cedar/validate.js";
 import {
@@ -43,8 +44,6 @@ const GrantBody = z.object({
     .strict()
     .default({}),
 });
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Every row of `mcp_grants`, with who added it ("system" for P4's seeded forbids). */
 export async function listGrants(db: Db): Promise<Listed[]> {
@@ -156,7 +155,7 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.delete("/api/admin/mcp/grants/:id", admin, async (c) => {
     const id = c.req.param("id");
-    if (!UUID.test(id)) throw new HttpError(404, "not_found");
+    if (!isUuid(id)) throw new HttpError(404, "not_found");
     const before = await deps.db.kysely
       .selectFrom("app.mcp_grants")
       .selectAll()

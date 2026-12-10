@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { errorText } from "../api/admin";
+import { errorText, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
 
 type ClientKind = "desktop" | "cli" | "workspace" | "automation";
@@ -75,10 +75,6 @@ const UNKNOWN: Record<string, string> = {
   apply_failed: "the apply failed on the server",
 };
 
-const when = (iso: string | null) =>
-  iso === null
-    ? "—"
-    : new Date(iso).toLocaleString(undefined, { timeZoneName: "short" });
 const target = (g: Pick<Grant, "backend" | "tool">) =>
   `${g.backend}${g.tool === null ? " (all tools)" : ` / ${g.tool}`}`;
 const rowName = (g: Pick<Grant, "subject" | "backend" | "tool">) =>

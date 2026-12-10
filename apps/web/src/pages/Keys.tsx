@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { errorText, useEditorFocus } from "../api/admin";
+import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post } from "../api/client";
 
 type SpendWindow = { usedPercent: number; resetsAt: string | null };
@@ -347,14 +347,7 @@ export function Keys() {
                       {u.override ? "Override" : "Default"}
                       {u.status.blocked && ", blocked"}
                     </td>
-                    <td>
-                      {u.status.weekly.resetsAt === null
-                        ? "—"
-                        : new Date(u.status.weekly.resetsAt).toLocaleString(
-                            undefined,
-                            { timeZoneName: "short" },
-                          )}
-                    </td>
+                    <td>{when(u.status.weekly.resetsAt)}</td>
                     <td>
                       <button
                         type="button"

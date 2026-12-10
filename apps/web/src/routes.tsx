@@ -4,6 +4,7 @@ import { Keys } from "./pages/Keys";
 import { McpGrants } from "./pages/McpGrants";
 import { Crashed, NotFound } from "./pages/NotFound";
 import { Shell } from "./pages/Shell";
+import { Upstream } from "./pages/Upstream";
 import { Usage } from "./pages/Usage";
 import { Users } from "./pages/Users";
 
@@ -24,6 +25,7 @@ const REAL: Partial<Record<(typeof PAGES)[number][0], ReactElement>> = {
   "/admin/keys": <Keys />,
   "/admin/usage": <Usage />,
   "/admin/mcp": <McpGrants />,
+  "/admin/upstream": <Upstream />,
 };
 
 export const ADMIN_NAV = PAGES.map(([path, label]) => (

@@ -285,6 +285,22 @@ const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   slack: { editable: true, allowed: null, required: [] },
 };
 
+/** The scope rule as the admin view reports it; a fixed provider allows and requires nothing. */
+export function scopeRuleOf(id: ProviderId): {
+  scopesEditable: boolean;
+  allowedScopes: string[] | null;
+  requiredScopes: string[];
+} {
+  const rule = SCOPE_RULES[id];
+  return rule.editable
+    ? {
+        scopesEditable: true,
+        allowedScopes: rule.allowed === null ? null : [...rule.allowed],
+        requiredScopes: [...rule.required],
+      }
+    : { scopesEditable: false, allowedScopes: [], requiredScopes: [] };
+}
+
 export type ScopeOverrideError = {
   error: "scopes_not_editable" | "scope_forbidden" | "scope_required";
   message: string;

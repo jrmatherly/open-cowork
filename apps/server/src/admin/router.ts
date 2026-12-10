@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { mcpGrantRoutes } from "./mcp-grants.js";
+import { upstreamConnectionRoutes } from "./upstream.js";
 import { userRoutes } from "./users.js";
 
 /**
@@ -10,5 +11,6 @@ import { userRoutes } from "./users.js";
 export function adminRoutes(deps: ServerDeps): Hono<AppEnv> {
   return new Hono<AppEnv>()
     .route("/", userRoutes(deps))
-    .route("/", mcpGrantRoutes(deps));
+    .route("/", mcpGrantRoutes(deps))
+    .route("/", upstreamConnectionRoutes(deps));
 }
