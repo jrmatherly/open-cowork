@@ -5,7 +5,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { ApiError, api, post } from "../api/client";
+import { errorText, useEditorFocus } from "../api/admin";
+import { api, post } from "../api/client";
 
 type User = {
   id: string;
@@ -29,10 +30,6 @@ const TEXT: Record<string, string> = {
   pocket_id_rejected:
     "Pocket ID refused the request. Check the email and names.",
 };
-
-const message = (e: unknown) =>
-  (e instanceof ApiError && TEXT[e.code]) ||
-  (e instanceof Error && e.message !== "" ? e.message : "The request failed");
 
 /** Users & Groups: the synced directory, a manual sync, new users and group edits. */
 export function Users() {
@@ -72,10 +69,10 @@ export function Users() {
       setNext(page.value.next);
       setError(null);
     } else {
-      setError(message(page.reason));
+      setError(errorText(page.reason, TEXT));
     }
     if (g.status === "rejected") {
-      setGroupsError(`Groups: ${message(g.reason)}`);
+      setGroupsError(`Groups: ${errorText(g.reason, TEXT)}`);
     } else if (g.value !== undefined) {
       setGroups(g.value.groups);
       setGroupsError(null);
@@ -86,17 +83,7 @@ export function Users() {
     void load("");
   }, [load]);
 
-  // Focus follows the editor: into its heading on open, back to the opening button on close.
-  const heading = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (editing !== null) {
-      heading.current?.focus();
-    } else {
-      opener.current?.focus();
-      opener.current = null;
-    }
-  }, [editing]);
+  const { heading, opener } = useEditorFocus(editing);
 
   // Runs one write, then reloads the list from the start.
   async function act(fn: () => Promise<string>) {
@@ -107,7 +94,7 @@ export function Users() {
       setError(null);
       await load(shown);
     } catch (e) {
-      setError(message(e));
+      setError(errorText(e, TEXT));
     } finally {
       setBusy(false);
     }

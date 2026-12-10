@@ -1,4 +1,6 @@
+import type { ReactElement } from "react";
 import { Navigate, NavLink, type RouteObject } from "react-router";
+import { Keys } from "./pages/Keys";
 import { Crashed, NotFound } from "./pages/NotFound";
 import { Shell } from "./pages/Shell";
 import { Users } from "./pages/Users";
@@ -14,6 +16,11 @@ const PAGES = [
   ["/admin/org-config", "Org config"],
   ["/admin/audit", "Audit"],
 ] as const;
+
+const REAL: Partial<Record<(typeof PAGES)[number][0], ReactElement>> = {
+  "/admin/users": <Users />,
+  "/admin/keys": <Keys />,
+};
 
 export const ADMIN_NAV = PAGES.map(([path, label]) => (
   <li key={path}>
@@ -38,10 +45,9 @@ export const routes: RouteObject[] = [
     errorElement: <Crashed />,
     children: [
       { path: "/admin", element: <Navigate to="/admin/users" replace /> },
-      { path: "/admin/users", element: <Users /> },
-      ...PAGES.slice(1).map(([path, label]) => ({
+      ...PAGES.map(([path, label]) => ({
         path,
-        element: <Stub title={label} />,
+        element: REAL[path] ?? <Stub title={label} />,
       })),
       { path: "*", element: <NotFound /> },
     ],

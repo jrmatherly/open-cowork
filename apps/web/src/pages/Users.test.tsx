@@ -1,14 +1,9 @@
 import { act } from "react";
-import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { routes } from "../routes";
-import { renderInto } from "../test-render";
+import { at, button, cleanup, ME, serve } from "../test-admin";
 
-const ME = {
-  user: { id: "u1", email: "a@x", name: "A" },
-  isAdmin: true,
-  groups: ["cowork_admins"],
-};
+afterEach(cleanup);
+
 const GROUPS = {
   groups: [
     { name: "cowork_users", friendlyName: "Users", members: 1 },
@@ -24,41 +19,6 @@ const BEA = {
   lastLoginAt: null,
   syncedAt: "2026-12-10T00:00:00.000Z",
 };
-
-/** Answers each admin API path from `bodies`; records every request. */
-function serve(bodies: Record<string, unknown>) {
-  const calls: Request[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string, init?: RequestInit) => {
-      const req = new Request(new URL(input, "http://admin.test"), init);
-      calls.push(req);
-      const body = bodies[`${req.method} ${new URL(req.url).pathname}`];
-      if (body instanceof Response) return body;
-      return Response.json(body ?? { error: "not_found" }, {
-        status: body === undefined ? 404 : 200,
-      });
-    }),
-  );
-  return calls;
-}
-
-async function at(path: string) {
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
-  const { container } = renderInto(<RouterProvider router={router} />);
-  await act(async () => {});
-  return container;
-}
-
-const button = (c: HTMLElement, text: string) =>
-  [...c.querySelectorAll("button")].find(
-    (b) => b.textContent === text,
-  ) as HTMLButtonElement;
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  document.body.replaceChildren();
-});
 
 it("Users page lists users and opens the group editor", async () => {
   const calls = serve({
@@ -80,7 +40,7 @@ it("Users page lists users and opens the group editor", async () => {
     "Edit groups",
   ]);
 
-  const edit = button(c, "Edit groups");
+  const edit = button(c, "Edit groups for bea@x.test");
   expect(edit.getAttribute("aria-label")).toBe("Edit groups for bea@x.test");
   await act(async () => edit.click());
   const editor = c.querySelector("form[aria-labelledby]");
@@ -103,7 +63,7 @@ it("Users page lists users and opens the group editor", async () => {
   const put = calls.find((r) => r.method === "PUT") as Request;
   expect(await put.json()).toEqual({ groups: ["cowork_users", "eng"] });
   expect(c.querySelector("form[aria-labelledby]")).toBeNull();
-  expect(document.activeElement).toBe(button(c, "Edit groups"));
+  expect(document.activeElement).toBe(button(c, "Edit groups for bea@x.test"));
   expect(c.querySelector('[role="status"]')?.textContent).toBe(
     "Groups saved for bea@x.test.",
   );
@@ -154,8 +114,8 @@ it("Users page returns focus to Edit groups on Cancel", async () => {
     "GET /api/admin/groups": GROUPS,
   });
   const c = await at("/admin/users");
-  await act(async () => button(c, "Edit groups").click());
+  await act(async () => button(c, "Edit groups for bea@x.test").click());
   await act(async () => button(c, "Cancel").click());
   expect(c.querySelector("form[aria-labelledby]")).toBeNull();
-  expect(document.activeElement).toBe(button(c, "Edit groups"));
+  expect(document.activeElement).toBe(button(c, "Edit groups for bea@x.test"));
 });
