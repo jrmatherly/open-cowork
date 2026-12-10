@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { nav } from "../api/me";
 import { routes } from "../routes";
+import { serve } from "../test-admin";
 import { renderInto } from "../test-render";
 
 // new code: every test answers /api/admin/me from a stubbed fetch.
@@ -111,10 +112,14 @@ it("403 forbidden shows the not-admin notice and no nav", async () => {
 it("a network failure on a later navigation keeps the page and nav", async () => {
   reply(200, ME);
   const { container, router } = await at("/admin/audit");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => Promise.reject(new TypeError("offline"))),
-  );
+  // Only the shell's own check fails; the page's loads succeed.
+  serve({
+    "GET /api/admin/me": () => {
+      throw new TypeError("offline");
+    },
+    "GET /api/admin/usage": { rows: [] },
+    "GET /api/admin/budgets": { users: [] },
+  });
   await act(async () => {
     await router.navigate("/admin/usage");
   });

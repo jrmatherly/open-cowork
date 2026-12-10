@@ -42,6 +42,13 @@ export const button = (c: HTMLElement, label: string) =>
     (b) => (b.getAttribute("aria-label") ?? b.textContent) === label,
   ) as HTMLButtonElement;
 
+/** A refusal in this server's `{error, message?}` shape. */
+export const refuse = (status: number, error: string, message?: string) =>
+  Response.json({ error, message }, { status });
+
+export const alertText = (c: HTMLElement) =>
+  [...c.querySelectorAll('[role="alert"]')].map((e) => e.textContent);
+
 export function cleanup() {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

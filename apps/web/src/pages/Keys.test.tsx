@@ -1,6 +1,14 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { at, button, cleanup, ME, serve } from "../test-admin";
+import {
+  alertText,
+  at,
+  button,
+  cleanup,
+  ME,
+  refuse,
+  serve,
+} from "../test-admin";
 
 afterEach(cleanup);
 
@@ -33,8 +41,6 @@ const CAL = {
 };
 const DIRECTORY = { users: [CAL], next: null };
 const noContent = () => new Response(null, { status: 204 });
-const refuse = (status: number, error: string) =>
-  Response.json({ error }, { status });
 
 /** The form whose accessible name (aria-label, else its aria-labelledby text) is `name`. */
 const form = (c: HTMLElement, name: string) =>
@@ -46,8 +52,6 @@ const form = (c: HTMLElement, name: string) =>
   ) ?? null;
 const field = (c: HTMLElement, name: string, input: string) =>
   form(c, name)?.querySelector(`[name="${input}"]`) as HTMLInputElement;
-const alertText = (c: HTMLElement) =>
-  [...c.querySelectorAll('[role="alert"]')].map((e) => e.textContent);
 const statusText = (c: HTMLElement) =>
   [...c.querySelectorAll('[role="status"]')].map((e) => e.textContent);
 const writes = (calls: Request[]) => calls.filter((r) => r.method !== "GET");
