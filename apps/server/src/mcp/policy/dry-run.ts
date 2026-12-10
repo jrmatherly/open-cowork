@@ -8,12 +8,9 @@ import type { Db } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import { liveGroups } from "../../identity/access.js";
 import { CEDAR_ACTIONS } from "../cedar/actions.js";
-import {
-  COMPOSITE_TOOLS,
-  compilePolicy,
-  type Grant,
-} from "../cedar/compile.js";
+import { COMPOSITE_TOOLS, compilePolicy } from "../cedar/compile.js";
 import { type ClientKind, clientIdFor } from "../tokens.js";
+import { appliedCedar, grantFromRow } from "./versions.js";
 
 export type Annotations = {
   readOnlyHint?: boolean;
@@ -54,29 +51,16 @@ async function policyText(
       .selectFrom("app.mcp_grants")
       .selectAll()
       .execute();
-    return compilePolicy(
-      rows.map((r) => ({
-        id: r.id,
-        subjectType: r.subject_type,
-        subject: r.subject,
-        backend: r.backend,
-        tool: r.tool,
-        effect: r.effect,
-        actions: r.actions as Grant["actions"],
-        conditions: (r.conditions ?? {}) as Grant["conditions"],
-      })),
-    ).text;
+    return compilePolicy(rows.map(grantFromRow)).text;
   }
-  let q = db.kysely.selectFrom("app.mcp_policy_versions").select("cedar_text");
-  q =
-    version === undefined
-      ? q.where("status", "=", "applied").orderBy("applied_at", "desc")
-      : q.where("version", "=", version);
-  const row = await q.executeTakeFirst();
-  if (row !== undefined) return row.cedar_text;
-  if (version !== undefined) throw new HttpError(404, "not_found");
-  // Before the first publish vMCP runs the Git seed.
-  return compilePolicy([]).text;
+  if (version === undefined) return appliedCedar(db);
+  const row = await db.kysely
+    .selectFrom("app.mcp_policy_versions")
+    .select("cedar_text")
+    .where("version", "=", version)
+    .executeTakeFirst();
+  if (row === undefined) throw new HttpError(404, "not_found");
+  return row.cedar_text;
 }
 
 /** The policy set keyed by each statement's `@id`, as cedar-go reports them (cedar-wasm would say policy0…). */

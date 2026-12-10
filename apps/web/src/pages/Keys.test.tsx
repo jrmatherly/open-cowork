@@ -5,9 +5,12 @@ import {
   at,
   button,
   cleanup,
+  field,
+  form,
   ME,
   refuse,
   serve,
+  statusText,
 } from "../test-admin";
 
 afterEach(cleanup);
@@ -42,18 +45,6 @@ const CAL = {
 const DIRECTORY = { users: [CAL], next: null };
 const noContent = () => new Response(null, { status: 204 });
 
-/** The form whose accessible name (aria-label, else its aria-labelledby text) is `name`. */
-const form = (c: HTMLElement, name: string) =>
-  [...c.querySelectorAll("form")].find(
-    (f) =>
-      (f.getAttribute("aria-label") ??
-        document.getElementById(f.getAttribute("aria-labelledby") ?? "")
-          ?.textContent) === name,
-  ) ?? null;
-const field = (c: HTMLElement, name: string, input: string) =>
-  form(c, name)?.querySelector(`[name="${input}"]`) as HTMLInputElement;
-const statusText = (c: HTMLElement) =>
-  [...c.querySelectorAll('[role="status"]')].map((e) => e.textContent);
 const writes = (calls: Request[]) => calls.filter((r) => r.method !== "GET");
 
 it("Keys page shows % of weekly share", async () => {

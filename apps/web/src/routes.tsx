@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { Navigate, NavLink, type RouteObject } from "react-router";
 import { Keys } from "./pages/Keys";
+import { McpGrants } from "./pages/McpGrants";
 import { Crashed, NotFound } from "./pages/NotFound";
 import { Shell } from "./pages/Shell";
 import { Usage } from "./pages/Usage";
@@ -22,6 +23,7 @@ const REAL: Partial<Record<(typeof PAGES)[number][0], ReactElement>> = {
   "/admin/users": <Users />,
   "/admin/keys": <Keys />,
   "/admin/usage": <Usage />,
+  "/admin/mcp": <McpGrants />,
 };
 
 export const ADMIN_NAV = PAGES.map(([path, label]) => (

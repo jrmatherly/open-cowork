@@ -2,7 +2,6 @@ import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import { compilePolicy, type Grant, GrantError } from "../cedar/compile.js";
 import { validateCedar } from "../cedar/validate.js";
-import type { ClientKind } from "../tokens.js";
 import type { BackendKind, PolicyCluster, PolicyClusterStatus } from "./k8s.js";
 
 export type PolicyStatus =
@@ -64,13 +63,57 @@ const KIND: Record<BackendKind, "entry" | "server" | "remote"> = {
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
-async function currentGrants(db: Db): Promise<Grant[]> {
-  const [rows, backends] = await Promise.all([
-    db.kysely.selectFrom("app.mcp_grants").selectAll().execute(),
-    db.kysely.selectFrom("app.mcp_backends").select("id").execute(),
-  ]);
-  const known = new Set(backends.map((b) => b.id));
+/** One `mcp_grants` row as the `Grant` `compilePolicy` takes. */
+export const grantFromRow = (r: {
+  id: string;
+  subject_type: Grant["subjectType"];
+  subject: string | null;
+  backend: string;
+  tool: string | null;
+  effect: Grant["effect"];
+  actions: string[];
+  conditions: unknown;
+}): Grant => ({
+  id: r.id,
+  subjectType: r.subject_type,
+  subject: r.subject,
+  backend: r.backend,
+  tool: r.tool,
+  effect: r.effect,
+  actions: r.actions as Grant["actions"],
+  conditions: (r.conditions ?? {}) as Grant["conditions"],
+});
+
+export const grantErrorText = (e: GrantError) =>
+  `Grant ${e.grantId}: ${e.message}`;
+
+/** The backends a grant may name: what the last sync stored, never the helper. */
+export async function grantableBackends(db: Db): Promise<Set<string>> {
+  const rows = await db.kysely
+    .selectFrom("app.mcp_backends")
+    .select("id")
+    .execute();
+  const known = new Set(rows.map((b) => b.id));
   known.delete(HELPER_BACKEND_ID);
+  return known;
+}
+
+/** The newest applied policy, or the Git seed vMCP runs before the first publish. */
+export async function appliedCedar(db: Db): Promise<string> {
+  const row = await db.kysely
+    .selectFrom("app.mcp_policy_versions")
+    .select("cedar_text")
+    .where("status", "=", "applied")
+    .orderBy("applied_at", "desc")
+    .executeTakeFirst();
+  return row?.cedar_text ?? compilePolicy([]).text;
+}
+
+async function currentGrants(db: Db): Promise<Grant[]> {
+  const [rows, known] = await Promise.all([
+    db.kysely.selectFrom("app.mcp_grants").selectAll().execute(),
+    grantableBackends(db),
+  ]);
   const unknown = rows.find((r) => !known.has(r.backend));
   if (unknown !== undefined) {
     throw new HttpError(
@@ -79,19 +122,7 @@ async function currentGrants(db: Db): Promise<Grant[]> {
       `A grant names a backend that is not synced: ${unknown.backend}`,
     );
   }
-  return rows.map((r) => ({
-    id: r.id,
-    subjectType: r.subject_type,
-    subject: r.subject,
-    backend: r.backend,
-    tool: r.tool,
-    effect: r.effect,
-    actions: r.actions as Grant["actions"],
-    conditions: (r.conditions ?? {}) as {
-      clientKind?: ClientKind;
-      readOnlyOnly?: boolean;
-    },
-  }));
+  return rows.map(grantFromRow);
 }
 
 /** Compiles the current grants into a new draft, unless they equal the latest applied version. */
@@ -104,11 +135,7 @@ export async function createPolicyVersion(
     compiled = compilePolicy(await currentGrants(db));
   } catch (e) {
     if (e instanceof GrantError) {
-      throw new HttpError(
-        400,
-        "invalid_grant",
-        `Grant ${e.grantId}: ${e.message}`,
-      );
+      throw new HttpError(400, "invalid_grant", grantErrorText(e));
     }
     throw e;
   }

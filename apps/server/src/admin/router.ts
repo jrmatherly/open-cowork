@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { mcpGrantRoutes } from "./mcp-grants.js";
 import { userRoutes } from "./users.js";
 
 /**
@@ -7,5 +8,7 @@ import { userRoutes } from "./users.js";
  * P4 and P5 admin routes mounted beside it never run that check twice.
  */
 export function adminRoutes(deps: ServerDeps): Hono<AppEnv> {
-  return new Hono<AppEnv>().route("/", userRoutes(deps));
+  return new Hono<AppEnv>()
+    .route("/", userRoutes(deps))
+    .route("/", mcpGrantRoutes(deps));
 }

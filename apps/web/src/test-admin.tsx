@@ -49,6 +49,21 @@ export const refuse = (status: number, error: string, message?: string) =>
 export const alertText = (c: HTMLElement) =>
   [...c.querySelectorAll('[role="alert"]')].map((e) => e.textContent);
 
+export const statusText = (c: HTMLElement) =>
+  [...c.querySelectorAll('[role="status"]')].map((e) => e.textContent);
+
+/** The form whose accessible name (aria-label, else its aria-labelledby text) is `name`. */
+export const form = (c: HTMLElement, name: string) =>
+  [...c.querySelectorAll("form")].find(
+    (f) =>
+      (f.getAttribute("aria-label") ??
+        document.getElementById(f.getAttribute("aria-labelledby") ?? "")
+          ?.textContent) === name,
+  ) ?? null;
+
+export const field = (c: HTMLElement, name: string, input: string) =>
+  form(c, name)?.querySelector(`[name="${input}"]`) as HTMLInputElement;
+
 export function cleanup() {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

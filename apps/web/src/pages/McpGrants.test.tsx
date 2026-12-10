@@ -1,0 +1,493 @@
+import { act } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { routes } from "../routes";
+import {
+  alertText,
+  at,
+  button,
+  cleanup,
+  field,
+  form,
+  ME,
+  refuse,
+  serve,
+  statusText,
+} from "../test-admin";
+import { renderInto } from "../test-render";
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
+
+const backend = (id: string) => ({
+  id,
+  kind: "entry",
+  crName: id,
+  title: id,
+  description: "",
+  syncedAt: "2026-12-10T00:00:00.000Z",
+});
+const BACKENDS = { backends: [backend("context7"), backend("atlassian")] };
+const ENG = {
+  id: "g1",
+  subjectType: "group",
+  subject: "cowork_eng",
+  backend: "context7",
+  tool: null,
+  effect: "permit",
+  actions: ["call"],
+  conditions: {},
+  createdBy: "u1",
+};
+const SEEDED = {
+  id: "g2",
+  subjectType: "all",
+  subject: null,
+  backend: "atlassian",
+  tool: "createConfluenceMauiApp",
+  effect: "forbid",
+  actions: ["call"],
+  conditions: {},
+  createdBy: "system",
+};
+const version = (v: number, status: string, error: string | null = null) => ({
+  version: v,
+  status,
+  error,
+  sha256: "ab",
+  createdBy: "u1",
+  createdAt: "2026-12-10T12:00:00.000Z",
+  appliedAt: status === "pending" ? null : "2026-12-10T12:01:00.000Z",
+});
+const VERSIONS = {
+  versions: [version(6, "applied"), version(5, "superseded")],
+};
+const USERS = { users: [{ id: "u2", email: "bea@x.test" }], next: null };
+
+const accepted = () =>
+  Response.json({ versionId: 7, status: "pending" }, { status: 202 });
+
+/** The base answers, with `more` replacing or adding entries. */
+function page(more: Record<string, unknown> = {}) {
+  return serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/mcp/grants": { grants: [ENG, SEEDED] },
+    "GET /api/admin/mcp/backends": BACKENDS,
+    "GET /api/admin/mcp/policy/versions": VERSIONS,
+    "GET /api/admin/users": USERS,
+    ...more,
+  });
+}
+
+/** Answers each call with the next status, repeating the last. */
+function statuses(...list: [string, string?][]) {
+  let i = 0;
+  return () => {
+    const [s, e] = list[Math.min(i++, list.length - 1)] as [string, string?];
+    return version(7, s, e ?? null);
+  };
+}
+
+const polls = (calls: Request[]) =>
+  calls.filter((r) => new URL(r.url).pathname.endsWith("/versions/7")).length;
+const tick = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+
+async function publish(c: HTMLElement) {
+  vi.stubGlobal(
+    "confirm",
+    vi.fn(() => true),
+  );
+  await act(async () => button(c, "Publish").click());
+}
+
+it("publish shows pending then applied", async () => {
+  vi.useFakeTimers();
+  const calls = page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": statuses(["pending"], ["applied"]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  expect(window.confirm).toHaveBeenCalledWith(
+    expect.stringContaining("drops every open MCP session"),
+  );
+  expect(statusText(c)).toContain("Applying version 7…");
+  expect(button(c, "Publish").disabled).toBe(true);
+
+  await tick(2000);
+  expect(statusText(c)).toContain("Applying version 7…");
+  await tick(2000);
+  expect(statusText(c)).toContain("Version 7 applied.");
+  expect(polls(calls)).toBe(2);
+  expect(button(c, "Publish").disabled).toBe(false);
+});
+
+it("publish shows rolled back on invalid with its error", async () => {
+  vi.useFakeTimers();
+  page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": statuses([
+      "invalid",
+      "rollout_timeout: no rollout within 120 s",
+    ]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  await tick(2000);
+  const text = alertText(c).join(" ");
+  expect(text).toContain("This version was not applied");
+  expect(text).toContain("rollout_timeout: no rollout within 120 s");
+  expect(text).toContain("vMCP was sent back to the last applied version");
+  expect(text).toContain("mcp.policy.rolled_back");
+});
+
+it("publish stops polling after 150 s and says check back", async () => {
+  vi.useFakeTimers();
+  const calls = page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": statuses(["pending"]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  await tick(148_000);
+  expect(statusText(c)).toContain("Applying version 7…");
+  await tick(2000);
+  expect(statusText(c)).toContain("Still applying; check back");
+  expect(polls(calls)).toBe(75);
+  await tick(20_000);
+  expect(polls(calls)).toBe(75);
+});
+
+it("polling stops on unmount", async () => {
+  vi.useFakeTimers();
+  const calls = page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": statuses(["pending"]),
+  });
+  const router = createMemoryRouter(routes, { initialEntries: ["/admin/mcp"] });
+  const { container, unmount } = renderInto(<RouterProvider router={router} />);
+  await act(async () => {});
+  await publish(container);
+  await tick(2000);
+  expect(polls(calls)).toBe(1);
+  unmount();
+  await tick(20_000);
+  expect(polls(calls)).toBe(1);
+});
+
+it("a pending version on load disables Apply and Rollback", async () => {
+  vi.useFakeTimers();
+  const calls = page({
+    "GET /api/admin/mcp/policy/versions": {
+      versions: [version(7, "pending"), ...VERSIONS.versions],
+    },
+    "GET /api/admin/mcp/policy/versions/7": statuses(["pending"]),
+  });
+  const c = await at("/admin/mcp");
+  expect(statusText(c)).toContain("Applying version 7…");
+  expect(button(c, "Publish").disabled).toBe(true);
+  expect(button(c, "Roll back to version 5").disabled).toBe(true);
+  await tick(2000);
+  expect(polls(calls)).toBe(1);
+});
+
+it("publish 409 shows already running", async () => {
+  page({
+    "POST /api/admin/mcp/policy/publish": () =>
+      refuse(409, "publish_in_progress"),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  expect(alertText(c)).toContain("A publish is already running");
+});
+
+it("publish 400 unknown_backend lists every grant whose backend is gone", async () => {
+  const github = { ...ENG, id: "g3", backend: "github" };
+  const linear = { ...ENG, id: "g4", backend: "linear", tool: "list_issues" };
+  let synced = [backend("context7"), backend("github"), backend("linear")];
+  page({
+    "GET /api/admin/mcp/grants": { grants: [ENG, github, linear] },
+    "GET /api/admin/mcp/backends": () => ({ backends: synced }),
+    "POST /api/admin/mcp/policy/publish": () => {
+      synced = [backend("context7")];
+      return refuse(
+        400,
+        "unknown_backend",
+        "A grant names a backend that is not synced: github",
+      );
+    },
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  const gone = [
+    ...c.querySelectorAll('[aria-label="Grants on missing backends"] li'),
+  ].map((li) => li.textContent);
+  expect(gone).toEqual([
+    "cowork_eng on github (all tools)",
+    "cowork_eng on linear / list_issues",
+  ]);
+});
+
+it("publish 400 invalid_grant shows the server message", async () => {
+  page({
+    "POST /api/admin/mcp/policy/publish": () =>
+      refuse(400, "invalid_grant", "Grant g9: invalid tool"),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  expect(alertText(c)).toContain("Grant g9: invalid tool");
+});
+
+it("system rows have no Delete", async () => {
+  page();
+  const c = await at("/admin/mcp");
+  expect(button(c, "Delete cowork_eng on context7 (all tools)")).toBeDefined();
+  const row = [...c.querySelectorAll("tbody tr")].find((tr) =>
+    tr.textContent?.includes("createConfluenceMauiApp"),
+  ) as HTMLElement;
+  expect(row.textContent).toContain(
+    "Seeded by P4; re-added on the next backend sync",
+  );
+  expect(row.querySelector("button")).toBeNull();
+});
+
+it("Grants page runs test-as-user (draft) and shows decision", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/policy/dry-run": {
+      decision: "allow",
+      policyIds: ["grant-g1"],
+      groups: ["cowork_eng"],
+    },
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Test as user", "userId").value = "u2";
+  field(c, "Test as user", "clientKind").value = "cli";
+  field(c, "Test as user", "backend").value = "context7";
+  field(c, "Test as user", "tool").value = "resolve-library-id";
+  await act(async () => button(c, "Test").click());
+  const sent = calls.find((r) => r.url.endsWith("/dry-run")) as Request;
+  expect(await sent.json()).toEqual({
+    userId: "u2",
+    clientKind: "cli",
+    backend: "context7",
+    tool: "resolve-library-id",
+    action: "call",
+    annotations: {},
+    version: "draft",
+  });
+  const result = form(c, "Test as user")?.querySelector("output")?.textContent;
+  expect(result).toContain("allow");
+  expect(result).toContain("grant-g1");
+});
+
+it("503 cluster_unavailable shows not connected", async () => {
+  page({
+    "GET /api/admin/mcp/backends": () => refuse(503, "cluster_unavailable"),
+    "GET /api/admin/mcp/policy/versions": () =>
+      refuse(503, "cluster_unavailable"),
+  });
+  const c = await at("/admin/mcp");
+  expect(alertText(c)).toEqual([
+    "MCP is not connected to a cluster on this server",
+  ]);
+  expect(button(c, "Publish")).toBeUndefined();
+  expect(form(c, "Test as user")).toBeNull();
+});
+
+it('automation forbid-unless-read-only shows thv_client_id like "automation:*" and readOnlyHint in the preview', async () => {
+  const cedar = [
+    '@id("default-deny-anchor") permit(principal, action, resource) when { false };',
+    '@id("grant-g5") forbid(principal, action == Action::"call_tool", resource in Backend::"context7") when { principal has thv_client_id && principal.thv_client_id like "automation:*" && !(resource has readOnlyHint && resource.readOnlyHint == true) };',
+  ].join("\n");
+  const calls = page({
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g5" }, { status: 201 }),
+    "POST /api/admin/mcp/policy/preview": {
+      cedar,
+      valid: true,
+      errors: [],
+      diff: { added: [cedar.split("\n")[1]], removed: [] },
+    },
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Add a grant", "subjectType").value = "all";
+  field(c, "Add a grant", "backend").value = "context7";
+  field(c, "Add a grant", "effect").value = "forbid";
+  field(c, "Add a grant", "clientKind").value = "automation";
+  field(c, "Add a grant", "readOnlyOnly").checked = true;
+  await act(async () => button(c, "Add grant").click());
+  const sent = calls.find(
+    (r) => r.method === "POST" && r.url.endsWith("/mcp/grants"),
+  ) as Request;
+  expect(await sent.json()).toEqual({
+    subjectType: "all",
+    subject: null,
+    backend: "context7",
+    tool: null,
+    effect: "forbid",
+    actions: ["call"],
+    conditions: { clientKind: "automation", readOnlyOnly: true },
+  });
+
+  await act(async () => button(c, "Preview").click());
+  const shown = c.querySelector(
+    '[aria-label="Added policies"] pre',
+  )?.textContent;
+  expect(shown).toContain('principal.thv_client_id like "automation:*"');
+  expect(shown).toContain("readOnlyHint");
+});
+
+it("after a failed restore, Re-apply re-applies the last applied version", async () => {
+  vi.useFakeTimers();
+  const calls = page({
+    "GET /api/admin/mcp/policy/versions": {
+      versions: [version(7, "unknown", "apply_failed"), ...VERSIONS.versions],
+    },
+    "POST /api/admin/mcp/policy/versions/6/apply": () =>
+      Response.json({ versionId: 6, status: "pending" }, { status: 202 }),
+    "GET /api/admin/mcp/policy/versions/6": () => version(6, "applied"),
+  });
+  const c = await at("/admin/mcp");
+  expect(button(c, "Re-apply version 5")).toBeUndefined();
+  vi.stubGlobal(
+    "confirm",
+    vi.fn(() => true),
+  );
+  await act(async () => button(c, "Re-apply version 6").click());
+  expect(window.confirm).toHaveBeenCalledWith(
+    expect.stringContaining("drops every open MCP session"),
+  );
+  expect(
+    calls.some(
+      (r) => r.method === "POST" && r.url.endsWith("/versions/6/apply"),
+    ),
+  ).toBe(true);
+  expect(statusText(c)).toContain("Applying version 6…");
+  await tick(2000);
+  expect(statusText(c)).toContain("Version 6 applied.");
+});
+
+it("Re-apply shows only when the newest version is unknown", async () => {
+  page();
+  const c = await at("/admin/mcp");
+  expect(button(c, "Re-apply version 6")).toBeUndefined();
+});
+
+it.each([
+  ["interrupted", "the server restarted during the apply"],
+  ["apply_failed", "the apply failed on the server"],
+])("unknown %s says what happened", async (error, said) => {
+  vi.useFakeTimers();
+  page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": statuses(["unknown", error]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  await tick(2000);
+  expect(alertText(c)).toContain(`Apply state unknown: ${said}`);
+});
+
+it("an invalid cedar_parse version says vMCP was not changed", async () => {
+  vi.useFakeTimers();
+  page({
+    "POST /api/admin/mcp/policy/publish": accepted,
+    "GET /api/admin/mcp/policy/versions/7": statuses([
+      "invalid",
+      "cedar_parse: unexpected token",
+    ]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  await tick(2000);
+  const text = alertText(c).join(" ");
+  expect(text).toContain("cedar_parse: unexpected token");
+  expect(text).toContain("vMCP was not changed.");
+  expect(text).not.toContain("sent back");
+});
+
+it("a failed backends load does not list every grant as gone", async () => {
+  const calls = page({
+    "GET /api/admin/mcp/backends": () => refuse(500, "internal_error"),
+    "POST /api/admin/mcp/policy/publish": accepted,
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  expect(
+    c.querySelector('[aria-label="Grants on missing backends"]'),
+  ).toBeNull();
+  expect(calls.some((r) => r.url.endsWith("/policy/publish"))).toBe(true);
+});
+
+it("publish 409 reloads and polls the other admin's pending version", async () => {
+  vi.useFakeTimers();
+  let loads = 0;
+  const calls = page({
+    "GET /api/admin/mcp/policy/versions": () =>
+      ++loads === 1
+        ? VERSIONS
+        : { versions: [version(7, "pending"), ...VERSIONS.versions] },
+    "POST /api/admin/mcp/policy/publish": () =>
+      refuse(409, "publish_in_progress"),
+    "GET /api/admin/mcp/policy/versions/7": statuses(["pending"]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  expect(alertText(c)).toContain("A publish is already running");
+  expect(statusText(c)).toContain("Applying version 7…");
+  await tick(2000);
+  expect(polls(calls)).toBe(1);
+});
+
+it("Preview and Test as user do not reload the page", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/policy/preview": {
+      cedar: "",
+      valid: true,
+      errors: [],
+      diff: { added: [], removed: [] },
+    },
+    "POST /api/admin/mcp/policy/dry-run": { decision: "deny", policyIds: [] },
+  });
+  const c = await at("/admin/mcp");
+  const loads = () =>
+    calls.filter((r) => new URL(r.url).pathname === "/api/admin/mcp/grants")
+      .length;
+  const before = loads();
+  await act(async () => button(c, "Preview").click());
+  field(c, "Test as user", "backend").value = "context7";
+  field(c, "Test as user", "tool").value = "resolve-library-id";
+  await act(async () => button(c, "Test").click());
+  expect(form(c, "Test as user")?.querySelector("output")?.textContent).toBe(
+    "deny",
+  );
+  expect(loads()).toBe(before);
+});
+
+it("the allow-list form adds an automation permit", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g6" }, { status: 201 }),
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Add to the automation allow-list", "backend").value = "context7";
+  field(c, "Add to the automation allow-list", "tool").value = "query-docs";
+  await act(async () => button(c, "Add to allow-list").click());
+  const sent = calls.find(
+    (r) => r.method === "POST" && r.url.endsWith("/mcp/grants"),
+  ) as Request;
+  expect(await sent.json()).toEqual({
+    subjectType: "all",
+    subject: null,
+    backend: "context7",
+    tool: "query-docs",
+    effect: "permit",
+    actions: ["call"],
+    conditions: { clientKind: "automation" },
+  });
+});

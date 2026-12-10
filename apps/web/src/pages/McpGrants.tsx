@@ -1,0 +1,706 @@
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { errorText } from "../api/admin";
+import { ApiError, api, post, send } from "../api/client";
+
+type ClientKind = "desktop" | "cli" | "workspace" | "automation";
+type Grant = {
+  id: string;
+  subjectType: "user" | "group" | "all";
+  subject: string | null;
+  backend: string;
+  tool: string | null;
+  effect: "permit" | "forbid";
+  actions: ("call" | "read")[];
+  conditions: { clientKind?: ClientKind; readOnlyOnly?: boolean };
+  createdBy: string;
+};
+type Backend = { id: string; title: string };
+// The body of P4's `view` (`mcp/policy/admin-routes.ts`), which exports no type.
+type PolicyVersionView = {
+  version: number;
+  status:
+    | "draft"
+    | "pending"
+    | "applied"
+    | "invalid"
+    | "unknown"
+    | "rolled_back"
+    | "superseded";
+  error: string | null;
+  sha256: string;
+  createdBy: string;
+  createdAt: string;
+  appliedAt: string | null;
+};
+type Preview = {
+  cedar: string;
+  valid: boolean;
+  errors: string[];
+  diff: { added: string[]; removed: string[] };
+};
+type DryRun = { decision: "allow" | "deny"; policyIds: string[] };
+type Outcome = { role: "status" | "alert"; text: string };
+
+const POLL_MS = 2000;
+// 150 s: an apply plus its restore can stay pending for about 240 s.
+const POLL_LIMIT = 75;
+const CLIENT_KINDS: ClientKind[] = [
+  "desktop",
+  "cli",
+  "workspace",
+  "automation",
+];
+const COMPOSITES = ["search_capabilities", "execute_capability"];
+
+const NOT_CONNECTED = "MCP is not connected to a cluster on this server";
+const TEXT: Record<string, string> = {
+  cluster_unavailable: NOT_CONNECTED,
+  publish_in_progress: "A publish is already running",
+  not_found: "Not found",
+};
+const RESTARTS = "restarts vMCP and drops every open MCP session.";
+const BATCHED = "Grant edits since the last publish all go live together.";
+// A rollback re-applies that version's stored policy and leaves mcp_grants alone.
+const GRANTS_KEPT =
+  "The grants list is not changed, so the next publish applies the grants as listed.";
+const UNKNOWN: Record<string, string> = {
+  interrupted: "the server restarted during the apply",
+  apply_failed: "the apply failed on the server",
+};
+
+const when = (iso: string | null) =>
+  iso === null
+    ? "—"
+    : new Date(iso).toLocaleString(undefined, { timeZoneName: "short" });
+const target = (g: Pick<Grant, "backend" | "tool">) =>
+  `${g.backend}${g.tool === null ? " (all tools)" : ` / ${g.tool}`}`;
+const rowName = (g: Pick<Grant, "subject" | "backend" | "tool">) =>
+  `${g.subject ?? "everyone"} on ${target(g)}`;
+const isAllowListEntry = (g: Grant) =>
+  g.effect === "permit" && g.conditions.clientKind === "automation";
+const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
+
+function outcomeOf(v: PolicyVersionView): Outcome {
+  if (v.status === "applied") {
+    return { role: "status", text: `Version ${v.version} applied.` };
+  }
+  if (v.status === "invalid") {
+    // A Cedar parse failure stops before vMCP is touched; any other failure restores the last applied version.
+    const after = v.error?.startsWith("cedar_parse:")
+      ? "vMCP was not changed."
+      : "vMCP was sent back to the last applied version; see Audit (mcp.policy.rolled_back or mcp.policy.unknown) for whether that worked.";
+    return {
+      role: "alert",
+      text: `This version was not applied: ${v.error ?? "no reason given"}. ${after}`,
+    };
+  }
+  if (v.status === "unknown") {
+    return {
+      role: "alert",
+      text: `Apply state unknown: ${UNKNOWN[v.error ?? ""] ?? v.error ?? "no reason given"}`,
+    };
+  }
+  return { role: "status", text: `Version ${v.version} is ${v.status}.` };
+}
+
+/** MCP Grants: grant edits, the draft preview, publish and rollback, and test-as-user. */
+export function McpGrants() {
+  const [grants, setGrants] = useState<Grant[] | null>(null);
+  // null until loaded, so a failed load never reads as "every backend is gone".
+  const [backends, setBackends] = useState<Backend[] | null>(null);
+  const [versions, setVersions] = useState<PolicyVersionView[]>([]);
+  const [users, setUsers] = useState<{ id: string; email: string }[]>([]);
+  const [disconnected, setDisconnected] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [gone, setGone] = useState<Grant[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState<number | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [dryRun, setDryRun] = useState<DryRun | null>(null);
+
+  // Only the newest load may write state; an older answer arriving late is dropped.
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++latest.current;
+    const [g, b, v, u] = await Promise.allSettled([
+      api<{ grants: Grant[] }>("/api/admin/mcp/grants"),
+      api<{ backends: Backend[] }>("/api/admin/mcp/backends"),
+      api<{ versions: PolicyVersionView[] }>("/api/admin/mcp/policy/versions"),
+      // shortcut: the first page (50) of the directory only; add search when orgs outgrow it.
+      api<{ users: { id: string; email: string }[] }>("/api/admin/users"),
+    ]);
+    if (mine !== latest.current) return;
+    const failed = [g, b, v, u].flatMap((r) =>
+      r.status === "rejected" ? [r.reason] : [],
+    );
+    setDisconnected(
+      failed.some(
+        (e) => e instanceof ApiError && e.code === "cluster_unavailable",
+      ),
+    );
+    setErrors(failed.map((e) => errorText(e, TEXT)));
+    if (g.status === "fulfilled") setGrants(g.value.grants);
+    if (b.status === "fulfilled") setBackends(b.value.backends);
+    if (u.status === "fulfilled") setUsers(u.value.users);
+    if (v.status === "fulfilled") {
+      setVersions(v.value.versions);
+      const pending = v.value.versions.find((x) => x.status === "pending");
+      if (pending !== undefined) setRunning((r) => r ?? pending.version);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (running === null) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let polls = 0;
+    const finish = (o: Outcome) => {
+      setOutcome(o);
+      setRunning(null);
+    };
+    const poll = async () => {
+      polls += 1;
+      let v: PolicyVersionView;
+      try {
+        v = await api<PolicyVersionView>(
+          `/api/admin/mcp/policy/versions/${running}`,
+        );
+      } catch (e) {
+        if (!stopped) finish({ role: "alert", text: errorText(e, TEXT) });
+        return;
+      }
+      if (stopped) return;
+      if (v.status !== "pending") {
+        finish(outcomeOf(v));
+        void load();
+      } else if (polls >= POLL_LIMIT) {
+        finish({ role: "status", text: "Still applying; check back" });
+      } else {
+        timer = setTimeout(poll, POLL_MS);
+      }
+    };
+    setOutcome(null);
+    timer = setTimeout(poll, POLL_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [running, load]);
+
+  // A refusal shows as the page error. A write reloads either way: a 409 means another admin's apply is now pending.
+  async function act(fn: () => Promise<string | null>, reload = true) {
+    setBusy(true);
+    setNotice(null);
+    setError(null);
+    setGone([]);
+    try {
+      setNotice(await fn());
+    } catch (e) {
+      setError(errorText(e, TEXT));
+    } finally {
+      if (reload) await load();
+      setBusy(false);
+    }
+  }
+
+  function ask(question: string, fn: () => Promise<string | null>) {
+    if (window.confirm(question)) void act(fn);
+  }
+
+  // Grants on a backend P4's sync has since removed; the server's message names only the first.
+  const goneFrom = (list: Backend[]) => {
+    const ids = new Set(list.map((b) => b.id));
+    return (grants ?? []).filter((g) => !ids.has(g.backend));
+  };
+
+  async function startApply(path: string) {
+    try {
+      const r = await post<{ versionId: number; status: string }>(path, {});
+      if (r.status === "pending") {
+        setRunning(r.versionId);
+        return null;
+      }
+      return `Nothing changed; version ${r.versionId} is already applied.`;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "unknown_backend") {
+        const fresh = await api<{ backends: Backend[] }>(
+          "/api/admin/mcp/backends",
+        );
+        setGone(goneFrom(fresh.backends));
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  function publish() {
+    const missing = backends === null ? [] : goneFrom(backends);
+    if (missing.length > 0) return setGone(missing);
+    ask(`Publish the current grants? Publishing ${RESTARTS} ${BATCHED}`, () =>
+      startApply("/api/admin/mcp/policy/publish"),
+    );
+  }
+
+  // Re-apply is a rollback to the applied row, after a failed restore left vMCP's state unknown.
+  function applyStored(v: number, verb: "Roll back to" | "Re-apply") {
+    ask(`${verb} version ${v}? This ${RESTARTS} ${GRANTS_KEPT}`, () =>
+      startApply(`/api/admin/mcp/policy/versions/${v}/apply`),
+    );
+  }
+
+  function addGrant(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const body = {
+      subjectType: text(f, "subjectType"),
+      subject: text(f, "subjectType") === "all" ? null : text(f, "subject"),
+      backend: text(f, "backend"),
+      tool: text(f, "tool") || null,
+      effect: text(f, "effect"),
+      actions: f.getAll("actions"),
+      conditions: {
+        ...(text(f, "clientKind") !== "" && {
+          clientKind: text(f, "clientKind"),
+        }),
+        ...(f.get("readOnlyOnly") !== null && { readOnlyOnly: true }),
+      },
+    };
+    if (body.subject === "") return setError("Name the user or group.");
+    if (body.actions.length === 0) return setError("Pick at least one action.");
+    const form = e.currentTarget;
+    void act(async () => {
+      await post("/api/admin/mcp/grants", body);
+      form.reset();
+      return "Grant added. Publish to apply it.";
+    });
+  }
+
+  function remove(g: Grant) {
+    ask(
+      `Remove ${rowName(g)}? It stays live until the next publish.`,
+      async () => {
+        await send(`/api/admin/mcp/grants/${encodeURIComponent(g.id)}`, {
+          method: "DELETE",
+        });
+        return "Grant removed. Publish to apply it.";
+      },
+    );
+  }
+
+  function showPreview() {
+    void act(async () => {
+      setPreview(await post<Preview>("/api/admin/mcp/policy/preview", {}));
+      return null;
+    }, false);
+  }
+
+  function testAsUser(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const backend = text(f, "backend") || null;
+    const tool = text(f, "tool");
+    if ((backend === null) !== COMPOSITES.includes(tool)) {
+      return setError(
+        "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.",
+      );
+    }
+    const automationId = text(f, "automationId");
+    setDryRun(null);
+    void act(async () => {
+      setDryRun(
+        await post<DryRun>("/api/admin/mcp/policy/dry-run", {
+          userId: text(f, "userId"),
+          clientKind: text(f, "clientKind"),
+          ...(automationId !== "" && { automationId }),
+          backend,
+          tool,
+          action: text(f, "action"),
+          annotations:
+            f.get("readOnlyHint") !== null ? { readOnlyHint: true } : {},
+          version: "draft",
+        }),
+      );
+      return null;
+    }, false);
+  }
+
+  if (disconnected) {
+    return (
+      <main className="wide">
+        <h1>MCP Grants</h1>
+        <p role="alert">{NOT_CONNECTED}</p>
+      </main>
+    );
+  }
+
+  const listed = grants?.filter((g) => !isAllowListEntry(g)) ?? [];
+  const allowList = grants?.filter(isAllowListEntry) ?? [];
+  const locked = busy || running !== null;
+  const backendOptions = (backends ?? []).map((b) => (
+    <option key={b.id} value={b.id}>
+      {b.id}
+    </option>
+  ));
+  const kindOptions = CLIENT_KINDS.map((k) => (
+    <option key={k} value={k}>
+      {k}
+    </option>
+  ));
+  const del = (g: Grant) => (
+    <button
+      type="button"
+      className="secondary"
+      aria-label={`Delete ${rowName(g)}`}
+      disabled={busy}
+      onClick={() => remove(g)}
+    >
+      Delete
+    </button>
+  );
+  const reapply =
+    versions[0]?.status === "unknown"
+      ? versions.find((v) => v.status === "applied")?.version
+      : undefined;
+  const noBackends = !backends?.length;
+
+  return (
+    <main className="wide">
+      <h1>MCP Grants</h1>
+      {errors.map((m) => (
+        <p role="alert" key={m}>
+          {m}
+        </p>
+      ))}
+      {error !== null && <p role="alert">{error}</p>}
+      {gone.length > 0 && (
+        <div role="alert">
+          <p>
+            Nothing was published. These grants name a backend that is no longer
+            synced; remove them first:
+          </p>
+          <ul aria-label="Grants on missing backends">
+            {gone.map((g) => (
+              <li key={g.id}>{rowName(g)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {notice !== null && <p role="status">{notice}</p>}
+      {running !== null && <p role="status">Applying version {running}…</p>}
+      {outcome !== null && <p role={outcome.role}>{outcome.text}</p>}
+
+      {grants === null ? (
+        errors.length === 0 && <p role="status">Loading</p>
+      ) : (
+        <>
+          <h2>Grants</h2>
+          {listed.length === 0 ? (
+            <p>No grants yet</p>
+          ) : (
+            <table aria-label="Grants">
+              <thead>
+                <tr>
+                  <th>Subject</th>
+                  <th>Backend</th>
+                  <th>Tool</th>
+                  <th>Effect</th>
+                  <th>Actions</th>
+                  <th>Client</th>
+                  <th>Added by</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {listed.map((g) => (
+                  <tr key={g.id}>
+                    <td>
+                      {g.subjectType === "all"
+                        ? "everyone"
+                        : `${g.subjectType} ${g.subject}`}
+                    </td>
+                    <td>{g.backend}</td>
+                    <td>{g.tool ?? "all tools"}</td>
+                    <td>{g.effect}</td>
+                    <td>{g.actions.join(", ")}</td>
+                    <td>
+                      {g.conditions.clientKind ?? "any"}
+                      {g.conditions.readOnlyOnly && ", unless read-only"}
+                    </td>
+                    <td>{g.createdBy}</td>
+                    <td>
+                      {g.createdBy === "system"
+                        ? "Seeded by P4; re-added on the next backend sync"
+                        : del(g)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <form aria-label="Add a grant" onSubmit={addGrant}>
+            <fieldset>
+              <legend>Add a grant</legend>
+              <label>
+                Subject
+                <select name="subjectType" defaultValue="group">
+                  <option value="group">Group</option>
+                  <option value="user">User (Pocket ID sub)</option>
+                  <option value="all">Everyone</option>
+                </select>
+              </label>
+              <label>
+                Group or user
+                <input name="subject" />
+              </label>
+              <label>
+                Backend
+                <select name="backend" required>
+                  {backendOptions}
+                </select>
+              </label>
+              <label>
+                Tool (empty for every tool)
+                <input name="tool" />
+              </label>
+              <label>
+                Effect
+                <select name="effect" defaultValue="permit">
+                  <option value="permit">permit</option>
+                  <option value="forbid">forbid</option>
+                </select>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  name="actions"
+                  value="call"
+                  defaultChecked
+                />
+                Call tools
+              </label>
+              <label>
+                <input type="checkbox" name="actions" value="read" />
+                Read (list) tools
+              </label>
+              <label>
+                Client
+                <select name="clientKind" defaultValue="">
+                  <option value="">Any</option>
+                  {kindOptions}
+                </select>
+              </label>
+              <label>
+                <input type="checkbox" name="readOnlyOnly" />
+                Only tools that are not read-only (a forbid on automations)
+              </label>
+              <button type="submit" disabled={busy || noBackends}>
+                Add grant
+              </button>
+            </fieldset>
+          </form>
+          <h2>Automation allow-list</h2>
+          <p className="hint">
+            An entry only exempts a tool from the automation guardrail. It
+            grants nothing: the automation's owner still needs a user or group
+            grant.
+          </p>
+          {allowList.length > 0 && (
+            <ul aria-label="Automation allow-list">
+              {allowList.map((g) => (
+                <li key={g.id}>
+                  {target(g)} {del(g)}
+                </li>
+              ))}
+            </ul>
+          )}
+          <form
+            aria-label="Add to the automation allow-list"
+            onSubmit={addGrant}
+          >
+            <fieldset>
+              <legend>Add to the automation allow-list</legend>
+              <input type="hidden" name="subjectType" value="all" />
+              <input type="hidden" name="effect" value="permit" />
+              <input type="hidden" name="actions" value="call" />
+              <input type="hidden" name="clientKind" value="automation" />
+              <label>
+                Backend
+                <select name="backend" required>
+                  {backendOptions}
+                </select>
+              </label>
+              <label>
+                Tool (empty for every tool)
+                <input name="tool" />
+              </label>
+              <button
+                type="submit"
+                className="secondary"
+                disabled={busy || noBackends}
+              >
+                Add to allow-list
+              </button>
+            </fieldset>
+          </form>
+          <h2>Publish</h2>
+          <p className="hint">
+            Publishing {RESTARTS} {BATCHED}
+          </p>
+          <button type="button" disabled={busy} onClick={showPreview}>
+            Preview
+          </button>{" "}
+          <button type="button" disabled={locked} onClick={publish}>
+            Publish
+          </button>
+          {preview !== null && (
+            <section aria-label="Preview">
+              <p>
+                {preview.valid
+                  ? "The draft policy parses."
+                  : `The draft policy does not parse: ${preview.errors.join("; ")}`}
+              </p>
+              <section aria-label="Added policies">
+                <h3>Added against the applied version</h3>
+                <pre>{preview.diff.added.join("\n") || "None"}</pre>
+              </section>
+              <section aria-label="Removed policies">
+                <h3>Removed</h3>
+                <pre>{preview.diff.removed.join("\n") || "None"}</pre>
+              </section>
+              <details>
+                <summary>Full draft policy</summary>
+                <pre>{preview.cedar}</pre>
+              </details>
+            </section>
+          )}
+          <h2>Versions</h2>
+          <table aria-label="Policy versions">
+            <thead>
+              <tr>
+                <th>Version</th>
+                <th>Status</th>
+                <th>Error</th>
+                <th>Created</th>
+                <th>Applied</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {versions.map((v) => (
+                <tr key={v.version}>
+                  <td>{v.version}</td>
+                  <td>{v.status}</td>
+                  <td>{v.error ?? ""}</td>
+                  <td>
+                    {when(v.createdAt)} by {v.createdBy}
+                  </td>
+                  <td>{when(v.appliedAt)}</td>
+                  <td>
+                    {(v.status === "superseded" ||
+                      v.status === "rolled_back") && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-label={`Roll back to version ${v.version}`}
+                        disabled={locked}
+                        onClick={() => applyStored(v.version, "Roll back to")}
+                      >
+                        Roll back
+                      </button>
+                    )}
+                    {v.version === reapply && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-label={`Re-apply version ${v.version}`}
+                        disabled={locked}
+                        onClick={() => applyStored(v.version, "Re-apply")}
+                      >
+                        Re-apply
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <form aria-label="Test as user" onSubmit={testAsUser}>
+            <fieldset>
+              <legend>Test as user</legend>
+              <p className="hint">
+                Runs against the draft (the grants as listed).
+                search_capabilities and execute_capability are always allowed
+                for every member; test them with no backend.
+              </p>
+              <label>
+                User
+                <select name="userId" required>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.email}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Client
+                <select name="clientKind" defaultValue="desktop">
+                  {kindOptions}
+                </select>
+              </label>
+              <label>
+                Automation ID (automation only)
+                <input name="automationId" />
+              </label>
+              <label>
+                Backend
+                <select name="backend" defaultValue="">
+                  <option value="">None (a composite tool)</option>
+                  {backendOptions}
+                </select>
+              </label>
+              <label>
+                Tool
+                <input name="tool" required />
+              </label>
+              <label>
+                Action
+                <select name="action" defaultValue="call">
+                  <option value="call">call</option>
+                  <option value="read">read</option>
+                </select>
+              </label>
+              <label>
+                <input type="checkbox" name="readOnlyHint" />
+                The tool says it is read-only
+              </label>
+              <button type="submit" disabled={busy}>
+                Test
+              </button>
+              {dryRun !== null && (
+                <output>
+                  {dryRun.decision}
+                  {dryRun.policyIds.length > 0 &&
+                    ` (${dryRun.policyIds.join(", ")})`}
+                </output>
+              )}
+            </fieldset>
+          </form>
+        </>
+      )}
+    </main>
+  );
+}
