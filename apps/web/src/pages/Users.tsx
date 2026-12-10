@@ -26,7 +26,9 @@ const TEXT: Record<string, string> = {
   sync_implausible:
     "Pocket ID listed nobody in the members group, so nothing was changed.",
   pocket_id_unavailable: "Pocket ID did not answer. Try again shortly.",
-  username_taken: "A user with that email or username already exists.",
+  email_taken: "A user with that email already exists.",
+  username_taken:
+    "A user already has the username this email gives (the part before the @).",
   pocket_id_rejected:
     "Pocket ID refused the request. Check the email and names.",
 };

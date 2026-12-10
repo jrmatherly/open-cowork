@@ -142,7 +142,7 @@ test("createUser posts the user with its groups and returns the id", async () =>
     apiKey: "k",
     fetch: async (input, init) => {
       calls.push(new Request(input, init));
-      return Response.json({ id: "new-id", username: "ann" }, { status: 201 });
+      return Response.json({ id: U2, username: "ann" }, { status: 201 });
     },
   });
   const user = {
@@ -152,7 +152,7 @@ test("createUser posts the user with its groups and returns the id", async () =>
     username: "ann",
     userGroupIds: ["g1"],
   };
-  expect(await a.createUser(user)).toEqual({ id: "new-id" });
+  expect(await a.createUser(user)).toEqual({ id: U2 });
   const req = calls[0] as Request;
   expect([req.method, new URL(req.url).pathname]).toEqual([
     "POST",
@@ -160,24 +160,74 @@ test("createUser posts the user with its groups and returns the id", async () =>
   ]);
   expect(req.headers.get("x-api-key")).toBe("k");
   expect(req.headers.get("content-type")).toBe("application/json");
-  expect(await req.json()).toEqual(user);
+  expect(await req.json()).toEqual({ ...user, displayName: "Ann Lee" });
 });
 
-test("createUser throws PocketIdError 409 on a taken username", async () => {
+test("createUser sends a displayName with no trailing space when lastName is empty", async () => {
+  const bodies: unknown[] = [];
   const a = createPocketIdAdmin({
     issuer: ISS,
     apiKey: "k",
-    fetch: async () => Response.json({ error: "taken" }, { status: 409 }),
+    fetch: async (input, init) => {
+      bodies.push(await new Request(input, init).json());
+      return Response.json({ id: U2 }, { status: 201 });
+    },
   });
-  await expect(
-    a.createUser({
-      email: "a@x.test",
-      firstName: "A",
-      lastName: "",
-      username: "a",
-      userGroupIds: [],
-    }),
-  ).rejects.toMatchObject({ status: 409 });
+  await a.createUser({
+    email: "a@x.test",
+    firstName: "Ann",
+    lastName: "",
+    username: "a",
+    userGroupIds: [],
+  });
+  expect(bodies[0]).toMatchObject({ displayName: "Ann" });
+});
+
+test("createUser throws inconsistent when the answer has no id", async () => {
+  for (const body of [{}, { id: "" }, { id: 7 }, { id: "u-1" }]) {
+    const a = createPocketIdAdmin({
+      issuer: ISS,
+      apiKey: "k",
+      fetch: async () => Response.json(body, { status: 201 }),
+    });
+    await expect(
+      a.createUser({
+        email: "a@x.test",
+        firstName: "A",
+        lastName: "",
+        username: "a",
+        userGroupIds: [],
+      }),
+    ).rejects.toMatchObject({ status: "inconsistent" });
+  }
+});
+
+test("createUser throws PocketIdError 409 with the property in use", async () => {
+  for (const property of ["email", "username"]) {
+    const a = createPocketIdAdmin({
+      issuer: ISS,
+      apiKey: "k",
+      // Pocket ID v2.19.3's AlreadyInUseError body.
+      fetch: async () =>
+        Response.json(
+          {
+            error: `${property} is already in use`,
+            code: "already_in_use",
+            details: { property },
+          },
+          { status: 409 },
+        ),
+    });
+    await expect(
+      a.createUser({
+        email: "a@x.test",
+        firstName: "A",
+        lastName: "",
+        username: "a",
+        userGroupIds: [],
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "already_in_use", property });
+  }
 });
 
 test("listGroups pages through /api/user-groups", async () => {
@@ -222,11 +272,11 @@ test("setUserGroups puts the group ids", async () => {
       return Response.json({});
     },
   });
-  await a.setUserGroups("u-1", ["g1", "g2"]);
+  await a.setUserGroups(U2, ["g1", "g2"]);
   const req = calls[0] as Request;
   expect([req.method, new URL(req.url).pathname]).toEqual([
     "PUT",
-    "/api/users/u-1/user-groups",
+    `/api/users/${U2}/user-groups`,
   ]);
   expect(await req.json()).toEqual({ userGroupIds: ["g1", "g2"] });
 });
@@ -241,7 +291,7 @@ test("setUserGroups refuses an id that is not one, before any call", async () =>
       return Response.json({});
     },
   });
-  for (const id of ["..", ".", "a/b", "u 1", ""]) {
+  for (const id of ["..", ".", "a/b", "u 1", "", "abc", "u-1", `${U2}x`]) {
     await expect(a.setUserGroups(id, [])).rejects.toMatchObject({
       status: 404,
     });
@@ -257,7 +307,7 @@ test("getUser reads one user and refuses an id that is not one", async () => {
     fetch: async (input) => {
       calls.push(new URL(String(input)).pathname);
       return Response.json({
-        id: "u-1",
+        id: U2,
         email: "a@x.test",
         username: "a",
         firstName: "A",
@@ -267,9 +317,10 @@ test("getUser reads one user and refuses an id that is not one", async () => {
       });
     },
   });
-  expect((await a.getUser("u-1")).groups).toEqual([
+  expect((await a.getUser(U2.toUpperCase())).groups).toEqual([
     { id: "g1", name: "n1", friendlyName: "F1" },
   ]);
   await expect(a.getUser("..")).rejects.toMatchObject({ status: 404 });
-  expect(calls).toEqual(["/api/users/u-1"]);
+  await expect(a.getUser("abc")).rejects.toMatchObject({ status: 404 });
+  expect(calls).toEqual([`/api/users/${U2.toUpperCase()}`]);
 });

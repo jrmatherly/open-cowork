@@ -5,7 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireAdmin } from "../http/principal.js";
 import { liveGroups } from "../identity/access.js";
-import { PocketIdError } from "../identity/pocket-id.js";
+import { PocketIdError, USER_ID } from "../identity/pocket-id.js";
 import { syncNow } from "../identity/sync.js";
 import { adminWrite } from "./audit-write.js";
 
@@ -13,6 +13,7 @@ const PAGE = 50;
 
 // Every refused sync and failed Pocket ID call, as it answers over HTTP.
 const REFUSED = {
+  email_taken: [409, "email_taken"],
   fetch_failed: [502, "pocket_id_unavailable"],
   implausible: [409, "sync_implausible"],
   running: [409, "sync_running"],
@@ -35,13 +36,12 @@ const GroupsBody = z.object({ groups: GroupNames });
 // Postgres refuses a NUL in text, which would answer as a 500.
 const NoNul = z.string().regex(/^[^\0]*$/);
 const Cursor = z.tuple([NoNul, NoNul]);
-const POCKET_ID = /^[A-Za-z0-9-]+$/;
 
 /**
  * The email's local part, lower-cased and cut to 50, keeping only a-z, 0-9,
  * `.`, `_` and `-`, never at either end.
- * shortcut: a subset chosen without Pocket ID v2.19.3's `username` validator
- * at hand; widen it to that validator once it is re-read.
+ * shortcut: a strict subset of Pocket ID v2.19.3's `username` rule, checked
+ * against backend/internal/dto/validations.go:25; re-check it on a Pocket ID upgrade.
  */
 export function usernameOf(email: string): string {
   return email
@@ -263,17 +263,23 @@ export function userRoutes(deps: ServerDeps): Hono<AppEnv> {
       },
       async () => {
         const userGroupIds = await pocket(deps, () => groupIds(deps, groups));
-        return pocket(
-          deps,
-          () =>
-            deps.pocketId.createUser({
+        return pocket(deps, () =>
+          deps.pocketId
+            .createUser({
               email: b.email,
               firstName: b.firstName,
               lastName: b.lastName,
               username,
               userGroupIds,
+            })
+            .catch((e: unknown) => {
+              if (e instanceof PocketIdError && e.status === 409) {
+                throw refused(
+                  e.property === "email" ? "email_taken" : "username_taken",
+                );
+              }
+              throw e;
             }),
-          { 409: refused("username_taken") },
         );
       },
     );
@@ -282,7 +288,7 @@ export function userRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.put("/api/admin/users/:id/groups", admin, async (c) => {
     const id = c.req.param("id");
-    if (!POCKET_ID.test(id)) throw new HttpError(404, "not_found");
+    if (!USER_ID.test(id)) throw new HttpError(404, "not_found");
     const groups = [...new Set((await readBody(c, GroupsBody)).groups)].sort();
     if (
       id.toLowerCase() ===

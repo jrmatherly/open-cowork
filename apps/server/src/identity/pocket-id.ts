@@ -27,12 +27,16 @@ export interface PocketIdAdmin {
 
 export type PocketGroup = { id: string; name: string; friendlyName: string };
 
-/** `code` is Pocket ID's error code, e.g. `not_signed_in`. */
+/**
+ * `code` is Pocket ID's error code, e.g. `already_in_use`; `property` is its
+ * `details.property`, the field an `already_in_use` names (`email`, `username`).
+ */
 export class PocketIdError extends Error {
   override name = "PocketIdError";
   constructor(
     readonly status: number | "timeout" | "inconsistent",
     readonly code?: string,
+    readonly property?: string,
   ) {
     super(`pocket id ${status}${code === undefined ? "" : ` ${code}`}`);
   }
@@ -77,11 +81,15 @@ const toUser = (u: UserDto): PocketUser => ({
 });
 
 /**
- * `/api/users/<id>`. Pocket ID ids are UUIDs; anything else, `..` included,
- * could resolve the URL to another admin endpoint, so it is an unknown user.
+ * A Pocket ID user id: a UUID. Anything else is an unknown user, never sent:
+ * `..` could resolve the URL to another admin endpoint, and Postgres answers a
+ * non-UUID with a 500, not a 404.
  */
+export const USER_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function userPath(userId: string): string {
-  if (!/^[A-Za-z0-9-]+$/.test(userId)) throw new PocketIdError(404);
+  if (!USER_ID.test(userId)) throw new PocketIdError(404);
   return `/api/users/${userId}`;
 }
 
@@ -111,9 +119,15 @@ export function createPocketIdAdmin(opts: {
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as {
           code?: unknown;
+          details?: { property?: unknown } | null;
         } | null;
         const code = typeof body?.code === "string" ? body.code : undefined;
-        throw new PocketIdError(res.status, code);
+        const property = body?.details?.property;
+        throw new PocketIdError(
+          res.status,
+          code,
+          typeof property === "string" ? property : undefined,
+        );
       }
       const text = await res.text();
       try {
@@ -172,10 +186,18 @@ export function createPocketIdAdmin(opts: {
       }));
     },
     async createUser(u) {
-      const { id } = await call<{ id: string }>(
+      // Pocket ID stores displayName as sent, with no default; its own admin
+      // form sends the full name, and its user list shows it.
+      const displayName = `${u.firstName} ${u.lastName}`.trim();
+      const created = await call<{ id?: unknown } | undefined>(
         new URL("/api/users", opts.issuer),
-        { method: "POST", body: JSON.stringify(u) },
+        { method: "POST", body: JSON.stringify({ ...u, displayName }) },
       );
+      // A lost insert race can answer 201 with an empty user; a non-UUID id could never be edited later.
+      const id = created?.id;
+      if (typeof id !== "string" || !USER_ID.test(id)) {
+        throw new PocketIdError("inconsistent");
+      }
       return { id };
     },
     async setUserGroups(userId, groupIds) {

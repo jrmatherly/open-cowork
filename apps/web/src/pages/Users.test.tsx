@@ -1,6 +1,14 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { at, button, cleanup, ME, serve } from "../test-admin";
+import {
+  alertText,
+  at,
+  button,
+  cleanup,
+  ME,
+  refuse,
+  serve,
+} from "../test-admin";
 
 afterEach(cleanup);
 
@@ -118,4 +126,35 @@ it("Users page returns focus to Edit groups on Cancel", async () => {
   await act(async () => button(c, "Cancel").click());
   expect(c.querySelector("form[aria-labelledby]")).toBeNull();
   expect(document.activeElement).toBe(button(c, "Edit groups for bea@x.test"));
+});
+
+it("Users page says which of email or username is taken", async () => {
+  for (const [error, text] of [
+    ["email_taken", "A user with that email already exists."],
+    [
+      "username_taken",
+      "A user already has the username this email gives (the part before the @).",
+    ],
+  ]) {
+    serve({
+      "GET /api/admin/me": ME,
+      "GET /api/admin/users": { users: [], next: null },
+      "GET /api/admin/groups": { groups: [] },
+      "POST /api/admin/users": refuse(409, error as string),
+    });
+    const c = await at("/admin/users");
+    const form = c.querySelector<HTMLFormElement>(
+      'form[aria-label="New user"]',
+    );
+    for (const [name, value] of [
+      ["email", "ann@x.test"],
+      ["firstName", "Ann"],
+    ]) {
+      (form?.elements.namedItem(name as string) as HTMLInputElement).value =
+        value as string;
+    }
+    await act(async () => button(c, "Create user").click());
+    expect(alertText(c)).toEqual([text]);
+    cleanup();
+  }
 });

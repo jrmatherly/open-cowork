@@ -72,8 +72,12 @@ export function fakePocketIdAdmin(users: MockUser[]): PocketIdAdmin {
     listUsers: async () => structuredClone(people),
     listGroups: async () => structuredClone(groups),
     createUser: async (u) => {
-      if (people.some((p) => p.username === u.username || p.email === u.email))
-        throw new PocketIdError(409);
+      // Pocket ID checks the email before the username.
+      for (const property of ["email", "username"] as const) {
+        if (people.some((p) => p[property] === u[property])) {
+          throw new PocketIdError(409, "already_in_use", property);
+        }
+      }
       const id = randomUUID();
       people.push({
         id,

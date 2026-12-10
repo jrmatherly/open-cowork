@@ -43,6 +43,7 @@ function fakeDirectory() {
     pocketUser(U2, { groups: ["cowork_users", "other_app"] }),
   ];
   const fresh = [U3, U4, U5];
+  // Usernames and emails already in Pocket ID; email is checked first, as there.
   const taken = new Set<string>();
   const calls: Call[] = [];
   const admin: PocketIdAdmin = {
@@ -56,7 +57,11 @@ function fakeDirectory() {
     },
     async createUser(u) {
       calls.push(["createUser", u]);
-      if (taken.has(u.username)) throw new PocketIdError(409);
+      for (const property of ["email", "username"] as const) {
+        if (taken.has(u[property])) {
+          throw new PocketIdError(409, "already_in_use", property);
+        }
+      }
       const id = fresh.shift() as string;
       users.push({
         ...pocketUser(id, { email: u.email }),
@@ -140,6 +145,30 @@ forEachServerEngine(
         result: "error",
         after: { error: "username_taken" },
       });
+    });
+
+    test("create user with a taken email is 409 email_taken", async () => {
+      dir.taken.add("ann@x.test");
+      dir.taken.add("ann");
+      const r = await create("ann@x.test");
+      expect(r.status).toBe(409);
+      expect(await r.json()).toEqual({ error: "email_taken" });
+      expect(await lastAuditOf(db, "admin.user.created")).toMatchObject({
+        result: "error",
+        after: { error: "email_taken" },
+      });
+    });
+
+    test("create user answers username_taken for a 409 that names no property", async () => {
+      deps.pocketId = {
+        ...dir.admin,
+        createUser: async () => {
+          throw new PocketIdError(409);
+        },
+      };
+      const r = await create("gus@x.test");
+      expect(r.status).toBe(409);
+      expect(await r.json()).toEqual({ error: "username_taken" });
     });
 
     test("create user audits admin.user.created with email but no password", async () => {
@@ -244,7 +273,7 @@ forEachServerEngine(
     });
 
     test("put groups for an id that is no Pocket ID id is 404 before any read", async () => {
-      for (const id of ["a%00b", "a.b", "a%20b"]) {
+      for (const id of ["a%00b", "a.b", "a%20b", "abc", "%2E%2E", `${U2}0`]) {
         const r = await call("PUT", `/api/admin/users/${id}/groups`, {
           groups: ["cowork_users"],
         });
@@ -267,7 +296,7 @@ forEachServerEngine(
     });
 
     test("put groups for a user Pocket ID does not know is 404", async () => {
-      const r = await call("PUT", "/api/admin/users/nobody/groups", {
+      const r = await call("PUT", `/api/admin/users/${U5}/groups`, {
         groups: ["cowork_users"],
       });
       expect(r.status).toBe(404);
