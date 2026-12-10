@@ -26,6 +26,8 @@ const TEXT: Record<string, string> = {
     "Pocket ID listed nobody in the members group, so nothing was changed.",
   pocket_id_unavailable: "Pocket ID did not answer. Try again shortly.",
   username_taken: "A user with that email or username already exists.",
+  pocket_id_rejected:
+    "Pocket ID refused the request. Check the email and names.",
 };
 
 const message = (e: unknown) =>
@@ -41,6 +43,7 @@ export function Users() {
   const [next, setNext] = useState<string | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,29 +54,49 @@ export function Users() {
     const mine = ++latest.current;
     const qs = new URLSearchParams({ q: query });
     if (cursor !== undefined) qs.set("cursor", cursor);
-    try {
-      // Group counts change only with a write or a sync, never with "More".
-      const [page, g] = await Promise.all([
-        api<Page>(`/api/admin/users?${qs}`),
-        cursor === undefined
-          ? api<{ groups: Group[] }>("/api/admin/groups")
-          : undefined,
-      ]);
-      if (mine !== latest.current) return;
+    // Group counts change only with a write or a sync, never with "More".
+    // Settled apart: Pocket ID being down must not hide the synced users.
+    const [page, g] = await Promise.allSettled([
+      api<Page>(`/api/admin/users?${qs}`),
+      cursor === undefined
+        ? api<{ groups: Group[] }>("/api/admin/groups")
+        : undefined,
+    ]);
+    if (mine !== latest.current) return;
+    if (page.status === "fulfilled") {
       setUsers((u) =>
-        cursor === undefined ? page.users : [...(u ?? []), ...page.users],
+        cursor === undefined
+          ? page.value.users
+          : [...(u ?? []), ...page.value.users],
       );
-      setNext(page.next);
-      if (g !== undefined) setGroups(g.groups);
+      setNext(page.value.next);
       setError(null);
-    } catch (e) {
-      if (mine === latest.current) setError(message(e));
+    } else {
+      setError(message(page.reason));
+    }
+    if (g.status === "rejected") {
+      setGroupsError(`Groups: ${message(g.reason)}`);
+    } else if (g.value !== undefined) {
+      setGroups(g.value.groups);
+      setGroupsError(null);
     }
   }, []);
 
   useEffect(() => {
     void load("");
   }, [load]);
+
+  // Focus follows the editor: into its heading on open, back to the opening button on close.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (editing !== null) {
+      heading.current?.focus();
+    } else {
+      opener.current?.focus();
+      opener.current = null;
+    }
+  }, [editing]);
 
   // Runs one write, then reloads the list from the start.
   async function act(fn: () => Promise<string>) {
@@ -139,23 +162,28 @@ export function Users() {
     });
   }
 
-  const groupBoxes = (checked: string[]) =>
-    groups.map((g) => (
-      <label key={g.name} className="check">
-        <input
-          type="checkbox"
-          name="groups"
-          value={g.name}
-          defaultChecked={checked.includes(g.name)}
-        />
-        {g.friendlyName}
-      </label>
-    ));
+  const groupBoxes = (checked: string[]) => (
+    <fieldset>
+      <legend>Groups</legend>
+      {groups.map((g) => (
+        <label key={g.name} className="check">
+          <input
+            type="checkbox"
+            name="groups"
+            value={g.name}
+            defaultChecked={checked.includes(g.name)}
+          />
+          {g.friendlyName}
+        </label>
+      ))}
+    </fieldset>
+  );
 
   return (
     <main className="wide">
       <h1>Users &amp; Groups</h1>
       {error !== null && <p role="alert">{error}</p>}
+      {groupsError !== null && <p role="alert">{groupsError}</p>}
       {notice !== null && <p role="status">{notice}</p>}
       <button type="button" onClick={syncNow} disabled={busy}>
         Sync now
@@ -184,7 +212,7 @@ export function Users() {
               <th>Status</th>
               <th>Groups</th>
               <th>Last sign-in</th>
-              <th />
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -194,12 +222,20 @@ export function Users() {
                 <td>{u.name}</td>
                 <td>{u.status}</td>
                 <td>{u.groups.join(", ")}</td>
-                <td>{u.lastLoginAt ?? "Never"}</td>
+                <td>
+                  {u.lastLoginAt === null
+                    ? "Never"
+                    : new Date(u.lastLoginAt).toLocaleString()}
+                </td>
                 <td>
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() => setEditing(u)}
+                    aria-label={`Edit groups for ${u.email}`}
+                    onClick={(e) => {
+                      opener.current = e.currentTarget;
+                      setEditing(u);
+                    }}
                   >
                     Edit groups
                   </button>
@@ -220,8 +256,14 @@ export function Users() {
       )}
 
       {editing !== null && (
-        <form key={editing.id} aria-label="Edit groups" onSubmit={saveGroups}>
-          <h2>Groups for {editing.email}</h2>
+        <form
+          key={editing.id}
+          aria-labelledby="edit-groups-heading"
+          onSubmit={saveGroups}
+        >
+          <h2 id="edit-groups-heading" ref={heading} tabIndex={-1}>
+            Groups for {editing.email}
+          </h2>
           {groupBoxes(editing.groups)}
           <button type="submit" disabled={busy}>
             Save groups

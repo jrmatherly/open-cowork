@@ -18,6 +18,9 @@ import {
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 
+// Hex letters, so its upper-cased form differs.
+const UPPERABLE = "abcdef00-0000-4000-8000-00000000000a";
+
 const GROUPS = [
   "cowork_users",
   "cowork_admins",
@@ -175,7 +178,8 @@ forEachServerEngine(
         actorSub: U1,
         targetType: "user",
         targetId: U2,
-        before: { groups: ["cowork_users", "other_app"] },
+        // In-scope names only on both sides, so the row compares like with like.
+        before: { groups: ["cowork_users"] },
         after: { groups: ["cowork_eng", "cowork_users"] },
         result: "ok",
       });
@@ -223,6 +227,43 @@ forEachServerEngine(
       expect(r.status).toBe(400);
       expect(await r.json()).toMatchObject({ error: "self_demotion" });
       expect(dir.calls.some((c) => c[0] === "setUserGroups")).toBe(false);
+    });
+
+    test("put groups refuses self-demotion whatever the id's case", async () => {
+      const own = (await runLogin(app, idp, { host: ADMIN, sub: UPPERABLE }))
+        .cookie as string;
+      const r = await request(
+        app,
+        "PUT",
+        `/api/admin/users/${UPPERABLE.toUpperCase()}/groups`,
+        { host: ADMIN, cookie: own, body: { groups: ["cowork_users"] } },
+      );
+      expect(r.status).toBe(400);
+      expect(await r.json()).toMatchObject({ error: "self_demotion" });
+      expect(dir.calls.some((c) => c[0] === "setUserGroups")).toBe(false);
+    });
+
+    test("put groups for an id that is no Pocket ID id is 404 before any read", async () => {
+      for (const id of ["a%00b", "a.b", "a%20b"]) {
+        const r = await call("PUT", `/api/admin/users/${id}/groups`, {
+          groups: ["cowork_users"],
+        });
+        expect([id, r.status]).toEqual([id, 404]);
+        expect(await r.json()).toEqual({ error: "not_found" });
+      }
+      expect(dir.calls).toEqual([]);
+    });
+
+    test("list refuses a NUL in q or in the cursor with 400", async () => {
+      const q = await call("GET", "/api/admin/users?q=a%00b");
+      expect(q.status).toBe(400);
+      expect(await q.json()).toMatchObject({ error: "invalid_request" });
+      const nul = Buffer.from(JSON.stringify(["a\u0000", "b"])).toString(
+        "base64url",
+      );
+      const cursor = await call("GET", `/api/admin/users?cursor=${nul}`);
+      expect(cursor.status).toBe(400);
+      expect(await cursor.json()).toMatchObject({ error: "invalid_request" });
     });
 
     test("put groups for a user Pocket ID does not know is 404", async () => {
@@ -352,6 +393,26 @@ forEachServerEngine(
       expect(await sync.json()).toEqual({ error: "pocket_id_unavailable" });
     });
 
+    test('Pocket ID 400 is 400 {error:"pocket_id_rejected"} with no upstream text', async () => {
+      const lines: string[] = [];
+      const log = deps.log;
+      deps.log = (l) => lines.push(l);
+      deps.pocketId = {
+        ...dir.admin,
+        createUser: async () => {
+          throw new PocketIdError(400, "upstream detail");
+        },
+      };
+      try {
+        const r = await create("eve@x.test");
+        expect(r.status).toBe(400);
+        expect(await r.json()).toEqual({ error: "pocket_id_rejected" });
+        expect(lines).toContain("error: pocket_id 400");
+      } finally {
+        deps.log = log;
+      }
+    });
+
     test("implausible sync is 409 sync_implausible", async () => {
       deps.pocketId = {
         ...dir.admin,
@@ -382,6 +443,12 @@ forEachServerEngine(
         sub: U1,
         email: `${U1}@x.test`,
         name: U1,
+        groups: ["cowork_users", "cowork_admins"],
+      },
+      {
+        sub: UPPERABLE,
+        email: "upper@x.test",
+        name: "Upper",
         groups: ["cowork_users", "cowork_admins"],
       },
     ],

@@ -32,7 +32,10 @@ const CreateBody = z.object({
   groups: GroupNames.default([]),
 });
 const GroupsBody = z.object({ groups: GroupNames });
-const Cursor = z.tuple([z.string(), z.string()]);
+// Postgres refuses a NUL in text, which would answer as a 500.
+const NoNul = z.string().regex(/^[^\0]*$/);
+const Cursor = z.tuple([NoNul, NoNul]);
+const POCKET_ID = /^[A-Za-z0-9-]+$/;
 
 /**
  * The email's local part, lower-cased and cut to 50, keeping only a-z, 0-9,
@@ -52,7 +55,7 @@ export function usernameOf(email: string): string {
 /**
  * Runs a Pocket ID call, answering its failure as an HttpError. `on` maps the
  * statuses that mean something for this one call (a 409 on create, a 404 on a
- * user); any other failure is 502.
+ * user); any other 400 is pocket_id_rejected and any other failure is 502.
  */
 async function pocket<T>(
   deps: ServerDeps,
@@ -71,6 +74,9 @@ async function pocket<T>(
     // Never the message: it can carry URLs or upstream text.
     const what = e instanceof PocketIdError ? e.status : (e as Error).name;
     deps.log(`error: pocket_id ${what}`);
+    if (e instanceof PocketIdError && e.status === 400) {
+      throw new HttpError(400, "pocket_id_rejected");
+    }
     throw refused("fetch_failed");
   }
 }
@@ -117,6 +123,9 @@ export function userRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.get("/api/admin/users", admin, async (c) => {
     const q = c.req.query("q")?.trim() ?? "";
+    if (q.includes("\0")) {
+      throw new HttpError(400, "invalid_request", "The search is not valid");
+    }
     const cursor = c.req.query("cursor");
     let after: [string, string] | undefined;
     if (cursor) {
@@ -273,9 +282,11 @@ export function userRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.put("/api/admin/users/:id/groups", admin, async (c) => {
     const id = c.req.param("id");
+    if (!POCKET_ID.test(id)) throw new HttpError(404, "not_found");
     const groups = [...new Set((await readBody(c, GroupsBody)).groups)].sort();
     if (
-      id === (c.var.principal as Principal).userId &&
+      id.toLowerCase() ===
+        (c.var.principal as Principal).userId.toLowerCase() &&
       !(groups.includes(adminsGroup) && groups.includes(usersGroup))
     ) {
       throw new HttpError(
@@ -292,7 +303,7 @@ export function userRoutes(deps: ServerDeps): Hono<AppEnv> {
         action: "admin.user.groups_changed",
         targetType: "user",
         targetId: id,
-        before: { groups: before },
+        before: { groups: before.filter((g) => inScope(deps, g)) },
         after: { groups },
       },
       async () => {

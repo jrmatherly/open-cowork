@@ -47,6 +47,25 @@ forEachServerEngine(
       expect(await r.json()).toEqual({ error: "forbidden" });
     });
 
+    test("every users route is 401 without a session and 403 for a member", async () => {
+      for (const [method, path] of [
+        ["GET", "/api/admin/users"],
+        ["GET", "/api/admin/groups"],
+        ["POST", "/api/admin/sync"],
+        ["POST", "/api/admin/users"],
+        ["PUT", `/api/admin/users/${U2}/groups`],
+      ] as const) {
+        const none = await request(app, method, path, { host: ADMIN });
+        expect([path, none.status]).toEqual([path, 401]);
+        const member = await request(app, method, path, {
+          host: ADMIN,
+          cookie: memberCookie,
+        });
+        expect([path, member.status]).toEqual([path, 403]);
+        expect(await member.json()).toEqual({ error: "forbidden" });
+      }
+    });
+
     test("cross-origin write is 403 bad_origin", async () => {
       for (const origin of ["https://evil.example", "null"]) {
         // text/plain too: the origin check answers before the 415 rule.

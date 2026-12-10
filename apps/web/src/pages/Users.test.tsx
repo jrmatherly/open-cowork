@@ -34,6 +34,7 @@ function serve(bodies: Record<string, unknown>) {
       const req = new Request(new URL(input, "http://admin.test"), init);
       calls.push(req);
       const body = bodies[`${req.method} ${new URL(req.url).pathname}`];
+      if (body instanceof Response) return body;
       return Response.json(body ?? { error: "not_found" }, {
         status: body === undefined ? 404 : 200,
       });
@@ -79,8 +80,16 @@ it("Users page lists users and opens the group editor", async () => {
     "Edit groups",
   ]);
 
-  await act(async () => button(c, "Edit groups").click());
-  const editor = c.querySelector('form[aria-label="Edit groups"]');
+  const edit = button(c, "Edit groups");
+  expect(edit.getAttribute("aria-label")).toBe("Edit groups for bea@x.test");
+  await act(async () => edit.click());
+  const editor = c.querySelector("form[aria-labelledby]");
+  const heading = document.getElementById(
+    editor?.getAttribute("aria-labelledby") ?? "",
+  );
+  expect(heading?.textContent).toBe("Groups for bea@x.test");
+  expect(document.activeElement).toBe(heading);
+  expect(editor?.querySelector("fieldset legend")?.textContent).toBe("Groups");
   const boxes = [
     ...(editor?.querySelectorAll<HTMLInputElement>("input[type=checkbox]") ??
       []),
@@ -93,7 +102,8 @@ it("Users page lists users and opens the group editor", async () => {
   await act(async () => button(c, "Save groups").click());
   const put = calls.find((r) => r.method === "PUT") as Request;
   expect(await put.json()).toEqual({ groups: ["cowork_users", "eng"] });
-  expect(c.querySelector('form[aria-label="Edit groups"]')).toBeNull();
+  expect(c.querySelector("form[aria-labelledby]")).toBeNull();
+  expect(document.activeElement).toBe(button(c, "Edit groups"));
   expect(c.querySelector('[role="status"]')?.textContent).toBe(
     "Groups saved for bea@x.test.",
   );
@@ -119,4 +129,33 @@ it("Users page with no users offers Sync now", async () => {
   expect(c.querySelector('[role="alert"]')?.textContent).toBe(
     "A sync is already running. Try again shortly.",
   );
+});
+
+it("Users page keeps the user list when the groups call fails", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/users": { users: [BEA], next: null },
+    "GET /api/admin/groups": Response.json(
+      { error: "pocket_id_unavailable" },
+      { status: 502 },
+    ),
+  });
+  const c = await at("/admin/users");
+  expect(c.querySelector("tbody td")?.textContent).toBe("bea@x.test");
+  expect(c.querySelector('[role="alert"]')?.textContent).toBe(
+    "Groups: Pocket ID did not answer. Try again shortly.",
+  );
+});
+
+it("Users page returns focus to Edit groups on Cancel", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/users": { users: [BEA], next: null },
+    "GET /api/admin/groups": GROUPS,
+  });
+  const c = await at("/admin/users");
+  await act(async () => button(c, "Edit groups").click());
+  await act(async () => button(c, "Cancel").click());
+  expect(c.querySelector("form[aria-labelledby]")).toBeNull();
+  expect(document.activeElement).toBe(button(c, "Edit groups"));
 });
