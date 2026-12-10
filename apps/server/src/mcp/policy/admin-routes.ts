@@ -5,6 +5,7 @@ import type { AppEnv, ServerDeps } from "../../deps.js";
 import { clientIp } from "../../http/client-ip.js";
 import { HttpError, readBody } from "../../http/errors.js";
 import { type Principal, requireAdmin } from "../../http/principal.js";
+import { versionParam } from "../../http/version-param.js";
 import { dryRunAsUser } from "./dry-run.js";
 import type { PolicyCluster } from "./k8s.js";
 import {
@@ -23,11 +24,6 @@ const view = ({ cedarText: _, ...r }: PolicyVersionRow) => ({
   createdAt: r.createdAt.toISOString(),
   appliedAt: r.appliedAt?.toISOString() ?? null,
 });
-
-const versionParam = (raw: string): number => {
-  if (!/^[1-9][0-9]{0,9}$/.test(raw)) throw new HttpError(404, "not_found");
-  return Number(raw);
-};
 
 const hint = z.boolean().optional();
 const DRY_RUN = z.object({

@@ -1,0 +1,126 @@
+import { describe, expect, test } from "vitest";
+import { type Db, openDatabase } from "../db/connect.js";
+import { migrate } from "../db/migrate.js";
+import { sql, withTx } from "../db/tx.js";
+import {
+  dropDatabase,
+  forEachEngine,
+  freshDatabase,
+  insert,
+  testConfig,
+  testEnv,
+} from "../testing/index.js";
+import {
+  getPublished,
+  getVersion,
+  listVersions,
+  publish,
+  saveDraft,
+} from "./versions.js";
+
+const ORG = testConfig.org.id;
+const seedOrg = (db: Db) =>
+  insert(db, "app.orgs", { id: ORG, slug: "cowork", name: "CoWork" });
+const published = async (db: Db) =>
+  (await listVersions(db, ORG))
+    .filter((v) => v.published)
+    .map((v) => v.version);
+
+forEachEngine("org config versions", ({ db }) => {
+  test("rollback republishes v1", async () => {
+    await seedOrg(db);
+    expect(await getPublished(db, ORG)).toBeNull();
+    const { version: v1 } = await withTx(db, (t) =>
+      saveDraft(t, ORG, { a: 1 }, "admin1"),
+    );
+    const { version: v2 } = await withTx(db, (t) =>
+      saveDraft(t, ORG, { a: 2 }, "admin2"),
+    );
+    expect(await getVersion(db, ORG, v2)).toEqual({
+      version: v2,
+      config: { a: 2 },
+    });
+    expect(await getVersion(db, ORG, v2 + 1)).toBeNull();
+
+    await withTx(db, (t) => publish(t, ORG, v1, "admin1"));
+    await withTx(db, (t) => publish(t, ORG, v2, "admin2"));
+    expect(await getPublished(db, ORG)).toEqual({
+      version: v2,
+      config: { a: 2 },
+    });
+
+    await withTx(db, (t) => publish(t, ORG, v1, "admin3"));
+    expect(await getPublished(db, ORG)).toEqual({
+      version: v1,
+      config: { a: 1 },
+    });
+    expect(await published(db)).toEqual([v1]);
+    const list = await listVersions(db, ORG);
+    expect(list.map((v) => v.version)).toEqual([v2, v1]);
+    expect(list[1]).toMatchObject({
+      version: v1,
+      published: true,
+      createdBy: "admin1",
+      publishedAt: expect.any(Date),
+      createdAt: expect.any(Date),
+    });
+  });
+
+  test("publish of an unknown version throws and changes nothing", async () => {
+    const before = await getPublished(db, ORG);
+    await expect(
+      withTx(db, (t) => publish(t, ORG, 999_999, "admin1")),
+    ).rejects.toThrow(/no version 999999/);
+    expect(await getPublished(db, ORG)).toEqual(before);
+  });
+});
+
+const superUrl = testEnv("TEST_PG_URL");
+describe.skipIf(!superUrl)("org config publish on postgres", () => {
+  test("concurrent publishes queue: both succeed and the later one stays published", async () => {
+    const url = await freshDatabase(superUrl as string);
+    const dbA = await openDatabase({ url });
+    const dbB = await openDatabase({ url });
+    try {
+      await migrate(dbA);
+      await seedOrg(dbA);
+      const save = (n: number) =>
+        withTx(dbA, (t) => saveDraft(t, ORG, { n }, "admin1"));
+      const v0 = (await save(0)).version;
+      await withTx(dbA, (t) => publish(t, ORG, v0, "admin1"));
+      const [v1, v2] = [(await save(1)).version, (await save(2)).version];
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let ready = () => {};
+      const first = new Promise<void>((r) => {
+        ready = r;
+      });
+      const a = withTx(dbA, async (t) => {
+        await publish(t, ORG, v1, "a");
+        ready();
+        await held;
+      });
+      await first;
+      const b = withTx(dbB, (t) => publish(t, ORG, v2, "b"));
+      // Hold A until B is waiting on a lock, so B is the later publish.
+      for (let i = 0; i < 200; i++) {
+        const r = await sql<{ n: number }>`
+          select count(*)::int as n from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`.execute(
+          dbA.kysely,
+        );
+        if ((r.rows[0]?.n ?? 0) > 0) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      release();
+      await Promise.all([a, b]);
+      expect(await published(dbA)).toEqual([v2]);
+    } finally {
+      await dbA.close();
+      await dbB.close();
+      await dropDatabase(superUrl as string, url);
+    }
+  });
+});

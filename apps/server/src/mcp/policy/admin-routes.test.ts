@@ -259,6 +259,13 @@ forEachServerEngine(
         (await call("POST", "/api/admin/mcp/policy/versions/999999/apply"))
           .status,
       ).toBe(404);
+      // Past int4: Postgres would refuse the bind with a 500.
+      for (const [method, path] of [
+        ["GET", "/api/admin/mcp/policy/versions/9999999999"],
+        ["POST", "/api/admin/mcp/policy/versions/9999999999/apply"],
+      ] as const) {
+        expect([path, (await call(method, path)).status]).toEqual([path, 404]);
+      }
     });
 
     test("publish_refuses_grant_for_unknown_backend", async () => {

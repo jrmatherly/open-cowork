@@ -4,6 +4,7 @@ import { Automations } from "./pages/Automations";
 import { Keys } from "./pages/Keys";
 import { McpGrants } from "./pages/McpGrants";
 import { Crashed, NotFound } from "./pages/NotFound";
+import { OrgConfig } from "./pages/OrgConfig";
 import { Shell } from "./pages/Shell";
 import { Upstream } from "./pages/Upstream";
 import { Usage } from "./pages/Usage";
@@ -30,6 +31,7 @@ const REAL: Partial<Record<(typeof PAGES)[number][0], ReactElement>> = {
   "/admin/upstream": <Upstream />,
   "/admin/workspaces": <Workspaces />,
   "/admin/automations": <Automations />,
+  "/admin/org-config": <OrgConfig />,
 };
 
 export const ADMIN_NAV = PAGES.map(([path, label]) => (

@@ -1,0 +1,363 @@
+import { act } from "react";
+import { afterEach, expect, it } from "vitest";
+import {
+  alertText,
+  at,
+  button,
+  cleanup,
+  confirmWith,
+  form,
+  ME,
+  noContent,
+  refuse,
+  row,
+  serve,
+  statusText,
+  writes,
+} from "../test-admin";
+
+afterEach(cleanup);
+
+const EDITOR = "Org config editor";
+const version = (v: number, published = false) => ({
+  version: v,
+  published,
+  createdBy: "u1",
+  createdAt: "2026-12-10T12:00:00.000Z",
+  publishedAt: published ? "2026-12-10T12:01:00.000Z" : null,
+});
+const V1 = { instructions: ["a.md"], model: "ocw-llms/m1" };
+const V2 = { instructions: ["a.md", "b.md"], model: "ocw-llms/m1" };
+
+/** Two versions, v2 published, with `more` replacing or adding entries. */
+function page(more: Record<string, unknown> = {}) {
+  return serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/org-config/versions": {
+      versions: [version(2, true), version(1)],
+    },
+    "GET /api/admin/org-config/versions/2": { version: 2, config: V2 },
+    "GET /api/admin/org-config/versions/1": { version: 1, config: V1 },
+    "POST /api/admin/org-config/validate": noContent,
+    ...more,
+  });
+}
+
+const area = (c: HTMLElement) =>
+  form(c, EDITOR)?.querySelector("textarea") as HTMLTextAreaElement;
+async function typeConfig(c: HTMLElement, text: string) {
+  await act(async () => {
+    area(c).value = text;
+    area(c).dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const click = (b: HTMLButtonElement) => act(async () => b.click());
+const editorAlerts = (c: HTMLElement) =>
+  [...(form(c, EDITOR)?.querySelectorAll('[role="alert"]') ?? [])].map(
+    (e) => e.textContent,
+  );
+const REPLACES =
+  "It replaces version 2 as the org config CLI users and workspaces load the next time they start.";
+const invalid422 = () =>
+  Response.json(
+    {
+      error: "invalid_config",
+      details: [
+        {
+          path: "$.mcp.tools",
+          message: "mcp.tools is added per user by the server",
+        },
+      ],
+    },
+    { status: 422 },
+  );
+const paths = (calls: Request[]) =>
+  writes(calls).map((r) => new URL(r.url).pathname);
+const gets = (calls: Request[], path: string) =>
+  calls.filter((r) => r.method === "GET" && new URL(r.url).pathname === path)
+    .length;
+
+it("no versions offers Seed", async () => {
+  const seed = {
+    provider: { "ocw-llms": { name: "Open CoWork", models: { m1: {} } } },
+  };
+  const calls = page({
+    "GET /api/admin/org-config/versions": { versions: [] },
+    "POST /api/admin/org-config/seed": { config: seed },
+  });
+  const c = await at("/admin/org-config");
+  expect(c.textContent).toContain("No versions yet");
+  expect(area(c).value).toBe("");
+  await click(button(c, "Seed from the offered models"));
+  expect(JSON.parse(area(c).value)).toEqual(seed);
+  expect(statusText(c)).toContain(
+    "Seeded from the offered models. Nothing is saved until you save it.",
+  );
+  expect(writes(calls).map((r) => new URL(r.url).pathname)).toEqual([
+    "/api/admin/org-config/seed",
+  ]);
+  // Seeding changes nothing on the server, so the list is not reloaded.
+  expect(gets(calls, "/api/admin/org-config/versions")).toBe(1);
+});
+
+it("seed refusals show inside the editor", async () => {
+  page({
+    "GET /api/admin/org-config/versions": { versions: [] },
+    "POST /api/admin/org-config/seed": () =>
+      refuse(503, "models_not_configured"),
+  });
+  const c = await at("/admin/org-config");
+  await click(button(c, "Seed from the offered models"));
+  expect(editorAlerts(c)).toEqual(["Models are not configured on this server"]);
+});
+
+it("loads the published config into the editor and lists versions", async () => {
+  page();
+  const c = await at("/admin/org-config");
+  expect(JSON.parse(area(c).value)).toEqual(V2);
+  expect(row(c, "Published").textContent).toContain("2");
+  expect(row(c, "Draft").textContent).toContain("1");
+  expect(button(c, "Seed from the offered models")).toBeUndefined();
+  expect(button(c, "Publish this version: version 2")).toBeUndefined();
+  expect(button(c, "Publish this version: version 1")).toBeDefined();
+  expect(form(c, EDITOR)?.textContent).toContain(
+    "the tools MCP entry when MCP is enabled",
+  );
+});
+
+it("invalid JSON is refused before any request", async () => {
+  const calls = page();
+  const c = await at("/admin/org-config");
+  await typeConfig(c, "{ not json");
+  const confirm = confirmWith(true);
+  for (const label of ["Validate", "Save draft", "Publish"]) {
+    await click(button(c, label));
+    expect(editorAlerts(c)[0]).toMatch(/^Not valid JSON/);
+  }
+  await typeConfig(c, "[1]");
+  await click(button(c, "Save draft"));
+  expect(editorAlerts(c)).toEqual(["The config must be a JSON object"]);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(writes(calls)).toEqual([]);
+});
+
+it("Validate asks the server and saves nothing", async () => {
+  const calls = page();
+  const c = await at("/admin/org-config");
+  await click(button(c, "Validate"));
+  expect(statusText(c)).toContain("The org config passes the rules.");
+  expect(paths(calls)).toEqual(["/api/admin/org-config/validate"]);
+  expect(await writes(calls)[0]?.json()).toEqual({ config: V2 });
+});
+
+it("Validate shows the server's rule errors by path", async () => {
+  page({ "POST /api/admin/org-config/validate": invalid422 });
+  const c = await at("/admin/org-config");
+  await click(button(c, "Validate"));
+  expect(editorAlerts(c)[0]).toContain(
+    "$.mcp.tools: mcp.tools is added per user by the server",
+  );
+});
+
+it("Publish validates before the confirm, so a 422 never follows a yes", async () => {
+  const calls = page({ "POST /api/admin/org-config/validate": invalid422 });
+  const c = await at("/admin/org-config");
+  const confirm = confirmWith(true);
+  await click(button(c, "Publish"));
+  expect(confirm).not.toHaveBeenCalled();
+  expect(paths(calls)).toEqual(["/api/admin/org-config/validate"]);
+  expect(editorAlerts(c)[0]).toContain("$.mcp.tools");
+});
+
+it("422 shows each error by path", async () => {
+  const calls = page({
+    "POST /api/admin/org-config/versions": () =>
+      Response.json(
+        {
+          error: "invalid_config",
+          details: [
+            {
+              path: "$.a",
+              message: "only {env:TOKEN} is substituted for org users",
+            },
+            {
+              path: "$.mcp.tools",
+              message: "mcp.tools is added per user by the server",
+            },
+          ],
+        },
+        { status: 422 },
+      ),
+  });
+  const c = await at("/admin/org-config");
+  await typeConfig(c, '{"a": "{env:HOME}", "mcp": {"tools": {}}}');
+  await click(button(c, "Save draft"));
+  const items = [
+    ...(form(c, EDITOR)?.querySelectorAll('[role="alert"] li') ?? []),
+  ].map((li) => li.textContent);
+  expect(items).toEqual([
+    "$.a: only {env:TOKEN} is substituted for org users",
+    "$.mcp.tools: mcp.tools is added per user by the server",
+  ]);
+  expect(await writes(calls)[0]?.json()).toEqual({
+    config: { a: "{env:HOME}", mcp: { tools: {} } },
+  });
+  expect(gets(calls, "/api/admin/org-config/versions")).toBe(1);
+});
+
+it("Save draft posts the config and reloads the list", async () => {
+  const calls = page({
+    "POST /api/admin/org-config/versions": () =>
+      Response.json({ version: 3 }, { status: 201 }),
+  });
+  const c = await at("/admin/org-config");
+  await typeConfig(c, '{"x": 1}');
+  await click(button(c, "Save draft"));
+  expect(await writes(calls)[0]?.json()).toEqual({ config: { x: 1 } });
+  expect(statusText(c)).toContain("Saved version 3. It is not published.");
+  expect(gets(calls, "/api/admin/org-config/versions")).toBe(2);
+  // Versions are immutable: the unchanged published version is not fetched again.
+  expect(gets(calls, "/api/admin/org-config/versions/2")).toBe(1);
+  // The editor keeps what was typed.
+  expect(area(c).value).toBe('{"x": 1}');
+});
+
+it("Publish saves then publishes the new version after a confirm", async () => {
+  const calls = page({
+    "POST /api/admin/org-config/versions": () =>
+      Response.json({ version: 3 }, { status: 201 }),
+    "POST /api/admin/org-config/versions/3/publish": noContent,
+  });
+  const c = await at("/admin/org-config");
+  await typeConfig(c, '{"x": 1}');
+  const no = confirmWith(false);
+  await click(button(c, "Publish"));
+  expect(no.mock.calls[0]?.[0]).toBe(
+    `Save this config as a new version and publish it? ${REPLACES}`,
+  );
+  expect(paths(calls)).toEqual(["/api/admin/org-config/validate"]);
+  confirmWith(true);
+  await click(button(c, "Publish"));
+  expect(paths(calls)).toEqual([
+    "/api/admin/org-config/validate",
+    "/api/admin/org-config/validate",
+    "/api/admin/org-config/versions",
+    "/api/admin/org-config/versions/3/publish",
+  ]);
+  expect(statusText(c)).toContain("Version 3 is published.");
+});
+
+it("Publish this version rolls back after a confirm", async () => {
+  const calls = page({
+    "POST /api/admin/org-config/versions/1/publish": noContent,
+  });
+  const c = await at("/admin/org-config");
+  const confirm = confirmWith(true);
+  await click(button(c, "Publish this version: version 1"));
+  expect(confirm.mock.calls[0]?.[0]).toBe(`Publish version 1? ${REPLACES}`);
+  expect(writes(calls).map((r) => new URL(r.url).pathname)).toEqual([
+    "/api/admin/org-config/versions/1/publish",
+  ]);
+  expect(statusText(c)).toContain("Version 1 is published.");
+  expect(gets(calls, "/api/admin/org-config/versions")).toBe(2);
+});
+
+it("a rollback refusal shows by path in the versions section", async () => {
+  page({
+    "POST /api/admin/org-config/versions/1/publish": () =>
+      Response.json(
+        {
+          error: "invalid_config",
+          details: [{ path: "$.$schema", message: "unexpected $schema" }],
+        },
+        { status: 422 },
+      ),
+  });
+  const c = await at("/admin/org-config");
+  confirmWith(true);
+  await click(button(c, "Publish this version: version 1"));
+  const versions = c.querySelector('section[aria-label="Versions"]');
+  expect(versions?.querySelector('[role="alert"]')?.textContent).toContain(
+    "$.$schema: unexpected $schema",
+  );
+  expect(editorAlerts(c)).toEqual([]);
+});
+
+it("View shows a line diff against the published version and Close returns focus", async () => {
+  page();
+  const c = await at("/admin/org-config");
+  const view = button(c, "View: version 1");
+  view.focus();
+  await click(view);
+  const diff = c.querySelector('section[aria-label="Version 1"]');
+  expect(document.activeElement?.textContent).toBe("Version 1");
+  const removed = [...(diff?.querySelectorAll("del") ?? [])].map((e) =>
+    e.textContent?.trim(),
+  );
+  expect(removed).toEqual(['"a.md",', '"b.md"']);
+  const added = [...(diff?.querySelectorAll("ins") ?? [])].map((e) =>
+    e.textContent?.trim(),
+  );
+  expect(added).toEqual(['"a.md"']);
+  await click(button(c, "Close"));
+  expect(c.querySelector('section[aria-label="Version 1"]')).toBeNull();
+  expect(document.activeElement).toBe(view);
+});
+
+it("a failed list load shows an alert", async () => {
+  page({
+    "GET /api/admin/org-config/versions": () => refuse(500, "internal_error"),
+  });
+  const c = await at("/admin/org-config");
+  expect(alertText(c)).toEqual(["The request failed"]);
+});
+
+it("the confirm names the published version even when its config did not load", async () => {
+  page({
+    "GET /api/admin/org-config/versions/2": () => refuse(500, "internal_error"),
+    "POST /api/admin/org-config/versions/1/publish": noContent,
+  });
+  const c = await at("/admin/org-config");
+  const confirm = confirmWith(false);
+  await click(button(c, "Publish this version: version 1"));
+  expect(confirm.mock.calls[0]?.[0]).toBe(`Publish version 1? ${REPLACES}`);
+});
+
+it("View says there is no diff when the published config did not load", async () => {
+  page({
+    "GET /api/admin/org-config/versions/2": () => refuse(500, "internal_error"),
+  });
+  const c = await at("/admin/org-config");
+  await click(button(c, "View: version 1"));
+  const panel = c.querySelector('section[aria-label="Version 1"]');
+  expect(panel?.textContent).toContain(
+    "The published version 2 did not load, so there is no diff.",
+  );
+  expect(panel?.textContent).not.toContain("Nothing is published");
+});
+
+it("View on the published version shows it without fetching it again", async () => {
+  const calls = page();
+  const c = await at("/admin/org-config");
+  await click(button(c, "View: version 2"));
+  expect(
+    c.querySelector('section[aria-label="Version 2"]')?.textContent,
+  ).toContain("This is the published version.");
+  expect(gets(calls, "/api/admin/org-config/versions/2")).toBe(1);
+});
+
+it("seed asks before replacing typed text", async () => {
+  const calls = page({
+    "GET /api/admin/org-config/versions": { versions: [] },
+    "POST /api/admin/org-config/seed": { config: { a: 1 } },
+  });
+  const c = await at("/admin/org-config");
+  await typeConfig(c, '{"mine": true}');
+  const confirm = confirmWith(false);
+  await click(button(c, "Seed from the offered models"));
+  expect(confirm.mock.calls[0]?.[0]).toBe(
+    "Replace the editor text with the seed?",
+  );
+  expect(writes(calls)).toEqual([]);
+  expect(area(c).value).toBe('{"mine": true}');
+});

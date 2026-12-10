@@ -24,6 +24,20 @@ export { type Db, openDatabase } from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";
 export { sql, type Tx, withTx } from "./db/tx.js";
 export {
+  type OrgConfigCheck,
+  type OrgConfigError,
+  validateOrgConfig,
+} from "./org-config/validate.js";
+export {
+  getPublished,
+  getVersion,
+  listVersions,
+  type OrgConfigRow,
+  type OrgConfigVersion,
+  publish,
+  saveDraft,
+} from "./org-config/versions.js";
+export {
   hashToken,
   mintToken,
   parseToken,
