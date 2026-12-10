@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { Navigate, NavLink, type RouteObject } from "react-router";
+import { Audit } from "./pages/Audit";
 import { Automations } from "./pages/Automations";
 import { Keys } from "./pages/Keys";
 import { McpGrants } from "./pages/McpGrants";
@@ -32,6 +33,7 @@ const REAL: Partial<Record<(typeof PAGES)[number][0], ReactElement>> = {
   "/admin/workspaces": <Workspaces />,
   "/admin/automations": <Automations />,
   "/admin/org-config": <OrgConfig />,
+  "/admin/audit": <Audit />,
 };
 
 export const ADMIN_NAV = PAGES.map(([path, label]) => (
