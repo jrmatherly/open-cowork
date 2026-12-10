@@ -11,6 +11,10 @@
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./testing/config": {
+      "types": "./dist/testing/config.d.ts",
+      "default": "./dist/testing/config.js"
     }
   },
   "scripts": {

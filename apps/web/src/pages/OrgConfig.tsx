@@ -394,7 +394,7 @@ export function OrgConfig() {
                     <th>State</th>
                     <th>Created</th>
                     <th>Last published</th>
-                    <th aria-label="Actions" />
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>

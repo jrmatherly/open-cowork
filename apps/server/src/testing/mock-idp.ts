@@ -3,11 +3,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { testConfig } from "@open-cowork/core/testing";
+// new code: the Vitest-free config entry, so the e2e server can load this file.
+import { testConfig } from "@open-cowork/core/testing/config";
 import type { Hono } from "hono";
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import type { AppEnv } from "../deps.js";
-import { request } from "./kit.js";
+// new code: request lives in http.js, which imports no Vitest.
+import { request } from "./http.js";
 
 // new code: Pocket ID's claims, with groups and an optional email.
 export type MockUser = {

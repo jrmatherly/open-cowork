@@ -95,6 +95,8 @@ apps/web/src/pages/Audit.tsx | apps/web/src/pages/Audit.tsx | adapted
 apps/web/src/pages/audit-line.ts | apps/web/src/pages/Audit.tsx | adapted
 apps/web/src/pages/audit-line.ts | apps/web/src/pages/Teams.tsx | adapted
 apps/web/src/pages/audit-line.test.ts | apps/web/src/pages/audit-line.test.ts | adapted
+apps/web/playwright.config.ts | apps/web/playwright.config.ts | adapted
+apps/web/e2e/global-setup.ts | apps/web/e2e/global-setup.ts | adapted
 packages/contract/tsconfig.json | packages/core/tsconfig.json | verbatim
 packages/contract/tsconfig.build.json | packages/core/tsconfig.build.json | verbatim
 packages/contract/vitest.config.ts | packages/core/vitest.config.ts | verbatim

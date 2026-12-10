@@ -453,7 +453,7 @@ export function McpGrants() {
                   <th>Actions</th>
                   <th>Client</th>
                   <th>Added by</th>
-                  <th aria-label="Row actions" />
+                  <th>Row actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -641,7 +641,7 @@ export function McpGrants() {
                 <th>Error</th>
                 <th>Created</th>
                 <th>Applied</th>
-                <th aria-label="Actions" />
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>

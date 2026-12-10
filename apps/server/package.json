@@ -11,6 +11,10 @@
     "./testing": {
       "types": "./dist/testing/kit.d.ts",
       "default": "./dist/testing/kit.js"
+    },
+    "./testing/e2e": {
+      "types": "./dist/testing/e2e-server.d.ts",
+      "default": "./dist/testing/e2e-server.js"
     }
   },
   "scripts": {
