@@ -64,8 +64,8 @@ const invalid422 = () =>
       error: "invalid_config",
       details: [
         {
-          path: "$.mcp.tools",
-          message: "mcp.tools is added per user by the server",
+          path: "$.mcp",
+          message: "MCP reaches users only through vMCP's tools entry",
         },
       ],
     },
@@ -120,9 +120,10 @@ it("loads the published config into the editor and lists versions", async () => 
   expect(button(c, "Seed from the offered models")).toBeUndefined();
   expect(button(c, "Publish this version: version 2")).toBeUndefined();
   expect(button(c, "Publish this version: version 1")).toBeDefined();
-  expect(form(c, EDITOR)?.textContent).toContain(
-    "the tools MCP entry when MCP is enabled",
-  );
+  const hint = form(c, EDITOR)?.textContent;
+  expect(hint).toContain("the tools MCP entry when MCP is enabled");
+  expect(hint).toContain("checked against an allow-list");
+  expect(hint).not.toContain("Use {env:TOKEN}");
 });
 
 it("invalid JSON is refused before any request", async () => {
@@ -155,7 +156,7 @@ it("Validate shows the server's rule errors by path", async () => {
   const c = await at("/admin/org-config");
   await click(button(c, "Validate"));
   expect(editorAlerts(c)[0]).toContain(
-    "$.mcp.tools: mcp.tools is added per user by the server",
+    "$.mcp: MCP reaches users only through vMCP's tools entry",
   );
 });
 
@@ -166,7 +167,7 @@ it("Publish validates before the confirm, so a 422 never follows a yes", async (
   await click(button(c, "Publish"));
   expect(confirm).not.toHaveBeenCalled();
   expect(paths(calls)).toEqual(["/api/admin/org-config/validate"]);
-  expect(editorAlerts(c)[0]).toContain("$.mcp.tools");
+  expect(editorAlerts(c)[0]).toContain("$.mcp");
 });
 
 it("422 shows each error by path", async () => {
@@ -178,11 +179,12 @@ it("422 shows each error by path", async () => {
           details: [
             {
               path: "$.a",
-              message: "only {env:TOKEN} is substituted for org users",
+              message:
+                "{env:…} is not allowed; the server adds {env:TOKEN} itself",
             },
             {
-              path: "$.mcp.tools",
-              message: "mcp.tools is added per user by the server",
+              path: "$.mcp",
+              message: "MCP reaches users only through vMCP's tools entry",
             },
           ],
         },
@@ -196,8 +198,8 @@ it("422 shows each error by path", async () => {
     ...(form(c, EDITOR)?.querySelectorAll('[role="alert"] li') ?? []),
   ].map((li) => li.textContent);
   expect(items).toEqual([
-    "$.a: only {env:TOKEN} is substituted for org users",
-    "$.mcp.tools: mcp.tools is added per user by the server",
+    "$.a: {env:…} is not allowed; the server adds {env:TOKEN} itself",
+    "$.mcp: MCP reaches users only through vMCP's tools entry",
   ]);
   expect(await writes(calls)[0]?.json()).toEqual({
     config: { a: "{env:HOME}", mcp: { tools: {} } },

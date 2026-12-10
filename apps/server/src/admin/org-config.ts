@@ -44,6 +44,7 @@ export function orgConfigRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const admin = requireAdmin(deps);
   const orgId = deps.config.org.id;
+  const origin = deps.config.publicUrl;
   const actor = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
 
   app.get("/api/admin/org-config/versions", admin, async (c) =>
@@ -59,13 +60,15 @@ export function orgConfigRoutes(deps: ServerDeps): Hono<AppEnv> {
   const BODY = z.object({ config: z.unknown() });
 
   app.post("/api/admin/org-config/validate", admin, async (c) => {
-    const check = validateOrgConfig((await readBody(c, BODY)).config);
+    const check = validateOrgConfig((await readBody(c, BODY)).config, {
+      origin,
+    });
     return check.ok ? c.body(null, 204) : invalid(c, check.errors);
   });
 
   app.post("/api/admin/org-config/versions", admin, async (c) => {
     const { config } = await readBody(c, BODY);
-    const check = validateOrgConfig(config);
+    const check = validateOrgConfig(config, { origin });
     if (!check.ok) return invalid(c, check.errors);
     // The config as jsonb will return it (keys reordered), so this hash matches publish's.
     const stored = await sql<{ config: object }>`
@@ -90,7 +93,7 @@ export function orgConfigRoutes(deps: ServerDeps): Hono<AppEnv> {
     const row = await getVersion(deps.db, orgId, v);
     if (row === null) throw new HttpError(404, "not_found");
     // A row saved before a rule changed must not reach every CLI user.
-    const check = validateOrgConfig(row.config);
+    const check = validateOrgConfig(row.config, { origin });
     if (!check.ok) return invalid(c, check.errors);
     await adminWrite(
       deps,

@@ -1,10 +1,9 @@
-import { type Db, sql } from "@open-cowork/core";
+import { type Db, OCW_PROVIDER_ID, sql } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import { CpaAuthFailed, UpstreamUnavailable } from "./errors.js";
 import type { BillingClient, CpaKeysPort, LlmKeyService } from "./llm-keys.js";
 
-/** The provider key in config open-cowork writes itself (CLI org config, workspaces, automations). */
-export const OCW_PROVIDER_ID = "ocw-llms";
+export { OCW_PROVIDER_ID };
 /** The list id; the desktop keys its provider by it, so its models are `lpr_ocw_llms/<model>`. */
 export const OCW_DESKTOP_PROVIDER_ID = "lpr_ocw_llms";
 export const OCW_LLM_PUBLIC_PATH = "/llm/v1";

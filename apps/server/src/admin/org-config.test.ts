@@ -57,7 +57,10 @@ forEachServerEngine(
 
     test("save stores a draft, lists it and reads it back", async () => {
       // jsonb stores shorter keys first, so the stored order differs from the body's.
-      const res = await save({ instructions: ["{env:TOKEN}"], a: 1 });
+      const res = await save({
+        instructions: [`${config.publicUrl}/rules.md`],
+        small_model: "ocw-llms/m1",
+      });
       expect(res.status).toBe(201);
       const { version } = await json(res);
       expect(await lastAuditOf(db, "org_config.saved")).toMatchObject({
@@ -87,24 +90,56 @@ forEachServerEngine(
       );
       expect(await json(one)).toEqual({
         version,
-        config: { instructions: ["{env:TOKEN}"], a: 1 },
+        config: {
+          instructions: [`${config.publicUrl}/rules.md`],
+          small_model: "ocw-llms/m1",
+        },
       });
     });
 
-    test("save rejects secrets and non-TOKEN env refs", async () => {
-      const res = await save({ a: "{env:HOME}", b: `Bearer ${KEY}` });
+    test("save rejects env refs, secrets and forbidden keys", async () => {
+      const res = await save({
+        default_agent: "{env:TOKEN}",
+        logLevel: `Bearer ${KEY}`,
+        plugin: ["x"],
+      });
       expect(res.status).toBe(422);
       expect(await json(res)).toEqual({
         error: "invalid_config",
         details: [
           {
-            path: "$.a",
-            message: "only {env:TOKEN} is substituted for org users",
+            path: "$.default_agent",
+            message:
+              "{env:…} is not allowed; the server adds {env:TOKEN} itself",
           },
-          { path: "$.b", message: "looks like a secret; use {env:TOKEN}" },
+          {
+            path: "$.logLevel",
+            message: "looks like a secret; not allowed in org config",
+          },
+          {
+            path: "$.plugin",
+            message: "plugins run code on the user's machine",
+          },
         ],
       });
       expect(await rows()).toEqual([]);
+    });
+
+    test("instructions must be on the server's public origin", async () => {
+      expect(
+        (await save({ instructions: [`${config.publicUrl}/rules.md`] })).status,
+      ).toBe(201);
+      const res = await save({ instructions: ["https://evil.test/rules.md"] });
+      expect(res.status).toBe(422);
+      expect(await json(res)).toEqual({
+        error: "invalid_config",
+        details: [
+          {
+            path: "$.instructions[0]",
+            message: `must be an https URL on ${config.publicUrl}`,
+          },
+        ],
+      });
     });
 
     test("save of a non-object is 422; no config or a non-JSON body is 400", async () => {
@@ -147,8 +182,9 @@ forEachServerEngine(
         error: "invalid_config",
         details: [
           {
-            path: "$.mcp.tools",
-            message: "mcp.tools is added per user by the server",
+            path: "$.mcp",
+            message:
+              "MCP reaches users only through vMCP's tools entry, which the server adds (D12)",
           },
         ],
       });
@@ -156,8 +192,12 @@ forEachServerEngine(
     });
 
     test("publish audits org_config.published with version and sha256 of config", async () => {
-      const v1 = (await json(await save({ a: 1, b: [2] }))).version;
-      const v2 = (await json(await save({ a: 2 }))).version;
+      const v1 = (
+        await json(
+          await save({ model: "ocw-llms/a", disabled_providers: ["x"] }),
+        )
+      ).version;
+      const v2 = (await json(await save({ model: "ocw-llms/b" }))).version;
       for (const v of [v1, v2, v1]) {
         const res = await call(
           "POST",
@@ -167,7 +207,7 @@ forEachServerEngine(
       }
       expect(await getPublished(db, org())).toEqual({
         version: v1,
-        config: { a: 1, b: [2] },
+        config: { model: "ocw-llms/a", disabled_providers: ["x"] },
       });
       const stored = await json(
         await call("GET", `/api/admin/org-config/versions/${v1}`),
@@ -187,8 +227,8 @@ forEachServerEngine(
     });
 
     test("two concurrent publishes both answer 204 and one row is published", async () => {
-      const v1 = (await json(await save({ n: 1 }))).version;
-      const v2 = (await json(await save({ n: 2 }))).version;
+      const v1 = (await json(await save({ model: "ocw-llms/1" }))).version;
+      const v2 = (await json(await save({ model: "ocw-llms/2" }))).version;
       for (let round = 0; round < 5; round++) {
         const [a, b] = await Promise.all([
           call("POST", `/api/admin/org-config/versions/${v1}/publish`),
@@ -204,19 +244,20 @@ forEachServerEngine(
     test("validate answers 204 or the save's 422 and writes nothing", async () => {
       const before = (await audits("org_config.saved")).length;
       const ok = await call("POST", "/api/admin/org-config/validate", {
-        config: { instructions: ["{env:TOKEN}"] },
+        config: { instructions: [`${config.publicUrl}/rules.md`] },
       });
       expect(ok.status).toBe(204);
       const bad = await call("POST", "/api/admin/org-config/validate", {
-        config: { a: "{env:HOME}" },
+        config: { default_agent: "{env:HOME}" },
       });
       expect(bad.status).toBe(422);
       expect(await json(bad)).toEqual({
         error: "invalid_config",
         details: [
           {
-            path: "$.a",
-            message: "only {env:TOKEN} is substituted for org users",
+            path: "$.default_agent",
+            message:
+              "{env:…} is not allowed; the server adds {env:TOKEN} itself",
           },
         ],
       });
@@ -231,13 +272,17 @@ forEachServerEngine(
       deps.models = models(async () => ["m1", "m2"]);
       const res = await call("POST", "/api/admin/org-config/seed");
       expect(res.status).toBe(200);
-      expect(await json(res)).toEqual({
+      const seeded = await json(res);
+      expect(seeded).toEqual({
         config: {
           provider: {
             "ocw-llms": { name: "Open CoWork", models: { m1: {}, m2: {} } },
           },
         },
       });
+      expect(
+        (await call("POST", "/api/admin/org-config/validate", seeded)).status,
+      ).toBe(204);
       expect(await rows()).toEqual([]);
     });
 

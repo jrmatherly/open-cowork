@@ -24,6 +24,7 @@ export { type Db, openDatabase } from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";
 export { sql, type Tx, withTx } from "./db/tx.js";
 export {
+  OCW_PROVIDER_ID,
   type OrgConfigCheck,
   type OrgConfigError,
   validateOrgConfig,

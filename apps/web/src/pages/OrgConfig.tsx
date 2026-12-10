@@ -332,9 +332,13 @@ export function OrgConfig() {
             <fieldset>
               <legend>Org config editor</legend>
               <p className="hint">
-                OpenCode config JSON. Use {"{env:TOKEN}"} for the user's model
-                key. The server adds the model provider's address and key, and
-                the tools MCP entry when MCP is enabled, for each user.
+                OpenCode config JSON, checked against an allow-list: the
+                ocw-llms model list, default models, agents, commands,
+                permissions set to ask or deny, instructions URLs on this
+                server, and a few settings. No MCP entries, plugins, local
+                commands, other providers or {"{env:…}"}. The server adds the
+                model provider's address and key, and the tools MCP entry when
+                MCP is enabled, for each user.
               </p>
               <ProblemAlert p={problem} where="editor" />
               <label>
