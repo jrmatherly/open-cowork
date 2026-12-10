@@ -268,7 +268,8 @@ describe("/readyz before and after migrateAll", () => {
     } finally {
       await db.close();
     }
-  });
+    // A full in-memory migrate: ~0.5 s alone, past 5 s when the whole suite runs in parallel.
+  }, 15_000);
 
   const superUrl = testEnv("TEST_PG_URL");
   describe.skipIf(!superUrl)("postgres", () => {

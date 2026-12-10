@@ -1,0 +1,58 @@
+import {
+  type AuditEvent,
+  appendAudit,
+  type Tx,
+  withTx,
+} from "@open-cowork/core";
+import type { Context } from "hono";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { clientIp } from "../http/client-ip.js";
+import { HttpError } from "../http/errors.js";
+import type { Principal } from "../http/principal.js";
+
+/**
+ * Runs `fn` and then appends the audit row, in one transaction, and logs the
+ * line after commit. If anything fails it writes a `result: "error"` row in a
+ * new transaction, logs that, and rethrows. Use it behind `requireAdmin`.
+ *
+ * `fn` uses only `trx`. Never call `deps.db`, `withTx`, `syncNow`,
+ * `syncDirectory` or a P5 key method inside it: PGlite gives the transaction
+ * its one connection, so they hang, and on PostgreSQL they run outside this
+ * transaction. Run those before or after `adminWrite`. An HTTP call with no
+ * database use may run inside `fn`.
+ */
+export async function adminWrite<T>(
+  deps: ServerDeps,
+  c: Context<AppEnv>,
+  ev: Pick<
+    AuditEvent,
+    "action" | "targetType" | "targetId" | "before" | "after"
+  >,
+  fn: (trx: Tx) => Promise<T>,
+): Promise<T> {
+  const event = {
+    ...ev,
+    actorSub: (c.var.principal as Principal).userId,
+    actorKind: "user",
+    ip: clientIp(c, deps.config),
+  } as const;
+  let done: [T, string];
+  try {
+    done = await withTx(deps.db, async (trx) => {
+      const value = await fn(trx);
+      return [value, await appendAudit(trx, { ...event, result: "ok" })];
+    });
+  } catch (e) {
+    const line = await withTx(deps.db, (trx) =>
+      appendAudit(trx, {
+        ...event,
+        after: { error: e instanceof HttpError ? e.code : "internal_error" },
+        result: "error",
+      }),
+    );
+    deps.log(line);
+    throw e;
+  }
+  deps.log(done[1]);
+  return done[0];
+}

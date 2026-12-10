@@ -169,6 +169,21 @@ forEachServerEngine(
       expect(bearer.status).toBe(200);
     });
 
+    test("admin-origin cookie write to /v1 is 403 bad_origin", async () => {
+      const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      const send = (origin: string) =>
+        request(app, "POST", "/v1/me/active-organization", {
+          host: PUBLIC,
+          cookie: cookie ?? "",
+          body: { organizationId: "org_cowork" },
+          headers: { origin },
+        });
+      const r = await send(`https://${ADMIN}`);
+      expect(r.status).toBe(403);
+      expect(await r.json()).toEqual({ error: "bad_origin" });
+      expect((await send(`https://${PUBLIC}`)).status).toBe(200);
+    });
+
     test("a cross-site cookie-less write is bad_origin before any session lookup", async () => {
       let lookups = 0;
       const counting = {

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { adminRoutes } from "../admin/router.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
@@ -13,7 +14,7 @@ import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
 import { HttpError, toErrorBody } from "./errors.js";
-import { hostGate, isAdminHost } from "./host.js";
+import { allowedOrigins, hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
 import { budgetAdminRoutes, meBudgetRoute } from "./routes/budgets.js";
 import { desktopAuthRoutes } from "./routes/desktop-auth.js";
@@ -23,6 +24,10 @@ import { meRoutes } from "./routes/me.js";
 import { publicRoutes } from "./routes/public.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// new code: admin API writes are JSON only.
+const ADMIN_API = /^\/api\/admin(\/|$)/;
+const JSON_TYPE = /^application\/json\s*(;|$)/i;
 
 // new code: Better Auth checks its own routes' origin; /v1 and /oauth clients send a bearer and no Origin.
 const ORIGIN_EXEMPT = /^\/(api\/auth|v1|oauth)(\/|$)/;
@@ -43,7 +48,7 @@ const SECURITY_HEADERS = {
 
 /**
  * Route groups mount in a fixed order, and later plans insert theirs by
- * position: health, public (P2), desktopAuth (P2), /api/auth/*, v1 (P2, P4,
+ * position: the admin host's / (P6), health, public (P2), desktopAuth (P2), /api/auth/*, v1 (P2, P4,
  * P5), admin (P6), static /admin/*, then the 404. Nothing here serves /mcp:
  * the gateway sends it to vMCP (P4).
  */
@@ -52,10 +57,6 @@ export function createApp(
   opts: { webRoot?: string } = {},
 ): Hono<AppEnv> {
   const webRoot = opts.webRoot ?? WEB_ROOT;
-  // new code: the portal posts from the admin host, everything else from the public one.
-  const origins = new Set(
-    [deps.config.publicUrl, deps.config.adminUrl].map((u) => new URL(u).origin),
-  );
   const app = new Hono<AppEnv>();
 
   // On every response, so no HTML answer can miss them.
@@ -90,12 +91,25 @@ export function createApp(
     if (
       !SAFE_METHODS.has(c.req.method) &&
       !ORIGIN_EXEMPT.test(c.req.path) &&
-      (sent === undefined || !origins.has(sent))
+      // new code: each host accepts only its own origin (R3).
+      (sent === undefined || !allowedOrigins(c, deps.config).includes(sent))
     ) {
       throw new HttpError(
         403,
         "bad_origin",
         "The request came from another site",
+      );
+    }
+    // new code: a form or text/plain post is a simple request a browser sends cross-site with no preflight.
+    if (
+      !SAFE_METHODS.has(c.req.method) &&
+      ADMIN_API.test(c.req.path) &&
+      !JSON_TYPE.test(c.req.header("content-type") ?? "")
+    ) {
+      throw new HttpError(
+        415,
+        "unsupported_media_type",
+        "Send the request as application/json",
       );
     }
     await next();
@@ -114,6 +128,10 @@ export function createApp(
     }),
   );
 
+  // new code: ahead of the desktop handoff's GET /, which must not answer the admin host.
+  app.get("/", (c, next) =>
+    isAdminHost(c, deps.config) ? c.redirect("/admin/") : next(),
+  );
   app.route("/", healthRoutes(deps));
   // new code: P2's public and desktop sign-in routes.
   app.route("/", publicRoutes(deps));
@@ -139,6 +157,8 @@ export function createApp(
   app.route("/", policyAdminRoutes(deps));
   app.route("/", upstreamAdminRoutes(deps));
   app.route("/", budgetAdminRoutes(deps));
+  // new code: P6's own admin routes.
+  app.route("/", adminRoutes(deps));
 
   // The portal under /admin/, which routes on the client. Without a build
   // (the server's own tests, a dev checkout) its paths fall through to 404.

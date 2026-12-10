@@ -29,6 +29,19 @@ export function isWorkspaceHost(c: Context, config: Config): string | null {
   return m !== null && m[2] === parent.slice(dot + 1) ? (m[1] as string) : null;
 }
 
+/**
+ * The Origins a browser write may carry here: the admin host's own on the
+ * admin host, the public host's own on the public host, and either elsewhere.
+ */
+export function allowedOrigins(c: Context, config: Config): string[] {
+  const [pub, admin] = [config.publicUrl, config.adminUrl].map(
+    (u) => new URL(u).origin,
+  ) as [string, string];
+  if (isAdminHost(c, config)) return [admin];
+  if (isPublicHost(c, config)) return [pub];
+  return [pub, admin];
+}
+
 // vMCP calls the Service directly, on any port.
 const CLUSTER_HOSTS = new Set([
   "open-cowork.open-cowork.svc",
@@ -38,7 +51,7 @@ const PROBES = new Set(["/healthz", "/readyz", "/startupz"]);
 const CLUSTER_PATHS = new Set(["/oauth/introspect", "/oauth/jwks"]);
 const ADMIN_ONLY = /^\/(admin|api\/admin)(\/|$)/;
 const ADMIN_PATHS =
-  /^\/(admin|api\/admin|api\/auth)(\/|$)|^\/auth\/(sign-in|error)$/;
+  /^\/(admin|api\/admin|api\/auth)(\/|$)|^\/auth\/(sign-in|error)$|^\/$/;
 
 function allowed(c: Context, config: Config): boolean {
   const path = c.req.path;

@@ -65,6 +65,13 @@ test.each([
   if (status === 404) expect(await r.json()).toEqual({ error: "not_found" });
 });
 
+test("admin host admits exact / only", async () => {
+  expect((await gated().request(`http://${ADMIN}/`)).status).toBe(200);
+  for (const path of ["/x", "/index.html", "/device"]) {
+    expect((await gated().request(`http://${ADMIN}${path}`)).status).toBe(404);
+  }
+});
+
 test("localhost:8080 and localhost:8081 are distinct hosts", async () => {
   const cfg = {
     ...config,

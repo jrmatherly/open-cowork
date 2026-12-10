@@ -183,9 +183,14 @@ export function request(
   if (init.bearer === undefined) headers.origin = origin;
   else headers.authorization = `Bearer ${init.bearer}`;
   if (init.cookie !== undefined) headers.cookie = init.cookie;
-  if (init.body !== undefined) headers["content-type"] = "application/json";
   if (init.form !== undefined) {
     headers["content-type"] = "application/x-www-form-urlencoded";
+  } else if (
+    init.body !== undefined ||
+    !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())
+  ) {
+    // A bodiless write too, as the portal's client sends it: /api/admin/* refuses any other type.
+    headers["content-type"] = "application/json";
   }
   Object.assign(headers, init.headers);
   return Promise.resolve(

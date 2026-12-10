@@ -5,7 +5,7 @@ import { resolveDesktopSession } from "../desktop/sessions.js";
 import { accessOf } from "../identity/access.js";
 import { clientIp } from "./client-ip.js";
 import { HttpError } from "./errors.js";
-import { isAdminHost } from "./host.js";
+import { allowedOrigins, isAdminHost } from "./host.js";
 
 export type Principal = {
   userId: string;
@@ -88,11 +88,8 @@ async function fromCookie(
 ): Promise<Principal> {
   // /v1 is exempt from the app-wide origin check, so cookie writes are checked here, before any lookup.
   if (!SAFE_METHODS.has(c.req.method)) {
-    const origins = [deps.config.publicUrl, deps.config.adminUrl].map(
-      (u) => new URL(u).origin,
-    );
     const sent = c.req.header("origin");
-    if (sent === undefined || !origins.includes(sent)) {
+    if (sent === undefined || !allowedOrigins(c, deps.config).includes(sent)) {
       throw new HttpError(403, "bad_origin");
     }
   }
