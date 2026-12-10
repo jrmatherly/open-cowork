@@ -1,15 +1,19 @@
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import {
   alertText,
   at,
   button,
   cleanup,
+  confirmWith,
   form,
   ME,
+  noContent,
   refuse,
+  row,
   serve,
   statusText,
+  writes,
 } from "../test-admin";
 
 afterEach(cleanup);
@@ -90,18 +94,8 @@ function page(
   });
 }
 
-const writes = (calls: Request[]) => calls.filter((r) => r.method !== "GET");
 const bodies = (calls: Request[]) =>
   Promise.all(writes(calls).map((r) => r.clone().json()));
-const confirmWith = (answer: boolean) => {
-  const confirm = vi.fn((_text: string) => answer);
-  vi.stubGlobal("confirm", confirm);
-  return confirm;
-};
-const row = (c: HTMLElement, text: string) =>
-  [...c.querySelectorAll("tbody tr")].find((r) =>
-    r.textContent?.includes(text),
-  ) as HTMLTableRowElement;
 
 async function typeScopes(c: HTMLElement, name: string, value: string) {
   const area = form(c, `Scopes for ${name}`)?.querySelector(
@@ -120,8 +114,7 @@ it("reconnect_required rows are highlighted and Revoke confirms", async () => {
     [LINEAR],
     [conn({ status: "reconnect_required", lastError: "scopes_changed" })],
     {
-      "DELETE /api/admin/upstream-connections/c1": () =>
-        new Response(null, { status: 204 }),
+      "DELETE /api/admin/upstream-connections/c1": noContent,
     },
   );
   const confirm = confirmWith(false);

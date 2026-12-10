@@ -46,6 +46,25 @@ export const button = (c: HTMLElement, label: string) =>
 export const refuse = (status: number, error: string, message?: string) =>
   Response.json({ error, message }, { status });
 
+export const noContent = () => new Response(null, { status: 204 });
+
+/** The recorded requests that are not GETs. */
+export const writes = (calls: Request[]) =>
+  calls.filter((r) => r.method !== "GET");
+
+/** The first table body row whose text contains `text`. */
+export const row = (c: HTMLElement, text: string) =>
+  [...c.querySelectorAll("tbody tr")].find((r) =>
+    r.textContent?.includes(text),
+  ) as HTMLTableRowElement;
+
+/** Stubs `window.confirm` to answer `answer`; returns the mock. */
+export const confirmWith = (answer: boolean) => {
+  const confirm = vi.fn((_text: string) => answer);
+  vi.stubGlobal("confirm", confirm);
+  return confirm;
+};
+
 export const alertText = (c: HTMLElement) =>
   [...c.querySelectorAll('[role="alert"]')].map((e) => e.textContent);
 

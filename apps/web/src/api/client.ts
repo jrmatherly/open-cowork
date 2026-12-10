@@ -7,6 +7,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    // new code: the parsed error body, for a code that carries more fields
+    readonly body: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -46,7 +48,8 @@ export async function send(
     typeof shape.error === "string" ? shape.error : `http_${r.status}`;
   const message =
     typeof shape.message === "string" ? shape.message : r.statusText;
-  throw new ApiError(r.status, code, message);
+  // new code: pass the parsed error body
+  throw new ApiError(r.status, code, message, body);
 }
 
 function parse(text: string): unknown {

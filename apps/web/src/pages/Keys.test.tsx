@@ -5,12 +5,15 @@ import {
   at,
   button,
   cleanup,
+  confirmWith,
   field,
   form,
   ME,
+  noContent,
   refuse,
   serve,
   statusText,
+  writes,
 } from "../test-admin";
 
 afterEach(cleanup);
@@ -43,9 +46,6 @@ const CAL = {
   syncedAt: "2026-12-10T00:00:00.000Z",
 };
 const DIRECTORY = { users: [CAL], next: null };
-const noContent = () => new Response(null, { status: 204 });
-
-const writes = (calls: Request[]) => calls.filter((r) => r.method !== "GET");
 
 it("Keys page shows % of weekly share", async () => {
   serve({
@@ -73,8 +73,7 @@ it("rotate asks for confirmation and posts to /api/admin/model-keys/:userId/rota
     "GET /api/admin/users": DIRECTORY,
     "POST /api/admin/model-keys/u2/rotate": noContent,
   });
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = confirmWith(false);
   const c = await at("/admin/keys");
 
   await act(async () => button(c, "Rotate key for bea@x.test").click());
@@ -149,8 +148,7 @@ it("changing weeklyReset asks for confirmation that it resets every user's windo
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/default": noContent,
   });
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = confirmWith(false);
   const c = await at("/admin/keys");
   expect(field(c, "Default budget", "weeklyUsd").value).toBe("50");
 
@@ -194,8 +192,7 @@ it("first default save confirms that it turns models on and names the 5-seat lim
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/default": noContent,
   });
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = confirmWith(true);
   const c = await at("/admin/keys");
   field(c, "Default budget", "weeklyUsd").value = "50";
   field(c, "Default budget", "dailyUsd").value = "10";
@@ -221,7 +218,7 @@ it("rotate 404 no_model_key shows no key yet; 503 after rotate shows still being
     "POST /api/admin/model-keys/u2/rotate": () => refuse(404, "no_model_key"),
   };
   serve(bodies);
-  vi.stubGlobal("confirm", () => true);
+  confirmWith(true);
   const c = await at("/admin/keys");
   await act(async () => button(c, "Rotate key for bea@x.test").click());
   expect(alertText(c)).toEqual(["This user has no key yet"]);
@@ -355,8 +352,7 @@ it("revoke confirms that a new key follows on the next sync and posts to /api/ad
     "GET /api/admin/users": DIRECTORY,
     "POST /api/admin/model-keys/u2/revoke": noContent,
   });
-  const confirm = vi.fn((_ask: string) => false);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = confirmWith(false);
   const c = await at("/admin/keys");
 
   await act(async () => button(c, "Revoke key for bea@x.test").click());
@@ -379,8 +375,7 @@ it("a daily limit above the weekly limit is refused inline, without confirming o
     "GET /api/admin/budgets": { defaults: null, users: [BEA] },
     "GET /api/admin/users": DIRECTORY,
   });
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = confirmWith(true);
   const c = await at("/admin/keys");
 
   field(c, "Default budget", "weeklyUsd").value = "10";
@@ -409,8 +404,7 @@ it("the weekly reset input carries the server's pattern", async () => {
     "GET /api/admin/budgets": { defaults: DEFAULTS, users: [] },
     "GET /api/admin/users": DIRECTORY,
   });
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirm);
+  const confirm = confirmWith(true);
   const c = await at("/admin/keys");
   const reset = field(c, "Default budget", "weeklyReset");
   expect(reset.title).not.toBe("");
