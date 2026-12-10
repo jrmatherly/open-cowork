@@ -19,7 +19,7 @@ export function serve(bodies: Record<string, unknown>) {
       const req = new Request(new URL(input, "http://admin.test"), init);
       calls.push(req);
       const entry = bodies[`${req.method} ${new URL(req.url).pathname}`];
-      const body = typeof entry === "function" ? entry() : entry;
+      const body = typeof entry === "function" ? await entry() : entry;
       if (body instanceof Response) return body;
       return Response.json(body ?? { error: "not_found" }, {
         status: body === undefined ? 404 : 200,

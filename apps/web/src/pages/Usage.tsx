@@ -67,12 +67,13 @@ function add(s: Sum, r: UsageRow) {
 const n = (x: number) => x.toLocaleString();
 const plural = (x: number) => `${n(x)} request${x === 1 ? "" : "s"}`;
 /** A null cost is unpriced, never $0, and a dollar figure that misses requests says so. */
+const usd = (x: number) => (x > 0 && x < 0.005 ? "< $0.01" : `$${x.toFixed(2)}`);
 function cost(s: Sum): string {
-  if (s.uncosted === 0) return `$${s.costUsd.toFixed(2)}`;
+  if (s.uncosted === 0) return usd(s.costUsd);
   const missing = `unpriced (${plural(s.unpricedRequests)}; no total for ${plural(s.uncosted)})`;
   return s.uncosted === s.requests
     ? missing
-    : `$${s.costUsd.toFixed(2)} + ${missing}`;
+    : `${usd(s.costUsd)} + ${missing}`;
 }
 
 /** Usage: model spend and tokens over a date range, grouped by user, model or day. */
@@ -147,9 +148,7 @@ export function Usage() {
         <p role="alert">{budgetsError}</p>
       )}
 
-      <form
-        key={`${range.from}/${range.to}`}
-        aria-label="Date range"
+      <form aria-label="Date range"
         onSubmit={submit}
       >
         <label>
@@ -193,7 +192,7 @@ export function Usage() {
                 <th>Tokens in</th>
                 <th>Tokens out</th>
                 <th>Cost</th>
-                {groupBy === "user" && <th>Weekly used</th>}
+                {groupBy === "user" && <th>Used this week</th>}
               </tr>
             </thead>
             <tbody>

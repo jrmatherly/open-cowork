@@ -189,5 +189,53 @@ it("503 models_not_configured shows not configured", async () => {
     "GET /api/admin/budgets": () => refuse(503, "models_not_configured"),
   });
   const c = await at("/admin/usage");
-  expect(alertText(c)).toContain("Models are not configured on this server");
+  expect(alertText(c)).toEqual(["Models are not configured on this server"]);
+});
+
+it("a budgets failure keeps the usage table and says the weekly share is missing", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": { rows: [row("2026-12-01", "u2", "m1", 1)] },
+    "GET /api/admin/budgets": () => refuse(502, "upstream_unavailable"),
+  });
+  const c = await at("/admin/usage");
+  expect(cells(c, "Usage")).toEqual([["u2", "2", "100", "10", "$1.00", "—"]]);
+  expect(alertText(c)).toEqual([
+    "Weekly share: The budget service is not answering",
+  ]);
+});
+
+it("an older range's late answer does not replace the newer one", async () => {
+  let releaseFirst = () => {};
+  const first = new Promise<void>((r) => {
+    releaseFirst = r;
+  });
+  let n = 0;
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": async () => {
+      n += 1;
+      if (n === 1) {
+        await first;
+        return Response.json({ rows: [row("2026-11-01", "u2", "old", 1)] });
+      }
+      return Response.json({ rows: [row("2026-12-01", "u2", "new", 1)] });
+    },
+    "GET /api/admin/budgets": budgetsFor([]),
+  });
+  const c = await at("/admin/usage");
+  await setRange(c, "2026-12-01", "2026-12-02");
+  await act(async () => releaseFirst());
+  await act(async () => button(c, "Model").click());
+  expect(cells(c, "Usage").map((r) => r[0])).toEqual(["new"]);
+});
+
+it("spend under half a cent is not shown as $0.00", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": { rows: [row("2026-12-01", "u2", "m1", 0.001)] },
+    "GET /api/admin/budgets": budgetsFor([]),
+  });
+  const c = await at("/admin/usage");
+  expect(cells(c, "Usage")[0]?.[4]).toBe("< $0.01");
 });
