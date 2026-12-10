@@ -66,14 +66,13 @@ function add(s: Sum, r: UsageRow) {
 
 const n = (x: number) => x.toLocaleString();
 const plural = (x: number) => `${n(x)} request${x === 1 ? "" : "s"}`;
+const usd = (x: number) =>
+  x > 0 && x < 0.005 ? "< $0.01" : `$${x.toFixed(2)}`;
 /** A null cost is unpriced, never $0, and a dollar figure that misses requests says so. */
-const usd = (x: number) => (x > 0 && x < 0.005 ? "< $0.01" : `$${x.toFixed(2)}`);
 function cost(s: Sum): string {
   if (s.uncosted === 0) return usd(s.costUsd);
   const missing = `unpriced (${plural(s.unpricedRequests)}; no total for ${plural(s.uncosted)})`;
-  return s.uncosted === s.requests
-    ? missing
-    : `${usd(s.costUsd)} + ${missing}`;
+  return s.uncosted === s.requests ? missing : `${usd(s.costUsd)} + ${missing}`;
 }
 
 /** Usage: model spend and tokens over a date range, grouped by user, model or day. */
@@ -148,9 +147,7 @@ export function Usage() {
         <p role="alert">{budgetsError}</p>
       )}
 
-      <form aria-label="Date range"
-        onSubmit={submit}
-      >
+      <form aria-label="Date range" onSubmit={submit}>
         <label>
           From (UTC)
           <input name="from" type="date" required defaultValue={range.from} />
