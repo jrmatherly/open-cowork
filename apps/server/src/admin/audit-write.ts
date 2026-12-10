@@ -43,13 +43,19 @@ export async function adminWrite<T>(
       return [value, await appendAudit(trx, { ...event, result: "ok" })];
     });
   } catch (e) {
-    const line = await withTx(deps.db, (trx) =>
-      appendAudit(trx, {
-        ...event,
-        after: { error: e instanceof HttpError ? e.code : "internal_error" },
-        result: "error",
-      }),
-    );
+    let line: string;
+    try {
+      line = await withTx(deps.db, (trx) =>
+        appendAudit(trx, {
+          ...event,
+          after: { error: e instanceof HttpError ? e.code : "internal_error" },
+          result: "error",
+        }),
+      );
+    } catch {
+      // The caller still gets fn's error (a 409 stays a 409); the log says the row is missing.
+      line = `audit_write_failed action=${event.action}`;
+    }
     deps.log(line);
     throw e;
   }

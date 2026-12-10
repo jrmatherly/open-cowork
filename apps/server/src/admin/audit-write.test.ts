@@ -92,6 +92,22 @@ forEachServerEngine("adminWrite", ({ deps, db }) => {
     });
   });
 
+  test("adminWrite keeps fn's error when the error row cannot be written", async () => {
+    const [d, lines] = logged();
+    // A BigInt cannot be serialised, so the error row's own write throws.
+    await expect(
+      adminWrite(
+        d,
+        adminCtx(),
+        { action: "admin.test.unwritable", before: { n: 1n } },
+        async () => {
+          throw new HttpError(409, "conflict_here");
+        },
+      ),
+    ).rejects.toMatchObject({ code: "conflict_here" });
+    expect(lines).toEqual(["audit_write_failed action=admin.test.unwritable"]);
+  });
+
   test("adminWrite logs the line after commit", async () => {
     const before = await auditCount(db);
     // A count started from the log call sees the row only if the commit came first.

@@ -20,7 +20,7 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
-import { hostGate, isWorkspaceHost } from "./host.js";
+import { allowedOrigins, hostGate, isWorkspaceHost } from "./host.js";
 
 // Gate decisions against a stub app: "passed" means the gate called next().
 // http:// URLs, as @hono/node-server builds behind the plain-HTTP gateway: WHATWG URL drops :443 from https:// before hostOf sees it.
@@ -87,6 +87,23 @@ test("localhost:8080 and localhost:8081 are distinct hosts", async () => {
   expect((await gated(cfg).request("http://localhost:8080/v1/me")).status).toBe(
     200,
   );
+});
+
+test("allowedOrigins is the host's own origin, and both elsewhere", async () => {
+  const origins = (url: string) => {
+    let got: string[] = [];
+    const t = new Hono<AppEnv>();
+    t.get("*", (c) => {
+      got = allowedOrigins(c, config);
+      return c.text("");
+    });
+    return Promise.resolve(t.request(url)).then(() => got);
+  };
+  const pub = new URL(config.publicUrl).origin;
+  const admin = new URL(config.adminUrl).origin;
+  expect(await origins(`http://${ADMIN}/`)).toEqual([admin]);
+  expect(await origins(`http://${PUBLIC}/`)).toEqual([pub]);
+  expect(await origins(`http://${WS}/`)).toEqual([pub, admin]);
 });
 
 test("isWorkspaceHost returns the slug of a ws host only", async () => {

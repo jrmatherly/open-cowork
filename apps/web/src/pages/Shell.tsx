@@ -6,6 +6,11 @@ import { ApiError, api } from "../api/client";
 import { type AdminMe, MeContext, nav as navigate } from "../api/me";
 
 // new code: the states of the /api/admin/me check.
+const SIGN_IN_AT = "ocw-admin-sign-in-at";
+const SIGN_IN_RETRY_MS = 60_000;
+const SIGN_IN_FAILED =
+  "Sign-in did not complete. Reload the page to try again.";
+
 type MeState =
   | { kind: "loading" }
   | { kind: "ok"; me: AdminMe }
@@ -20,7 +25,11 @@ export function Shell({ nav }: { nav: ReactNode }) {
   useEffect(() => {
     let live = true;
     api<AdminMe>("/api/admin/me").then(
-      (me) => live && setState({ kind: "ok", me }),
+      (me) => {
+        if (!live) return;
+        sessionStorage.removeItem(SIGN_IN_AT);
+        setState({ kind: "ok", me });
+      },
       (e: unknown) => {
         if (!live) return;
         if (
@@ -28,7 +37,15 @@ export function Shell({ nav }: { nav: ReactNode }) {
           e.status === 401 &&
           e.code !== "session_revoked"
         ) {
-          navigate.signIn(location.pathname);
+          // A 401 again within a minute of sign-in means the session did not stick; stop rather than loop.
+          const last = Number(sessionStorage.getItem(SIGN_IN_AT));
+          if (Date.now() - last > SIGN_IN_RETRY_MS) {
+            sessionStorage.setItem(SIGN_IN_AT, String(Date.now()));
+            navigate.signIn(location.pathname);
+            return;
+          }
+          sessionStorage.removeItem(SIGN_IN_AT);
+          setState({ kind: "refused", message: SIGN_IN_FAILED });
           return;
         }
         // A blip on a later navigation keeps the page; only the server's refusals end it.
@@ -47,7 +64,11 @@ export function Shell({ nav }: { nav: ReactNode }) {
   }, [location.key]);
 
   if (state.kind === "loading") {
-    return <p role="status">Loading</p>;
+    return (
+      <main className="narrow">
+        <p role="status">Loading</p>
+      </main>
+    );
   }
   if (state.kind === "refused") {
     return (
@@ -74,5 +95,7 @@ function refusal(e: unknown): string {
     return "Your access has ended";
   if (e instanceof ApiError && e.status === 403 && e.code === "forbidden")
     return "You are no longer an admin";
-  return e instanceof Error ? e.message : "The admin portal could not load";
+  return e instanceof Error && e.message !== ""
+    ? e.message
+    : "The admin portal could not load";
 }

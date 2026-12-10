@@ -35,6 +35,7 @@ const navLinks = (container: HTMLElement) => [
 ];
 
 afterEach(() => {
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.body.replaceChildren();
@@ -127,4 +128,38 @@ it("a 403 on a later navigation ends the page", async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "You are no longer an admin",
   );
+});
+
+// new code
+it("a 500 with no message shows a fallback, inside main", async () => {
+  reply(500, { error: "internal_error" });
+  const { container } = await at("/admin/users");
+  expect(container.querySelector('main [role="alert"]')?.textContent).toBe(
+    "The admin portal could not load",
+  );
+});
+
+it("loading is announced inside main", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+  const { container } = await at("/admin/users");
+  expect(container.querySelector('main [role="status"]')).not.toBeNull();
+});
+
+it("a second 401 right after sign-in stops instead of looping", async () => {
+  const go = vi.spyOn(nav, "signIn").mockImplementation(() => {});
+  reply(401, { error: "unauthorized" });
+  await at("/admin/users");
+  expect(go).toHaveBeenCalledTimes(1);
+  document.body.replaceChildren();
+  const { container } = await at("/admin/users");
+  expect(go).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Sign-in did not complete. Reload the page to try again.",
+  );
+  document.body.replaceChildren();
+  await at("/admin/users");
+  expect(go).toHaveBeenCalledTimes(2);
 });

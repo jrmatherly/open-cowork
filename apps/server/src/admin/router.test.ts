@@ -117,6 +117,14 @@ forEachServerEngine(
       expect(handoff.headers.get("location")).toBe(
         "/auth/desktop-handoff?scheme=openwork",
       );
+      const adminHandoff = await request(
+        app,
+        "GET",
+        "/?desktopAuth=1&desktopScheme=openwork",
+        { host: ADMIN },
+      );
+      expect(adminHandoff.status).toBe(302);
+      expect(adminHandoff.headers.get("location")).toBe("/admin/");
     });
   },
   {
