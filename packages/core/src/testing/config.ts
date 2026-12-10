@@ -16,6 +16,7 @@ export const testConfig: Config = {
     apiKey: "test-api-key",
     usersGroup: "cowork_users",
     adminsGroup: "cowork_admins",
+    groupPrefix: "cowork_",
     syncSeconds: 300,
   },
   org: { id: "org_cowork", slug: "cowork", name: "CoWork" },

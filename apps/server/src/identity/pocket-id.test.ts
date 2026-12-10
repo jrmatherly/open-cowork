@@ -134,3 +134,142 @@ test("adapter reads userGroups: null as no groups", async () => {
   const users = await admin.listUsers();
   expect(users.find((u) => u.id === first?.id)?.groups).toEqual([]);
 });
+
+test("createUser posts the user with its groups and returns the id", async () => {
+  const calls: Request[] = [];
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async (input, init) => {
+      calls.push(new Request(input, init));
+      return Response.json({ id: "new-id", username: "ann" }, { status: 201 });
+    },
+  });
+  const user = {
+    email: "ann@x.test",
+    firstName: "Ann",
+    lastName: "Lee",
+    username: "ann",
+    userGroupIds: ["g1"],
+  };
+  expect(await a.createUser(user)).toEqual({ id: "new-id" });
+  const req = calls[0] as Request;
+  expect([req.method, new URL(req.url).pathname]).toEqual([
+    "POST",
+    "/api/users",
+  ]);
+  expect(req.headers.get("x-api-key")).toBe("k");
+  expect(req.headers.get("content-type")).toBe("application/json");
+  expect(await req.json()).toEqual(user);
+});
+
+test("createUser throws PocketIdError 409 on a taken username", async () => {
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async () => Response.json({ error: "taken" }, { status: 409 }),
+  });
+  await expect(
+    a.createUser({
+      email: "a@x.test",
+      firstName: "A",
+      lastName: "",
+      username: "a",
+      userGroupIds: [],
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+});
+
+test("listGroups pages through /api/user-groups", async () => {
+  const calls: Request[] = [];
+  const g = (n: number) => ({
+    id: `g${n}`,
+    name: `n${n}`,
+    friendlyName: `F${n}`,
+    userCount: 0,
+  });
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: fakeFetch(calls, [
+      {
+        data: [g(1)],
+        pagination: { totalPages: 2, totalItems: 2, currentPage: 1 },
+      },
+      {
+        data: [g(2)],
+        pagination: { totalPages: 2, totalItems: 2, currentPage: 2 },
+      },
+    ]),
+  });
+  expect(await a.listGroups()).toEqual([
+    { id: "g1", name: "n1", friendlyName: "F1" },
+    { id: "g2", name: "n2", friendlyName: "F2" },
+  ]);
+  expect(calls.map((r) => new URL(r.url).pathname)).toEqual([
+    "/api/user-groups",
+    "/api/user-groups",
+  ]);
+});
+
+test("setUserGroups puts the group ids", async () => {
+  const calls: Request[] = [];
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async (input, init) => {
+      calls.push(new Request(input, init));
+      return Response.json({});
+    },
+  });
+  await a.setUserGroups("u-1", ["g1", "g2"]);
+  const req = calls[0] as Request;
+  expect([req.method, new URL(req.url).pathname]).toEqual([
+    "PUT",
+    "/api/users/u-1/user-groups",
+  ]);
+  expect(await req.json()).toEqual({ userGroupIds: ["g1", "g2"] });
+});
+
+test("setUserGroups refuses an id that is not one, before any call", async () => {
+  let called = false;
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async () => {
+      called = true;
+      return Response.json({});
+    },
+  });
+  for (const id of ["..", ".", "a/b", "u 1", ""]) {
+    await expect(a.setUserGroups(id, [])).rejects.toMatchObject({
+      status: 404,
+    });
+  }
+  expect(called).toBe(false);
+});
+
+test("getUser reads one user and refuses an id that is not one", async () => {
+  const calls: string[] = [];
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async (input) => {
+      calls.push(new URL(String(input)).pathname);
+      return Response.json({
+        id: "u-1",
+        email: "a@x.test",
+        username: "a",
+        firstName: "A",
+        lastName: "",
+        disabled: false,
+        userGroups: [{ id: "g1", name: "n1", friendlyName: "F1" }],
+      });
+    },
+  });
+  expect((await a.getUser("u-1")).groups).toEqual([
+    { id: "g1", name: "n1", friendlyName: "F1" },
+  ]);
+  await expect(a.getUser("..")).rejects.toMatchObject({ status: 404 });
+  expect(calls).toEqual(["/api/users/u-1"]);
+});

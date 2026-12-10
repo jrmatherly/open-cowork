@@ -11,9 +11,22 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import type { PocketClaims } from "../identity/claims.js";
 import { ensureOrg, recordLogin } from "../identity/login.js";
-import { PocketIdError } from "../identity/pocket-id.js";
+import { type PocketIdAdmin, PocketIdError } from "../identity/pocket-id.js";
 import { authMigrationsFor } from "../migrate-all.js";
 import { type MockIdp, type MockUser, startMockIdp } from "./mock-idp.js";
+
+const unreachable = async (): Promise<never> => {
+  throw new PocketIdError("timeout");
+};
+
+/** A Pocket ID whose every call times out. */
+export const unreachablePocket = (): PocketIdAdmin => ({
+  listUsers: unreachable,
+  listGroups: unreachable,
+  createUser: unreachable,
+  getUser: unreachable,
+  setUserGroups: unreachable,
+});
 
 export type FakeClock = { now(): number; advance(ms: number): void };
 
@@ -53,11 +66,7 @@ export function makeTestDeps(
     log,
     now: Date.now,
     accessRevoked: [],
-    pocketId: {
-      listUsers: async () => {
-        throw new PocketIdError("timeout");
-      },
-    },
+    pocketId: unreachablePocket(),
     ...overrides,
   };
 }

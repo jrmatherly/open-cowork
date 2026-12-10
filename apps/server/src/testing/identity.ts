@@ -13,8 +13,12 @@ import { Context, type Hono } from "hono";
 import type { Auth } from "../auth/auth.js";
 import type { AppEnv } from "../deps.js";
 import type { PocketClaims } from "../identity/claims.js";
-import type { PocketIdAdmin, PocketUser } from "../identity/pocket-id.js";
-import { request } from "./kit.js";
+import {
+  type PocketIdAdmin,
+  PocketIdError,
+  type PocketUser,
+} from "../identity/pocket-id.js";
+import { request, unreachablePocket } from "./kit.js";
 import { type MockIdp, runLogin } from "./mock-idp.js";
 
 const DAY_MS = 86_400_000;
@@ -122,9 +126,9 @@ export function fakeFetch(calls: Request[], pages: unknown[]): typeof fetch {
   };
 }
 
-/** A Pocket ID that lists `users`. */
+/** A Pocket ID that lists `users`; its writes time out. */
 export function fakePocket(users: PocketUser[]): PocketIdAdmin {
-  return { listUsers: async () => users };
+  return { ...unreachablePocket(), listUsers: async () => users };
 }
 
 /** A Pocket user in the groups named `groups` (id `g-<name>`) plus `extra`. */

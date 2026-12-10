@@ -24,6 +24,8 @@ export type Config = {
     apiKey: string;
     usersGroup: string;
     adminsGroup: string;
+    /** The admin portal edits only this prefix's groups plus the two above. */
+    groupPrefix: string;
     syncSeconds: number;
   };
   org: { id: string; slug: string; name: string };
@@ -137,6 +139,7 @@ const schema = z
     POCKET_ID_API_KEY: nonEmpty,
     POCKET_ID_USERS_GROUP: nonEmpty.default("cowork_users"),
     POCKET_ID_ADMINS_GROUP: nonEmpty.default("cowork_admins"),
+    POCKET_ID_GROUP_PREFIX: nonEmpty.default("cowork_"),
     POCKET_ID_SYNC_SECONDS: z.coerce
       .number()
       .int()
@@ -247,6 +250,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       apiKey: v.POCKET_ID_API_KEY,
       usersGroup: v.POCKET_ID_USERS_GROUP,
       adminsGroup: v.POCKET_ID_ADMINS_GROUP,
+      groupPrefix: v.POCKET_ID_GROUP_PREFIX,
       syncSeconds: v.POCKET_ID_SYNC_SECONDS,
     },
     org: {

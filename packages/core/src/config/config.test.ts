@@ -27,6 +27,7 @@ test("defaults", () => {
     clientId: "open-cowork",
     usersGroup: "cowork_users",
     adminsGroup: "cowork_admins",
+    groupPrefix: "cowork_",
     syncSeconds: 300,
   });
   expect(c.org).toEqual({ id: "org_cowork", slug: "cowork", name: "CoWork" });

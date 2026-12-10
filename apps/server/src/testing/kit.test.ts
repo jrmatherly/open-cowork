@@ -10,7 +10,7 @@ forEachServerEngine("kit", ({ deps }) => {
   });
 
   test("late() forwards writes to the target", () => {
-    const pocketId: PocketIdAdmin = { listUsers: async () => [] };
+    const pocketId: PocketIdAdmin = { ...deps.pocketId };
     deps.pocketId = pocketId;
     // Reads go to the real deps, so this sees the write only if it reached them.
     expect(deps.pocketId).toBe(pocketId);

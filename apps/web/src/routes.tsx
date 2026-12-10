@@ -1,6 +1,7 @@
 import { Navigate, NavLink, type RouteObject } from "react-router";
 import { Crashed, NotFound } from "./pages/NotFound";
 import { Shell } from "./pages/Shell";
+import { Users } from "./pages/Users";
 
 const PAGES = [
   ["/admin/users", "Users & Groups"],
@@ -37,7 +38,8 @@ export const routes: RouteObject[] = [
     errorElement: <Crashed />,
     children: [
       { path: "/admin", element: <Navigate to="/admin/users" replace /> },
-      ...PAGES.map(([path, label]) => ({
+      { path: "/admin/users", element: <Users /> },
+      ...PAGES.slice(1).map(([path, label]) => ({
         path,
         element: <Stub title={label} />,
       })),

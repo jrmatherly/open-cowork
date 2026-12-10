@@ -287,17 +287,32 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
   return { ok: true, users: synced, ended: all.map((e) => e.id) };
 }
 
+// One flag per deps, shared by the loop and syncNow, so two runs never rewrite the groups at once.
+const running = new WeakSet<ServerDeps>();
+
+/** `syncDirectory` now, unless a sync (or the loop's sweep) is running. */
+export async function syncNow(
+  deps: ServerDeps,
+): Promise<SyncResult | { ok: false; reason: "running" }> {
+  if (running.has(deps)) return { ok: false, reason: "running" };
+  running.add(deps);
+  try {
+    return await syncDirectory(deps);
+  } finally {
+    running.delete(deps);
+  }
+}
+
 /**
  * Runs `syncDirectory`, then `sweepExpired`, 10 s from now and then every
- * `syncSeconds`, skipping a run while the previous one is going. The timers
+ * `syncSeconds`, skipping a run while another sync is going. The timers
  * never keep the process alive.
  */
 export function startDirectorySync(deps: ServerDeps): () => void {
-  let running = false;
   let every: ReturnType<typeof setInterval> | undefined;
   const tick = () => {
-    if (running) return;
-    running = true;
+    if (running.has(deps)) return;
+    running.add(deps);
     syncDirectory(deps)
       .catch((e: unknown) => {
         const name = e instanceof Error ? e.name : "unknown";
@@ -309,7 +324,7 @@ export function startDirectorySync(deps: ServerDeps): () => void {
         deps.log(`error: desktop.sweep ${name}`);
       })
       .finally(() => {
-        running = false;
+        running.delete(deps);
       });
   };
   const first = setTimeout(() => {

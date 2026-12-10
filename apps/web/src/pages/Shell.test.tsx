@@ -16,12 +16,17 @@ const ME = {
 const reply = (status: number, body: unknown) =>
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "content-type": "application/json" },
-        }),
+    vi.fn(async (url: string) =>
+      // Only /api/admin/me is stubbed; a page's own fetch gets a 404.
+      url.endsWith("/api/admin/me")
+        ? new Response(JSON.stringify(body), {
+            status,
+            headers: { "content-type": "application/json" },
+          })
+        : new Response(JSON.stringify({ error: "not_found" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          }),
     ),
   );
 async function at(path: string) {
@@ -52,7 +57,8 @@ it("Shell renders the nav and the NotFound page at /admin/nope", async () => {
 
 it("shows the nine admin pages in nav order", async () => {
   reply(200, ME);
-  const { container } = await at("/admin/users");
+  // A page still a stub, since this fetch answers ME to every path.
+  const { container } = await at("/admin/audit");
   const links = navLinks(container);
   expect(links.map((a) => a.textContent)).toEqual([
     "Users & Groups",
@@ -104,7 +110,7 @@ it("403 forbidden shows the not-admin notice and no nav", async () => {
 // new code
 it("a network failure on a later navigation keeps the page and nav", async () => {
   reply(200, ME);
-  const { container, router } = await at("/admin/users");
+  const { container, router } = await at("/admin/audit");
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Promise.reject(new TypeError("offline"))),

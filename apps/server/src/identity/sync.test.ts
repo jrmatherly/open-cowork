@@ -24,7 +24,7 @@ import { forEachServerEngine } from "../testing/kit.js";
 import { accessOf } from "./access.js";
 import { recordLogin } from "./login.js";
 import { createPocketIdAdmin, PocketIdError } from "./pocket-id.js";
-import { startDirectorySync, syncDirectory } from "./sync.js";
+import { startDirectorySync, syncDirectory, syncNow } from "./sync.js";
 
 const bound = (t: object, key: string | symbol): unknown => {
   const v: unknown = Reflect.get(t, key);
@@ -39,6 +39,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
   test("failed or implausible sync changes nothing", async () => {
     await recordLogin(deps, member(U1));
     deps.pocketId = {
+      ...fakePocket([]),
       listUsers: async () => {
         throw new PocketIdError("timeout");
       },
@@ -161,6 +162,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
 
   test("a failed fetch records Pocket's code or the error name", async () => {
     deps.pocketId = {
+      ...fakePocket([]),
       listUsers: async () => {
         throw new PocketIdError(401, "not_signed_in");
       },
@@ -170,6 +172,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
       after: { error: 401, code: "not_signed_in" },
     });
     deps.pocketId = {
+      ...fakePocket([]),
       listUsers: async () => {
         throw new TypeError("fetch failed: secret detail");
       },
@@ -261,6 +264,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     let release!: () => void;
     let calls = 0;
     deps.pocketId = {
+      ...fakePocket([]),
       listUsers: () => {
         calls++;
         return new Promise((r) => {
@@ -295,6 +299,33 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
       expect((await lastAuditOf(db, "identity.sync"))?.seq).toBeGreaterThan(
         before,
       );
+    });
+  });
+  test("syncNow while the loop runs answers running", async () => {
+    let release!: () => void;
+    const gate = new Promise<[]>((r) => {
+      release = () => r([]);
+    });
+    deps.pocketId = { ...deps.pocketId, listUsers: () => gate };
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    let stop = () => {};
+    try {
+      stop = startDirectorySync(deps);
+      vi.advanceTimersByTime(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await syncNow(deps)).toEqual({ ok: false, reason: "running" });
+    release();
+    stop();
+    // The loop clears the flag once its run and sweep finish.
+    await vi.waitFor(async () => {
+      expect(await syncNow(deps)).not.toEqual({
+        ok: false,
+        reason: "running",
+      });
     });
   });
 });
