@@ -36,10 +36,16 @@ const noContent = () => new Response(null, { status: 204 });
 const refuse = (status: number, error: string) =>
   Response.json({ error }, { status });
 
-const field = (c: HTMLElement, form: string, name: string) =>
-  c.querySelector(
-    `form[aria-label="${form}"] [name="${name}"]`,
-  ) as HTMLInputElement;
+/** The form whose accessible name (aria-label, else its aria-labelledby text) is `name`. */
+const form = (c: HTMLElement, name: string) =>
+  [...c.querySelectorAll("form")].find(
+    (f) =>
+      (f.getAttribute("aria-label") ??
+        document.getElementById(f.getAttribute("aria-labelledby") ?? "")
+          ?.textContent) === name,
+  ) ?? null;
+const field = (c: HTMLElement, name: string, input: string) =>
+  form(c, name)?.querySelector(`[name="${input}"]`) as HTMLInputElement;
 const alertText = (c: HTMLElement) =>
   [...c.querySelectorAll('[role="alert"]')].map((e) => e.textContent);
 const statusText = (c: HTMLElement) =>
@@ -103,7 +109,7 @@ it("override form sends null to reset to default", async () => {
   const c = await at("/admin/keys");
   const opener = button(c, "Edit budget for bea@x.test");
   await act(async () => opener.click());
-  const heading = c.querySelector('form[aria-label="Budget override"] h2');
+  const heading = form(c, "Budget for bea@x.test")?.querySelector("h2");
   expect(heading?.textContent).toBe("Budget for bea@x.test");
   expect(document.activeElement).toBe(heading);
 
@@ -111,7 +117,7 @@ it("override form sends null to reset to default", async () => {
   const put = writes(calls)[0] as Request;
   expect(new URL(put.url).pathname).toBe("/api/admin/budgets/u2");
   expect(await put.json()).toBeNull();
-  expect(c.querySelector('form[aria-label="Budget override"]')).toBeNull();
+  expect(form(c, "Budget for bea@x.test")).toBeNull();
   expect(document.activeElement).toBe(button(c, "Edit budget for bea@x.test"));
 });
 
@@ -230,7 +236,7 @@ it("rotate 404 no_model_key shows no key yet; 503 after rotate shows still being
   await act(async () => button(c, "Rotate key for bea@x.test").click());
   expect(alertText(c)).toEqual([]);
   expect(statusText(c)).toContain(
-    "Rotated; the new key is still being set up and will work within 5 minutes",
+    "Rotated. The new key is still being set up and usually works within 5 minutes; if it does not, the model service may need attention.",
   );
 });
 
@@ -246,8 +252,8 @@ it("override save sends the current concurrency", async () => {
 
   // A key holder keeps the limit the plugin reports.
   await act(async () => button(c, "Edit budget for bea@x.test").click());
-  field(c, "Budget override", "weeklyUsd").value = "20";
-  field(c, "Budget override", "dailyUsd").value = "5";
+  field(c, "Budget for bea@x.test", "weeklyUsd").value = "20";
+  field(c, "Budget for bea@x.test", "dailyUsd").value = "5";
   await act(async () => button(c, "Save override").click());
   expect(await (writes(calls)[0] as Request).json()).toEqual({
     weeklyUsd: 20,
@@ -262,11 +268,9 @@ it("override save sends the current concurrency", async () => {
   expect([...pick.options].map((o) => o.textContent)).toEqual(["cal@x.test"]);
   pick.value = "u3";
   await act(async () => button(c, "Edit budget").click());
-  expect(
-    c.querySelector('form[aria-label="Budget override"] h2')?.textContent,
-  ).toBe("Budget for cal@x.test");
-  field(c, "Budget override", "weeklyUsd").value = "30";
-  field(c, "Budget override", "dailyUsd").value = "6";
+  expect(form(c, "Budget for cal@x.test")).not.toBeNull();
+  field(c, "Budget for cal@x.test", "weeklyUsd").value = "30";
+  field(c, "Budget for cal@x.test", "dailyUsd").value = "6";
   await act(async () => button(c, "Save override").click());
   const put = writes(calls)[1] as Request;
   expect(new URL(put.url).pathname).toBe("/api/admin/budgets/u3");
@@ -291,8 +295,8 @@ it("an override while models are off confirms that it turns models on for that u
   ) as HTMLSelectElement;
   pick.value = "u3";
   await act(async () => button(c, "Edit budget").click());
-  field(c, "Budget override", "weeklyUsd").value = "30";
-  field(c, "Budget override", "dailyUsd").value = "6";
+  field(c, "Budget for cal@x.test", "weeklyUsd").value = "30";
+  field(c, "Budget for cal@x.test", "dailyUsd").value = "6";
   await act(async () => button(c, "Save override").click());
   expect(confirm).toHaveBeenCalledWith(
     expect.stringContaining("turns on models for cal@x.test"),
@@ -302,4 +306,190 @@ it("an override while models are off confirms that it turns models on for that u
   confirm.mockReturnValue(true);
   await act(async () => button(c, "Save override").click());
   expect(writes(calls)).toHaveLength(1);
+});
+
+it("override save sends a changed concurrency, prefilled with the current limit", async () => {
+  const calls = serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/users": DIRECTORY,
+    "PUT /api/admin/budgets/u2": noContent,
+  });
+  const c = await at("/admin/keys");
+  await act(async () => button(c, "Edit budget for bea@x.test").click());
+  const limit = field(c, "Budget for bea@x.test", "concurrency");
+  expect(limit.value).toBe("2");
+  expect([limit.min, limit.max, limit.step, limit.required]).toEqual([
+    "1",
+    "8",
+    "1",
+    true,
+  ]);
+  field(c, "Budget for bea@x.test", "weeklyUsd").value = "20";
+  field(c, "Budget for bea@x.test", "dailyUsd").value = "5";
+  limit.value = "6";
+  await act(async () => button(c, "Save override").click());
+  expect(await (writes(calls)[0] as Request).json()).toEqual({
+    weeklyUsd: 20,
+    dailyUsd: 5,
+    concurrency: 6,
+  });
+});
+
+it("with no default budget, Reset to default is disabled and says why", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": {
+      defaults: null,
+      users: [{ ...BEA, override: true }],
+    },
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const c = await at("/admin/keys");
+  await act(async () => button(c, "Edit budget for bea@x.test").click());
+  expect(button(c, "Reset to default").disabled).toBe(true);
+  expect(form(c, "Budget for bea@x.test")?.textContent).toContain(
+    "No default budget to return to",
+  );
+});
+
+it("revoke confirms that a new key follows on the next sync and posts to /api/admin/model-keys/:userId/revoke", async () => {
+  const calls = serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/users": DIRECTORY,
+    "POST /api/admin/model-keys/u2/revoke": noContent,
+  });
+  const confirm = vi.fn((_ask: string) => false);
+  vi.stubGlobal("confirm", confirm);
+  const c = await at("/admin/keys");
+
+  await act(async () => button(c, "Revoke key for bea@x.test").click());
+  const ask = confirm.mock.calls[0]?.[0];
+  expect(ask).toContain("new key is issued automatically on their next sync");
+  expect(ask).toContain("members group (Users & Groups)");
+  expect(writes(calls)).toEqual([]);
+
+  confirm.mockReturnValue(true);
+  await act(async () => button(c, "Revoke key for bea@x.test").click());
+  expect(
+    writes(calls).map((r) => `${r.method} ${new URL(r.url).pathname}`),
+  ).toEqual(["POST /api/admin/model-keys/u2/revoke"]);
+  expect(statusText(c)).toContain("Revoked the key for bea@x.test.");
+});
+
+it("a daily limit above the weekly limit is refused inline, without confirming or sending", async () => {
+  const calls = serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: null, users: [BEA] },
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  const c = await at("/admin/keys");
+
+  field(c, "Default budget", "weeklyUsd").value = "10";
+  field(c, "Default budget", "dailyUsd").value = "20";
+  await act(async () => button(c, "Save default budget").click());
+  expect(
+    form(c, "Default budget")?.querySelector('[role="alert"]')?.textContent,
+  ).toBe("The daily limit cannot be above the weekly limit.");
+
+  await act(async () => button(c, "Edit budget for bea@x.test").click());
+  field(c, "Budget for bea@x.test", "weeklyUsd").value = "10";
+  field(c, "Budget for bea@x.test", "dailyUsd").value = "20";
+  await act(async () => button(c, "Save override").click());
+  expect(
+    form(c, "Budget for bea@x.test")?.querySelector('[role="alert"]')
+      ?.textContent,
+  ).toBe("The daily limit cannot be above the weekly limit.");
+
+  expect(confirm).not.toHaveBeenCalled();
+  expect(writes(calls)).toEqual([]);
+});
+
+it("the weekly reset input carries the server's pattern", async () => {
+  const calls = serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [] },
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  const c = await at("/admin/keys");
+  const reset = field(c, "Default budget", "weeklyReset");
+  expect(reset.title).not.toBe("");
+  reset.value = "wed 13:00";
+  expect(reset.validity.patternMismatch).toBe(true);
+  reset.value = "Wed 24:00";
+  expect(reset.validity.patternMismatch).toBe(true);
+  reset.value = "Sun 23:59";
+  expect(reset.validity.patternMismatch).toBe(false);
+
+  reset.value = "wed 13:00";
+  await act(async () => button(c, "Save default budget").click());
+  expect(confirm).not.toHaveBeenCalled();
+  expect(writes(calls)).toEqual([]);
+});
+
+it("Override for any user lists only directory users who hold no key", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/users": {
+      users: [{ ...CAL, id: "u2", email: "bea@x.test" }, CAL],
+      next: null,
+    },
+  });
+  const c = await at("/admin/keys");
+  const pick = form(c, "Override for any user")?.querySelector(
+    "select",
+  ) as HTMLSelectElement;
+  expect([...pick.options].map((o) => o.textContent)).toEqual(["cal@x.test"]);
+  expect(form(c, "Override for any user")?.textContent).toContain(
+    "For a user who has no key yet.",
+  );
+});
+
+it("the keys table has an accessible name and shows reset times with a time zone", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const c = await at("/admin/keys");
+  expect(c.querySelector("table")?.getAttribute("aria-label")).toBe(
+    "Model keys",
+  );
+  expect(c.querySelectorAll("tbody td")[6]?.textContent).toBe(
+    new Date(BEA.status.weekly.resetsAt).toLocaleString(undefined, {
+      timeZoneName: "short",
+    }),
+  );
+});
+
+it("a failed directory load shows its own alert and keeps the keys table", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/users": () => refuse(503, "upstream_unavailable"),
+  });
+  const c = await at("/admin/keys");
+  expect(alertText(c)).toEqual(["Users: The budget service is not answering"]);
+  expect(c.querySelector("tbody td")?.textContent).toBe("bea@x.test");
+});
+
+it("override 404 not_found says the user is not in the directory", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [] },
+    "GET /api/admin/users": DIRECTORY,
+    "PUT /api/admin/budgets/u3": () => refuse(404, "not_found"),
+  });
+  const c = await at("/admin/keys");
+  await act(async () => button(c, "Edit budget").click());
+  field(c, "Budget for cal@x.test", "weeklyUsd").value = "30";
+  field(c, "Budget for cal@x.test", "dailyUsd").value = "6";
+  await act(async () => button(c, "Save override").click());
+  expect(alertText(c)).toEqual(["That user is not in the directory"]);
 });

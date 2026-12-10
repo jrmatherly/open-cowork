@@ -2,6 +2,7 @@ import {
   type FormEvent,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -35,13 +36,17 @@ type Editing = { userId: string; email: string };
 // The server's own defaults (`budgets.ts`); an omitted concurrency resets to 3.
 const CONCURRENCY_DEFAULT = 3;
 const WEEKLY_RESET_DEFAULT = "Wed 13:00";
+// The server's WEEKLY_RESET_PATTERN (`plan-schedule.ts`); it is case-sensitive.
+const WEEKLY_RESET_PATTERN =
+  "(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([01]\\d|2[0-3]):[0-5]\\d";
+const DAILY_ABOVE_WEEKLY = "The daily limit cannot be above the weekly limit.";
 
 const TURN_ON =
   "This turns on models for every member. Until the D7 decision is recorded, at most 5 users get a key; the 6th sees seat_limit_pending_d7.";
 const RESET_WARNING =
   "Changing the weekly reset resets every user's spent budget window now. Continue?";
 const ROTATE_PENDING =
-  "Rotated; the new key is still being set up and will work within 5 minutes";
+  "Rotated. The new key is still being set up and usually works within 5 minutes; if it does not, the model service may need attention.";
 
 const KEY_ACTIONS = {
   rotate: {
@@ -51,7 +56,7 @@ const KEY_ACTIONS = {
   },
   revoke: {
     ask: (email: string) =>
-      `Revoke the model key for ${email}? Their model calls stop until a new key is issued.`,
+      `Revoke the model key for ${email}? The key stops working now, but a new key is issued automatically on their next sync, with a fresh budget window. To remove their access, remove them from the members group (Users & Groups).`,
     done: "Revoked",
   },
 };
@@ -67,6 +72,8 @@ const TEXT: Record<string, string> = {
 
 const percent = (w: SpendWindow) => `${w.usedPercent.toFixed(1)}%`;
 const num = (f: FormData, name: string) => Number(f.get(name));
+const dailyAboveWeekly = (f: FormData) =>
+  num(f, "dailyUsd") > num(f, "weeklyUsd");
 
 /** Model keys & Budgets: the default budget, per-user overrides, and key rotation or revocation. */
 export function Keys() {
@@ -77,6 +84,8 @@ export function Keys() {
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
+  const [invalid, setInvalid] = useState<"default" | "override" | null>(null);
+  const editorHeading = useId();
 
   // Only the newest load may write state; an older answer arriving late is dropped.
   const latest = useRef(0);
@@ -110,6 +119,7 @@ export function Keys() {
 
   // Runs one write, then reloads.
   async function act(fn: () => Promise<string>) {
+    setInvalid(null);
     setBusy(true);
     setNotice(null);
     try {
@@ -129,6 +139,7 @@ export function Keys() {
   function saveDefault(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    if (dailyAboveWeekly(f)) return setInvalid("default");
     const weeklyReset = String(f.get("weeklyReset"));
     const warning =
       defaults === null
@@ -164,6 +175,8 @@ export function Keys() {
 
   function saveOverride(e: FormEvent<HTMLFormElement>, who: Editing) {
     e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    if (dailyAboveWeekly(f)) return setInvalid("override");
     // A user's own budget row is enough for that user to get a key, even with no default.
     if (
       defaults === null &&
@@ -172,14 +185,12 @@ export function Keys() {
       )
     )
       return;
-    const f = new FormData(e.currentTarget);
-    const holder = data?.users.find((x) => x.userId === who.userId);
     putOverride(
       who,
       {
         weeklyUsd: num(f, "weeklyUsd"),
         dailyUsd: num(f, "dailyUsd"),
-        concurrency: holder?.status.concurrency.limit ?? defaultConcurrency,
+        concurrency: num(f, "concurrency"),
       },
       "Budget override saved",
     );
@@ -187,6 +198,7 @@ export function Keys() {
 
   function open(control: HTMLElement | null, who: Editing) {
     opener.current = control;
+    setInvalid(null);
     setEditing(who);
   }
 
@@ -225,6 +237,13 @@ export function Keys() {
       },
     );
   }
+
+  const holders = new Set(data?.users.map((u) => u.userId));
+  const pickable = directory.filter((u) => !holders.has(u.id));
+  // An override freezes this limit: default-budget changes skip users with one.
+  const editingConcurrency =
+    data?.users.find((x) => x.userId === editing?.userId)?.status.concurrency
+      .limit ?? defaultConcurrency;
 
   return (
     <main className="wide">
@@ -285,9 +304,12 @@ export function Keys() {
               <input
                 name="weeklyReset"
                 required
+                pattern={WEEKLY_RESET_PATTERN}
+                title="A three-letter day and a 24-hour UTC time, like Wed 13:00"
                 defaultValue={defaults?.weeklyReset ?? WEEKLY_RESET_DEFAULT}
               />
             </label>
+            {invalid === "default" && <p role="alert">{DAILY_ABOVE_WEEKLY}</p>}
             <button type="submit" disabled={busy}>
               Save default budget
             </button>
@@ -297,7 +319,7 @@ export function Keys() {
           {data.users.length === 0 ? (
             <p>No one holds a model key yet</p>
           ) : (
-            <table>
+            <table aria-label="Model keys">
               <thead>
                 <tr>
                   <th>Email</th>
@@ -328,7 +350,10 @@ export function Keys() {
                     <td>
                       {u.status.weekly.resetsAt === null
                         ? "—"
-                        : new Date(u.status.weekly.resetsAt).toLocaleString()}
+                        : new Date(u.status.weekly.resetsAt).toLocaleString(
+                            undefined,
+                            { timeZoneName: "short" },
+                          )}
                     </td>
                     <td>
                       <button
@@ -378,7 +403,7 @@ export function Keys() {
             <label>
               User
               <select name="userId">
-                {directory.map((u) => (
+                {pickable.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.email}
                   </option>
@@ -388,7 +413,7 @@ export function Keys() {
             <button
               type="submit"
               className="secondary"
-              disabled={directory.length === 0}
+              disabled={pickable.length === 0}
             >
               Edit budget
             </button>
@@ -399,10 +424,10 @@ export function Keys() {
       {editing !== null && (
         <form
           key={editing.userId}
-          aria-label="Budget override"
+          aria-labelledby={editorHeading}
           onSubmit={(e) => saveOverride(e, editing)}
         >
-          <h2 ref={heading} tabIndex={-1}>
+          <h2 id={editorHeading} ref={heading} tabIndex={-1}>
             Budget for {editing.email}
           </h2>
           <label>
@@ -425,13 +450,29 @@ export function Keys() {
               required
             />
           </label>
+          <label>
+            Concurrent requests
+            <input
+              name="concurrency"
+              type="number"
+              min="1"
+              max="8"
+              step="1"
+              required
+              defaultValue={editingConcurrency}
+            />
+          </label>
+          {invalid === "override" && <p role="alert">{DAILY_ABOVE_WEEKLY}</p>}
+          {defaults === null && (
+            <p className="hint">No default budget to return to</p>
+          )}
           <button type="submit" disabled={busy}>
             Save override
           </button>
           <button
             type="button"
             className="secondary"
-            disabled={busy}
+            disabled={busy || defaults === null}
             onClick={() =>
               putOverride(editing, null, "Budget reset to the default")
             }
