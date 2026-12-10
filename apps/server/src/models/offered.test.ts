@@ -120,4 +120,22 @@ forEachServerEngine("offered models", ({ db, config }) => {
     });
     expect(await listOfferedModels({ models: undefined })).toEqual([]);
   });
+
+  test("with no live key and no mirror it throws no_model_keys, still an UpstreamUnavailable", async () => {
+    const { deps, cpa } = await setup();
+    const e = await deps.models.offeredModels().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(UpstreamUnavailable);
+    expect(e).toMatchObject({ status: 503, code: "no_model_keys" });
+    expect(cpa.modelKeys).toHaveLength(0);
+  });
+
+  test("an active key that never reached CPA is upstream_unavailable, not no_model_keys", async () => {
+    const { deps, cpa } = await setup();
+    cpa.fail = new UpstreamUnavailable();
+    await deps.models.keys.ensureKey(U1).catch(() => {});
+    await expect(deps.models.offeredModels()).rejects.toMatchObject({
+      status: 503,
+      code: "upstream_unavailable",
+    });
+  });
 });

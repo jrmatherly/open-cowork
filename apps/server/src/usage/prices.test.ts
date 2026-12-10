@@ -104,4 +104,13 @@ forEachServerEngine("price mirror", ({ db, config }) => {
     expect(m.cpa.modelKeys).toHaveLength(0);
     expect(await rows()).toHaveLength(0);
   });
+
+  test("a skipped run logs once, not every run", async () => {
+    const lines: string[] = [];
+    const m = await setup();
+    const deps = { ...m.deps, log: (l: string) => lines.push(l) };
+    await syncPrices(deps);
+    await syncPrices(deps);
+    expect(lines).toEqual(["warn: price sync skipped: no model key yet"]);
+  });
 });

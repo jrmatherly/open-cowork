@@ -32,12 +32,21 @@ async function mirrorModels(db: Db, now: Date): Promise<string[]> {
   return r.rows.map((x) => x.model);
 }
 
+async function anyActiveKey(db: Db): Promise<boolean> {
+  const r = await sql`
+    select 1 from app.llm_keys where status = 'active' limit 1`.execute(
+    db.kysely,
+  );
+  return r.rows.length > 0;
+}
+
 /**
  * The models on offer: CPA's catalog as `key` sees it, kept to those the
  * plugin prices above zero. Without `key` it uses any live key. One 60 s cache
  * for every caller. When CPA or the plugin fails, or nothing is priced, it
  * serves the last good list, then the price mirror, and with neither throws
- * `UpstreamUnavailable`: an empty list would erase the desktop's models.
+ * `UpstreamUnavailable` (`no_model_keys` when no one holds a key yet): an
+ * empty list would erase the desktop's models.
  */
 export function makeOfferedModels(o: {
   cpa: CpaKeysPort;
@@ -50,8 +59,10 @@ export function makeOfferedModels(o: {
   let lastGood: string[] = [];
   return async (key) => {
     if (cached !== null && o.now() - cached.at < CACHE_MS) return cached.ids;
+    let noKey = false;
     try {
       const k = key ?? (await o.keys.anyLiveKeyPlaintext());
+      noKey = k === null;
       if (k !== null) {
         const ids = await o.cpa.listModels(k);
         const priced = new Set(
@@ -73,6 +84,10 @@ export function makeOfferedModels(o: {
     if (lastGood.length > 0) return lastGood;
     const mirror = await mirrorModels(o.db, new Date(o.now()));
     if (mirror.length > 0) return mirror;
+    // An active key that was never pushed means CPA or the plugin failed, not that no one has a key.
+    if (noKey && !(await anyActiveKey(o.db))) {
+      throw new UpstreamUnavailable("no_model_keys");
+    }
     throw new UpstreamUnavailable();
   };
 }

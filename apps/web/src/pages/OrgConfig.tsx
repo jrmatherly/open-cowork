@@ -32,6 +32,8 @@ const TEXT: Record<string, string> = {
   invalid_config: "The org config breaks these rules:",
   models_not_configured: "Models are not configured on this server",
   upstream_unavailable: "The model service did not answer; try again",
+  no_model_keys:
+    "No model list yet: no one holds a model key. Set a default budget on Model keys & Budgets, then connect once from the desktop app or /cli to get a key.",
   not_found: "Not found",
 };
 

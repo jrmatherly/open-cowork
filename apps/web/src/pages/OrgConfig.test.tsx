@@ -111,6 +111,18 @@ it("seed refusals show inside the editor", async () => {
   expect(editorAlerts(c)).toEqual(["Models are not configured on this server"]);
 });
 
+it("seed with no model key yet says how to get one", async () => {
+  page({
+    "GET /api/admin/org-config/versions": { versions: [] },
+    "POST /api/admin/org-config/seed": () => refuse(503, "no_model_keys"),
+  });
+  const c = await at("/admin/org-config");
+  await click(button(c, "Seed from the offered models"));
+  expect(editorAlerts(c)[0]).toMatch(
+    /^No model list yet: no one holds a model key\./,
+  );
+});
+
 it("loads the published config into the editor and lists versions", async () => {
   page();
   const c = await at("/admin/org-config");

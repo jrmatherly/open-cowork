@@ -301,6 +301,15 @@ forEachServerEngine(
       expect(await json(res)).toEqual({ error: "upstream_unavailable" });
     });
 
+    test("seed with no model key yet is 503 no_model_keys", async () => {
+      deps.models = models(async () => {
+        throw new UpstreamUnavailable("no_model_keys");
+      });
+      const res = await call("POST", "/api/admin/org-config/seed");
+      expect(res.status).toBe(503);
+      expect(await json(res)).toEqual({ error: "no_model_keys" });
+    });
+
     test("non-admin gets 403", async () => {
       for (const [method, path] of [
         ["GET", "/api/admin/org-config/versions"],

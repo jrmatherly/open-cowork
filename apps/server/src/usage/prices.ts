@@ -2,6 +2,7 @@ import { withTx } from "@open-cowork/core";
 import type { ModelsDeps } from "../models/plans.js";
 
 const EVERY_MS = 15 * 60_000;
+const warnedNoKey = new WeakSet<object>();
 
 type Rates = {
   input: number;
@@ -23,12 +24,20 @@ const same = (a: Rates, b: Rates) =>
 /**
  * Mirrors the plugin's prices for CPA's catalog into `model_prices`, adding a
  * row only when a model's price changed. Reading the catalog needs a client
- * key, so with no live key it skips the run. Returns the rows added.
+ * key, so with no live key it skips the run, logging that once until a key appears.
+ * Returns the rows added.
  */
 export async function syncPrices(deps: ModelsDeps): Promise<number> {
   const { keys, billing } = deps.models;
   const key = await keys.anyLiveKeyPlaintext();
-  if (key === null) return 0;
+  if (key === null) {
+    if (!warnedNoKey.has(deps.models)) {
+      warnedNoKey.add(deps.models);
+      deps.log("warn: price sync skipped: no model key yet");
+    }
+    return 0;
+  }
+  warnedNoKey.delete(deps.models);
   const prices = await billing.listPrices(
     await keys.options.cpa.listModels(key),
   );

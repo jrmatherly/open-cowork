@@ -16,10 +16,17 @@ export class BudgetNotConfigured extends HttpError {
   }
 }
 
-/** CPA or the plugin did not answer: network errors, timeouts and 5xx. */
+/**
+ * CPA or the plugin did not answer: network errors, timeouts and 5xx. Code
+ * `no_model_keys` when no one holds a key yet, so there was nothing to ask CPA
+ * with; it stays this class so callers that treat an outage as "no models"
+ * (`/api/opencode/config`) keep doing so.
+ */
 export class UpstreamUnavailable extends HttpError {
-  constructor() {
-    super(503, "upstream_unavailable");
+  constructor(
+    code: "upstream_unavailable" | "no_model_keys" = "upstream_unavailable",
+  ) {
+    super(503, code);
   }
 }
 
