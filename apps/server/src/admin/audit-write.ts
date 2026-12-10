@@ -13,7 +13,8 @@ import type { Principal } from "../http/principal.js";
 /**
  * Runs `fn` and then appends the audit row, in one transaction, and logs the
  * line after commit. If anything fails it writes a `result: "error"` row in a
- * new transaction, logs that, and rethrows. Use it behind `requireAdmin`.
+ * new transaction, logs that, and rethrows. Use it behind `requireAdmin`, or
+ * behind `requireBrowser` for a member's own audited action (`/cli/reveal`).
  *
  * `fn` uses only `trx`. Never call `deps.db`, `withTx`, `syncNow`,
  * `syncDirectory` or a P5 key method inside it: PGlite gives the transaction

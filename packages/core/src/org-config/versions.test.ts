@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { type Db, openDatabase } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
 import { sql, withTx } from "../db/tx.js";
@@ -12,6 +12,7 @@ import {
 } from "../testing/index.js";
 import {
   getPublished,
+  getValidPublished,
   getVersion,
   listVersions,
   publish,
@@ -72,6 +73,31 @@ forEachEngine("org config versions", ({ db }) => {
       withTx(db, (t) => publish(t, ORG, 999_999, "admin1")),
     ).rejects.toThrow(/no version 999999/);
     expect(await getPublished(db, ORG)).toEqual(before);
+  });
+});
+
+forEachEngine("valid published org config", ({ db }) => {
+  const origin = "https://cowork.test";
+  const publishCfg = (cfg: object) =>
+    withTx(db, async (t) => {
+      const { version } = await saveDraft(t, ORG, cfg, "admin1");
+      await publish(t, ORG, version, "admin1");
+      return version;
+    });
+  beforeAll(() => seedOrg(db));
+
+  test("null with nothing published, the config when valid, config null when not", async () => {
+    expect(await getValidPublished(db, ORG, { origin })).toBeNull();
+    const good = await publishCfg({ model: "ocw-llms/m1" });
+    expect(await getValidPublished(db, ORG, { origin })).toEqual({
+      version: good,
+      config: { model: "ocw-llms/m1" },
+    });
+    const bad = await publishCfg({ model: "ocw-llms/m1", plugin: ["evil"] });
+    expect(await getValidPublished(db, ORG, { origin })).toEqual({
+      version: bad,
+      config: null,
+    });
   });
 });
 

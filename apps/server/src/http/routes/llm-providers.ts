@@ -10,6 +10,7 @@ import {
   OCW_LLM_PUBLIC_PATH,
   OCW_PROVIDER_ID,
 } from "../../models/offered.js";
+import { within } from "../../models/within.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
 
@@ -17,19 +18,6 @@ import { type Principal, requireUser } from "../principal.js";
 const BUDGET_MS = 6_000;
 
 type Models = NonNullable<ServerDeps["models"]>;
-
-/**
- * Rejects with `UpstreamUnavailable` once `ms` pass. The work goes on; each CPA
- * call has its own 2 s limit, and a key left with `pushed_at` null is finished
- * by the reconciler.
- */
-function within<T>(ms: number, work: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new UpstreamUnavailable()), ms);
-  });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
-}
 
 /** Creates the caller's key if needed, then builds the provider the desktop syncs, with the key. */
 async function provider(deps: ServerDeps, models: Models, userId: string) {

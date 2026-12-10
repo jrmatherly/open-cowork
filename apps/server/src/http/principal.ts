@@ -40,7 +40,7 @@ const ended = (code: SessionCode) =>
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-const BEARER = /^Bearer (.+)$/i;
+export const BEARER = /^Bearer (.+)$/i;
 
 async function principalOf(
   deps: ServerDeps,

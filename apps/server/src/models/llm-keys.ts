@@ -11,6 +11,7 @@ import {
   withTx,
 } from "@open-cowork/core";
 import { HttpError } from "../http/errors.js";
+import { revokeCliTokens } from "../mcp/tokens.js";
 import { BudgetNotConfigured, SeatLimitError } from "./errors.js";
 import type {
   KeyRow,
@@ -360,6 +361,8 @@ export class LlmKeyService {
         .set({ status: "revoked", revoked_at: now })
         .where("id", "=", old.id)
         .execute();
+      // CLI MCP tokens were minted with this key (/api/opencode/config): they end with it, in the same commit.
+      await revokeCliTokens(trx, userId, now);
       const inserted = await trx
         .insertInto("app.llm_keys")
         .values({
@@ -400,11 +403,13 @@ export class LlmKeyService {
     const line = await withTx(this.db, async (trx) => {
       // Waits out a push in flight, so it cannot add the key back after the removal below.
       await lockPush(trx, row.id, true);
+      const now = new Date(this.options.now());
       await trx
         .updateTable("app.llm_keys")
-        .set({ status: "revoked", revoked_at: new Date(this.options.now()) })
+        .set({ status: "revoked", revoked_at: now })
         .where("id", "=", row.id)
         .execute();
+      await revokeCliTokens(trx, userId, now);
       return appendAudit(trx, {
         ...auditActor(actor),
         action: "model_key.revoke",

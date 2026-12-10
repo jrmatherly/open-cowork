@@ -1,7 +1,7 @@
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
-import { seedUser, U1, U2 } from "../testing/identity.js";
+import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { introspectionResponse } from "./introspect-route.js";
 import {
@@ -82,7 +82,9 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     await db.kysely.deleteFrom("app.mcp_tokens").execute();
     await db.kysely.deleteFrom("app.users").execute();
     await seedUser(db, U1);
+    await seedModelKey(db, U1);
     await seedUser(db, U2);
+    await seedModelKey(db, U2);
     vi.mocked(findActiveMcpToken).mockClear();
   });
 

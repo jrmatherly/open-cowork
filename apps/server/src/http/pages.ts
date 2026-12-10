@@ -4,7 +4,7 @@ import type { HtmlEscapedString } from "hono/utils/html";
 type Page = HtmlEscapedString | Promise<HtmlEscapedString>;
 
 // No inline <style> or <script>: the CSP forbids both.
-const layout = (
+export const layout = (
   title: string,
   body: Page,
   head: Page = html``,

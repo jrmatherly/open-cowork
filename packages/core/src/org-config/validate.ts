@@ -37,7 +37,7 @@ const rootError = (message: string): OrgConfigCheck => ({
   ok: false,
   errors: [{ path: "$", message }],
 });
-const isObj = (v: unknown): v is Obj =>
+export const isObj = (v: unknown): v is Obj =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 const tooDeep = (v: unknown, depth: number): boolean =>

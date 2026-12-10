@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { endAccess } from "../identity/access.js";
 import { buildDeps } from "../main.js";
 import { mintCliToken } from "../mcp/tokens.js";
-import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
+import {
+  lastAuditOf,
+  seedModelKey,
+  seedUser,
+  U1,
+  U2,
+} from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { fakeAs, providerRow } from "../testing/upstream.js";
 import { createStartTicket } from "./connections-route.js";
@@ -125,7 +131,9 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     await seedProviders(db, config);
     await registerClients(db);
     await seedUser(db, U1);
+    await seedModelKey(db, U1);
     await seedUser(db, U2);
+    await seedModelKey(db, U2);
   });
 
   test("keepalive_refreshes_only_rows_within_7_days", async () => {

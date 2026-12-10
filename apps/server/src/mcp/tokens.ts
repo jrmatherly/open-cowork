@@ -1,4 +1,10 @@
-import { type Db, hashToken, mintToken, parseToken } from "@open-cowork/core";
+import {
+  type Db,
+  hashToken,
+  mintToken,
+  parseToken,
+  type Tx,
+} from "@open-cowork/core";
 
 export type ClientKind = "desktop" | "cli" | "workspace" | "automation";
 export type McpScope = "mcp:read" | "mcp:write";
@@ -40,7 +46,7 @@ export function clientIdFor(row: {
 
 /** Mints one token and touches no other row. */
 export async function mintMcpToken(
-  db: Db,
+  db: Db | Tx,
   input: {
     userId: string;
     clientKind: ClientKind;
@@ -52,7 +58,7 @@ export async function mintMcpToken(
   const now = input.now ?? new Date();
   const expiresAt = new Date(now.getTime() + MCP_TOKEN_TTL_MS);
   const { token, sha256 } = mintToken("mcp");
-  const row = await db.kysely
+  const row = await ("kysely" in db ? db.kysely : db)
     .insertInto("app.mcp_tokens")
     .values({
       sha256,
@@ -92,7 +98,7 @@ export function mintDesktopToken(
 
 /** OpenCode v1 reads its remote config once per instance, so an earlier CLI token stays in use: this shortens nothing. */
 export function mintCliToken(
-  db: Db,
+  db: Db | Tx,
   userId: string,
   now?: Date,
 ): Promise<MintedToken> {
@@ -105,7 +111,7 @@ export function mintCliToken(
   });
 }
 
-/** The live row for `token`, or null when malformed, unknown, revoked or expired. */
+/** The live row for `token`, or null when malformed, unknown, revoked, expired, or a CLI token whose owner has no active model key. */
 export async function findActiveMcpToken(
   db: Db,
   token: string,
@@ -130,7 +136,18 @@ export async function findActiveMcpToken(
     .where("revoked_at", "is", null)
     .where("expires_at", ">", now)
     .executeTakeFirst();
-  return row ?? null;
+  if (row === undefined) return null;
+  // A CLI token is minted with the model key, so it lives only while that user has an active key (fail-closed if the revoke event was missed).
+  if (row.client_kind === "cli") {
+    const key = await db.kysely
+      .selectFrom("app.llm_keys")
+      .select("id")
+      .where("user_id", "=", row.user_id)
+      .where("status", "=", "active")
+      .executeTakeFirst();
+    if (key === undefined) return null;
+  }
+  return row;
 }
 
 export type WorkloadSubject =
@@ -171,6 +188,22 @@ export async function revokeWorkloadTokens(
     .set({ revoked_at: now })
     .where("client_kind", "=", subject.kind)
     .where("subject_ref", "=", subject.subjectRef)
+    .where("revoked_at", "is", null)
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows);
+}
+
+/** Revokes every live CLI token of `userId` now; returns how many. Pass the transaction that ends the model key they were minted with. */
+export async function revokeCliTokens(
+  db: Db | Tx,
+  userId: string,
+  now: Date = new Date(),
+): Promise<number> {
+  const r = await ("kysely" in db ? db.kysely : db)
+    .updateTable("app.mcp_tokens")
+    .set({ revoked_at: now })
+    .where("client_kind", "=", "cli")
+    .where("user_id", "=", userId)
     .where("revoked_at", "is", null)
     .executeTakeFirst();
   return Number(r.numUpdatedRows);

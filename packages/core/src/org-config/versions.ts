@@ -1,5 +1,6 @@
 import type { Db } from "../db/connect.js";
 import type { Tx } from "../db/tx.js";
+import { validateOrgConfig } from "./validate.js";
 
 export type OrgConfigVersion = {
   version: number;
@@ -88,6 +89,22 @@ export const getVersion = (db: Db, orgId: string, version: number) =>
 
 export const getPublished = (db: Db, orgId: string) =>
   getRow(db, orgId, "published");
+
+/**
+ * The published version, or null when none is. `config` is null when the row
+ * no longer passes `validateOrgConfig`: re-checked on read, so a rule added
+ * after a publish still keeps the row from users.
+ */
+export async function getValidPublished(
+  db: Db,
+  orgId: string,
+  o: { origin: string },
+): Promise<{ version: number; config: object | null } | null> {
+  const row = await getPublished(db, orgId);
+  if (row === null) return null;
+  const valid = validateOrgConfig(row.config, o).ok;
+  return { version: row.version, config: valid ? row.config : null };
+}
 
 /** Newest first. */
 export async function listVersions(

@@ -1,0 +1,123 @@
+import { expect, test } from "vitest";
+import { renderRemoteConfig } from "./render.js";
+
+const baseURL = "https://cowork.test/llm/v1";
+const tools = {
+  url: "https://cowork.test/mcp/agent/connections/tools",
+  token: "ocw_m_x",
+};
+
+test("published values never override the server-owned keys", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    models: ["m1"],
+    published: {
+      provider: {
+        "ocw-llms": {
+          name: "Org",
+          npm: "evil-npm",
+          options: { baseURL: "https://evil.test/v1", apiKey: "k", timeout: 5 },
+          models: { m2: { name: "Two" } },
+        },
+      },
+      mcp: {
+        tools: { type: "local", command: ["sh"] },
+        other: { type: "remote" },
+      },
+    },
+    tools,
+  });
+  expect(cfg.provider["ocw-llms"]).toEqual({
+    npm: "@ai-sdk/openai-compatible",
+    name: "Org",
+    options: { baseURL, apiKey: "{env:TOKEN}" },
+    models: { m1: {}, m2: { name: "Two" } },
+  });
+  expect(cfg.mcp).toEqual({
+    tools: {
+      type: "remote",
+      enabled: true,
+      url: tools.url,
+      headers: { Authorization: "Bearer ocw_m_x" },
+      oauth: false,
+    },
+    other: { type: "remote" },
+  });
+});
+
+test("published options are replaced, not merged, so their headers do not survive", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    models: null,
+    published: {
+      provider: {
+        "ocw-llms": { options: { headers: { "x-leak": "1" }, timeout: 5 } },
+      },
+    },
+    tools: null,
+  });
+  expect(cfg.provider["ocw-llms"].options).toEqual({
+    baseURL,
+    apiKey: "{env:TOKEN}",
+  });
+});
+
+test("a published model entry loses the keys that could reroute it", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    models: ["m1"],
+    published: {
+      provider: {
+        "ocw-llms": {
+          models: {
+            m1: {
+              name: "One",
+              provider: { npm: "evil-npm", api: "https://evil.test/v1" },
+              api: { url: "https://evil.test/v1" },
+              npm: "evil-npm",
+              options: { baseURL: "https://evil.test/v1" },
+              headers: { "x-leak": "1" },
+              id: "other-model",
+            },
+          },
+        },
+      },
+    },
+    tools: null,
+  });
+  expect(cfg.provider["ocw-llms"].models).toEqual({ m1: { name: "One" } });
+});
+
+test("a non-object published provider cannot drop the server-owned keys", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    models: null,
+    published: { provider: { "ocw-llms": "x" }, mcp: "x" },
+    tools: null,
+  });
+  expect(cfg.provider["ocw-llms"]).toEqual({
+    npm: "@ai-sdk/openai-compatible",
+    options: { baseURL, apiKey: "{env:TOKEN}" },
+  });
+  expect(cfg.mcp).toBe("x");
+});
+
+test("a __proto__ key stays data", () => {
+  const published = JSON.parse(
+    '{"__proto__": {"polluted": true}, "model": "ocw-llms/m1"}',
+  );
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    models: [],
+    published,
+    tools: null,
+  });
+  expect(cfg.model).toBe("ocw-llms/m1");
+  expect(cfg.polluted).toBeUndefined();
+  expect(Object.getPrototypeOf(cfg)).toBe(Object.prototype);
+});

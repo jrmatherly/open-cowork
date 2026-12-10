@@ -23,6 +23,7 @@ export { DecryptError, open, type Sealed, seal } from "./crypto/aead.js";
 export { type Db, openDatabase } from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";
 export { sql, type Tx, withTx } from "./db/tx.js";
+export { renderRemoteConfig } from "./org-config/render.js";
 export {
   OCW_PROVIDER_ID,
   type OrgConfigCheck,
@@ -31,6 +32,7 @@ export {
 } from "./org-config/validate.js";
 export {
   getPublished,
+  getValidPublished,
   getVersion,
   listVersions,
   type OrgConfigRow,

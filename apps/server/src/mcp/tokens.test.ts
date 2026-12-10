@@ -1,6 +1,6 @@
 import { hashToken } from "@open-cowork/core";
 import { beforeEach, expect, test } from "vitest";
-import { seedUser, U1 } from "../testing/identity.js";
+import { seedModelKey, seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import {
   findActiveMcpToken,
@@ -19,6 +19,7 @@ forEachServerEngine("mcp tokens", ({ db }) => {
     await db.kysely.deleteFrom("app.mcp_tokens").execute();
     await db.kysely.deleteFrom("app.users").execute();
     await seedUser(db, U1);
+    await seedModelKey(db, U1);
   });
 
   const rows = () =>

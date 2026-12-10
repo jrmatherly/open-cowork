@@ -13,6 +13,7 @@ import { tokenRoute } from "../mcp/token-route.js";
 import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
+import { wellknownRoutes } from "../wellknown/routes.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { allowedOrigins, hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
@@ -151,6 +152,8 @@ export function createApp(
   app.route("/", browserRoutes(deps));
   app.route("/", llmProvidersRoute(deps));
   app.route("/", meBudgetRoute(deps));
+  // new code: P6's OpenCode CLI origin, on the public host only.
+  app.route("/", wellknownRoutes(deps));
   // P6: the rest of admin, each behind requireAdmin.
   // new code: P2's /api/admin/me.
   app.route("/", adminMeRoutes(deps));

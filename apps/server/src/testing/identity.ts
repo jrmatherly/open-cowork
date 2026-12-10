@@ -157,6 +157,21 @@ export function pocketUser(
 }
 
 /** A user (active unless `status` is given) with `groups`, written directly, with no login audit row. */
+/** An active model-key row for `userId` with placeholder bytes: CLI MCP tokens live only while their owner has one. */
+export async function seedModelKey(db: Db, userId: string): Promise<void> {
+  await db.kysely
+    .insertInto("app.llm_keys")
+    .values({
+      user_id: userId,
+      prefix: "ocw_k_test",
+      sha256: randomBytes(32),
+      ciphertext: randomBytes(16),
+      nonce: randomBytes(12),
+      key_id: "k1",
+    })
+    .execute();
+}
+
 export async function seedUser(
   db: Db,
   id: string,
