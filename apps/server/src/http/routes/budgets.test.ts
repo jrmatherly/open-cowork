@@ -182,6 +182,21 @@ forEachServerEngine(
       }
     });
 
+    test("with no default, resetting a keyed user's override is 409 default_budget_missing", async () => {
+      expect(
+        (
+          await call("PUT", `/api/admin/budgets/${U2}`, {
+            weeklyUsd: 10,
+            dailyUsd: 5,
+          })
+        ).status,
+      ).toBe(204);
+      await models().keys.ensureKey(U2);
+      const res = await call("PUT", `/api/admin/budgets/${U2}`, null);
+      expect(res.status).toBe(409);
+      expect(await json(res)).toEqual({ error: "default_budget_missing" });
+    });
+
     test("a window that has not started reports resetsAt null", async () => {
       await withDefault();
       await models().keys.ensureKey(U2);

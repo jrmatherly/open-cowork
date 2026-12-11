@@ -9,6 +9,13 @@ export class SeatLimitError extends HttpError {
   }
 }
 
+/** An override reset with no default to rebind the user's key to. */
+export class DefaultBudgetMissing extends HttpError {
+  constructor() {
+    super(409, "default_budget_missing");
+  }
+}
+
 /** No default budget yet: an unbound key would be unlimited in the plugin, so none is minted. */
 export class BudgetNotConfigured extends HttpError {
   constructor() {

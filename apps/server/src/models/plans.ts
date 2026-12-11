@@ -1,6 +1,10 @@
 import { appendAudit, type Db, type Tx, withTx } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
-import { CpaAuthFailed, UpstreamUnavailable } from "./errors.js";
+import {
+  CpaAuthFailed,
+  DefaultBudgetMissing,
+  UpstreamUnavailable,
+} from "./errors.js";
 import { type Actor, auditActor, CONCURRENCY_DEFAULT } from "./llm-keys.js";
 import { WEEKLY_RESET_DEFAULT } from "./plan-schedule.js";
 
@@ -314,6 +318,17 @@ export async function setUserBudget(
         .where("scope", "=", "user")
         .where("subject", "=", userId)
         .execute();
+      // With no default to rebind to, a key would stay on the deleted override's plan.
+      // Checked after the delete and counting unpushed keys: a push in flight has already read the override.
+      if (def?.week.planId == null) {
+        const key = await trx
+          .selectFrom("app.llm_keys")
+          .select("id")
+          .where("user_id", "=", userId)
+          .where("status", "=", "active")
+          .executeTakeFirst();
+        if (key !== undefined) throw new DefaultBudgetMissing();
+      }
       return appendAudit(trx, {
         ...auditActor(actor),
         action: "budget.user.set",

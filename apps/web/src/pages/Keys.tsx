@@ -68,6 +68,8 @@ const TEXT: Record<string, string> = {
   budget_not_configured:
     "No budget applies to this user. Set a default budget first.",
   not_found: "That user is not in the directory",
+  default_budget_missing:
+    "Set a default budget before removing this user's override",
 };
 
 const percent = (w: SpendWindow) => `${w.usedPercent.toFixed(1)}%`;

@@ -131,6 +131,61 @@ forEachServerEngine("model budgets and plans", ({ db, config }) => {
     });
   });
 
+  test("with no default, resetting a keyed user's override is refused and the key keeps its plan", async () => {
+    const { deps, billing, scope } = await setup({ defaults: false });
+    await setUserBudget(
+      deps,
+      U1,
+      { weeklyUsd: 10, dailyUsd: 5, concurrency: 2 },
+      ADMIN,
+    );
+    await deps.models.keys.ensureKey(U1);
+    const own = (await budgetRows("user", U1))[0]?.kb_plan_id;
+    await expect(setUserBudget(deps, U1, null, ADMIN)).rejects.toMatchObject({
+      status: 409,
+      code: "default_budget_missing",
+    });
+    expect(await budgetRows("user", U1)).toHaveLength(2);
+    expect(billing.bindings[await scope(U1)]).toEqual({
+      planId: own,
+      concurrency: 2,
+    });
+  });
+
+  test("with no default, a key still being pushed also blocks the reset", async () => {
+    const { deps } = await setup({ defaults: false });
+    await setUserBudget(
+      deps,
+      U1,
+      { weeklyUsd: 10, dailyUsd: 5, concurrency: 2 },
+      ADMIN,
+    );
+    await deps.models.keys.ensureKey(U1);
+    // As finishPush leaves it mid-push: it has read the override, pushed_at not yet set.
+    await db.kysely
+      .updateTable("app.llm_keys")
+      .set({ pushed_at: null })
+      .where("user_id", "=", U1)
+      .execute();
+    await expect(setUserBudget(deps, U1, null, ADMIN)).rejects.toMatchObject({
+      status: 409,
+      code: "default_budget_missing",
+    });
+    expect(await budgetRows("user", U1)).toHaveLength(2);
+  });
+
+  test("with no default, resetting an override of a user without a key succeeds", async () => {
+    const { deps } = await setup({ defaults: false });
+    await setUserBudget(
+      deps,
+      U1,
+      { weeklyUsd: 10, dailyUsd: 5, concurrency: 2 },
+      ADMIN,
+    );
+    await setUserBudget(deps, U1, null, ADMIN);
+    expect(await budgetRows("user", U1)).toHaveLength(0);
+  });
+
   test("setDefaultBudget updates the existing plan in place", async () => {
     const { deps, billing, scope } = await setup();
     const first = (await budgetRows("org", config.org.id))[0]?.kb_plan_id;
