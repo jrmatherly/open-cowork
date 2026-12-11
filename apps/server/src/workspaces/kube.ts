@@ -127,13 +127,13 @@ export function workspaceKubeFrom(
         api.read(ref(SANDBOX, name)),
       )) as Loose | null;
       if (sb === null) return null;
-      const ips: Loose[] = sb.status?.podIPs ?? [];
+      const ips: unknown[] = sb.status?.podIPs ?? [];
       return {
         mode: sb.spec?.operatingMode === "Suspended" ? "Suspended" : "Running",
         ready: conditionTrue(sb.status, "Ready"),
         suspended: conditionTrue(sb.status, "Suspended"),
         nodeName: sb.status?.nodeName || null,
-        podIPs: ips.map((p) => p.ip).filter((ip) => typeof ip === "string"),
+        podIPs: ips.filter((ip) => typeof ip === "string"),
       };
     },
 

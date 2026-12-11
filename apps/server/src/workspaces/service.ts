@@ -102,8 +102,8 @@ function settingsOf(config: Config) {
 type RowChange = {
   mode?: "running" | "suspended";
   last_active_at?: Date;
-  mcp_token_id?: null;
-  token_expires_at?: null;
+  mcp_token_id?: string | null;
+  token_expires_at?: Date | null;
 };
 
 const tokenAad = (userId: string, which: "openwork" | "host") =>
@@ -257,11 +257,10 @@ export function createWorkspaceService(
     await kube.apply(objects.service);
     await kube.apply(objects.securityPolicy);
     await kube.apply(objects.route);
-    if ((await kube.getSandbox(row.sandbox_name)) === null) {
-      await kube.createSandbox(renderSandboxSeed(input));
-    }
+    const seeded = (await kube.getSandbox(row.sandbox_name)) === null;
+    if (seeded) await kube.createSandbox(renderSandboxSeed(input));
     await kube.apply(objects.sandbox);
-    if (row.mode !== "suspended") {
+    if (row.mode === "creating" || (row.mode === "running" && seeded)) {
       await record(
         row.user_id,
         "workspace.created",
@@ -272,8 +271,14 @@ export function createWorkspaceService(
     return mustRow(row.user_id);
   }
 
-  /** Mints a workload token and applies the Secret with all five keys. Refusals come before the mint. */
-  async function freshSecret(row: Row): Promise<void> {
+  /**
+   * Mints a workload token and applies the Secret with all five keys; refusals come before the mint.
+   * The caller stores the returned columns only once the pod is on the new Secret, so a failed
+   * start or cycle leaves the reaper's token-age check pointing at the token the pod still holds.
+   */
+  async function freshSecret(
+    row: Row,
+  ): Promise<{ mcp_token_id: string; token_expires_at: Date }> {
     const userId = row.user_id;
     const models = modelsOrThrow();
     await models.keys.ensureKey(userId);
@@ -310,11 +315,7 @@ export function createWorkspaceService(
         ...tokens,
       }),
     );
-    await db.kysely
-      .updateTable("app.workspaces")
-      .set({ mcp_token_id: minted.tokenId, token_expires_at: minted.expiresAt })
-      .where("user_id", "=", userId)
-      .execute();
+    return { mcp_token_id: minted.tokenId, token_expires_at: minted.expiresAt };
   }
 
   async function healthy(slug: string): Promise<boolean> {
@@ -337,8 +338,10 @@ export function createWorkspaceService(
     const current = () => starts.get(userId) === start;
     const run = async () => {
       for (let i = 0; i < READY_POLLS && current(); i++) {
-        if (i > 0) await new Promise((r) => setTimeout(r, pollMs));
-        if ((await kube.getSandbox(name))?.ready !== true) continue;
+        // Wait first: right after a cycle the dying pod can still look Ready and answer /health.
+        await new Promise((r) => setTimeout(r, pollMs));
+        const sb = await kube.getSandbox(name).catch(() => null);
+        if (sb?.ready !== true) continue;
         if (!(await healthy(slug))) continue;
         await withUserLock(userId, async () => {
           // A suspend or cycle since the probe makes this start stale; never route to a stopping pod.
@@ -385,26 +388,24 @@ export function createWorkspaceService(
     if (!(await isMember(userId))) return "revoked";
     let row = await rowOf(userId);
     if (row === undefined) return "absent";
-    if (row.mode === "creating") {
-      row = await provision(row);
-    } else {
+    if (row.mode === "running") {
       const sb = await kube.getSandbox(row.sandbox_name);
       // The spec field, not the status: the controller may not have reconciled a start yet.
-      if (row.mode === "running" && sb?.mode === "Running") {
-        return (await derive(row, sb)).state;
-      }
-      if (sb === null) row = await provision(row);
+      if (sb?.mode === "Running") return (await derive(row, sb)).state;
     }
+    // Every start re-provisions, idempotently: a remove without purge deleted the policy, and an
+    // image bump must land. The route goes to the launcher, which is right for a pod not yet Running.
+    row = await provision(row);
     const started = row;
     const admitted = await seams.withAdmissionLock(async () => {
       if ((await seams.admit(userId)) === "full") return false;
-      await freshSecret(started);
+      const token = await freshSecret(started);
       await kube.setMode(started.sandbox_name, "Running");
       await record(
         userId,
         "workspace.resumed",
         "launch",
-        setRow(userId, { mode: "running", last_active_at: now() }),
+        setRow(userId, { mode: "running", last_active_at: now(), ...token }),
       );
       return true;
     });
@@ -437,9 +438,7 @@ export function createWorkspaceService(
         if (!(await isMember(userId))) return "revoked" as const;
         await modelsOrThrow().keys.ensureKey(userId);
         await listOfferedModels(deps);
-        const row = await createRow(userId);
-        // A running row keeps its route: watchReady may have flipped it.
-        if (row.mode !== "running") await provision(row);
+        await createRow(userId);
         return resumeLocked(userId);
       });
       return { slug, host: hostFor(slug, domain), state };
@@ -455,10 +454,11 @@ export function createWorkspaceService(
         const row = await rowOf(userId);
         // A suspended workspace picks up the new key at its next resume.
         if (row?.mode !== "running") return;
-        await freshSecret(row);
+        nextStart(userId);
+        const token = await freshSecret(row);
         await kube.apply(renderRoute(inputOf(userId), "launcher"));
         await kube.deletePod(row.sandbox_name);
-        await record(userId, "workspace.cycled", reason);
+        await record(userId, "workspace.cycled", reason, setRow(userId, token));
         watchReady(userId);
       }),
 

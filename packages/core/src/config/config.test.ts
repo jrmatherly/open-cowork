@@ -336,6 +336,17 @@ test("workspaces reads _FILE variants and defaults idleMinutes 30, maxRunning 3,
   });
 });
 
+test("workspaces refuses idle minutes outside 5..1440 and a storage size without a binary unit", () => {
+  for (const bad of [
+    { WORKSPACE_IDLE_MINUTES: "4" },
+    { WORKSPACE_IDLE_MINUTES: "1441" },
+    { WORKSPACE_STORAGE: "10G" },
+    { WORKSPACE_STORAGE: "0Gi" },
+  ]) {
+    expect(() => loadConfig({ ...base, ...ws, ...bad })).toThrow(ConfigError);
+  }
+});
+
 test("workspaces needs an image and an OIDC client id", () => {
   const { WORKSPACE_IMAGE: _i, ...noImage } = ws;
   expect(() => loadConfig({ ...base, ...noImage })).toThrow(/WORKSPACE_IMAGE/);

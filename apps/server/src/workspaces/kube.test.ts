@@ -103,7 +103,7 @@ test("getSandbox reads spec mode and status; NotFound is null", async () => {
         { type: "Suspended", status: "False", reason: "NotSuspended" },
       ],
       nodeName: "node-1",
-      podIPs: [{ ip: "10.0.0.5" }],
+      podIPs: ["10.0.0.5"],
     },
   };
   const kube = workspaceKubeFrom(fakeApi(() => sandbox).api, "workspaces");

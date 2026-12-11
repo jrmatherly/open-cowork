@@ -342,7 +342,8 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     s.kube.calls.length = 0;
     clock.advance(HOUR);
     expect(await s.svc.resume(u)).toBe("starting");
-    expect(s.kube.calls).toEqual(["apply:Secret", "setMode:Running"]);
+    expect(s.kube.calls.slice(-2)).toEqual(["apply:Secret", "setMode:Running"]);
+    expect(s.kube.calls).not.toContain("createSandbox");
     const all = await tokens(u);
     expect(all).toHaveLength(2);
     const fresh = all[1];
@@ -426,6 +427,56 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     s.kube.markReady(slug);
     await vi.waitFor(() => expect(s.kube.routes.get(slug)).toBe("sandbox"));
     expect((await audits(u)).at(-1)).toBe("workspace.cycled:token-age");
+  });
+
+  test("resume after a remove without purge restores the policy before the route reaches the pod", async () => {
+    const s = setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    await s.svc.remove(u, { purge: false });
+    s.kube.calls.length = 0;
+    expect(await s.svc.resume(u)).toBe("starting");
+    s.kube.markReady(slug);
+    await vi.waitFor(() => expect(s.kube.routes.get(slug)).toBe("sandbox"));
+    const policyAt = s.kube.calls.indexOf("apply:SecurityPolicy");
+    expect(policyAt).toBeGreaterThanOrEqual(0);
+    expect(policyAt).toBeLessThan(s.kube.calls.indexOf("setMode:Running"));
+  });
+
+  test("resume on a suspended workspace re-applies the Sandbox, so an image bump lands at the next start", async () => {
+    const s = setup();
+    const u = await user();
+    await s.svc.ensure(u);
+    await s.svc.suspend(u, "idle");
+    s.kube.calls.length = 0;
+    await s.svc.resume(u);
+    expect(s.kube.calls).toContain("apply:Sandbox");
+  });
+
+  test("a cycle that fails after the Secret leaves the token columns as they were", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    const before = await row(u);
+    clock.advance(60 * HOUR);
+    vi.spyOn(s.kube, "deletePod").mockRejectedValueOnce(new Error("api down"));
+    await expect(s.svc.cycle(u, "token-age")).rejects.toThrow("api down");
+    const after = await row(u);
+    expect(after?.mcp_token_id).toBe(before?.mcp_token_id);
+    expect(after?.token_expires_at).toEqual(before?.token_expires_at);
+  });
+
+  test("a failed Sandbox read while watching does not stop the watch", async () => {
+    const s = setup();
+    const u = await user();
+    const slug = slugFor(u);
+    await s.svc.ensure(u);
+    const read = vi
+      .spyOn(s.kube, "getSandbox")
+      .mockRejectedValueOnce(new Error("api blip"));
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    s.kube.markReady(slug);
+    await vi.waitFor(() => expect(s.kube.routes.get(slug)).toBe("sandbox"));
   });
 
   test("a watcher from before a cycle never points the route at the deleted pod", async () => {
