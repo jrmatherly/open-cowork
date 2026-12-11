@@ -14,6 +14,10 @@ import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
 import { wellknownRoutes } from "../wellknown/routes.js";
+import {
+  workspaceHostRoutes,
+  workspaceLauncherRoutes,
+} from "../workspaces/routes.js";
 import { HttpError, toErrorBody } from "./errors.js";
 import { allowedOrigins, hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
@@ -86,6 +90,10 @@ export function createApp(
 
   // new code: before anything that reads the request, so a wrong host learns nothing but 404.
   app.use(hostGate(deps.config));
+  // new code: P7's ws-* hosts, answered in full before the Origin check and every route group.
+  if (deps.config.workspaces !== undefined) {
+    app.use(workspaceHostRoutes(deps));
+  }
 
   app.use(async (c, next) => {
     const sent = c.req.header("origin");
@@ -136,6 +144,10 @@ export function createApp(
   app.route("/", healthRoutes(deps));
   // new code: P2's public and desktop sign-in routes.
   app.route("/", publicRoutes(deps));
+  // new code: P7's launcher.
+  if (deps.config.workspaces !== undefined) {
+    app.route("/", workspaceLauncherRoutes(deps));
+  }
   app.route("/", desktopAuthRoutes(deps));
   // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
   app.all("/api/auth/*", (c) =>

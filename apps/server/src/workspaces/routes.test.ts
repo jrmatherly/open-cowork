@@ -1,0 +1,415 @@
+import { randomUUID } from "node:crypto";
+import { testWorkspacesConfig } from "@open-cowork/core/testing";
+import { expect, test, vi } from "vitest";
+import { createApp } from "../http/app.js";
+import { HttpError } from "../http/errors.js";
+import {
+  BudgetNotConfigured,
+  SeatLimitError,
+  UpstreamUnavailable,
+} from "../models/errors.js";
+import { PUBLIC, seedUser, U1, U2, U3 } from "../testing/identity.js";
+import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import { runLogin } from "../testing/mock-idp.js";
+import { fakeKube, fakeModels } from "../testing/workspaces.js";
+import { slugFor } from "./render.js";
+import { createWorkspaceService, type WorkspaceService } from "./service.js";
+import { SLOW, WAIT_JS } from "./wait-page.js";
+
+forEachServerEngine(
+  "workspace routes",
+  ({ db, deps: kitDeps, app: kitApp, clock, idp }) => {
+    function setup(
+      o: {
+        admit?: () => Promise<"ok" | "full">;
+        noModels?: boolean;
+        noService?: boolean;
+        noWorkspacesConfig?: boolean;
+      } = {},
+    ) {
+      const kube = fakeKube();
+      const p5 = fakeModels();
+      const config = o.noWorkspacesConfig
+        ? kitDeps.config
+        : { ...kitDeps.config, workspaces: testWorkspacesConfig };
+      const deps = makeTestDeps(
+        { db, config },
+        {
+          now: clock.now,
+          models: o.noModels ? undefined : p5.models,
+          fetch: (async () => new Response("{}")) as typeof fetch,
+        },
+      );
+      let svc: WorkspaceService | undefined;
+      if (!o.noService && !o.noWorkspacesConfig) {
+        const real = createWorkspaceService(deps, kube, {
+          admit: o.admit ?? (async () => "ok"),
+          withAdmissionLock: (fn) => fn(),
+          pollMs: 10,
+        });
+        svc = { ...real, resume: vi.fn(real.resume) };
+        deps.workspaces = svc;
+      }
+      return { app: createApp(deps), kube, p5, svc, deps };
+    }
+
+    const signIn = async (sub: string) =>
+      (await runLogin(kitApp, idp, { host: PUBLIC, sub })).cookie ?? "";
+
+    const wsRowOf = (userId: string) =>
+      db.kysely
+        .selectFrom("app.workspaces")
+        .selectAll()
+        .where("user_id", "=", userId)
+        .executeTakeFirst();
+
+    /** A member with a suspended workspace; returns its ws host. */
+    async function suspended(s: ReturnType<typeof setup>) {
+      const id = randomUUID();
+      await seedUser(db, id);
+      await s.svc?.ensure(id);
+      await s.svc?.suspend(id, "idle");
+      vi.mocked(s.svc?.resume)?.mockClear();
+      return { id, host: `ws-${slugFor(id)}.test` };
+    }
+
+    const nav = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+
+    test("GET /workspace without session redirects to sign-in", async () => {
+      const r = await request(setup().app, "GET", "/workspace");
+      expect(r.status).toBe(302);
+      expect(r.headers.get("location")).toBe("/auth/sign-in?next=/workspace");
+    });
+
+    test("GET /workspace for a non-member is 403 with the not-member page", async () => {
+      const cookie = await signIn(U3);
+      await db.kysely
+        .deleteFrom("app.user_groups")
+        .where("user_id", "=", U3)
+        .execute();
+      const r = await request(setup().app, "GET", "/workspace", { cookie });
+      expect(r.status).toBe(403);
+      expect(await r.text()).toContain("Ask an administrator to add you to");
+    });
+
+    test("GET /workspace ensures and redirects to ws host", async () => {
+      const s = setup();
+      const cookie = await signIn(U1);
+      const r = await request(s.app, "GET", "/workspace", { cookie });
+      expect(r.status).toBe(302);
+      expect(r.headers.get("location")).toBe(`https://ws-${slugFor(U1)}.test/`);
+      expect((await wsRowOf(U1))?.mode).toBe("running");
+    });
+
+    const refusals = [
+      [
+        "the seat-limit page",
+        new SeatLimitError(),
+        403,
+        "Model access is not available for your account yet",
+        null,
+      ],
+      [
+        "the not-set-up page for budget_not_configured",
+        new BudgetNotConfigured(),
+        503,
+        "Workspaces are not set up yet",
+        null,
+      ],
+      [
+        "the unavailable page with Retry-After 60",
+        new UpstreamUnavailable(),
+        503,
+        "Models are unavailable right now",
+        "60",
+      ],
+    ] as const;
+    for (const [what, refusal, status, text, retry] of refusals) {
+      test(`GET /workspace shows ${what} and creates nothing`, async () => {
+        const s = setup();
+        s.p5.refusal = refusal;
+        const cookie = await signIn(U2);
+        const r = await request(s.app, "GET", "/workspace", { cookie });
+        expect(r.status).toBe(status);
+        expect(r.headers.get("retry-after")).toBe(retry);
+        expect(r.headers.get("cache-control")).toBe("no-store");
+        expect(await r.text()).toContain(text);
+        expect(s.kube.calls).toEqual([]);
+        expect(await wsRowOf(U2)).toBeUndefined();
+        const json = await request(s.app, "GET", "/workspace", {
+          cookie,
+          headers: { accept: "application/json" },
+        });
+        expect(json.status).toBe(status);
+        expect(json.headers.get("retry-after")).toBe(retry);
+      });
+    }
+
+    test("GET /workspace shows the not-set-up page without deps.models", async () => {
+      const s = setup({ noModels: true });
+      const cookie = await signIn(U2);
+      const r = await request(s.app, "GET", "/workspace", { cookie });
+      expect(r.status).toBe(503);
+      expect(await r.text()).toContain("Workspaces are not set up yet");
+      expect(s.kube.calls).toEqual([]);
+    });
+
+    test("GET /workspace shows the no-room page with 409 for workspace_quota_exceeded", async () => {
+      const s = setup();
+      s.kube.claimError = new HttpError(409, "workspace_quota_exceeded");
+      const cookie = await signIn(U2);
+      const r = await request(s.app, "GET", "/workspace", { cookie });
+      expect(r.status).toBe(409);
+      expect(await r.text()).toContain(
+        "No room for a new workspace right now. An admin needs to purge a departed member&#39;s workspace.",
+      );
+      const json = await request(s.app, "GET", "/workspace", {
+        cookie,
+        headers: { accept: "application/json" },
+      });
+      expect(json.status).toBe(409);
+      expect(await json.json()).toEqual({ error: "workspace_quota_exceeded" });
+    });
+
+    test("GET /workspace is the not-set-up page when config.workspaces is set and deps.workspaces is not", async () => {
+      const cookie = await signIn(U1);
+      const r = await request(
+        setup({ noService: true }).app,
+        "GET",
+        "/workspace",
+        {
+          cookie,
+        },
+      );
+      expect(r.status).toBe(503);
+      expect(await r.text()).toContain("Workspaces are not set up yet");
+    });
+
+    test("GET /workspace is 404 without config.workspaces", async () => {
+      const cookie = await signIn(U1);
+      const r = await request(
+        setup({ noWorkspacesConfig: true }).app,
+        "GET",
+        "/workspace",
+        { cookie },
+      );
+      expect(r.status).toBe(404);
+    });
+
+    test("ws host unknown slug is 404", async () => {
+      const r = await request(setup().app, "GET", "/", {
+        host: "ws-0123456789.test",
+      });
+      expect(r.status).toBe(404);
+      expect(await r.json()).toEqual({ error: "not_found" });
+    });
+
+    test("ws host GET resumes and returns the wait page", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const r = await request(s.app, "GET", "/some/page", {
+        host,
+        headers: nav,
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(r.headers.get("content-security-policy")).toContain(
+        "script-src 'self' 'wasm-unsafe-eval'",
+      );
+      const body = await r.text();
+      expect(body).toContain("Starting your workspace");
+      expect(body).toContain('<script src="/_cowork/wait.js">');
+      expect(body).toContain('href="/_cowork/logout"');
+      expect(body.match(/<script(?![^>]*\ssrc=)/g)).toBeNull();
+      expect(body).not.toContain("<style");
+      expect(s.svc?.resume).toHaveBeenCalledTimes(1);
+    });
+
+    test("wait page shows full", async () => {
+      const s = setup({ admit: async () => "full" });
+      const { host } = await suspended(s);
+      const r = await request(s.app, "GET", "/", { host, headers: nav });
+      expect(r.status).toBe(503);
+      expect(r.headers.get("retry-after")).toBe("60");
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(await r.text()).toContain("All 3 workspace slots are in use");
+    });
+
+    test("ws host navigation resumes", async () => {
+      const s = setup();
+      for (const headers of [{ "sec-fetch-mode": "navigate" }, {}] as Record<
+        string,
+        string
+      >[]) {
+        const { host } = await suspended(s);
+        const r = await request(s.app, "GET", "/", { host, headers });
+        expect(r.status).toBe(200);
+        expect(await r.text()).toContain("Starting your workspace");
+        expect(s.svc?.resume).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    test("ws host background GET does not resume", async () => {
+      const s = setup();
+      const { id, host } = await suspended(s);
+      const bg = { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
+      const r = await request(s.app, "GET", "/opencode/session", {
+        host,
+        headers: bg,
+      });
+      expect(r.status).toBe(503);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(await r.json()).toEqual({ error: "workspace_suspended" });
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+
+      await s.svc?.ensure(id);
+      vi.mocked(s.svc?.resume)?.mockClear();
+      const starting = await request(s.app, "GET", "/x", { host, headers: bg });
+      expect(await starting.json()).toEqual({ error: "workspace_starting" });
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+    });
+
+    test("ws host navigation inside another site's frame does not resume", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      for (const dest of ["iframe", "frame", "embed", "object"]) {
+        const r = await request(s.app, "GET", "/", {
+          host,
+          headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": dest },
+        });
+        expect(r.status).toBe(503);
+        expect(await r.json()).toEqual({ error: "workspace_suspended" });
+      }
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+    });
+
+    test("ws host prefetch navigation does not resume", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      for (const purpose of ["prefetch", "prefetch;prerender"]) {
+        const r = await request(s.app, "GET", "/", {
+          host,
+          headers: { ...nav, "sec-purpose": purpose },
+        });
+        expect(r.status).toBe(503);
+        expect(await r.json()).toEqual({ error: "workspace_suspended" });
+      }
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+    });
+
+    test("ws host for a revoked owner is the 403 not-member page", async () => {
+      const s = setup();
+      const { id, host } = await suspended(s);
+      await db.kysely
+        .deleteFrom("app.user_groups")
+        .where("user_id", "=", id)
+        .execute();
+      const writes = s.kube.calls.length;
+      for (const [method, path, headers] of [
+        ["GET", "/", nav],
+        ["GET", "/_cowork/status", {}],
+        ["POST", "/x", {}],
+      ] as const) {
+        const r = await request(s.app, method, path, { host, headers });
+        expect(r.status).toBe(403);
+        expect(r.headers.get("cache-control")).toBe("no-store");
+        expect(await r.text()).toContain("Ask an administrator to add you to");
+      }
+      expect(s.kube.calls.length).toBe(writes);
+    });
+
+    test("/_cowork/status answers the state with no-store", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const r = await request(s.app, "GET", "/_cowork/status", { host });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(await r.json()).toEqual({ state: "suspended" });
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+    });
+
+    test("wait.js is served as a script with no-cache", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const r = await request(s.app, "GET", "/_cowork/wait.js", { host });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toMatch(/^text\/javascript/);
+      expect(r.headers.get("cache-control")).toBe("no-cache");
+      expect(await r.text()).toBe(WAIT_JS);
+    });
+
+    test("wait.js shows the slow-start text", () => {
+      expect(WAIT_JS).toContain(SLOW);
+      expect(WAIT_JS).toMatch(
+        /state !== "starting"\) \{\s*note\.textContent = SLOW;\s*return;/,
+      );
+      expect(WAIT_JS).toContain("180_000");
+      expect(WAIT_JS).toContain('"/_cowork/status"');
+      expect(WAIT_JS).toContain("2_000");
+    });
+
+    test("wait.js reloads on full and on a failed fetch", () => {
+      expect(WAIT_JS).toMatch(/"full"[\s\S]*location\.reload\(\)[\s\S]*60_000/);
+      expect(WAIT_JS).toMatch(/catch \{[\s\S]*?location\.reload\(\)/);
+      expect(WAIT_JS).toMatch(/application\/json[\s\S]*?location\.reload\(\)/);
+      expect(WAIT_JS).toMatch(/"ready"[\s\S]*?location\.reload\(\)/);
+    });
+
+    test("ws host never reaches /api/auth, /auth/sign-in, /device, /v1/me, /admin, /.well-known/opencode or /cli", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const paths = [
+        "/api/auth/get-session",
+        "/auth/sign-in",
+        "/device",
+        "/v1/me",
+        "/admin",
+        "/.well-known/opencode",
+        "/cli",
+        "/healthz",
+      ];
+      for (const path of paths) {
+        const get = await request(s.app, "GET", path, { host, headers: nav });
+        expect(get.status, path).toBe(200);
+        expect(await get.text(), path).toContain("Starting your workspace");
+        const post = await request(s.app, "POST", path, { host, body: {} });
+        expect(post.status, path).toBe(503);
+        expect(await post.json(), path).toEqual({
+          error: "workspace_starting",
+        });
+      }
+    });
+
+    test("ws host POST is 503 workspace_starting, not bad_origin", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const r = await request(s.app, "POST", "/x", {
+        host,
+        headers: { origin: "https://evil.test" },
+      });
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ error: "workspace_starting" });
+    });
+
+    test("/_cowork/status is only served for ws-* hosts", async () => {
+      const r = await request(setup().app, "GET", "/_cowork/status");
+      expect(r.status).toBe(404);
+    });
+
+    test("a ws host is 503 workspaces_not_configured when config.workspaces is set and deps.workspaces is not", async () => {
+      const r = await request(setup({ noService: true }).app, "GET", "/", {
+        host: `ws-${slugFor(U1)}.test`,
+      });
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ error: "workspaces_not_configured" });
+    });
+  },
+  {
+    idp: [U1, U2, U3].map((sub) => ({
+      sub,
+      email: `${sub}@x.test`,
+      name: sub,
+      groups: ["cowork_users"],
+    })),
+  },
+);

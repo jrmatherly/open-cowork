@@ -2,7 +2,10 @@ import { once } from "node:events";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { testConfig as config } from "@open-cowork/core/testing";
+import {
+  testConfig as config,
+  testWorkspacesConfig,
+} from "@open-cowork/core/testing";
 import { type Context, Hono } from "hono";
 import { expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
@@ -68,6 +71,41 @@ test.each([
   const r = await gated().request(`http://${host}${path}`);
   expect(r.status).toBe(status);
   if (status === 404) expect(await r.json()).toEqual({ error: "not_found" });
+});
+
+const withWorkspaces = {
+  ...config,
+  workspaces: testWorkspacesConfig,
+};
+
+test("a ws host passes the gate", async () => {
+  for (const path of [
+    "/",
+    "/api/auth/get-session",
+    "/v1/me",
+    "/_cowork/status",
+  ]) {
+    const r = await gated(withWorkspaces).request(`http://${WS}${path}`);
+    expect(r.status).toBe(200);
+  }
+});
+
+test("a ws host is 404 on every path without config.workspaces", async () => {
+  for (const path of ["/", "/api/auth/get-session", "/_cowork/status"]) {
+    expect((await gated().request(`http://${WS}${path}`)).status).toBe(404);
+  }
+});
+
+test("/workspace is 404 on the admin host with workspaces set", async () => {
+  const r = await gated(withWorkspaces).request(`http://${ADMIN}/workspace`);
+  expect(r.status).toBe(404);
+});
+
+test("a ws host for another parent domain is 404", async () => {
+  const r = await gated(withWorkspaces).request(
+    "http://ws-0123456789.evil.test/",
+  );
+  expect(r.status).toBe(404);
 });
 
 test("admin host admits exact / only", async () => {

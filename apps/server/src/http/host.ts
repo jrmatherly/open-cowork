@@ -69,8 +69,8 @@ function allowed(c: Context, config: Config): boolean {
   if (CLUSTER_HOSTS.has(new URL(c.req.url).hostname.toLowerCase())) {
     return CLUSTER_PATHS.has(path);
   }
-  // A workspace host gets only the probes until P7 Task 9 fills its slot.
-  return false;
+  // workspaceHostRoutes answers every path; without workspaces, only the probes above.
+  return config.workspaces !== undefined && isWorkspaceHost(c, config) !== null;
 }
 
 /**
