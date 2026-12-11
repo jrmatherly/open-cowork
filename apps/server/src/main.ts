@@ -39,16 +39,39 @@ import { seedProviders } from "./upstream/providers.js";
 import { pruneUsageEvents } from "./usage/ingest.js";
 import { startPriceSync } from "./usage/prices.js";
 import { startUsageSubscriber } from "./usage/subscriber.js";
+import { createWorkspaces } from "./workspaces/admission.js";
+import { k8sWorkspaceKube } from "./workspaces/kube.js";
+import { createReaper, revokeOnAccessEnd } from "./workspaces/reaper.js";
+import { onKeyChanged } from "./workspaces/service.js";
 
 // new code: inside Kubernetes' default 30-second termination grace.
 const STOP_GRACE_MS = 25_000;
+
+/**
+ * new code: the pod's Kubernetes config, or undefined outside a cluster. `loadFromCluster`
+ * alone does not throw there: it yields a server of `https://undefined:undefined`.
+ */
+export function inClusterConfig(): KubeConfig | undefined {
+  if (!process.env.KUBERNETES_SERVICE_HOST) return undefined;
+  try {
+    const kc = new KubeConfig();
+    kc.loadFromCluster();
+    return kc;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `startReaper` comes with the workspace service and runs on its kube; it returns the reaper's stop. */
+type BuiltDeps = ServerDeps & { startReaper?: () => () => Promise<void> };
 
 /** The deployed wiring. */
 export function buildDeps(
   config: Config,
   db: Db,
   log: (line: string) => void,
-): ServerDeps {
+  kc: KubeConfig | undefined,
+): BuiltDeps {
   const now = Date.now;
   // new code: every sign-in records its login; the admin host gets a second instance with its own cookies.
   const onLogin = (c: PocketClaims) => recordLogin({ config, db, log, now }, c);
@@ -75,16 +98,14 @@ export function buildDeps(
   // new code: P4's ToolHive client, only with config.mcp and only inside the cluster.
   let policyCluster: PolicyCluster | undefined;
   if (config.mcp !== undefined) {
-    try {
-      const kc = new KubeConfig();
-      kc.loadFromCluster();
-      policyCluster = k8sPolicyCluster(kc, config.mcp);
-    } catch {
+    if (kc === undefined) {
       log("mcp: no in-cluster Kubernetes config; the policy routes answer 503");
+    } else {
+      policyCluster = k8sPolicyCluster(kc, config.mcp);
     }
   }
   // new code: P5, P7 and P8 push their revocation handlers.
-  const deps: ServerDeps = {
+  const deps: BuiltDeps = {
     config,
     db,
     auth,
@@ -113,6 +134,20 @@ export function buildDeps(
       billing: new KeyBillingClient(http),
       backoff,
     });
+  }
+  // new code: P7's workspaces, after P5's block so its key revoke runs first when access ends.
+  if (config.workspaces !== undefined) {
+    if (kc === undefined) {
+      log("workspaces: no in-cluster Kubernetes config");
+    } else {
+      const kube = k8sWorkspaceKube(kc, config.workspaces.namespace);
+      const svc = createWorkspaces(deps, kube);
+      deps.workspaces = svc;
+      deps.startReaper = () =>
+        createReaper(deps, svc, kube, { tickMs: 60_000 }).stop;
+      deps.accessRevoked.push(revokeOnAccessEnd(svc));
+      deps.models?.events.on("key-changed", onKeyChanged(svc, log));
+    }
   }
   return deps;
 }
@@ -197,7 +232,7 @@ export async function run(): Promise<void> {
   await ensureOrg(db, config.org);
   // new code: P4's upstream provider catalogue; enabling one stays an admin step.
   await seedProviders(db, config);
-  const deps = buildDeps(config, db, log);
+  const deps = buildDeps(config, db, log, inClusterConfig());
   // new code: a publish cut short by the last shutdown is marked unknown, not left pending.
   if (deps.policyCluster !== undefined) await markInterruptedApplies(db);
   const listeners = startListeners(deps);
@@ -215,8 +250,11 @@ export async function run(): Promise<void> {
     models === undefined || config.cpa === undefined
       ? async () => {}
       : startUsage({ ...deps, models }, config.cpa);
+  // new code: P7's reaper, whenever the workspace service is on.
+  const stopReaper = deps.startReaper?.() ?? (async () => {});
   const stop = () => {
     stopSync();
+    const reaperStopped = stopReaper();
     stopKeepAlive();
     stopReconciler();
     const usageStopped = stopUsage();
@@ -227,6 +265,7 @@ export async function run(): Promise<void> {
       listeners.close(STOP_GRACE_MS),
       waitForApplies(STOP_GRACE_MS),
       usageStopped,
+      reaperStopped,
     ])
       .then(() => db.close())
       .then(() => process.exit(0));

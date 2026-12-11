@@ -51,7 +51,14 @@ export const claimName = (slug: string) => `data-${workspaceName(slug)}`;
 
 /** The pod's openwork-server health check, through its Service. */
 export const healthUrl = (slug: string, namespace: string) =>
-  `http://${workspaceName(slug)}.${namespace}.svc.cluster.local:${PORT}/health`;
+  `${podOrigin(slug, namespace)}/health`;
+
+/** The pod's OpenCode session status, the reaper's activity probe. */
+export const statusUrl = (slug: string, namespace: string) =>
+  `${podOrigin(slug, namespace)}/opencode/session/status`;
+
+const podOrigin = (slug: string, namespace: string) =>
+  `http://${workspaceName(slug)}.${namespace}.svc.cluster.local:${PORT}`;
 
 const LAUNCHER = { name: "open-cowork", namespace: "open-cowork", port: 8080 };
 

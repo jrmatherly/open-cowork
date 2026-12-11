@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { EventEmitter } from "node:events";
 import { hashToken } from "@open-cowork/core";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { expect, test, vi } from "vitest";
-import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import {
   BudgetNotConfigured,
@@ -12,7 +10,7 @@ import {
 } from "../models/errors.js";
 import { seedUser } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
-import { fakeKube } from "../testing/workspaces.js";
+import { fakeKube, fakeModels } from "../testing/workspaces.js";
 import { slugFor } from "./render.js";
 import {
   createWorkspaceService,
@@ -28,32 +26,6 @@ const SECRET_KEYS = [
   "TOKEN",
   "opencode.json",
 ];
-
-/** P5's key service and model list, answering as told. */
-function fakeModels() {
-  const state = {
-    refusal: undefined as Error | undefined,
-    plaintext: "ocw_k_test-key" as string | null,
-    ensured: 0,
-  };
-  const models = {
-    keys: {
-      async ensureKey() {
-        state.ensured += 1;
-        if (state.refusal !== undefined) throw state.refusal;
-        return { llmKeyId: "k", created: false };
-      },
-      async getActiveKeyPlaintext() {
-        return state.plaintext;
-      },
-    },
-    billing: {},
-    events: new EventEmitter(),
-    offeredModels: async () => ["m1"],
-    authBackoff: {},
-  } as unknown as NonNullable<ServerDeps["models"]>;
-  return Object.assign(state, { models });
-}
 
 forEachServerEngine("workspace service", ({ db, config, clock }) => {
   const config_ = () => ({ ...config, workspaces: testWorkspacesConfig });

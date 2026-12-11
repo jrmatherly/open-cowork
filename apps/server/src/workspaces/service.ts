@@ -20,7 +20,7 @@ import {
 import { UpstreamUnavailable } from "../models/errors.js";
 import { listOfferedModels } from "../models/offered.js";
 import type { SandboxStatus, WorkspaceKube } from "./kube.js";
-import { withUserLock } from "./lock.js";
+import { tryWithUserLock, withUserLock } from "./lock.js";
 import { buildWorkspaceOpenCodeConfig } from "./opencode-config.js";
 import {
   healthUrl,
@@ -70,6 +70,8 @@ export interface WorkspaceService {
   ): Promise<{ slug: string; host: string; state: WorkspaceState }>;
   resume(userId: string): Promise<WorkspaceState>;
   suspend(userId: string, reason: SuspendReason): Promise<void>;
+  /** Suspends only when no call for the user is queued or running (it may be a start waiting on admission); false when skipped. */
+  trySuspend(userId: string, reason: SuspendReason): Promise<boolean>;
   /** A fresh token into the Secret, the route to the launcher, the pod deleted, then watch for Ready. */
   cycle(userId: string, reason: "token-age" | "key-rotated"): Promise<void>;
   remove(userId: string, opts: { purge: boolean }): Promise<void>;
@@ -86,7 +88,9 @@ export type AdmissionSeams = {
 };
 
 const READY_POLLS = 90;
-const POLL_MS = 2000;
+export const POLL_MS = 2000;
+/** Each request to a workspace pod or to Prometheus. */
+export const PROBE_TIMEOUT_MS = 3000;
 
 function settingsOf(config: Config) {
   const ws = config.workspaces;
@@ -109,6 +113,86 @@ type RowChange = {
 const tokenAad = (userId: string, which: "openwork" | "host") =>
   Buffer.from(`workspace:${userId}:${which}`);
 
+export const workspaceRow = (db: ServerDeps["db"], userId: string) =>
+  db.kysely
+    .selectFrom("app.workspaces")
+    .selectAll()
+    .where("user_id", "=", userId)
+    .executeTakeFirst();
+export type WorkspaceRow = NonNullable<
+  Awaited<ReturnType<typeof workspaceRow>>
+>;
+
+export function workspaceInput(config: Config, userId: string): WorkspaceInput {
+  const { ws, domain } = settingsOf(config);
+  return {
+    userId,
+    slug: slugFor(userId),
+    domain,
+    namespace: ws.namespace,
+    image: ws.image,
+    issuer: config.pocketId.issuer,
+    oidcClientId: ws.oidcClientId,
+    storage: ws.storage,
+  };
+}
+
+export const lastActive = (row: WorkspaceRow) =>
+  (row.last_active_at ?? row.created_at).getTime();
+
+/** The mint at the last start or cycle, or null without a token. */
+export const startedAt = (row: Pick<WorkspaceRow, "token_expires_at">) =>
+  row.token_expires_at === null
+    ? null
+    : new Date(row.token_expires_at.getTime() - MCP_TOKEN_TTL_MS);
+
+/** The row's two openwork-server tokens, unsealed. */
+export async function openWorkspaceTokens(
+  config: Config,
+  row: WorkspaceRow,
+): Promise<{ openworkToken: string; hostToken: string }> {
+  const { token_key_id: keyId } = row;
+  const sealed = (enc: Buffer | null, nonce: Buffer | null) => {
+    if (enc === null || nonce === null || keyId === null) {
+      throw new Error("workspace tokens missing");
+    }
+    return { ciphertext: enc, nonce, keyId };
+  };
+  const [openworkToken, hostToken] = await Promise.all([
+    open(
+      config.keyring,
+      sealed(row.openwork_token_enc, row.openwork_token_nonce),
+      tokenAad(row.user_id, "openwork"),
+    ),
+    open(
+      config.keyring,
+      sealed(row.host_token_enc, row.host_token_nonce),
+      tokenAad(row.user_id, "host"),
+    ),
+  ]);
+  return {
+    openworkToken: openworkToken.toString(),
+    hostToken: hostToken.toString(),
+  };
+}
+
+/** The pod's openwork-server answers `/health` with 200. */
+export async function workspaceHealthy(
+  deps: ServerDeps,
+  slug: string,
+): Promise<boolean> {
+  try {
+    const res = await (deps.fetch ?? fetch)(
+      healthUrl(slug, settingsOf(deps.config).ws.namespace),
+      { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) },
+    );
+    await res.body?.cancel();
+    return res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
 export function createWorkspaceService(
   deps: ServerDeps,
   kube: WorkspaceKube,
@@ -127,27 +211,13 @@ export function createWorkspaceService(
     return n;
   };
 
-  const inputOf = (userId: string): WorkspaceInput => ({
-    userId,
-    slug: slugFor(userId),
-    domain,
-    namespace: ws.namespace,
-    image: ws.image,
-    issuer: config.pocketId.issuer,
-    oidcClientId: ws.oidcClientId,
-    storage: ws.storage,
-  });
+  const inputOf = (userId: string) => workspaceInput(config, userId);
 
   const isMember = async (userId: string) =>
     (await accessOf(db, config, userId))?.isMember === true;
 
-  const rowOf = (userId: string) =>
-    db.kysely
-      .selectFrom("app.workspaces")
-      .selectAll()
-      .where("user_id", "=", userId)
-      .executeTakeFirst();
-  type Row = NonNullable<Awaited<ReturnType<typeof rowOf>>>;
+  const rowOf = (userId: string) => workspaceRow(db, userId);
+  type Row = WorkspaceRow;
 
   async function mustRow(userId: string): Promise<Row> {
     const row = await rowOf(userId);
@@ -224,32 +294,6 @@ export function createWorkspaceService(
     return mustRow(userId);
   }
 
-  async function openTokens(row: Row) {
-    const { token_key_id: keyId } = row;
-    const sealed = (enc: Buffer | null, nonce: Buffer | null) => {
-      if (enc === null || nonce === null || keyId === null) {
-        throw new Error("workspace tokens missing");
-      }
-      return { ciphertext: enc, nonce, keyId };
-    };
-    const [openworkToken, hostToken] = await Promise.all([
-      open(
-        config.keyring,
-        sealed(row.openwork_token_enc, row.openwork_token_nonce),
-        tokenAad(row.user_id, "openwork"),
-      ),
-      open(
-        config.keyring,
-        sealed(row.host_token_enc, row.host_token_nonce),
-        tokenAad(row.user_id, "host"),
-      ),
-    ]);
-    return {
-      openworkToken: openworkToken.toString(),
-      hostToken: hostToken.toString(),
-    };
-  }
-
   async function provision(row: Row): Promise<Row> {
     const input = inputOf(row.user_id);
     const objects = renderWorkspace(input);
@@ -271,14 +315,8 @@ export function createWorkspaceService(
     return mustRow(row.user_id);
   }
 
-  /**
-   * Mints a workload token and applies the Secret with all five keys; refusals come before the mint.
-   * The caller stores the returned columns only once the pod is on the new Secret, so a failed
-   * start or cycle leaves the reaper's token-age check pointing at the token the pod still holds.
-   */
-  async function freshSecret(
-    row: Row,
-  ): Promise<{ mcp_token_id: string; token_expires_at: Date }> {
+  /** P5's key and models and the OpenCode config: every refusal, before any mint or lock. */
+  async function secretInputs(row: Row) {
     const userId = row.user_id;
     const models = modelsOrThrow();
     await models.keys.ensureKey(userId);
@@ -301,33 +339,31 @@ export function createWorkspaceService(
       },
       log,
     );
-    const tokens = await openTokens(row);
+    return {
+      opencodeJson: JSON.stringify(opencode),
+      modelKey,
+      ...(await openWorkspaceTokens(config, row)),
+    };
+  }
+
+  /**
+   * Mints a workload token and applies the Secret with all five keys.
+   * The caller stores the returned columns only once the pod is on the new Secret, so a failed
+   * start or cycle leaves the reaper's token-age check pointing at the token the pod still holds.
+   */
+  async function freshSecret(
+    userId: string,
+    inputs: Awaited<ReturnType<typeof secretInputs>>,
+  ): Promise<{ mcp_token_id: string; token_expires_at: Date }> {
     const minted = await mintWorkloadToken(
       db,
       { kind: "workspace", userId },
       now(),
     );
     await kube.apply(
-      workspaceSecret(inputOf(userId), {
-        opencodeJson: JSON.stringify(opencode),
-        modelKey,
-        mcpToken: minted.token,
-        ...tokens,
-      }),
+      workspaceSecret(inputOf(userId), { ...inputs, mcpToken: minted.token }),
     );
     return { mcp_token_id: minted.tokenId, token_expires_at: minted.expiresAt };
-  }
-
-  async function healthy(slug: string): Promise<boolean> {
-    try {
-      const res = await (deps.fetch ?? fetch)(healthUrl(slug, ws.namespace), {
-        signal: AbortSignal.timeout(3000),
-      });
-      await res.body?.cancel();
-      return res.status === 200;
-    } catch {
-      return false;
-    }
   }
 
   /** Called under the user lock, after the start or cycle it watches. */
@@ -342,7 +378,7 @@ export function createWorkspaceService(
         await new Promise((r) => setTimeout(r, pollMs));
         const sb = await kube.getSandbox(name).catch(() => null);
         if (sb?.ready !== true) continue;
-        if (!(await healthy(slug))) continue;
+        if (!(await workspaceHealthy(deps, slug))) continue;
         await withUserLock(userId, async () => {
           // A suspend or cycle since the probe makes this start stale; never route to a stopping pod.
           if (!current()) return;
@@ -386,7 +422,7 @@ export function createWorkspaceService(
 
   async function resumeLocked(userId: string): Promise<WorkspaceState> {
     if (!(await isMember(userId))) return "revoked";
-    let row = await rowOf(userId);
+    const row = await rowOf(userId);
     if (row === undefined) return "absent";
     if (row.mode === "running") {
       const sb = await kube.getSandbox(row.sandbox_name);
@@ -395,11 +431,11 @@ export function createWorkspaceService(
     }
     // Every start re-provisions, idempotently: a remove without purge deleted the policy, and an
     // image bump must land. The route goes to the launcher, which is right for a pod not yet Running.
-    row = await provision(row);
-    const started = row;
+    const started = await provision(row);
+    const inputs = await secretInputs(started);
     const admitted = await seams.withAdmissionLock(async () => {
       if ((await seams.admit(userId)) === "full") return false;
-      const token = await freshSecret(started);
+      const token = await freshSecret(userId, inputs);
       await kube.setMode(started.sandbox_name, "Running");
       await record(
         userId,
@@ -449,13 +485,20 @@ export function createWorkspaceService(
     suspend: (userId, reason) =>
       withUserLock(userId, () => suspendLocked(userId, reason)),
 
+    async trySuspend(userId, reason) {
+      const run = tryWithUserLock(userId, () => suspendLocked(userId, reason));
+      if (run === null) return false;
+      await run;
+      return true;
+    },
+
     cycle: (userId, reason) =>
       withUserLock(userId, async () => {
         const row = await rowOf(userId);
         // A suspended workspace picks up the new key at its next resume.
         if (row?.mode !== "running") return;
         nextStart(userId);
-        const token = await freshSecret(row);
+        const token = await freshSecret(userId, await secretInputs(row));
         await kube.apply(renderRoute(inputOf(userId), "launcher"));
         await kube.deletePod(row.sandbox_name);
         await record(userId, "workspace.cycled", reason, setRow(userId, token));
@@ -524,10 +567,7 @@ export function createWorkspaceService(
           const { state, nodeName } = (await isMember(row.user_id))
             ? await derive(row)
             : { state: "revoked" as const, nodeName: null };
-          const started =
-            state === "starting" && row.token_expires_at !== null
-              ? new Date(row.token_expires_at.getTime() - MCP_TOKEN_TTL_MS)
-              : null;
+          const started = state === "starting" ? startedAt(row) : null;
           return {
             userId: row.user_id,
             email: row.email,

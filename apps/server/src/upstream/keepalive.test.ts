@@ -251,10 +251,14 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
       },
     };
     expect(
-      buildDeps(withMcp, db, () => {}).accessRevoked.map((f) => f.name),
+      buildDeps(withMcp, db, () => {}, undefined).accessRevoked.map(
+        (f) => f.name,
+      ),
     ).toContain("revokeUpstreamOnAccessEnd");
     expect(
-      buildDeps(config, db, () => {}).accessRevoked.map((f) => f.name),
+      buildDeps(config, db, () => {}, undefined).accessRevoked.map(
+        (f) => f.name,
+      ),
     ).not.toContain("revokeUpstreamOnAccessEnd");
   });
 

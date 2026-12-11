@@ -1,4 +1,6 @@
 // Vitest-free, so later workspace suites can share it.
+import { EventEmitter } from "node:events";
+import type { ServerDeps } from "../deps.js";
 import type { SandboxStatus, WorkspaceKube } from "../workspaces/kube.js";
 import {
   claimName,
@@ -8,6 +10,32 @@ import {
 
 // biome-ignore lint/suspicious/noExplicitAny: Kubernetes objects are read field by field.
 type Loose = Record<string, any>;
+
+/** P5's key service and model list, answering as told. */
+export function fakeModels() {
+  const state = {
+    refusal: undefined as Error | undefined,
+    plaintext: "ocw_k_test-key" as string | null,
+    ensured: 0,
+  };
+  const models = {
+    keys: {
+      async ensureKey() {
+        state.ensured += 1;
+        if (state.refusal !== undefined) throw state.refusal;
+        return { llmKeyId: "k", created: false };
+      },
+      async getActiveKeyPlaintext() {
+        return state.plaintext;
+      },
+    },
+    billing: {},
+    events: new EventEmitter(),
+    offeredModels: async () => ["m1"],
+    authBackoff: {},
+  } as unknown as NonNullable<ServerDeps["models"]>;
+  return Object.assign(state, { models });
+}
 
 /**
  * A cluster in memory. `calls` names each write in order, e.g.

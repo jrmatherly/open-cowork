@@ -261,12 +261,12 @@ forEachServerEngine("model budgets and plans", ({ db, config }) => {
       ...config,
       cpa: { baseUrl: "http://cpa.test", managementKey: "m", d7Decision: null },
     };
-    const built = buildDeps(withCpa, db, () => {});
+    const built = buildDeps(withCpa, db, () => {}, undefined);
     expect(built.models).toBeDefined();
     expect(built.accessRevoked.map((f) => f.name)).toContain(
       "revokeModelKeyOnAccessEnd",
     );
-    expect(buildDeps(config, db, () => {}).models).toBeUndefined();
+    expect(buildDeps(config, db, () => {}, undefined).models).toBeUndefined();
   });
 });
 

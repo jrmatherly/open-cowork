@@ -1,0 +1,97 @@
+import type { ServerDeps } from "../deps.js";
+import { workspaceActivity } from "./activity.js";
+import type { WorkspaceKube } from "./kube.js";
+import { admissionLock } from "./lock.js";
+import {
+  createWorkspaceService,
+  lastActive,
+  POLL_MS,
+  type WorkspaceService,
+} from "./service.js";
+
+const EVICT_WAIT_MS = 60_000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
+
+/**
+ * The real `admit` (pool.ts `begin()`): at `maxRunning` running workspaces, evict the Ready one
+ * idle longest whose probe is not busy, and admit once its pod is gone. Called only under the
+ * admission lock.
+ */
+function createAdmit(
+  deps: ServerDeps,
+  kube: WorkspaceKube,
+  cfg: {
+    maxRunning: number;
+    trySuspend: (userId: string) => Promise<boolean>;
+    pollMs: number;
+  },
+): (userId: string) => Promise<"ok" | "full"> {
+  return async (userId) => {
+    const rows = await deps.db.kysely
+      .selectFrom("app.workspaces")
+      .selectAll()
+      .where("mode", "=", "running")
+      .where("user_id", "!=", userId)
+      .execute();
+    const running = (
+      await Promise.all(
+        rows.map(async (row) => {
+          try {
+            const sb = await kube.getSandbox(row.sandbox_name);
+            return sb?.mode === "Running" ? { row, ready: sb.ready } : null;
+          } catch (e) {
+            // Unread, it may still hold a pod: it takes a slot and is not evicted.
+            deps.log(`error: workspace admit ${row.slug} ${errName(e)}`);
+            return { row, ready: false };
+          }
+        }),
+      )
+    ).filter((r) => r !== null);
+    if (running.length < cfg.maxRunning) return "ok";
+    const candidates = running
+      .filter((r) => r.ready)
+      .map((r) => r.row)
+      .sort((a, b) => lastActive(a) - lastActive(b));
+    for (const victim of candidates) {
+      if ((await workspaceActivity(deps, victim)) === "busy") continue;
+      try {
+        // A held lock may be the victim's own start, waiting for this admission: suspending it would deadlock.
+        if (!(await cfg.trySuspend(victim.user_id))) continue;
+      } catch (e) {
+        deps.log(`error: workspace evict ${victim.slug} ${errName(e)}`);
+        continue;
+      }
+      for (let waited = 0; waited < EVICT_WAIT_MS; waited += cfg.pollMs) {
+        const sb = await kube.getSandbox(victim.sandbox_name);
+        if (sb === null || sb.suspended) return "ok";
+        await sleep(cfg.pollMs);
+      }
+      return "full";
+    }
+    return "full";
+  };
+}
+
+/** The service with the real admission seams: one admission lock per instance, eviction through `trySuspend`. */
+export function createWorkspaces(
+  deps: ServerDeps,
+  kube: WorkspaceKube,
+  opts: { pollMs?: number } = {},
+): WorkspaceService {
+  const maxRunning = deps.config.workspaces?.maxRunning;
+  if (maxRunning === undefined)
+    throw new Error("workspaces need config.workspaces");
+  const admit = createAdmit(deps, kube, {
+    maxRunning,
+    pollMs: opts.pollMs ?? POLL_MS,
+    trySuspend: (userId) => svc.trySuspend(userId, "evict"),
+  });
+  const svc = createWorkspaceService(deps, kube, {
+    admit,
+    withAdmissionLock: admissionLock(deps.db),
+    pollMs: opts.pollMs,
+  });
+  return svc;
+}
