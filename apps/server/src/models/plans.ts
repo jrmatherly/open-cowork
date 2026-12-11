@@ -1,11 +1,16 @@
-import { appendAudit, type Db, type Tx, withTx } from "@open-cowork/core";
+import { appendAudit, type Db, sql, type Tx, withTx } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import {
   CpaAuthFailed,
   DefaultBudgetMissing,
   UpstreamUnavailable,
 } from "./errors.js";
-import { type Actor, auditActor, CONCURRENCY_DEFAULT } from "./llm-keys.js";
+import {
+  type Actor,
+  auditActor,
+  CONCURRENCY_DEFAULT,
+  SEAT_LOCK,
+} from "./llm-keys.js";
 import { WEEKLY_RESET_DEFAULT } from "./plan-schedule.js";
 
 export type ModelsDeps = Pick<ServerDeps, "db" | "config" | "log" | "now"> & {
@@ -312,7 +317,11 @@ export async function setUserBudget(
   const scope = (await pushedScopes(db, [userId])).get(userId);
 
   if (b === null) {
+    const noDefault = def?.week.planId == null;
     const line = await withTx(db, async (trx) => {
+      // ensureKey reads the plan and inserts under this lock: wait for a first key still being created.
+      if (noDefault)
+        await sql`select pg_advisory_xact_lock(${SEAT_LOCK})`.execute(trx);
       await trx
         .deleteFrom("app.budgets")
         .where("scope", "=", "user")
@@ -320,7 +329,7 @@ export async function setUserBudget(
         .execute();
       // With no default to rebind to, a key would stay on the deleted override's plan.
       // Checked after the delete and counting unpushed keys: a push in flight has already read the override.
-      if (def?.week.planId == null) {
+      if (noDefault) {
         const key = await trx
           .selectFrom("app.llm_keys")
           .select("id")
