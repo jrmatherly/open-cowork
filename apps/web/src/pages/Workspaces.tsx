@@ -46,6 +46,10 @@ const TEXT: Record<string, string> = {
   upstream_unavailable: "The budget service is not answering",
   models_not_configured: "Models are not configured on this server",
   workspaces_not_configured: "Workspaces are not enabled",
+  workspace_quota_exceeded:
+    "No room for a new workspace: purge a departed member's workspace first",
+  no_model_keys:
+    "The model proxy has no model key yet, so no models can be offered",
   confirm_required: MISMATCH,
   not_found: "Not found; it may have been removed",
 };

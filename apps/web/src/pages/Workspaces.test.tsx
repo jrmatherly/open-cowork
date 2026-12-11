@@ -116,6 +116,20 @@ it("a P5 refusal on resume shows its own text", async () => {
   expect(alertText(c).join(" ")).toContain("D7");
 });
 
+for (const [status, code, text] of [
+  [409, "workspace_quota_exceeded", "purge a departed member"],
+  [503, "no_model_keys", "no model key"],
+] as const) {
+  it(`${code} on resume shows its own text`, async () => {
+    page({
+      "POST /api/admin/workspaces/u3/resume": () => refuse(status, code),
+    });
+    const c = await at("/admin/workspaces");
+    await act(async () => button(c, "Resume workspace for cy@x.test").click());
+    expect(alertText(c).join(" ")).toContain(text);
+  });
+}
+
 it("idle timeout edits inside an editor, validated before PATCH", async () => {
   const calls = page({
     "PATCH /api/admin/workspaces/u2": () =>
