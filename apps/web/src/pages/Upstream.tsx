@@ -33,6 +33,7 @@ type Connection = {
   status: "connected" | "reconnect_required" | "revoked";
   externalAccountLabel: string | null;
   scopes: string[];
+  missingScopes: string[];
   allowAutomations: boolean;
   connectedAt: string;
   accessExpiresAt: string | null;
@@ -56,19 +57,6 @@ const KEPT =
 const TEXT: Record<string, string> = {
   registration_failed: "Registration with the provider failed",
   not_found: "Not found; it may have been removed",
-};
-
-// A connection's scopes are what the token response returned, so compare loosely.
-// A response without `scope` stores none: that is unknown, not missing everything.
-const IGNORED = new Set(["openid", "profile", "email", "offline_access"]);
-const norm = (s: string) => {
-  const l = s.toLowerCase().replace(/^https:\/\/graph\.microsoft\.com\//, "");
-  return l === "https://www.googleapis.com/auth/userinfo.email" ? "email" : l;
-};
-const missingScopes = (p: Provider, c: Connection) => {
-  if (c.scopes.length === 0) return [];
-  const granted = new Set(c.scopes.map(norm));
-  return p.scopes.map(norm).filter((s) => !IGNORED.has(s) && !granted.has(s));
 };
 
 const minus = (a: string[], b: string[]) => a.filter((s) => !b.includes(s));
@@ -534,9 +522,7 @@ export function Upstream() {
                   const p = providers.find((x) => x.id === c.provider);
                   const name = p?.displayName ?? c.provider;
                   const stale =
-                    c.status === "connected" &&
-                    p !== undefined &&
-                    missingScopes(p, c).length > 0;
+                    c.status === "connected" && c.missingScopes.length > 0;
                   return (
                     <tr key={c.id}>
                       <td>{c.userEmail}</td>

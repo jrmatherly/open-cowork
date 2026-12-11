@@ -39,7 +39,11 @@ forEachServerEngine("v1 mcp connections", ({ db, config, app }) => {
         created_by: "admin",
       })
       .execute();
-  const connect = (userId = U1, at = new Date()) =>
+  const connect = (
+    userId = U1,
+    at = new Date(),
+    requested: string[] | null = ["read", "write"],
+  ) =>
     saveConnection(
       {
         db,
@@ -58,6 +62,7 @@ forEachServerEngine("v1 mcp connections", ({ db, config, app }) => {
         scopes: ["read"],
         account: { id: "acct", label: "Acme" },
       },
+      requested,
     );
   const list = async () =>
     json(
@@ -131,6 +136,68 @@ forEachServerEngine("v1 mcp connections", ({ db, config, app }) => {
       connectedForMe: false,
     });
     expect(connectionNeedsReconnect(linear)).toBe(true);
+  });
+
+  const widen = () =>
+    db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ scopes_override: ["read", "write", "admin"] })
+      .where("id", "=", "linear")
+      .execute();
+  const linearItem = async () =>
+    (await list()).connections.find((c: { id: string }) => c.id === "linear");
+
+  test("widened_scopes_since_connect_need_reconnect", async () => {
+    await connect();
+    await widen();
+    const body = await list();
+    expect(accepts.mcpConnections(body)).toBe(true);
+    const linear = body.connections.find(
+      (c: { id: string }) => c.id === "linear",
+    );
+    expect(linear).toMatchObject({
+      needsReconnect: true,
+      credentialHealth: "reconnect_required",
+      connectedForMe: true,
+    });
+    expect(connectionNeedsReconnect(linear)).toBe(true);
+    const start = await json(
+      await request(app, "GET", "/v1/mcp-connections/linear/connect/start", {
+        bearer,
+      }),
+    );
+    expect(start.status).toBe("needs_auth");
+    expect(start.authorizeUrl).toContain("/oauth/upstream/start?t=");
+  });
+
+  test("provider_granting_fewer_scopes_than_requested_is_not_stale", async () => {
+    // Granted ["read"] of the requested ["read", "write"]; reconnecting would not change that.
+    await connect();
+    expect(await linearItem()).toMatchObject({
+      needsReconnect: false,
+      credentialHealth: "ready",
+      grantedScopes: ["read"],
+    });
+  });
+
+  test("connection_from_before_requested_scopes_is_not_stale", async () => {
+    await connect(U1, new Date(), null);
+    await widen();
+    expect(await linearItem()).toMatchObject({
+      needsReconnect: false,
+      credentialHealth: "ready",
+    });
+  });
+
+  test("reconnect_after_widening_clears_stale", async () => {
+    await connect();
+    await widen();
+    expect((await linearItem()).needsReconnect).toBe(true);
+    await connect(U1, new Date(), ["read", "write", "admin"]);
+    expect(await linearItem()).toMatchObject({
+      needsReconnect: false,
+      credentialHealth: "ready",
+    });
   });
 
   test("connect_start_needs_auth_returns_one_time_ticket_url", async () => {

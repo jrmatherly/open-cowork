@@ -109,6 +109,7 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
         pkce_verifier_enc: sealed?.ciphertext ?? null,
         pkce_verifier_nonce: sealed?.nonce ?? null,
         pkce_verifier_key_id: sealed?.keyId ?? null,
+        requested_scopes: provider.scopes,
       })
       .where("id", "=", row.id)
       .where("ticket_used_at", "is", null)
@@ -211,7 +212,13 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
         );
         return c.html(connectFailedPage(), 502);
       }
-      await saveConnection(storeDepsOf(deps), principal.userId, id, tokens);
+      await saveConnection(
+        storeDepsOf(deps),
+        principal.userId,
+        id,
+        tokens,
+        row.requested_scopes,
+      );
       deps.log(
         await withTx(deps.db, (t) =>
           appendAudit(t, {
@@ -248,10 +255,10 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
     const rows: ConnectionRow[] = [];
     for (const item of items) {
       const own = mine.find((r) => r.provider === item.id);
-      const status = item.connectedForMe
-        ? "connected"
-        : item.needsReconnect
-          ? "reconnect_required"
+      const status = item.needsReconnect
+        ? "reconnect_required"
+        : item.connectedForMe
+          ? "connected"
           : "not_connected";
       const ticket =
         status === "connected"

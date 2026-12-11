@@ -655,5 +655,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0012_provider_scope_override");
+  expect(latestMigration).toBe("0013_upstream_requested_scopes");
 });

@@ -347,6 +347,13 @@ export const effectiveScopes = (r: {
   scopes_override: string[] | null;
 }): string[] => r.scopes_override ?? r.scopes;
 
+/** Effective scopes a connection never asked for. Null `requested` predates 0013 and is never stale. */
+export const missingScopes = (
+  effective: string[],
+  requested: string[] | null,
+): string[] =>
+  requested === null ? [] : effective.filter((s) => !requested.includes(s));
+
 const AUDIENCE_PREFIX = "urn:open-cowork:upstream:";
 
 export function audienceFor(p: ProviderId): string {

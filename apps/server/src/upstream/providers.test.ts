@@ -6,6 +6,7 @@ import {
   audienceFor,
   checkScopeOverride,
   loadProvider,
+  missingScopes,
   PROVIDER_CATALOGUE,
   type ProviderId,
   providerFromAudience,
@@ -297,4 +298,16 @@ test.each([
   expect(
     checkScopeOverride(id, scopes === null ? null : [...scopes]),
   ).toBeNull();
+});
+
+test.each([
+  ["nothing new", ["read", "write"], ["read", "write"], []],
+  ["a widened scope", ["read", "write", "admin"], ["read", "write"], ["admin"]],
+  ["a narrowed list", ["read"], ["read", "write"], []],
+  ["a row from before 0013", ["read", "admin"], null, []],
+  ["no scopes at all", [], [], []],
+] as const)("missingScopes: %s", (_name, effective, requested, missing) => {
+  expect(
+    missingScopes([...effective], requested === null ? null : [...requested]),
+  ).toEqual(missing);
 });

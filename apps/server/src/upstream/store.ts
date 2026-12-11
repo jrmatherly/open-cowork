@@ -31,6 +31,7 @@ export type UserConnectionView = {
   status: ConnectionStatus | null;
   connectedAt: Date | null;
   grantedScopes: string[];
+  requestedScopes: string[] | null;
   externalAccountId: string | null;
   externalAccountLabel: string | null;
   allowAutomations: boolean;
@@ -130,6 +131,7 @@ export async function saveConnection(
   userId: string,
   p: ProviderId,
   t: TokenSet,
+  requestedScopes: string[] | null = null,
 ): Promise<{ connectedAt: Date }> {
   const provider = await deps.providers(p);
   const now = deps.now?.() ?? new Date();
@@ -158,6 +160,7 @@ export async function saveConnection(
       external_account_id: t.account.id,
       external_account_label: t.account.label,
       granted_scopes: t.scopes,
+      requested_scopes: requestedScopes,
       access_expires_at: t.accessExpiresAt,
       refresh_expires_at: fixedCap(provider, connectedAt) ?? t.refreshExpiresAt,
       connected_at: connectedAt,
@@ -533,6 +536,7 @@ export async function listConnectionsForUser(
       "status",
       "connected_at",
       "granted_scopes",
+      "requested_scopes",
       "external_account_id",
       "external_account_label",
       "allow_automations",
@@ -545,6 +549,7 @@ export async function listConnectionsForUser(
     status: r.status,
     connectedAt: r.connected_at,
     grantedScopes: r.granted_scopes,
+    requestedScopes: r.requested_scopes,
     externalAccountId: r.external_account_id,
     externalAccountLabel: r.external_account_label,
     allowAutomations: r.allow_automations,

@@ -370,7 +370,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
 
   test("automation_opt_in_and_list_view", async () => {
     const deps = storeDeps(db);
-    await saveConnection(deps, U1, "linear", tokens());
+    await saveConnection(deps, U1, "linear", tokens(), ["read", "write"]);
     await setAutomationOptIn(db, U1, "linear", true);
     const list = await listConnectionsForUser(db, U1);
     expect(list).toEqual([
@@ -379,6 +379,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
         status: "connected",
         connectedAt: expect.any(Date),
         grantedScopes: ["read", "write"],
+        requestedScopes: ["read", "write"],
         externalAccountId: "acct",
         externalAccountLabel: "Acme",
         allowAutomations: true,

@@ -4,7 +4,13 @@ import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
-import { isProviderId, type ProviderId, redirectUriFor } from "./providers.js";
+import {
+  effectiveScopes,
+  isProviderId,
+  missingScopes,
+  type ProviderId,
+  redirectUriFor,
+} from "./providers.js";
 import { disconnect, listConnectionsForUser, storeDepsOf } from "./store.js";
 import { userMayUseProvider } from "./sts-route.js";
 
@@ -62,7 +68,7 @@ export async function usableConnections(
 ): Promise<McpConnectionItem[]> {
   const providers = await deps.db.kysely
     .selectFrom("app.upstream_providers")
-    .select(["id", "display_name", "display_url"])
+    .select(["id", "display_name", "display_url", "scopes", "scopes_override"])
     .where("enabled", "=", true)
     .orderBy("id")
     .execute();
@@ -78,7 +84,11 @@ export async function usableConnections(
     if (!(await userMayUseProvider(deps.db, p.userId, p.groups, row.id)))
       continue;
     const c = mine.get(row.id);
-    const reconnect = c !== undefined && c.status !== "connected";
+    // A grant made before the admin widened the scopes still works, so it stays connectedForMe.
+    const reconnect =
+      c !== undefined &&
+      (c.status !== "connected" ||
+        missingScopes(effectiveScopes(row), c.requestedScopes).length > 0);
     items.push({
       id: row.id,
       name: row.display_name,
@@ -128,7 +138,7 @@ export function connectionsRoute(deps: ServerDeps): Hono<AppEnv> {
   app.get("/v1/mcp-connections/:id/connect/start", user, async (c) => {
     const p = c.var.principal as Principal;
     const item = await usable(p, c.req.param("id"));
-    if (item.connectedForMe)
+    if (item.connectedForMe && !item.needsReconnect)
       return c.json({ status: "connected", authorizeUrl: null });
     const ticket = await createStartTicket(
       deps.db,

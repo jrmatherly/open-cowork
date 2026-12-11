@@ -65,6 +65,7 @@ forEachServerEngine(
         "id",
         "lastError",
         "lastUsedAt",
+        "missingScopes",
         "provider",
         "refreshExpiresAt",
         "scopes",

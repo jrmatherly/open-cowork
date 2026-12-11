@@ -76,7 +76,11 @@ forEachServerEngine(
         cookie,
         ...(method !== "GET" && { body: body ?? {} }),
       });
-    const connect = (userId: string, p: "linear" | "github" | "slack") =>
+    const connect = (
+      userId: string,
+      p: "linear" | "github" | "slack",
+      requested: string[] | null = null,
+    ) =>
       saveConnection(
         {
           db,
@@ -95,7 +99,22 @@ forEachServerEngine(
           scopes: ["read"],
           account: { id: "a", label: "Acme" },
         },
+        requested,
       );
+
+    test("missing_scopes_are_effective_scopes_never_requested", async () => {
+      // Granted ["read"] of the requested ["read", "write"]: the provider's choice, not stale.
+      await connect(U1, "linear", ["read", "write"]);
+      const missing = async () =>
+        (await listUpstreamConnections(db, {}))[0]?.missingScopes;
+      expect(await missing()).toEqual([]);
+      await db.kysely
+        .updateTable("app.upstream_providers")
+        .set({ scopes_override: ["read", "write", "admin"] })
+        .where("id", "=", "linear")
+        .execute();
+      expect(await missing()).toEqual(["admin"]);
+    });
 
     test("list_never_includes_token_fields", async () => {
       await connect(U1, "linear");
@@ -114,6 +133,7 @@ forEachServerEngine(
         status: "connected",
         externalAccountLabel: "Acme",
         scopes: ["read"],
+        missingScopes: [],
         allowAutomations: false,
       });
       const providers = await listUpstreamProviders(db, config);

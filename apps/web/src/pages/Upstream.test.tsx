@@ -73,6 +73,7 @@ const conn = (over: Record<string, unknown>) => ({
   status: "connected",
   externalAccountLabel: "Acme",
   scopes: ["read", "write"],
+  missingScopes: [] as string[],
   allowAutomations: false,
   connectedAt: "2026-12-01T10:00:00.000Z",
   accessExpiresAt: null,
@@ -351,51 +352,27 @@ it("Atlassian can only narrow its scopes", async () => {
   ]);
 });
 
-it("a Google connection granted userinfo.email shows no reconnect badge", async () => {
+it("a connection the server reports missing scopes shows Reconnect for new permissions", async () => {
   page(
     [GOOGLE],
     [
       conn({
         provider: "google",
-        scopes: [G("userinfo.email"), "openid", G("Gmail.Readonly")],
+        scopes: GOOGLE.scopes,
+        missingScopes: [G("drive.readonly")],
       }),
     ],
-  );
-  const c = await at("/admin/upstream");
-  expect(row(c, "bea@x.test").textContent).not.toContain(
-    "Reconnect for new permissions",
-  );
-});
-
-it("a Microsoft connection granted Graph scopes as URIs shows no reconnect badge", async () => {
-  const MICROSOFT = provider({
-    id: "microsoft",
-    displayName: "Microsoft 365",
-    scopes: ["openid", "offline_access", "Mail.ReadWrite"],
-    defaultScopes: ["openid", "offline_access", "Mail.ReadWrite"],
-  });
-  page(
-    [MICROSOFT],
-    [
-      conn({
-        provider: "microsoft",
-        scopes: ["https://graph.microsoft.com/Mail.ReadWrite", "openid"],
-      }),
-    ],
-  );
-  const c = await at("/admin/upstream");
-  expect(row(c, "bea@x.test").textContent).not.toContain(
-    "Reconnect for new permissions",
-  );
-});
-
-it("a connection missing a current scope shows Reconnect for new permissions", async () => {
-  page(
-    [GOOGLE],
-    [conn({ provider: "google", scopes: ["openid", G("userinfo.email")] })],
   );
   const c = await at("/admin/upstream");
   expect(row(c, "bea@x.test").querySelector(".error")?.textContent).toBe(
+    "Reconnect for new permissions",
+  );
+});
+
+it("a connection the server reports missing nothing shows no reconnect badge", async () => {
+  page([GOOGLE], [conn({ provider: "google", scopes: ["openid"] })]);
+  const c = await at("/admin/upstream");
+  expect(row(c, "bea@x.test").textContent).not.toContain(
     "Reconnect for new permissions",
   );
 });
@@ -504,12 +481,4 @@ it("adding an Atlassian scope confirms there is no console step", async () => {
     "Atlassian registers by DCR, so there is no console step.",
   );
   expect(writes(calls)).toEqual([]);
-});
-
-it("a connection with no granted scopes recorded shows no reconnect badge", async () => {
-  page([GOOGLE], [conn({ provider: "google", scopes: [] })]);
-  const c = await at("/admin/upstream");
-  expect(row(c, "bea@x.test").textContent).not.toContain(
-    "Reconnect for new permissions",
-  );
 });

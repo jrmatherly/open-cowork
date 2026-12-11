@@ -294,6 +294,44 @@ forEachServerEngine(
       expect(res.headers.get("referrer-policy")).toBe("same-origin");
     });
 
+    const overrideGithub = (scopes: string[]) =>
+      db.kysely
+        .updateTable("app.upstream_providers")
+        .set({ scopes_override: scopes })
+        .where("id", "=", "github")
+        .execute();
+
+    test("start_and_callback_record_requested_scopes", async () => {
+      await overrideGithub(["repo"]);
+      const state = (await started()).searchParams.get("state") ?? "";
+      expect((await states())[0]?.requested_scopes).toEqual(["repo"]);
+      await callback("github", { code: "c", state });
+      const conn = await db.kysely
+        .selectFrom("app.upstream_connections")
+        .select(["requested_scopes", "granted_scopes"])
+        .executeTakeFirstOrThrow();
+      expect(conn).toEqual({ requested_scopes: ["repo"], granted_scopes: [] });
+    });
+
+    test("connections_page_offers_reconnect_after_scopes_widen", async () => {
+      await overrideGithub(["repo"]);
+      const state = (await started()).searchParams.get("state") ?? "";
+      await callback("github", { code: "c", state });
+      const github = async () => {
+        const page = await (
+          await request(app, "GET", "/connections", { cookie: alice })
+        ).text();
+        return page.slice(page.indexOf("GitHub"));
+      };
+      expect(await github()).not.toContain("Needs reconnecting");
+      await overrideGithub(["repo", "read:org"]);
+      const after = await github();
+      expect(after).toContain("Needs reconnecting");
+      expect(after).toMatch(
+        /<a href="\/oauth\/upstream\/start\?t=[^"]+">Reconnect<\/a>/,
+      );
+    });
+
     test("connections_without_session_redirects_to_sign_in", async () => {
       const res = await request(app, "GET", "/connections");
       expect(res.status).toBe(302);

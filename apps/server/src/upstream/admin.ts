@@ -13,6 +13,7 @@ import {
   effectiveScopes,
   isProviderId,
   loadProvider,
+  missingScopes,
   type ProviderId,
   scopeRuleOf,
 } from "./providers.js";
@@ -26,6 +27,8 @@ export type UpstreamConnectionAdminView = {
   status: ConnectionStatus;
   externalAccountLabel: string | null;
   scopes: string[];
+  /** Effective provider scopes the connection never requested: the user must reconnect to get them. */
+  missingScopes: string[];
   allowAutomations: boolean;
   connectedAt: Date;
   accessExpiresAt: Date | null;
@@ -67,7 +70,10 @@ export async function listUpstreamConnections(
   let q = db.kysely
     .selectFrom("app.upstream_connections as c")
     .innerJoin("app.users as u", "u.id", "c.user_id")
+    .innerJoin("app.upstream_providers as p", "p.id", "c.provider")
     .select([
+      "p.scopes",
+      "p.scopes_override",
       "c.id",
       "c.user_id",
       "u.email",
@@ -75,6 +81,7 @@ export async function listUpstreamConnections(
       "c.status",
       "c.external_account_label",
       "c.granted_scopes",
+      "c.requested_scopes",
       "c.allow_automations",
       "c.connected_at",
       "c.access_expires_at",
@@ -95,6 +102,7 @@ export async function listUpstreamConnections(
     status: r.status,
     externalAccountLabel: r.external_account_label,
     scopes: r.granted_scopes,
+    missingScopes: missingScopes(effectiveScopes(r), r.requested_scopes),
     allowAutomations: r.allow_automations,
     connectedAt: r.connected_at,
     accessExpiresAt: r.access_expires_at,

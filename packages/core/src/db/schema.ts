@@ -258,6 +258,7 @@ export type UpstreamConnectionsTable = {
   external_account_id: string | null;
   external_account_label: string | null;
   granted_scopes: Generated<string[]>;
+  requested_scopes: string[] | null;
   access_token_enc: Buffer | null;
   access_token_nonce: Buffer | null;
   access_expires_at: NullableTimestamp;
@@ -312,6 +313,7 @@ export type UpstreamConnectStatesTable = {
   pkce_verifier_nonce: Buffer | null;
   pkce_verifier_key_id: string | null;
   redirect_uri: string;
+  requested_scopes: string[] | null;
   created_at: CreatedAt;
   expires_at: Timestamp;
   ticket_used_at: NullableTimestamp;
