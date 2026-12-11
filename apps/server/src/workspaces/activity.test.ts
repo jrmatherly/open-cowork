@@ -1,7 +1,7 @@
 import { testConfig, testWorkspacesConfig } from "@open-cowork/core/testing";
 import { describe, expect, test } from "vitest";
 import type { ServerDeps } from "../deps.js";
-import { envoyActivity, probeActivity, workspaceActivity } from "./activity.js";
+import { probeActivity, workspaceActivity } from "./activity.js";
 import type { WorkspaceRow } from "./service.js";
 
 const json = (body: unknown, status = 200) =>
@@ -10,127 +10,112 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-/** A fetch that answers `answer` and records each request. */
-function fakeFetch(answer: () => Promise<Response>) {
-  const seen: { url: string; auth: string | null }[] = [];
+const tokens = { openworkToken: "client", hostToken: "host" };
+const POD = "http://ws-0123456789.workspaces.svc.cluster.local:8787";
+
+/** A pod whose two routes answer as told; records each request. */
+function fakePod(
+  runtime: () => Promise<Response>,
+  sessions: () => Promise<Response>,
+) {
+  const seen: { url: string; auth: string | null; host: string | null }[] = [];
   const f = (async (url: string | URL, init?: RequestInit) => {
+    const h = new Headers(init?.headers);
     seen.push({
       url: String(url),
-      auth: new Headers(init?.headers).get("authorization"),
+      auth: h.get("authorization"),
+      host: h.get("x-openwork-host-token"),
     });
-    return answer();
+    return new URL(String(url)).pathname === "/runtime/activity"
+      ? runtime()
+      : sessions();
   }) as typeof fetch;
   return { f, seen };
 }
 
+const activity =
+  (verdict: string, connectedClients = 0) =>
+  async () =>
+    json({
+      ok: true,
+      verdict,
+      busySessions: verdict === "busy" ? 1 : 0,
+      waitingRequests: 0,
+      connectedClients,
+      workspaces: 1,
+    });
+const newest = (updated?: number) => async () =>
+  json(updated === undefined ? [] : [{ id: "s", time: { updated } }]);
+const down = async () => json({}, 503);
+
 describe("probeActivity", () => {
-  test("asks the pod's session status with the openwork token", async () => {
-    const { f, seen } = fakeFetch(async () => json({}));
-    await probeActivity("0123456789", "workspaces", "tok", f);
-    expect(seen).toEqual([
+  test("reads runtime activity with the host token and the newest session with the client token", async () => {
+    const { f, seen } = fakePod(activity("idle"), newest());
+    await probeActivity("0123456789", "workspaces", tokens, f);
+    expect(seen.sort((a, b) => a.url.localeCompare(b.url))).toEqual([
       {
-        url: "http://ws-0123456789.workspaces.svc.cluster.local:8787/opencode/session/status",
-        auth: "Bearer tok",
+        url: `${POD}/opencode/session?limit=1`,
+        auth: "Bearer client",
+        host: null,
       },
+      { url: `${POD}/runtime/activity`, auth: null, host: "host" },
     ]);
   });
 
-  test("busy when any session is not idle", async () => {
-    const { f } = fakeFetch(async () =>
-      json({ a: { type: "idle" }, b: { type: "busy" } }),
-    );
-    expect(await probeActivity("0123456789", "workspaces", "t", f)).toBe(
-      "busy",
-    );
+  test("the verdict, the newest session's time.updated and the tab count", async () => {
+    const { f } = fakePod(activity("busy", 2), newest(1_700_000_000_000));
+    expect(await probeActivity("0123456789", "workspaces", tokens, f)).toEqual({
+      verdict: "busy",
+      lastWork: 1_700_000_000_000,
+      tabs: 2,
+    });
   });
 
-  test("idle when every session is idle, or there are none", async () => {
-    for (const body of [{ a: { type: "idle" } }, {}]) {
-      const { f } = fakeFetch(async () => json(body));
-      expect(await probeActivity("0123456789", "workspaces", "t", f)).toBe(
-        "idle",
-      );
-    }
+  test("no session is no last work", async () => {
+    const { f } = fakePod(activity("idle"), newest());
+    expect(await probeActivity("0123456789", "workspaces", tokens, f)).toEqual({
+      verdict: "idle",
+      lastWork: null,
+      tabs: 0,
+    });
   });
 
-  test("unknown on a non-200, a bad body or a failed fetch", async () => {
-    for (const answer of [
+  test("unknown when either read fails or is malformed", async () => {
+    const bad = [
       async () => json({}, 401),
-      async () => json([]),
       async () => new Response("not json"),
       async () => {
         throw new TypeError("fetch failed");
       },
+    ];
+    for (const runtime of [
+      ...bad,
+      activity("unknown"),
+      async () => json({ verdict: "idle" }),
+      async () => json({ verdict: "idle", connectedClients: "1" }),
     ]) {
-      const { f } = fakeFetch(answer);
-      expect(await probeActivity("0123456789", "workspaces", "t", f)).toBe(
-        "unknown",
-      );
-    }
-  });
-});
-
-describe("envoyActivity", () => {
-  const vector = (value?: string) =>
-    json({
-      status: "success",
-      data: {
-        resultType: "vector",
-        result: value === undefined ? [] : [{ metric: {}, value: [1, value] }],
-      },
-    });
-
-  test("unknown without a Prometheus URL", async () => {
-    const { f, seen } = fakeFetch(async () => vector("3"));
-    expect(await envoyActivity(undefined, "0123456789", "workspaces", f)).toBe(
-      "unknown",
-    );
-    expect(seen).toEqual([]);
-  });
-
-  test("queries the route's upstream requests over 5 minutes", async () => {
-    const { f, seen } = fakeFetch(async () => vector("0"));
-    await envoyActivity(
-      "http://prom.test:9090/",
-      "0123456789",
-      "workspaces",
-      f,
-    );
-    const url = new URL(seen[0]?.url ?? "");
-    expect(`${url.origin}${url.pathname}`).toBe(
-      "http://prom.test:9090/api/v1/query",
-    );
-    expect(url.searchParams.get("query")).toBe(
-      'sum(increase(envoy_cluster_upstream_rq_total{envoy_cluster_name=~"httproute/workspaces/ws-0123456789/.*"}[5m]))',
-    );
-  });
-
-  test("busy above 0, idle at 0", async () => {
-    for (const [value, want] of [
-      ["2.5", "busy"],
-      ["0", "idle"],
-    ] as const) {
-      const { f } = fakeFetch(async () => vector(value));
+      const { f } = fakePod(runtime, newest(5));
       expect(
-        await envoyActivity("http://p", "0123456789", "workspaces", f),
-      ).toBe(want);
+        await probeActivity("0123456789", "workspaces", tokens, f),
+      ).toEqual({ verdict: "unknown", lastWork: 5, tabs: 0 });
     }
-  });
-
-  test("unknown with no series, a non-200 or a failed fetch", async () => {
-    for (const answer of [
-      async () => vector(),
-      async () => vector("NaN"),
-      async () => json({ status: "error" }, 400),
-      async () => {
-        throw new TypeError("fetch failed");
-      },
+    for (const sessions of [
+      ...bad,
+      async () => json({}),
+      async () => json([{ time: {} }]),
     ]) {
-      const { f } = fakeFetch(answer);
+      const { f } = fakePod(activity("idle", 1), sessions);
       expect(
-        await envoyActivity("http://p", "0123456789", "workspaces", f),
-      ).toBe("unknown");
+        await probeActivity("0123456789", "workspaces", tokens, f),
+      ).toEqual({ verdict: "unknown", lastWork: null, tabs: 1 });
     }
+  });
+
+  test("a busy verdict stands when the session read fails", async () => {
+    const { f } = fakePod(activity("busy"), down);
+    expect(
+      (await probeActivity("0123456789", "workspaces", tokens, f)).verdict,
+    ).toBe("busy");
   });
 });
 
@@ -145,25 +130,18 @@ describe("workspaceActivity", () => {
     host_token_enc: null,
     host_token_nonce: null,
   } as unknown as WorkspaceRow;
-  const depsWith = (f: typeof fetch, prometheusUrl?: string) =>
-    ({
-      config: {
-        ...testConfig,
-        workspaces: { ...testWorkspacesConfig, prometheusUrl },
-      },
-      fetch: f,
-    }) as unknown as ServerDeps;
 
-  test("a token that will not unseal skips the probe: unknown, or Envoy's answer", async () => {
-    const quiet = fakeFetch(async () => json({}));
-    expect(await workspaceActivity(depsWith(quiet.f), row)).toBe("unknown");
-    expect(quiet.seen).toEqual([]);
-    const prom = fakeFetch(async () =>
-      json({ status: "success", data: { result: [{ value: [1, "3"] }] } }),
-    );
-    expect(await workspaceActivity(depsWith(prom.f, "http://p"), row)).toBe(
-      "busy",
-    );
-    expect(prom.seen.map((s) => new URL(s.url).host)).toEqual(["p"]);
+  test("a token that will not unseal skips the probe: unknown", async () => {
+    const { f, seen } = fakePod(activity("busy"), newest(5));
+    const deps = {
+      config: { ...testConfig, workspaces: testWorkspacesConfig },
+      fetch: f,
+    } as unknown as ServerDeps;
+    expect(await workspaceActivity(deps, row)).toEqual({
+      verdict: "unknown",
+      lastWork: null,
+      tabs: 0,
+    });
+    expect(seen).toEqual([]);
   });
 });

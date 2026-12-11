@@ -1,6 +1,6 @@
 import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
-import { type Activity, workspaceActivity } from "./activity.js";
+import { type Activity, UNKNOWN, workspaceActivity } from "./activity.js";
 import type { WorkspaceKube } from "./kube.js";
 import { withUserLock } from "./lock.js";
 import { renderRoute } from "./render.js";
@@ -116,14 +116,14 @@ export function createReaper(
       return;
     }
     // A pod that was Ready and is not now (a crash) is judged on its last activity alone.
-    let activity: Activity = "unknown";
-    if (grace) activity = "busy";
+    let activity: Activity = UNKNOWN;
+    if (grace) activity = { ...UNKNOWN, verdict: "busy" };
     else if (ready) activity = await workspaceActivity(deps, row);
     if (row.token_expires_at !== null) {
       const left = row.token_expires_at.getTime() - now;
       if (
         left < CYCLE_ALWAYS_MS ||
-        (left < CYCLE_IF_IDLE_MS && activity !== "busy")
+        (left < CYCLE_IF_IDLE_MS && activity.verdict !== "busy")
       ) {
         try {
           await svc.cycle(userId, "token-age");
@@ -134,16 +134,25 @@ export function createReaper(
         }
       }
     }
-    if (activity === "busy") {
+    const busy = activity.verdict === "busy";
+    // Clamped to now: a pod clock ahead of ours must not buy idle time.
+    const seen = Math.min(
+      now,
+      Math.max(lastActive(row), activity.lastWork ?? 0, busy ? now : 0),
+    );
+    if (seen > lastActive(row)) {
       await db.kysely
         .updateTable("app.workspaces")
-        .set({ last_active_at: new Date(now) })
+        .set({ last_active_at: new Date(seen) })
         .where("user_id", "=", userId)
         .execute();
-      return;
     }
-    const cutoff = row.idle_minutes * MIN * (activity === "unknown" ? 3 : 1);
-    if (now - lastActive(row) >= cutoff) await svc.suspend(userId, "idle", row);
+    if (busy) return;
+    const factor =
+      activity.verdict === "unknown" ? 3 : activity.tabs > 0 ? 4 : 1;
+    if (now - seen >= row.idle_minutes * MIN * factor) {
+      await svc.suspend(userId, "idle", row);
+    }
   }
 
   async function runTick(): Promise<void> {

@@ -6,17 +6,21 @@ import {
   createWorkspaceService,
   lastActive,
   POLL_MS,
+  type WorkspaceRow,
   type WorkspaceService,
 } from "./service.js";
 
 const EVICT_WAIT_MS = 60_000;
+// A member who prompted minutes ago would lose their running processes.
+const EVICT_FLOOR_MS = 10 * 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 
 /**
- * The real `admit` (pool.ts `begin()`): at `maxRunning` running workspaces, evict the Ready one
- * idle longest whose probe is not busy, and admit once its pod is gone. Called only under the
+ * The real `admit` (pool.ts `begin()`): at `maxRunning` running workspaces, evict a Ready one
+ * whose probe reads idle and whose last work is over 10 minutes old, tab-less before
+ * tab-connected, idle longest first, and admit once its pod is gone. Called only under the
  * admission lock.
  */
 function createAdmit(
@@ -50,12 +54,24 @@ function createAdmit(
       )
     ).filter((r) => r !== null);
     if (running.length < cfg.maxRunning) return "ok";
+    const floor = deps.now() - EVICT_FLOOR_MS;
     const candidates = running
-      .filter((r) => r.ready)
+      .filter((r) => r.ready && lastActive(r.row) <= floor)
       .map((r) => r.row)
       .sort((a, b) => lastActive(a) - lastActive(b));
-    for (const victim of candidates) {
-      if ((await workspaceActivity(deps, victim)) === "busy") continue;
+    /** Probed one at a time: the first tab-less idle one ends the search. */
+    async function* victims(): AsyncGenerator<WorkspaceRow> {
+      const withTab: WorkspaceRow[] = [];
+      for (const row of candidates) {
+        const a = await workspaceActivity(deps, row);
+        // An unknown answer may hide a busy pod.
+        if (a.verdict !== "idle" || (a.lastWork ?? 0) > floor) continue;
+        if (a.tabs > 0) withTab.push(row);
+        else yield row;
+      }
+      yield* withTab;
+    }
+    for await (const victim of victims()) {
       try {
         // A held lock may be the victim's own start, waiting for this admission: suspending it would deadlock.
         if (!(await cfg.trySuspend(victim.user_id))) continue;

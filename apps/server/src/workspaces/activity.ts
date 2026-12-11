@@ -1,88 +1,97 @@
+import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
-import { statusUrl, workspaceName } from "./render.js";
+import { podOrigin } from "./render.js";
 import {
   openWorkspaceTokens,
   PROBE_TIMEOUT_MS,
   type WorkspaceRow,
 } from "./service.js";
 
-export type Activity = "busy" | "idle" | "unknown";
+/** What a pod says about its use. `unknown`: a read failed and nothing was busy. */
+export type Activity = {
+  verdict: "busy" | "idle" | "unknown";
+  /** The newest session's `time.updated` (epoch ms); null with no session or a failed read. */
+  lastWork: number | null;
+  /** UI tabs holding an event stream. */
+  tabs: number;
+};
 
-/** Asks the pod's OpenCode whether any session is working. */
-export async function probeActivity(
-  slug: string,
-  namespace: string,
-  openworkToken: string,
+export const UNKNOWN: Activity = {
+  verdict: "unknown",
+  lastWork: null,
+  tabs: 0,
+};
+
+const runtimeActivity = z.object({
+  verdict: z.enum(["idle", "busy", "unknown"]),
+  connectedClients: z.number().int().nonnegative(),
+});
+const newestSession = z.array(
+  z.object({ time: z.object({ updated: z.number() }) }),
+);
+
+async function getJson<T>(
+  url: string,
+  headers: Record<string, string>,
+  schema: z.ZodType<T>,
   fetchFn: typeof fetch,
-): Promise<Activity> {
+): Promise<T | undefined> {
   try {
-    const res = await fetchFn(statusUrl(slug, namespace), {
-      headers: { authorization: `Bearer ${openworkToken}` },
+    const res = await fetchFn(url, {
+      headers,
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     if (res.status !== 200) {
       await res.body?.cancel();
-      return "unknown";
+      return undefined;
     }
-    const body: unknown = await res.json();
-    if (typeof body !== "object" || body === null || Array.isArray(body)) {
-      return "unknown";
-    }
-    return Object.values(body).every(
-      (v) => (v as { type?: unknown } | null)?.type === "idle",
-    )
-      ? "idle"
-      : "busy";
+    const parsed = schema.safeParse(await res.json());
+    return parsed.success ? parsed.data : undefined;
   } catch {
-    return "unknown";
+    return undefined;
   }
 }
 
-/** Requests Envoy sent to the workspace's route in the last 5 minutes, from Prometheus. */
-export async function envoyActivity(
-  promUrl: string | undefined,
+/** Asks the pod's openwork-server whether anything is busy, and OpenCode when a session last moved. */
+export async function probeActivity(
   slug: string,
   namespace: string,
+  tokens: { openworkToken: string; hostToken: string },
   fetchFn: typeof fetch,
 ): Promise<Activity> {
-  if (promUrl === undefined) return "unknown";
-  const query = `sum(increase(envoy_cluster_upstream_rq_total{envoy_cluster_name=~"httproute/${namespace}/${workspaceName(slug)}/.*"}[5m]))`;
-  try {
-    const res = await fetchFn(
-      `${promUrl.replace(/\/$/, "")}/api/v1/query?query=${encodeURIComponent(query)}`,
-      { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) },
-    );
-    if (res.status !== 200) {
-      await res.body?.cancel();
-      return "unknown";
-    }
-    const body = (await res.json()) as {
-      status?: string;
-      data?: { result?: { value?: [unknown, string] }[] };
-    };
-    // No series is not zero: the metric or its name may be missing.
-    const n = Number(body.data?.result?.[0]?.value?.[1]);
-    if (body.status !== "success" || !Number.isFinite(n)) return "unknown";
-    return n > 0 ? "busy" : "idle";
-  } catch {
-    return "unknown";
-  }
+  const origin = podOrigin(slug, namespace);
+  const [runtime, sessions] = await Promise.all([
+    getJson(
+      `${origin}/runtime/activity`,
+      { "x-openwork-host-token": tokens.hostToken },
+      runtimeActivity,
+      fetchFn,
+    ),
+    getJson(
+      `${origin}/opencode/session?limit=1`,
+      { authorization: `Bearer ${tokens.openworkToken}` },
+      newestSession,
+      fetchFn,
+    ),
+  ]);
+  let verdict = runtime?.verdict ?? "unknown";
+  if (verdict === "idle" && sessions === undefined) verdict = "unknown";
+  return {
+    verdict,
+    lastWork: sessions?.[0]?.time.updated ?? null,
+    tabs: runtime?.connectedClients ?? 0,
+  };
 }
 
-/** The probe, then Envoy's request count when the probe cannot tell. */
 export async function workspaceActivity(
   deps: ServerDeps,
   row: WorkspaceRow,
 ): Promise<Activity> {
   const ws = deps.config.workspaces;
-  if (ws === undefined) return "unknown";
-  const fetchFn = deps.fetch ?? fetch;
-  const probed = await openWorkspaceTokens(deps.config, row).then(
-    ({ openworkToken }) =>
-      probeActivity(row.slug, ws.namespace, openworkToken, fetchFn),
-    (): Activity => "unknown",
+  if (ws === undefined) return UNKNOWN;
+  return openWorkspaceTokens(deps.config, row).then(
+    (tokens) =>
+      probeActivity(row.slug, ws.namespace, tokens, deps.fetch ?? fetch),
+    () => UNKNOWN,
   );
-  return probed !== "unknown"
-    ? probed
-    : envoyActivity(ws.prometheusUrl, row.slug, ws.namespace, fetchFn);
 }

@@ -53,11 +53,8 @@ export const claimName = (slug: string) => `data-${workspaceName(slug)}`;
 export const healthUrl = (slug: string, namespace: string) =>
   `${podOrigin(slug, namespace)}/health`;
 
-/** The pod's OpenCode session status, the reaper's activity probe. */
-export const statusUrl = (slug: string, namespace: string) =>
-  `${podOrigin(slug, namespace)}/opencode/session/status`;
-
-const podOrigin = (slug: string, namespace: string) =>
+/** The pod's openwork-server through its Service, which the reaper probes without passing Envoy. */
+export const podOrigin = (slug: string, namespace: string) =>
   `http://${workspaceName(slug)}.${namespace}.svc.cluster.local:${PORT}`;
 
 const LAUNCHER = { name: "open-cowork", namespace: "open-cowork", port: 8080 };

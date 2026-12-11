@@ -98,7 +98,7 @@ export type AdmissionSeams = {
 
 const READY_POLLS = 90;
 export const POLL_MS = 2000;
-/** Each request to a workspace pod or to Prometheus. */
+/** Each request to a workspace pod. */
 export const PROBE_TIMEOUT_MS = 3000;
 
 function settingsOf(config: Config) {

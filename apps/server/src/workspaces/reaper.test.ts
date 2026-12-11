@@ -8,7 +8,6 @@ import { buildDeps, inClusterConfig } from "../main.js";
 import { seedUser } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { fakeKube, fakeModels } from "../testing/workspaces.js";
-import type { Activity } from "./activity.js";
 import { createWorkspaces } from "./admission.js";
 import { createReaper, revokeOnAccessEnd } from "./reaper.js";
 import { slugFor } from "./render.js";
@@ -34,25 +33,23 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
 
   type Shared = {
     kube: ReturnType<typeof fakeKube>;
-    /** Per slug, the pod's session status answer; idle when unset. */
-    probe: Map<string, Activity>;
-    /** Per slug, Prometheus' request count; no series when unset. */
-    envoy: Map<string, string>;
+    /** Per slug, the pod's runtime verdict; idle when unset, a 503 when unknown. */
+    probe: Map<string, "busy" | "idle" | "unknown">;
+    /** Per slug, the newest session's time.updated; no session when unset, a 503 when down. */
+    lastWork: Map<string, number | "down">;
+    /** Per slug, the UI tabs connected; 0 when unset. */
+    tabs: Map<string, number>;
   };
 
   /** The real service, admission and reaper on a fake cluster, with the first (grace) tick done. */
   async function setup(
-    o: {
-      maxRunning?: number;
-      prometheus?: boolean;
-      db?: Db;
-      share?: Shared;
-    } = {},
+    o: { maxRunning?: number; db?: Db; share?: Shared } = {},
   ) {
     const shared: Shared = o.share ?? {
       kube: fakeKube(),
       probe: new Map(),
-      envoy: new Map(),
+      lastWork: new Map(),
+      tabs: new Map(),
     };
     const s = {
       ...shared,
@@ -63,27 +60,19 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     };
     const fetchFn = (async (url: string | URL) => {
       const u = new URL(String(url));
-      if (u.pathname === "/api/v1/query") {
-        const slug =
-          /ws-([0-9a-f]{10})/.exec(u.searchParams.get("query") ?? "")?.[1] ??
-          "";
-        const v = s.envoy.get(slug);
-        return json({
-          status: "success",
-          data: {
-            resultType: "vector",
-            result: v === undefined ? [] : [{ metric: {}, value: [0, v] }],
-          },
-        });
-      }
       const slug = u.hostname.slice("ws-".length, "ws-".length + 10);
       if (u.pathname === "/health") {
         return new Response("{}", { status: s.health });
       }
+      if (u.pathname === "/opencode/session") {
+        const w = s.lastWork.get(slug);
+        if (w === "down") return new Response("", { status: 503 });
+        return json(w === undefined ? [] : [{ time: { updated: w } }]);
+      }
       await s.onProbe(slug);
       const a = s.probe.get(slug) ?? "idle";
       if (a === "unknown") return new Response("", { status: 503 });
-      return json({ ses: { type: a } });
+      return json({ verdict: a, connectedClients: s.tabs.get(slug) ?? 0 });
     }) as typeof fetch;
     const deps: ServerDeps = makeTestDeps(
       {
@@ -93,7 +82,6 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
           workspaces: {
             ...testWorkspacesConfig,
             maxRunning: o.maxRunning ?? 3,
-            ...(o.prometheus ? { prometheusUrl: "http://prom.test" } : {}),
           },
         },
       },
@@ -204,18 +192,76 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(await mode(u)).toBe("suspended");
   });
 
-  test("unknown activity falls back to envoy metrics", async () => {
-    const s = await setup({ prometheus: true });
+  test("a prompt between ticks counts: last_active_at takes the session's time.updated", async () => {
+    const s = await setup();
     const u = await user();
     const slug = await readyWorkspace(s, u);
-    s.probe.set(slug, "unknown");
-    s.envoy.set(slug, "4");
-    clock.advance(40 * MIN);
+    const start = clock.now();
+    clock.advance(20 * MIN);
+    s.lastWork.set(slug, start + 19 * MIN);
+    await s.reaper.tick();
+    expect((await row(u))?.last_active_at?.getTime()).toBe(start + 19 * MIN);
+    clock.advance(28 * MIN);
     await s.reaper.tick();
     expect(await mode(u)).toBe("running");
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("suspended");
+  });
+
+  test("last_active_at never moves back, and a future time.updated counts as now", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    s.probe.set(slug, "busy");
+    clock.advance(5 * MIN);
+    await s.reaper.tick();
+    const busyAt = clock.now();
+    s.probe.set(slug, "idle");
+    s.lastWork.set(slug, busyAt - 4 * MIN);
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect((await row(u))?.last_active_at?.getTime()).toBe(busyAt);
+    s.lastWork.set(slug, clock.now() + HOUR);
+    await s.reaper.tick();
     expect((await row(u))?.last_active_at?.getTime()).toBe(clock.now());
-    s.envoy.set(slug, "0");
-    clock.advance(30 * MIN);
+  });
+
+  test("a connected tab stretches the idle cutoff to 4x", async () => {
+    const s = await setup();
+    const u = await user();
+    s.tabs.set(await readyWorkspace(s, u), 1);
+    clock.advance(119 * MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("running");
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("suspended");
+    expect((await audits(u)).at(-1)).toBe("workspace.suspended:idle");
+  });
+
+  test("a busy verdict is never idle-suspended", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    s.probe.set(slug, "busy");
+    s.lastWork.set(slug, clock.now());
+    for (let i = 0; i < 5; i++) {
+      clock.advance(HOUR);
+      await s.reaper.tick();
+    }
+    expect(await mode(u)).toBe("running");
+  });
+
+  test("a failed session read suspends only after 3x idle", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    s.lastWork.set(slug, "down");
+    clock.advance(89 * MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("running");
+    clock.advance(MIN);
     await s.reaper.tick();
     expect(await mode(u)).toBe("suspended");
   });
@@ -245,6 +291,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     await readyWorkspace(s, b);
     clock.advance(MIN);
     await readyWorkspace(s, c);
+    clock.advance(10 * MIN);
     expect((await s.svc.ensure(d)).state).toBe("starting");
     expect([
       await mode(a),
@@ -259,6 +306,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const s = await setup({ maxRunning: 1 });
     const [a, b] = [await user(), await user()];
     await readyWorkspace(s, a);
+    clock.advance(10 * MIN);
     const setMode = s.kube.setMode.bind(s.kube);
     vi.spyOn(s.kube, "setMode").mockImplementation(async (name, m) => {
       await setMode(name, m);
@@ -288,6 +336,67 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(count(s, "setMode:Suspended")).toBe(0);
     for (const u of users) expect(await mode(u)).toBe("running");
     expect(await tokens(d)).toEqual([]);
+  });
+
+  test("admit never evicts a workspace active in the last 10 minutes", async () => {
+    const s = await setup({ maxRunning: 2 });
+    const [a, b, c] = [await user(), await user(), await user()];
+    const aSlug = await readyWorkspace(s, a);
+    await readyWorkspace(s, b);
+    clock.advance(9 * MIN);
+    expect((await s.svc.ensure(c)).state).toBe("full");
+    // Stored last_active_at is old, but a's newest session moved a minute ago.
+    clock.advance(2 * MIN);
+    s.lastWork.set(aSlug, clock.now() - MIN);
+    expect((await s.svc.ensure(c)).state).toBe("starting");
+    expect([await mode(a), await mode(b)]).toEqual(["running", "suspended"]);
+  });
+
+  test("admit evicts a tab-less workspace before an older one with a tab open", async () => {
+    const s = await setup();
+    const [a, b, c, d, e] = [
+      await user(),
+      await user(),
+      await user(),
+      await user(),
+      await user(),
+    ];
+    s.tabs.set(await readyWorkspace(s, a), 1);
+    clock.advance(MIN);
+    s.tabs.set(await readyWorkspace(s, b), 1);
+    clock.advance(MIN);
+    await readyWorkspace(s, c);
+    clock.advance(10 * MIN);
+    expect((await s.svc.ensure(d)).state).toBe("starting");
+    expect([await mode(a), await mode(b), await mode(c)]).toEqual([
+      "running",
+      "running",
+      "suspended",
+    ]);
+    // Only tab-connected candidates left: the oldest goes.
+    s.tabs.set(slugFor(d), 1);
+    s.kube.markReady(slugFor(d));
+    await vi.waitFor(() =>
+      expect(s.kube.routes.get(slugFor(d))).toBe("sandbox"),
+    );
+    clock.advance(10 * MIN);
+    expect((await s.svc.ensure(e)).state).toBe("starting");
+    expect([await mode(a), await mode(b), await mode(d)]).toEqual([
+      "suspended",
+      "running",
+      "running",
+    ]);
+  });
+
+  test("admit never evicts a workspace whose probe fails", async () => {
+    const s = await setup({ maxRunning: 2 });
+    const [a, b, c] = [await user(), await user(), await user()];
+    s.probe.set(await readyWorkspace(s, a), "unknown");
+    clock.advance(MIN);
+    s.lastWork.set(await readyWorkspace(s, b), "down");
+    clock.advance(10 * MIN);
+    expect((await s.svc.ensure(c)).state).toBe("full");
+    expect([await mode(a), await mode(b)]).toEqual(["running", "running"]);
   });
 
   test("two users launching at once with two running: exactly one admitted, the other full", async () => {
@@ -336,6 +445,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const s = await setup({ maxRunning: 1 });
     const [v, a] = [await user(), await user()];
     const vSlug = await readyWorkspace(s, v);
+    clock.advance(10 * MIN);
     const sandboxApplies = () =>
       s.kube.applied.filter(
         (o) => o.kind === "Sandbox" && o.metadata.name === `ws-${vSlug}`,
@@ -370,6 +480,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     await readyWorkspace(s, b);
     clock.advance(MIN);
     await readyWorkspace(s, c);
+    clock.advance(10 * MIN);
     const probed: string[] = [];
     s.onProbe = async (slug) => {
       probed.push(slug);
@@ -385,6 +496,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const aSlug = await readyWorkspace(s, a);
     clock.advance(MIN);
     await readyWorkspace(s, b);
+    clock.advance(10 * MIN);
     const getSandbox = s.kube.getSandbox.bind(s.kube);
     vi.spyOn(s.kube, "getSandbox").mockImplementation(async (name) => {
       if (name === `ws-${aSlug}`) throw new Error("kube down");
@@ -400,6 +512,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const aSlug = await readyWorkspace(s, a);
     clock.advance(MIN);
     await readyWorkspace(s, b);
+    clock.advance(10 * MIN);
     const setMode = s.kube.setMode.bind(s.kube);
     vi.spyOn(s.kube, "setMode").mockImplementation(async (name, m) => {
       if (name === `ws-${aSlug}` && m === "Suspended") {
@@ -731,6 +844,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const s = await setup({ maxRunning: 1 });
     const [a, b] = [await user(), await user()];
     await readyWorkspace(s, a);
+    clock.advance(10 * MIN);
     const getSandbox = s.kube.getSandbox.bind(s.kube);
     let armed = false;
     const setMode = s.kube.setMode.bind(s.kube);
