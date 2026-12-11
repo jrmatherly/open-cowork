@@ -79,6 +79,22 @@ test("a public-origin instructions URL is dropped in a workspace", () => {
   expect(lines).toContain("workspace: dropped 1 instructions url(s)");
 });
 
+test("an off-origin instructions URL is kept and nothing is logged", () => {
+  const seen: string[] = [];
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = buildWorkspaceOpenCodeConfig(
+    {
+      publicUrl,
+      models: [],
+      published: { instructions: ["https://docs.example.org/rules.md"] },
+      toolsEnabled: false,
+    },
+    (l) => seen.push(l),
+  );
+  expect(cfg.instructions).toEqual(["https://docs.example.org/rules.md"]);
+  expect(seen).toEqual([]);
+});
+
 test("no tools entry without config.mcp", () => {
   const cfg = build({
     publicUrl,

@@ -151,9 +151,72 @@ test("security policy admits only the owner's sub, from the id-token cookie", ()
     remoteJWKS: { uri: "https://auth.example.com/.well-known/jwks.json" },
     extractFrom: { cookies: ["ws-id-token"] },
   });
+  expect(sp.spec.oidc.provider).toEqual({
+    issuer: "https://auth.example.com",
+    authorizationEndpoint: "https://auth.example.com/authorize",
+    tokenEndpoint: "https://auth.example.com/api/oidc/token",
+  });
+  expect(sp.spec.oidc.clientID).toBe("ws-client-id");
   expect(sp.spec.oidc.cookieNames).toEqual({ idToken: "ws-id-token" });
   expect(sp.spec.oidc.logoutPath).toBe("/_cowork/logout");
   expect(sp.spec.oidc.clientSecret).toEqual({ name: "ws-oidc" });
+});
+
+test("the security policy binds to the user's route", () => {
+  // A policy that targets nothing leaves the host public on envoy-external.
+  const { securityPolicy, route } = renderWorkspace(input);
+  expect(j(securityPolicy).spec.targetRefs).toEqual([
+    {
+      group: "gateway.networking.k8s.io",
+      kind: "HTTPRoute",
+      name: j(route).metadata.name,
+    },
+  ]);
+  expect(j(route).metadata.name).toBe("ws-0123456789");
+  expect(j(route).spec.hostnames).toEqual(["ws-0123456789.example.com"]);
+});
+
+test("the secret holds every key the pod reads", () => {
+  const secret = j(
+    workspaceSecret(input, {
+      opencodeJson: '{"a":1}',
+      modelKey: "k",
+      mcpToken: "m",
+      openworkToken: "o",
+      hostToken: "h",
+    }),
+  );
+  const decoded = Object.fromEntries(
+    Object.entries(secret.data as Record<string, string>).map(([k, v]) => [
+      k,
+      Buffer.from(v, "base64").toString(),
+    ]),
+  );
+  expect(decoded).toEqual({
+    "opencode.json": '{"a":1}',
+    TOKEN: "k",
+    COWORK_MCP_TOKEN: "m",
+    OPENWORK_TOKEN: "o",
+    OPENWORK_HOST_TOKEN: "h",
+  });
+  const pod = j(renderWorkspace(input).sandbox).spec.podTemplate.spec;
+  const refs = pod.containers[0].env
+    .filter((e: { valueFrom?: unknown }) => e.valueFrom)
+    .map(
+      (e: { valueFrom: { secretKeyRef: { name: string; key: string } } }) =>
+        e.valueFrom.secretKeyRef,
+    );
+  expect(refs).toHaveLength(4);
+  for (const r of refs) {
+    expect(r.name).toBe(secret.metadata.name);
+    expect(decoded).toHaveProperty([r.key]);
+  }
+  const projected = pod.volumes.find(
+    (v: { name: string }) => v.name === "opencode",
+  ).projected.sources[0].secret;
+  expect(projected.name).toBe(secret.metadata.name);
+  for (const item of projected.items)
+    expect(decoded).toHaveProperty([item.key]);
 });
 
 test("route backend flips between launcher and sandbox", () => {

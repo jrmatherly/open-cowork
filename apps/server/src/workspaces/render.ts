@@ -29,6 +29,9 @@ export type WorkspaceSecretData = {
 
 const PORT = 8787;
 
+/** Task 7's server-side apply must name the same container, or the pod gets two. */
+export const WORKSPACE_CONTAINER = "workspace";
+
 // home-cluster contract (P7 Task 3 Step 3a): the dedicated workspace disk.
 const WORKSPACE_NODE = { "open-cowork.dev/workspace-node": "true" };
 const WORKSPACE_STORAGE_CLASS = "local-path-workspaces";
@@ -99,7 +102,7 @@ function sandboxOf(i: WorkspaceInput): object {
           },
           containers: [
             {
-              name: "workspace",
+              name: WORKSPACE_CONTAINER,
               image: i.image,
               ports: [{ name: "http", containerPort: PORT }],
               env: [
