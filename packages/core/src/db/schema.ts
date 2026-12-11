@@ -328,6 +328,13 @@ export type WorkspacesTable = {
   idle_minutes: Generated<number>;
   last_active_at: NullableTimestamp;
   created_at: CreatedAt;
+  mcp_token_id: string | null;
+  token_expires_at: NullableTimestamp;
+  openwork_token_enc: Buffer | null;
+  openwork_token_nonce: Buffer | null;
+  host_token_enc: Buffer | null;
+  host_token_nonce: Buffer | null;
+  token_key_id: string | null;
 };
 
 export type AutomationsTable = {

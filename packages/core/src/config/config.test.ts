@@ -286,3 +286,79 @@ test("empty OCW_D7_DECISION is null; a value is kept", () => {
     }).cpa?.d7Decision,
   ).toBe("decisions/x.md");
 });
+
+const ws = {
+  WORKSPACES_ENABLED: "true",
+  WORKSPACE_IMAGE: "ghcr.io/o/open-cowork-workspace:1@sha256:abc",
+  WORKSPACE_OIDC_CLIENT_ID: "ws-client",
+};
+
+test("workspaces absent unless WORKSPACES_ENABLED=true", () => {
+  expect(loadConfig(base).workspaces).toBeUndefined();
+  expect(
+    loadConfig({ ...base, ...ws, WORKSPACES_ENABLED: "false" }).workspaces,
+  ).toBeUndefined();
+  expect(loadConfig({ ...base, ...ws }).workspaces).toBeDefined();
+});
+
+test("workspaces reads _FILE variants and defaults idleMinutes 30, maxRunning 3, storage 10Gi", () => {
+  const { WORKSPACE_OIDC_CLIENT_ID: _, ...rest } = ws;
+  expect(
+    loadConfig({
+      ...base,
+      ...rest,
+      WORKSPACE_OIDC_CLIENT_ID_FILE: secretFile("ws-from-file\n"),
+    }).workspaces,
+  ).toEqual({
+    namespace: "workspaces",
+    image: ws.WORKSPACE_IMAGE,
+    oidcClientId: "ws-from-file",
+    idleMinutes: 30,
+    maxRunning: 3,
+    storage: "10Gi",
+  });
+  expect(
+    loadConfig({
+      ...base,
+      ...ws,
+      WORKSPACE_NAMESPACE: "ws",
+      WORKSPACE_IDLE_MINUTES: "10",
+      WORKSPACE_MAX_RUNNING: "5",
+      WORKSPACE_STORAGE: "20Gi",
+      PROMETHEUS_URL: "http://prom.observability.svc:9090",
+    }).workspaces,
+  ).toMatchObject({
+    namespace: "ws",
+    idleMinutes: 10,
+    maxRunning: 5,
+    storage: "20Gi",
+    prometheusUrl: "http://prom.observability.svc:9090",
+  });
+});
+
+test("workspaces needs an image and an OIDC client id", () => {
+  const { WORKSPACE_IMAGE: _i, ...noImage } = ws;
+  expect(() => loadConfig({ ...base, ...noImage })).toThrow(/WORKSPACE_IMAGE/);
+  const { WORKSPACE_OIDC_CLIENT_ID: _c, ...noClient } = ws;
+  expect(() => loadConfig({ ...base, ...noClient })).toThrow(
+    /WORKSPACE_OIDC_CLIENT_ID/,
+  );
+});
+
+test("WORKSPACES_ENABLED with a dotless PUBLIC_URL host is a ConfigError", () => {
+  expect(() =>
+    loadConfig({
+      ...base,
+      ...ws,
+      PUBLIC_URL: "http://localhost:8080",
+      ADMIN_URL: "http://localhost:8081",
+    }),
+  ).toThrow(ConfigError);
+  expect(
+    loadConfig({
+      ...base,
+      PUBLIC_URL: "http://localhost:8080",
+      ADMIN_URL: "http://localhost:8081",
+    }).workspaces,
+  ).toBeUndefined();
+});

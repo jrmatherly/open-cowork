@@ -45,7 +45,17 @@ export function hostFor(slug: string, domain: string): string {
   return `ws-${slug}.${domain}`;
 }
 
-const nameOf = (i: WorkspaceInput) => `ws-${i.slug}`;
+/** The name of every per-user object: Sandbox, pod, Service, Secret, route and policy. */
+export const workspaceName = (slug: string) => `ws-${slug}`;
+export const claimName = (slug: string) => `data-${workspaceName(slug)}`;
+
+/** The pod's openwork-server health check, through its Service. */
+export const healthUrl = (slug: string, namespace: string) =>
+  `http://${workspaceName(slug)}.${namespace}.svc.cluster.local:${PORT}/health`;
+
+const LAUNCHER = { name: "open-cowork", namespace: "open-cowork", port: 8080 };
+
+const nameOf = (i: WorkspaceInput) => workspaceName(i.slug);
 
 const labelsOf = (i: WorkspaceInput) => ({
   "app.kubernetes.io/name": "open-cowork-workspace",
@@ -143,7 +153,7 @@ function sandboxOf(i: WorkspaceInput): object {
           volumes: [
             {
               name: "data",
-              persistentVolumeClaim: { claimName: `data-${name}` },
+              persistentVolumeClaim: { claimName: claimName(i.slug) },
             },
             { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
             {
@@ -256,10 +266,39 @@ export function renderRoute(
         {
           backendRefs:
             backend === "launcher"
-              ? [{ name: "open-cowork", namespace: "open-cowork", port: 8080 }]
+              ? [LAUNCHER]
               : [{ name: nameOf(input), port: PORT }],
         },
       ],
+    },
+  };
+}
+
+/** Which backend a route read back from the cluster points at. */
+export function routeBackend(route: object): "launcher" | "sandbox" {
+  const r = route as {
+    spec?: { rules?: { backendRefs?: { name?: string }[] }[] };
+  };
+  return r.spec?.rules?.[0]?.backendRefs?.[0]?.name === LAUNCHER.name
+    ? "launcher"
+    : "sandbox";
+}
+
+/**
+ * The Sandbox's first write, a plain create as `open-cowork-mode`: only the fields the CRD
+ * requires, so that manager owns them for good and the later apply never removes
+ * `operatingMode` by omission (the CRD default would flip the Sandbox to Running).
+ */
+export function renderSandboxSeed(i: WorkspaceInput): object {
+  return {
+    apiVersion: "agents.x-k8s.io/v1beta1",
+    kind: "Sandbox",
+    metadata: { name: nameOf(i), namespace: i.namespace },
+    spec: {
+      operatingMode: "Suspended",
+      podTemplate: {
+        spec: { containers: [{ name: WORKSPACE_CONTAINER, image: i.image }] },
+      },
     },
   };
 }
@@ -305,7 +344,7 @@ export function renderClaim(input: WorkspaceInput): object {
   return {
     apiVersion: "v1",
     kind: "PersistentVolumeClaim",
-    metadata: metadataOf(input, `data-${nameOf(input)}`),
+    metadata: metadataOf(input, claimName(input.slug)),
     spec: {
       storageClassName: WORKSPACE_STORAGE_CLASS,
       accessModes: ["ReadWriteOnce"],

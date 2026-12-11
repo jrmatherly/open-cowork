@@ -8,6 +8,7 @@ import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
 import type { AuthBackoff } from "./models/auth-backoff.js";
 import type { BillingClient, LlmKeyService } from "./models/llm-keys.js";
+import type { WorkspaceService } from "./workspaces/service.js";
 
 export type ServerDeps = {
   config: Config;
@@ -39,6 +40,8 @@ export type ServerDeps = {
     /** One per process: CPA bans an address after repeated management-key failures on HTTP or RESP. */
     authBackoff: AuthBackoff;
   };
+  // new code: P7's per-user workspaces, set only when `config.workspaces` is and the in-cluster Kubernetes config loads.
+  workspaces?: WorkspaceService;
 };
 
 // new code: P2's Principal, set by the require* middleware.

@@ -45,6 +45,18 @@ export type Config = {
   upstream?: UpstreamClients;
   /** Present only when CPA_MANAGEMENT_KEY is set; absent turns models and budgets off. */
   cpa?: { baseUrl: string; managementKey: string; d7Decision: string | null };
+  /** Present only when WORKSPACES_ENABLED=true; absent turns per-user workspaces off. */
+  workspaces?: {
+    namespace: string;
+    image: string;
+    oidcClientId: string;
+    /** The default for a new workspace row; the row's own value rules after that. */
+    idleMinutes: number;
+    maxRunning: number;
+    /** The request of a new workspace claim. */
+    storage: string;
+    prometheusUrl?: string;
+  };
 };
 
 export type UpstreamClient = { clientId: string; clientSecret: string };
@@ -188,8 +200,43 @@ const schema = z
       .default("http://cliproxyapi.llms.svc.cluster.local:8317"),
     CPA_MANAGEMENT_KEY: nonEmpty.optional(),
     OCW_D7_DECISION: z.string().optional(),
+    WORKSPACES_ENABLED: z.string().optional(),
+    WORKSPACE_NAMESPACE: nonEmpty.default("workspaces"),
+    WORKSPACE_IMAGE: nonEmpty.optional(),
+    WORKSPACE_OIDC_CLIENT_ID: nonEmpty.optional(),
+    // The bounds of app.workspaces.idle_minutes.
+    WORKSPACE_IDLE_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(5)
+      .max(1440)
+      .default(30),
+    WORKSPACE_MAX_RUNNING: z.coerce.number().int().min(1).default(3),
+    WORKSPACE_STORAGE: z
+      .string()
+      .regex(/^[1-9][0-9]*(Mi|Gi|Ti)$/)
+      .default("10Gi"),
+    PROMETHEUS_URL: z.url({ protocol: /^https?$/ }).optional(),
   })
   .superRefine((v, ctx) => {
+    if (v.WORKSPACES_ENABLED === "true") {
+      for (const name of [
+        "WORKSPACE_IMAGE",
+        "WORKSPACE_OIDC_CLIENT_ID",
+      ] as const)
+        if (v[name] === undefined)
+          ctx.addIssue({ code: "custom", path: [name], message: "required" });
+      // Workspace hosts are ws-<slug>.<parent of the public host>.
+      if (
+        URL.canParse(v.PUBLIC_URL) &&
+        !new URL(v.PUBLIC_URL).hostname.includes(".")
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["PUBLIC_URL"],
+          message: "no parent domain",
+        });
+    }
     // A failed field refine doesn't stop this from running, so the raw value can still be unparsable.
     if (!URL.canParse(v.ADMIN_URL) || !URL.canParse(v.PUBLIC_URL)) return;
     if (new URL(v.ADMIN_URL).host === new URL(v.PUBLIC_URL).host) {
@@ -282,5 +329,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           d7Decision: v.OCW_D7_DECISION?.trim() || null,
         }
       : undefined,
+    workspaces:
+      v.WORKSPACES_ENABLED === "true" &&
+      v.WORKSPACE_IMAGE !== undefined &&
+      v.WORKSPACE_OIDC_CLIENT_ID !== undefined
+        ? {
+            namespace: v.WORKSPACE_NAMESPACE,
+            image: v.WORKSPACE_IMAGE,
+            oidcClientId: v.WORKSPACE_OIDC_CLIENT_ID,
+            idleMinutes: v.WORKSPACE_IDLE_MINUTES,
+            maxRunning: v.WORKSPACE_MAX_RUNNING,
+            storage: v.WORKSPACE_STORAGE,
+            ...(v.PROMETHEUS_URL !== undefined && {
+              prometheusUrl: v.PROMETHEUS_URL,
+            }),
+          }
+        : undefined,
   };
 }

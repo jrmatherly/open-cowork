@@ -10,6 +10,7 @@ import * as workloads from "./migrations/0005_workloads.js";
 import * as orgConfigAudit from "./migrations/0006_org_config_audit.js";
 import * as upstreamOauth from "./migrations/0008_upstream_oauth.js";
 import * as modelsBudgets from "./migrations/0009_models_budgets.js";
+import * as workspaceTokens from "./migrations/0010_workspace_tokens.js";
 import * as providerScopeOverride from "./migrations/0012_provider_scope_override.js";
 import * as upstreamRequestedScopes from "./migrations/0013_upstream_requested_scopes.js";
 import type { Database } from "./schema.js";
@@ -31,7 +32,9 @@ export const migrations: readonly Migration[] = [
   ["0008_upstream_oauth", upstreamOauth.up],
   // new code: P5's model keys and budgets.
   ["0009_models_budgets", modelsBudgets.up],
-  // new code: P4 Task 22a. P7's 0010 and P8's 0011 go before it.
+  // new code: P7's workspace tokens.
+  ["0010_workspace_tokens", workspaceTokens.up],
+  // new code: P4 Task 22a. P8's 0011 goes before it.
   ["0012_provider_scope_override", providerScopeOverride.up],
   // new code: P4 follow-up, the scopes each connect requested (stale-scope check).
   ["0013_upstream_requested_scopes", upstreamRequestedScopes.up],

@@ -31,3 +31,13 @@ export const testCpaConfig: NonNullable<Config["cpa"]> = {
   managementKey: "test-mgmt",
   d7Decision: null,
 };
+
+/** A `workspaces` block for tests that turn workspaces on; `testConfig` keeps it absent. */
+export const testWorkspacesConfig: NonNullable<Config["workspaces"]> = {
+  namespace: "workspaces",
+  image: "ghcr.io/test/open-cowork-workspace:test",
+  oidcClientId: "ws-test",
+  idleMinutes: 30,
+  maxRunning: 3,
+  storage: "10Gi",
+};
