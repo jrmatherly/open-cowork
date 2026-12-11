@@ -327,6 +327,33 @@ forEachServerEngine(
       }
     });
 
+    test("signed_out_device_post_answers_a_sign_in_page_not_a_redirect", async () => {
+      const s = await startBody(app);
+      const approvedBefore = await lastAuditOf(db, "desktop.device.approved");
+      const r = await request(app, "POST", "/device", {
+        host: PUBLIC,
+        form: { user_code: s.user_code, decision: "approve" },
+      });
+      expect(r.status).toBe(401);
+      expect(r.headers.get("location")).toBeNull();
+      expect(r.headers.get("content-type")).toMatch(/^text\/html/);
+      const next = encodeURIComponent(
+        `/device?user_code=${encodeURIComponent(s.user_code)}`,
+      );
+      expect(await r.text()).toContain(`href="/auth/sign-in?next=${next}"`);
+      expect((await poll(app, s)).body.error).toBe("authorization_pending");
+      expect(await lastAuditOf(db, "desktop.device.approved")).toEqual(
+        approvedBefore,
+      );
+
+      const evil = await request(app, "POST", "/device", {
+        host: PUBLIC,
+        form: { user_code: "<script>x</script>", decision: "approve" },
+      });
+      expect(evil.status).toBe(401);
+      expect(await evil.text()).not.toContain("<script>");
+    });
+
     test("POST /device without same-origin Origin is refused", async () => {
       const r = await request(app, "POST", "/device", {
         host: PUBLIC,

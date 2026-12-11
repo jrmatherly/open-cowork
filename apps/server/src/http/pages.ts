@@ -88,6 +88,16 @@ export const deviceDonePage = () =>
 <p>You can return to OpenWork.</p>`,
   );
 
+// A link, not a redirect: CSP `form-action 'self'` blocks a form POST's
+// redirect chain once it leaves for the identity provider.
+export const signInAgainPage = (next: string) =>
+  layout(
+    "Sign in again",
+    html`<h1>Your sign-in has ended</h1>
+<p>Sign in again to continue.</p>
+<p><a href="/auth/sign-in?next=${encodeURIComponent(next)}">Sign in again</a></p>`,
+  );
+
 export const tooManyAttemptsPage = () =>
   layout(
     "Too many attempts",

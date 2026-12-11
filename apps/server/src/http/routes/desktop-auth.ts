@@ -28,6 +28,7 @@ import {
   deviceEntryPage,
   handoffPage,
   notMemberPage,
+  signInAgainPage,
   signInFailedPage,
   tooManyAttemptsPage,
 } from "../pages.js";
@@ -368,7 +369,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     const access = await memberAccess(c);
     if (access === "signed_out") {
       const here = `/device?user_code=${encodeURIComponent(raw)}`;
-      return c.redirect(`/auth/sign-in?next=${encodeURIComponent(here)}`);
+      return c.html(signInAgainPage(here), 401);
     }
     if (access === "not_member")
       return c.html(notMemberPage(config.pocketId.usersGroup), 403);
