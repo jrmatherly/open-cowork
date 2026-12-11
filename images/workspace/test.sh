@@ -69,9 +69,10 @@ fi
 
 # Second start on the same volume with no network: plugin deps come from the bundled seed, not npm.
 # A volume seeded by an older image is reseeded (the marker names the seed it came from).
+# Write through the container: the marker is uid 1000's 0644 file, which the CI runner (uid 1001) cannot write.
+seed=$(docker exec ws cat /data/.config/opencode/.seed-version)
+docker exec ws sh -c 'echo old-seed >/data/.config/opencode/.seed-version'
 docker rm -f ws >/dev/null
-seed=$(cat "$tmp/.config/opencode/.seed-version")
-echo old-seed >"$tmp/.config/opencode/.seed-version"
 docker run -d --name ws --platform linux/amd64 --read-only --tmpfs /tmp --network none \
   --cap-drop ALL --security-opt no-new-privileges \
   -v "$tmp:/data" \
