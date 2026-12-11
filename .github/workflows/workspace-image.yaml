@@ -1,0 +1,120 @@
+# Copied from AI-OS-MultiUser .github/workflows/server-release.yml @ ff1417a8 (adapted).
+# Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
+# Builds and smoke-tests the workspace image; a workspace-v<version> tag on main also publishes it.
+# The publish job follows image.yml (the server image): build, check that build, push it from the same builder.
+# Every action is pinned to a commit: a tag can be moved. No cache is shared, so no PR run can seed a published layer.
+name: Workspace image
+
+# new code: the triggers, the test job, the workspace-v tag and the images/workspace context.
+on:
+  push:
+    branches: [main]
+    # GitHub does not evaluate path filters for tag pushes, so every workspace-v* tag runs.
+    tags: ["workspace-v*"]
+    paths: ["images/workspace/**", ".github/workflows/workspace-image.yaml"]
+  pull_request:
+    paths: ["images/workspace/**", ".github/workflows/workspace-image.yaml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test linux/amd64
+        run: images/workspace/test.sh
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/workspace-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, so the tagged commit can be found on main.
+          fetch-depth: 0
+      # A tag on a side branch publishes nothing.
+      - name: The tagged commit is on main
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "ok: $GITHUB_SHA is on main"
+          else
+            echo "refusing: $GITHUB_SHA is not on main" >&2
+            exit 1
+          fi
+      - name: Names
+        id: names
+        run: |
+          # new code: no version file exists for this image, so the tag must at least be a plain version.
+          tag="${GITHUB_REF_NAME#workspace-v}"
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "refusing: $GITHUB_REF_NAME is not workspace-v<major>.<minor>.<patch>" >&2
+            exit 1
+          fi
+          {
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/open-cowork-workspace"
+            echo "tag=$tag"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c # v0.35.1
+      - name: Build linux/amd64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/workspace
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+          labels: &labels |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      # The image pushed below is the one checked here (same builder, same cache).
+      - name: Smoke-test the image
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+        run: images/workspace/test.sh
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Push linux/amd64
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/workspace
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+          labels: *labels
+      # The action reads the job's token by default, to store the attestation.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: The image digest
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: echo "Pushed \`$IMAGE\` with digest \`$DIGEST\`" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io || true
