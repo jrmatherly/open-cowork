@@ -115,8 +115,7 @@ describe.skipIf(!superUrl)("org config publish on postgres", () => {
   });
   afterAll(async () => {
     try {
-      await dbA?.close();
-      await dbB?.close();
+      await Promise.allSettled([dbA?.close(), dbB?.close()]);
     } finally {
       if (url !== undefined) await dropDatabase(superUrl as string, url);
     }

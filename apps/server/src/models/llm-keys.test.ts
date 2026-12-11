@@ -1,6 +1,10 @@
 import { EventEmitter, once } from "node:events";
 import { type Db, migrate, openDatabase } from "@open-cowork/core";
-import { freshDatabase, testConfig } from "@open-cowork/core/testing";
+import {
+  dropDatabase,
+  freshDatabase,
+  testConfig,
+} from "@open-cowork/core/testing";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
   lastAuditOf,
@@ -296,11 +300,11 @@ describe.skipIf(!superUrl)("llm key lifecycle on PostgreSQL", () => {
     const a = await openDatabase({ url });
     const b = await openDatabase({ url });
     await migrate(a);
-    return { a, b };
+    return { a, b, url };
   }
 
   test("concurrent ensureKey creates one key", async () => {
-    const { a, b } = await twoPools();
+    const { a, b, url } = await twoPools();
     try {
       await seedUser(a, U1);
       await seedDefaults(a);
@@ -313,13 +317,13 @@ describe.skipIf(!superUrl)("llm key lifecycle on PostgreSQL", () => {
         await a.kysely.selectFrom("app.llm_keys").selectAll().execute(),
       ).toHaveLength(1);
     } finally {
-      await a.close();
-      await b.close();
+      await Promise.allSettled([a.close(), b.close()]);
+      await dropDatabase(superUrl ?? "", url);
     }
-  });
+  }, 30_000);
 
   test("concurrent first keys for two users cannot both pass the seat gate at 4", async () => {
-    const { a, b } = await twoPools();
+    const { a, b, url } = await twoPools();
     try {
       for (const u of [U1, U2, U3, U4, U5, U6]) await seedUser(a, u);
       await seedDefaults(a);
@@ -337,8 +341,8 @@ describe.skipIf(!superUrl)("llm key lifecycle on PostgreSQL", () => {
       expect(refused).toHaveLength(1);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     } finally {
-      await a.close();
-      await b.close();
+      await Promise.allSettled([a.close(), b.close()]);
+      await dropDatabase(superUrl ?? "", url);
     }
-  });
+  }, 30_000);
 });

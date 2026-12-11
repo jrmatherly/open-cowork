@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type Db, openDatabase } from "@open-cowork/core";
-import { freshDatabase } from "@open-cowork/core/testing";
+import { dropDatabase, freshDatabase } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf } from "../../testing/identity.js";
 import { forEachServerEngine } from "../../testing/kit.js";
@@ -491,8 +491,8 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       expect(third.started).toBe(true);
       if (third.started) await third.done;
     } finally {
-      await a.close();
-      await b.close();
+      await Promise.allSettled([a.close(), b.close()]);
+      await dropDatabase(process.env.TEST_PG_URL ?? "", url);
     }
-  });
+  }, 30_000);
 });

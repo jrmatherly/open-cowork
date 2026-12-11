@@ -1,5 +1,9 @@
 import { type Db, migrate, openDatabase } from "@open-cowork/core";
-import { freshDatabase, testConfig } from "@open-cowork/core/testing";
+import {
+  dropDatabase,
+  freshDatabase,
+  testConfig,
+} from "@open-cowork/core/testing";
 import { beforeEach, describe, expect, test } from "vitest";
 import { endAccess } from "../identity/access.js";
 import { buildDeps } from "../main.js";
@@ -306,8 +310,8 @@ describe.skipIf(!superUrl)("upstream keep-alive on PostgreSQL", () => {
       expect([x, y].filter((r) => r === null)).toHaveLength(1);
       expect(as.count()).toBe(1);
     } finally {
-      await a.close();
-      await b.close();
+      await Promise.allSettled([a.close(), b.close()]);
+      await dropDatabase(superUrl ?? "", url);
     }
-  });
+  }, 30_000);
 });

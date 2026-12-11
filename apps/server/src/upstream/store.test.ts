@@ -5,7 +5,11 @@ import {
   open,
   openDatabase,
 } from "@open-cowork/core";
-import { freshDatabase, testConfig } from "@open-cowork/core/testing";
+import {
+  dropDatabase,
+  freshDatabase,
+  testConfig,
+} from "@open-cowork/core/testing";
 import { beforeEach, describe, expect, test } from "vitest";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
@@ -455,8 +459,8 @@ describe.skipIf(!superUrl)("upstream store on PostgreSQL", () => {
       expect(x).toMatchObject({ ok: true, accessToken: "access-r1" });
       expect(y).toMatchObject({ ok: true, accessToken: "access-r1" });
     } finally {
-      await a.close();
-      await b.close();
+      await Promise.allSettled([a.close(), b.close()]);
+      await dropDatabase(superUrl ?? "", url);
     }
-  });
+  }, 30_000);
 });

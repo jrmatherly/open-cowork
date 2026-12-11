@@ -1,5 +1,9 @@
 import { migrate, openDatabase, sql, withTx } from "@open-cowork/core";
-import { freshDatabase, testConfig } from "@open-cowork/core/testing";
+import {
+  dropDatabase,
+  freshDatabase,
+  testConfig,
+} from "@open-cowork/core/testing";
 import { describe, expect, test } from "vitest";
 import { endAccess } from "../identity/access.js";
 import { buildDeps } from "../main.js";
@@ -328,8 +332,8 @@ describe.skipIf(!superUrl)("model budgets on PostgreSQL", () => {
           .execute(),
       ).toHaveLength(2);
     } finally {
-      await a.close();
-      await b.close();
+      await Promise.allSettled([a.close(), b.close()]);
+      await dropDatabase(superUrl ?? "", url);
     }
-  });
+  }, 30_000);
 });
