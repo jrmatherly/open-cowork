@@ -99,7 +99,11 @@ export const tooManyAttemptsPage = () =>
 export type ConnectionRow = {
   id: string;
   name: string;
-  status: "connected" | "reconnect_required" | "not_connected";
+  status:
+    | "connected"
+    | "new_permissions"
+    | "reconnect_required"
+    | "not_connected";
   label: string | null;
   connectUrl: string | null;
   allowAutomations: boolean;
@@ -107,6 +111,7 @@ export type ConnectionRow = {
 
 const statusText: Record<ConnectionRow["status"], string> = {
   connected: "Connected",
+  new_permissions: "Connected; reconnect for new permissions",
   reconnect_required: "Needs reconnecting",
   not_connected: "Not connected",
 };

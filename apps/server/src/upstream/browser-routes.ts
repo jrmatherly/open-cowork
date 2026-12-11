@@ -256,7 +256,9 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
     for (const item of items) {
       const own = mine.find((r) => r.provider === item.id);
       const status = item.needsReconnect
-        ? "reconnect_required"
+        ? item.connectedForMe
+          ? "new_permissions"
+          : "reconnect_required"
         : item.connectedForMe
           ? "connected"
           : "not_connected";

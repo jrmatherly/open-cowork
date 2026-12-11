@@ -102,7 +102,10 @@ export async function listUpstreamConnections(
     status: r.status,
     externalAccountLabel: r.external_account_label,
     scopes: r.granted_scopes,
-    missingScopes: missingScopes(effectiveScopes(r), r.requested_scopes),
+    missingScopes:
+      r.status === "connected"
+        ? missingScopes(effectiveScopes(r), r.requested_scopes)
+        : [],
     allowAutomations: r.allow_automations,
     connectedAt: r.connected_at,
     accessExpiresAt: r.access_expires_at,

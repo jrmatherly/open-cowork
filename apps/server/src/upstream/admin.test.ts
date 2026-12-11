@@ -114,6 +114,13 @@ forEachServerEngine(
         .where("id", "=", "linear")
         .execute();
       expect(await missing()).toEqual(["admin"]);
+      // Only a working connection can be "stale"; a dead one needs a reconnect anyway.
+      await db.kysely
+        .updateTable("app.upstream_connections")
+        .set({ status: "reconnect_required" })
+        .where("user_id", "=", U1)
+        .execute();
+      expect(await missing()).toEqual([]);
     });
 
     test("list_never_includes_token_fields", async () => {

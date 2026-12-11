@@ -323,10 +323,12 @@ forEachServerEngine(
         ).text();
         return page.slice(page.indexOf("GitHub"));
       };
-      expect(await github()).not.toContain("Needs reconnecting");
+      expect(await github()).not.toContain("new permissions");
       await overrideGithub(["repo", "read:org"]);
       const after = await github();
-      expect(after).toContain("Needs reconnecting");
+      // Still working, so not worded like a dead connection.
+      expect(after).toContain("Connected; reconnect for new permissions");
+      expect(after).not.toContain("Needs reconnecting");
       expect(after).toMatch(
         /<a href="\/oauth\/upstream\/start\?t=[^"]+">Reconnect<\/a>/,
       );
