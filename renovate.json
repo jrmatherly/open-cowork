@@ -22,7 +22,7 @@
     {
       "customType": "regex",
       "description": "The BuildKit image in setup-buildx-action's driver-opts, which the github-actions manager does not read",
-      "managerFilePatterns": ["/^\\.github/workflows/(ci|image)\\.yml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/(ci|image|workspace-image)\\.ya?ml$/"],
       "matchStrings": [
         "image=(?<depName>docker\\.io/moby/buildkit)@(?<currentDigest>sha256:[a-f0-9]{64}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
