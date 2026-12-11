@@ -254,7 +254,10 @@ export async function run(): Promise<void> {
   const stopReaper = deps.startReaper?.() ?? (async () => {});
   const stop = () => {
     stopSync();
-    const reaperStopped = stopReaper();
+    const reaperStopped = Promise.race([
+      stopReaper(),
+      new Promise((r) => setTimeout(r, STOP_GRACE_MS).unref()),
+    ]);
     stopKeepAlive();
     stopReconciler();
     const usageStopped = stopUsage();

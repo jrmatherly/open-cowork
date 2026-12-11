@@ -64,8 +64,11 @@ function createAdmit(
         continue;
       }
       for (let waited = 0; waited < EVICT_WAIT_MS; waited += cfg.pollMs) {
-        const sb = await kube.getSandbox(victim.sandbox_name);
-        if (sb === null || sb.suspended) return "ok";
+        // A failed read is "not gone yet": the victim is already suspended, so failing the launch frees nothing.
+        const sb = await kube
+          .getSandbox(victim.sandbox_name)
+          .catch(() => undefined);
+        if (sb === null || sb?.suspended) return "ok";
         await sleep(cfg.pollMs);
       }
       return "full";

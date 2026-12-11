@@ -593,8 +593,9 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       const before = vi.getTimerCount();
       const r = createReaper(s.deps, s.svc, s.kube, { tickMs: 60_000 });
       expect(vi.getTimerCount()).toBe(before + 1);
-      r.stop();
+      const stopped = r.stop();
       expect(vi.getTimerCount()).toBe(before);
+      await stopped;
     } finally {
       vi.useRealTimers();
     }
@@ -621,6 +622,134 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     await stopping;
     await ticked;
     expect(await mode(u)).toBe("suspended");
+  });
+
+  test("a tick never suspends a start made after it read the row", async () => {
+    const s = await setup();
+    const [a, b] = [await user(), await user()];
+    const slugs = new Map([
+      [await readyWorkspace(s, a), b],
+      [await readyWorkspace(s, b), a],
+    ]);
+    s.probe.set(slugFor(a), "busy");
+    s.probe.set(slugFor(b), "busy");
+    clock.advance(31 * MIN);
+    let done = false;
+    let other = "";
+    s.onProbe = async (slug) => {
+      if (done) return;
+      done = true;
+      other = slugs.get(slug) as string;
+      await s.svc.suspend(other, "admin");
+      expect(await s.svc.resume(other)).toBe("starting");
+    };
+    await s.reaper.tick();
+    expect(await audits(other)).toEqual(
+      expect.not.arrayContaining(["workspace.suspended:start-timeout"]),
+    );
+    expect(await mode(other)).toBe("running");
+  });
+
+  test("an idle suspend skips a workspace restarted since the tick judged it", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    clock.advance(31 * MIN);
+    let done = false;
+    s.onProbe = async (probed) => {
+      if (done || probed !== slug) return;
+      done = true;
+      await s.svc.suspend(u, "admin");
+      expect(await s.svc.resume(u)).toBe("starting");
+    };
+    await s.reaper.tick();
+    expect(await audits(u)).not.toContain("workspace.suspended:idle");
+    expect(await mode(u)).toBe("running");
+  });
+
+  test("the reaper ticks once when it starts", async () => {
+    const s = await setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    clock.advance(2 * HOUR);
+    await s.boot().stop();
+    // The boot tick's grace marks the Ready workspace active now.
+    expect((await row(u))?.last_active_at?.getTime()).toBe(clock.now());
+  });
+
+  test("a cycle that keeps failing does not block the idle suspend", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    s.probe.set(slug, "busy");
+    clock.advance(61 * HOUR);
+    await s.reaper.tick();
+    s.probe.set(slug, "idle");
+    s.kube.deletePod = async () => {
+      throw new Error("kube down");
+    };
+    for (let i = 0; i < 40; i++) {
+      clock.advance(MIN);
+      await s.reaper.tick();
+      // A failed delete leaves the route on the pod that still runs.
+      if (i === 0) expect(s.kube.routes.get(slug)).toBe("sandbox");
+    }
+    expect(await mode(u)).toBe("suspended");
+    expect((await audits(u)).at(-1)).toBe("workspace.suspended:idle");
+  });
+
+  test("tick stops a pod left Running under a departed member's suspended row", async () => {
+    const s = await setup();
+    const u = await user();
+    await s.svc.ensure(u);
+    await db.kysely
+      .updateTable("app.workspaces")
+      .set({ mode: "suspended" })
+      .where("user_id", "=", u)
+      .execute();
+    await leave(u);
+    await s.reaper.tick();
+    await s.reaper.tick();
+    expect((await tokens(u)).every((t) => t.revoked_at !== null)).toBe(true);
+    expect(s.kube.sandboxes.get(`ws-${slugFor(u)}`)?.mode).toBe("Suspended");
+  });
+
+  test("access end revokes the workload tokens even when the cluster call fails", async () => {
+    const s = await setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    await leave(u);
+    s.kube.apply = async () => {
+      throw new Error("kube down");
+    };
+    await revokeOnAccessEnd(s.svc)(u).catch(() => {});
+    await s.reaper.tick();
+    expect((await tokens(u)).every((t) => t.revoked_at !== null)).toBe(true);
+  });
+
+  test("a failed Sandbox read in the evict-wait does not fail the launch", async () => {
+    const s = await setup({ maxRunning: 1 });
+    const [a, b] = [await user(), await user()];
+    await readyWorkspace(s, a);
+    const getSandbox = s.kube.getSandbox.bind(s.kube);
+    let armed = false;
+    const setMode = s.kube.setMode.bind(s.kube);
+    s.kube.setMode = async (n, m) => {
+      await setMode(n, m);
+      if (m === "Suspended") armed = true;
+    };
+    s.kube.getSandbox = async (n) => {
+      if (armed) {
+        armed = false;
+        throw new Error("kube blip");
+      }
+      return getSandbox(n);
+    };
+    const r = await s.svc.ensure(b).then(
+      (x) => x.state,
+      (e: Error) => `threw ${e.message}`,
+    );
+    expect(r).toBe("starting");
   });
 
   test("buildDeps turns workspaces on only with config.workspaces and a Kubernetes config", () => {

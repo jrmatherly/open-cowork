@@ -69,12 +69,21 @@ export interface WorkspaceService {
     userId: string,
   ): Promise<{ slug: string; host: string; state: WorkspaceState }>;
   resume(userId: string): Promise<WorkspaceState>;
-  suspend(userId: string, reason: SuspendReason): Promise<void>;
+  /** With `judged`, only while the row still holds that start's token: a start since then is not suspended. */
+  suspend(
+    userId: string,
+    reason: SuspendReason,
+    judged?: Pick<WorkspaceRow, "token_expires_at">,
+  ): Promise<void>;
   /** Suspends only when no call for the user is queued or running (it may be a start waiting on admission); false when skipped. */
   trySuspend(userId: string, reason: SuspendReason): Promise<boolean>;
-  /** A fresh token into the Secret, the route to the launcher, the pod deleted, then watch for Ready. */
+  /** A fresh token into the Secret, the pod deleted, the route to the launcher, then watch for Ready. */
   cycle(userId: string, reason: "token-age" | "key-rotated"): Promise<void>;
-  remove(userId: string, opts: { purge: boolean }): Promise<void>;
+  /** The workload tokens are revoked before any cluster call; `reason` is the suspend's when running (default admin). */
+  remove(
+    userId: string,
+    opts: { purge: boolean; reason?: SuspendReason },
+  ): Promise<void>;
   status(userId: string): Promise<WorkspaceState>;
   bySlug(slug: string): Promise<{ userId: string } | null>;
   list(): Promise<WorkspaceView[]>;
@@ -450,9 +459,19 @@ export function createWorkspaceService(
     return "starting";
   }
 
-  async function suspendLocked(userId: string, reason: SuspendReason) {
+  async function suspendLocked(
+    userId: string,
+    reason: SuspendReason,
+    judged?: Pick<Row, "token_expires_at">,
+  ) {
     const row = await rowOf(userId);
     if (row?.mode !== "running") return;
+    if (
+      judged !== undefined &&
+      row.token_expires_at?.getTime() !== judged.token_expires_at?.getTime()
+    ) {
+      return;
+    }
     nextStart(userId);
     // The route leaves first, so Envoy never routes to a terminating pod.
     await kube.apply(renderRoute(inputOf(userId), "launcher"));
@@ -482,8 +501,8 @@ export function createWorkspaceService(
 
     resume: (userId) => withUserLock(userId, () => resumeLocked(userId)),
 
-    suspend: (userId, reason) =>
-      withUserLock(userId, () => suspendLocked(userId, reason)),
+    suspend: (userId, reason, judged) =>
+      withUserLock(userId, () => suspendLocked(userId, reason, judged)),
 
     async trySuspend(userId, reason) {
       const run = tryWithUserLock(userId, () => suspendLocked(userId, reason));
@@ -499,17 +518,32 @@ export function createWorkspaceService(
         if (row?.mode !== "running") return;
         nextStart(userId);
         const token = await freshSecret(userId, await secretInputs(row));
-        await kube.apply(renderRoute(inputOf(userId), "launcher"));
+        // The delete first: a failed one leaves the route on the pod that still runs.
         await kube.deletePod(row.sandbox_name);
+        await kube.apply(renderRoute(inputOf(userId), "launcher"));
         await record(userId, "workspace.cycled", reason, setRow(userId, token));
         watchReady(userId);
       }),
 
-    remove: (userId, { purge }) =>
+    remove: (userId, { purge, reason = "admin" }) =>
       withUserLock(userId, async () => {
         const row = await rowOf(userId);
         if (row === undefined) return;
-        if (row.mode === "running") await suspendLocked(userId, "admin");
+        // Database only, before the cluster: a Kubernetes outage must not keep a departed member's token valid.
+        await revokeWorkloadTokens(
+          db,
+          { kind: "workspace", subjectRef: userId },
+          now(),
+        );
+        if (row.mcp_token_id !== null) {
+          // Cleared so the reaper's departed-member sweep matches this row once.
+          await db.kysely
+            .updateTable("app.workspaces")
+            .set({ mcp_token_id: null, token_expires_at: null })
+            .where("user_id", "=", userId)
+            .execute();
+        }
+        if (row.mode === "running") await suspendLocked(userId, reason);
         if (
           !purge &&
           row.mcp_token_id === null &&
@@ -518,11 +552,6 @@ export function createWorkspaceService(
           return;
         }
         await kube.remove(row.slug, { purge });
-        await revokeWorkloadTokens(
-          db,
-          { kind: "workspace", subjectRef: userId },
-          now(),
-        );
         await record(
           userId,
           "workspace.removed",
@@ -533,8 +562,7 @@ export function createWorkspaceService(
                   .deleteFrom("app.workspaces")
                   .where("user_id", "=", userId)
                   .execute()
-            : // Cleared so the reaper's departed-member sweep matches this row once.
-              setRow(userId, { mcp_token_id: null, token_expires_at: null }),
+            : undefined,
         );
       }),
 

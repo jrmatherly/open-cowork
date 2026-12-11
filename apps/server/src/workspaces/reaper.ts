@@ -28,8 +28,7 @@ export function revokeOnAccessEnd(
   svc: WorkspaceService,
 ): (userId: string) => Promise<void> {
   return async function revokeWorkspaceOnAccessEnd(userId) {
-    await svc.suspend(userId, "revoke");
-    await svc.remove(userId, { purge: false });
+    await svc.remove(userId, { purge: false, reason: "revoke" });
   };
 }
 
@@ -83,8 +82,11 @@ export function createReaper(
     });
   }
 
-  async function reap(row: WorkspaceRow, grace: boolean): Promise<void> {
-    const userId = row.user_id;
+  async function reap(listed: WorkspaceRow, grace: boolean): Promise<void> {
+    const userId = listed.user_id;
+    // Earlier rows of this tick took time; this one may have changed since the list.
+    const row = await rowOf(userId);
+    if (row === undefined) return;
     if ((await accessOf(db, config, userId))?.isMember !== true) {
       if (
         row.mcp_token_id !== null ||
@@ -92,6 +94,7 @@ export function createReaper(
       ) {
         await revoke(userId);
       }
+      if (row.mode === "suspended") await stopStray(row);
       return;
     }
     if (row.mode === "suspended") return stopStray(row);
@@ -107,7 +110,9 @@ export function createReaper(
       await flipForward(row);
     }
     if (!ready && backend !== "sandbox") {
-      if (age > START_TIMEOUT_MS) await svc.suspend(userId, "start-timeout");
+      if (age > START_TIMEOUT_MS) {
+        await svc.suspend(userId, "start-timeout", row);
+      }
       return;
     }
     // A pod that was Ready and is not now (a crash) is judged on its last activity alone.
@@ -120,8 +125,13 @@ export function createReaper(
         left < CYCLE_ALWAYS_MS ||
         (left < CYCLE_IF_IDLE_MS && activity !== "busy")
       ) {
-        await svc.cycle(userId, "token-age");
-        return;
+        try {
+          await svc.cycle(userId, "token-age");
+          return;
+        } catch (e) {
+          // Still judged for idle below, so a cycle that keeps failing cannot hold the pod up.
+          log(`error: workspace cycle ${row.slug} ${errName(e)}`);
+        }
       }
     }
     if (activity === "busy") {
@@ -133,7 +143,7 @@ export function createReaper(
       return;
     }
     const cutoff = row.idle_minutes * MIN * (activity === "unknown" ? 3 : 1);
-    if (now - lastActive(row) >= cutoff) await svc.suspend(userId, "idle");
+    if (now - lastActive(row) >= cutoff) await svc.suspend(userId, "idle", row);
   }
 
   async function runTick(): Promise<void> {
@@ -155,9 +165,9 @@ export function createReaper(
     }
   }
 
-  /** Skipped while the previous tick runs. */
+  /** While a tick runs, another is not started; the caller gets the one under way. */
   function tick(): Promise<void> {
-    if (ticking !== undefined) return Promise.resolve();
+    if (ticking !== undefined) return ticking;
     ticking = runTick().finally(() => {
       ticking = undefined;
     });
@@ -166,6 +176,8 @@ export function createReaper(
 
   const timer = setInterval(() => void tick(), cfg.tickMs);
   timer.unref();
+  // The first tick at boot, with its grace, rather than a full interval later.
+  void tick();
   return {
     tick,
     /** Resolves once the tick under way, if any, has finished. */

@@ -383,7 +383,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect(await audits(u)).toEqual(before);
   });
 
-  test("cycle mints, applies the Secret, flips the route to the launcher, deletes the pod, then watches for Ready", async () => {
+  test("cycle mints, applies the Secret, deletes the pod, flips the route to the launcher, then watches for Ready", async () => {
     const s = setup();
     const u = await user();
     const slug = await readyWorkspace(s, u);
@@ -391,8 +391,8 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     await s.svc.cycle(u, "token-age");
     expect(s.kube.calls).toEqual([
       "apply:Secret",
-      "apply:HTTPRoute:launcher",
       "deletePod",
+      "apply:HTTPRoute:launcher",
     ]);
     expect(await tokens(u)).toHaveLength(2);
     expect((await row(u))?.mcp_token_id).toBe((await tokens(u))[1]?.id);
