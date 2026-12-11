@@ -5,6 +5,7 @@ import { mcpGrantRoutes } from "./mcp-grants.js";
 import { orgConfigRoutes } from "./org-config.js";
 import { upstreamConnectionRoutes } from "./upstream.js";
 import { userRoutes } from "./users.js";
+import { workspaceAdminRoutes } from "./workspaces.js";
 
 /**
  * P6's admin API. Each route carries its own `requireAdmin(deps)`, so the
@@ -16,5 +17,6 @@ export function adminRoutes(deps: ServerDeps): Hono<AppEnv> {
     .route("/", mcpGrantRoutes(deps))
     .route("/", upstreamConnectionRoutes(deps))
     .route("/", orgConfigRoutes(deps))
-    .route("/", auditRoutes(deps));
+    .route("/", auditRoutes(deps))
+    .route("/", workspaceAdminRoutes(deps));
 }

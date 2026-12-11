@@ -148,13 +148,13 @@ export function Workspaces() {
   function remove(w: Workspace) {
     if (
       window.confirm(
-        `Remove the workspace address for ${w.email}? Its route and access policy are deleted; the sandbox and its data are kept.`,
+        `Remove the workspace address for ${w.email}? It stops if running, and its route and access policy are deleted; the sandbox and its data are kept.`,
       )
     )
       void del(w, { purge: false }, "Removed");
   }
 
-  // P7: the storage volume goes with the Sandbox (G7), so purge loses the user's files.
+  // P7: open-cowork owns the storage volume and purge deletes it, so the user's files go.
   function purge(w: Workspace) {
     const typed = window.prompt(
       `Purge the workspace for ${w.email}? Every file stored in it is deleted, along with its address, sandbox, service and secret. This cannot be undone. Type its slug, ${w.slug}, to confirm.`,
