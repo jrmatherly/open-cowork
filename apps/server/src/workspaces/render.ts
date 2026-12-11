@@ -1,0 +1,312 @@
+import { createHash } from "node:crypto";
+
+export type WorkspaceInput = {
+  userId: string;
+  slug: string;
+  domain: string;
+  namespace: string;
+  image: string;
+  /** config.pocketId.issuer */
+  issuer: string;
+  oidcClientId: string;
+  storage: string;
+};
+
+export type WorkspaceObjects = {
+  sandbox: object;
+  service: object;
+  securityPolicy: object;
+  route: object;
+};
+
+export type WorkspaceSecretData = {
+  opencodeJson: string;
+  modelKey: string;
+  mcpToken: string;
+  openworkToken: string;
+  hostToken: string;
+};
+
+const PORT = 8787;
+
+// home-cluster contract (P7 Task 3 Step 3a): the dedicated workspace disk.
+const WORKSPACE_NODE = { "open-cowork.dev/workspace-node": "true" };
+const WORKSPACE_STORAGE_CLASS = "local-path-workspaces";
+
+/** The first 10 hex characters of sha256(userId): the user's name in every workspace object. */
+export function slugFor(userId: string): string {
+  return createHash("sha256").update(userId).digest("hex").slice(0, 10);
+}
+
+export function hostFor(slug: string, domain: string): string {
+  return `ws-${slug}.${domain}`;
+}
+
+const nameOf = (i: WorkspaceInput) => `ws-${i.slug}`;
+
+const labelsOf = (i: WorkspaceInput) => ({
+  "app.kubernetes.io/name": "open-cowork-workspace",
+  "app.kubernetes.io/managed-by": "open-cowork",
+  "cowork/user": i.slug,
+});
+
+const selectorOf = (i: WorkspaceInput) => ({
+  "app.kubernetes.io/name": "open-cowork-workspace",
+  "cowork/user": i.slug,
+});
+
+const metadataOf = (i: WorkspaceInput, name = nameOf(i)) => ({
+  name,
+  namespace: i.namespace,
+  labels: labelsOf(i),
+});
+
+/** The env a pod start reads from the Secret `ws-<slug>`, keyed by env name. */
+const SECRET_ENV = [
+  "TOKEN",
+  "COWORK_MCP_TOKEN",
+  "OPENWORK_TOKEN",
+  "OPENWORK_HOST_TOKEN",
+] as const;
+
+function sandboxOf(i: WorkspaceInput): object {
+  const name = nameOf(i);
+  return {
+    apiVersion: "agents.x-k8s.io/v1beta1",
+    kind: "Sandbox",
+    metadata: metadataOf(i),
+    spec: {
+      // open-cowork applies its own ClusterIP Service; true would make the controller refuse to adopt it.
+      service: false,
+      podTemplate: {
+        metadata: { labels: labelsOf(i) },
+        spec: {
+          runtimeClassName: "gvisor",
+          nodeSelector: WORKSPACE_NODE,
+          automountServiceAccountToken: false,
+          enableServiceLinks: false,
+          // Adapted from OpenShell crates/openshell-driver-kubernetes/src/driver.rs
+          // @ e72f46c (Apache-2.0; see NOTICE): without its sysctls (8787 needs no low port).
+          securityContext: {
+            runAsUser: 1000,
+            runAsGroup: 1000,
+            runAsNonRoot: true,
+            fsGroup: 1000,
+            fsGroupChangePolicy: "OnRootMismatch",
+            supplementalGroups: [],
+            supplementalGroupsPolicy: "Strict",
+            seccompProfile: { type: "RuntimeDefault" },
+          },
+          containers: [
+            {
+              name: "workspace",
+              image: i.image,
+              ports: [{ name: "http", containerPort: PORT }],
+              env: [
+                ...SECRET_ENV.map((key) => ({
+                  name: key,
+                  valueFrom: { secretKeyRef: { name, key } },
+                })),
+                // A cloned repo's opencode.json could read {env:TOKEN}; no org validator can stop it.
+                { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+                // Envoy keeps the public host; open-cowork's probes use the Service name.
+                {
+                  name: "OPENWORK_ALLOWED_HOSTS",
+                  value: `${hostFor(i.slug, i.domain)},${name}.${i.namespace}.svc.cluster.local`,
+                },
+              ],
+              readinessProbe: { httpGet: { path: "/health", port: PORT } },
+              // No CPU limit: a gVisor sandbox (Sentry + Gofer + workload) must not be throttled.
+              resources: {
+                requests: { cpu: "100m", memory: "768Mi" },
+                limits: { memory: "2Gi" },
+              },
+              securityContext: {
+                allowPrivilegeEscalation: false,
+                readOnlyRootFilesystem: true,
+                capabilities: { drop: ["ALL"] },
+              },
+              volumeMounts: [
+                { name: "data", mountPath: "/data" },
+                { name: "tmp", mountPath: "/tmp" },
+                {
+                  name: "opencode",
+                  mountPath: "/etc/opencode",
+                  readOnly: true,
+                },
+              ],
+            },
+          ],
+          volumes: [
+            {
+              name: "data",
+              persistentVolumeClaim: { claimName: `data-${name}` },
+            },
+            { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
+            {
+              name: "opencode",
+              projected: {
+                sources: [
+                  {
+                    secret: {
+                      name,
+                      items: [{ key: "opencode.json", path: "opencode.json" }],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+}
+
+function serviceOf(i: WorkspaceInput): object {
+  return {
+    apiVersion: "v1",
+    kind: "Service",
+    metadata: metadataOf(i),
+    spec: {
+      type: "ClusterIP",
+      selector: selectorOf(i),
+      ports: [{ name: "http", port: PORT, targetPort: PORT }],
+    },
+  };
+}
+
+/** Pocket ID sign-in at the gateway, admitting only the workspace owner (the localai SecurityPolicy pattern). */
+function securityPolicyOf(i: WorkspaceInput): object {
+  return {
+    apiVersion: "gateway.envoyproxy.io/v1alpha1",
+    kind: "SecurityPolicy",
+    metadata: metadataOf(i),
+    spec: {
+      targetRefs: [
+        {
+          group: "gateway.networking.k8s.io",
+          kind: "HTTPRoute",
+          name: nameOf(i),
+        },
+      ],
+      oidc: {
+        // Explicit, so the policy does not depend on Pocket ID's discovery document at reconcile.
+        provider: {
+          issuer: i.issuer,
+          authorizationEndpoint: `${i.issuer}/authorize`,
+          tokenEndpoint: `${i.issuer}/api/oidc/token`,
+        },
+        clientID: i.oidcClientId,
+        clientSecret: { name: "ws-oidc" },
+        logoutPath: "/_cowork/logout",
+        scopes: ["openid", "profile", "email", "groups"],
+        cookieNames: { idToken: "ws-id-token" },
+      },
+      jwt: {
+        providers: [
+          {
+            name: "pocket-id",
+            issuer: i.issuer,
+            // Without it, an ID token Pocket ID minted for another app would pass.
+            audiences: [i.oidcClientId],
+            remoteJWKS: { uri: `${i.issuer}/.well-known/jwks.json` },
+            extractFrom: { cookies: ["ws-id-token"] },
+          },
+        ],
+      },
+      authorization: {
+        defaultAction: "Deny",
+        rules: [
+          {
+            name: "owner",
+            action: "Allow",
+            principal: {
+              jwt: {
+                provider: "pocket-id",
+                claims: [{ name: "sub", values: [i.userId] }],
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+/** The user's HTTPRoute: open-cowork's wait page until the Sandbox is Ready, then the Sandbox. */
+export function renderRoute(
+  input: WorkspaceInput,
+  backend: "launcher" | "sandbox",
+): object {
+  return {
+    apiVersion: "gateway.networking.k8s.io/v1",
+    kind: "HTTPRoute",
+    metadata: metadataOf(input),
+    spec: {
+      parentRefs: [
+        { name: "envoy-internal", namespace: "network", sectionName: "https" },
+        { name: "envoy-external", namespace: "network", sectionName: "https" },
+      ],
+      hostnames: [hostFor(input.slug, input.domain)],
+      rules: [
+        {
+          backendRefs:
+            backend === "launcher"
+              ? [{ name: "open-cowork", namespace: "open-cowork", port: 8080 }]
+              : [{ name: nameOf(input), port: PORT }],
+        },
+      ],
+    },
+  };
+}
+
+/** The objects applied for a workspace; the route starts on the launcher. */
+export function renderWorkspace(input: WorkspaceInput): WorkspaceObjects {
+  return {
+    sandbox: sandboxOf(input),
+    service: serviceOf(input),
+    securityPolicy: securityPolicyOf(input),
+    route: renderRoute(input, "launcher"),
+  };
+}
+
+/** The Secret `ws-<slug>`: `opencode.json` plus one key per env var the pod reads. */
+export function workspaceSecret(
+  input: WorkspaceInput,
+  data: WorkspaceSecretData,
+): object {
+  const values: Record<string, string> = {
+    "opencode.json": data.opencodeJson,
+    TOKEN: data.modelKey,
+    COWORK_MCP_TOKEN: data.mcpToken,
+    OPENWORK_TOKEN: data.openworkToken,
+    OPENWORK_HOST_TOKEN: data.hostToken,
+  };
+  return {
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: metadataOf(input),
+    type: "Opaque",
+    data: Object.fromEntries(
+      Object.entries(values).map(([k, v]) => [
+        k,
+        Buffer.from(v).toString("base64"),
+      ]),
+    ),
+  };
+}
+
+/** The PVC `data-ws-<slug>`: open-cowork's own, with no owner reference, so only purge deletes it. */
+export function renderClaim(input: WorkspaceInput): object {
+  return {
+    apiVersion: "v1",
+    kind: "PersistentVolumeClaim",
+    metadata: metadataOf(input, `data-${nameOf(input)}`),
+    spec: {
+      storageClassName: WORKSPACE_STORAGE_CLASS,
+      accessModes: ["ReadWriteOnce"],
+      resources: { requests: { storage: input.storage } },
+    },
+  };
+}

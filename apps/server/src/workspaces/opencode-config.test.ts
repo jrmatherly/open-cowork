@@ -1,0 +1,90 @@
+import { expect, test } from "vitest";
+import { buildWorkspaceOpenCodeConfig } from "./opencode-config.js";
+
+const publicUrl = "https://cowork.example.com";
+
+const lines: string[] = [];
+// biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+const build = (i: Parameters<typeof buildWorkspaceOpenCodeConfig>[0]): any =>
+  buildWorkspaceOpenCodeConfig(i, (l) => lines.push(l));
+
+test("opencode config uses the workload listener URLs and env placeholders", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+  });
+  expect(cfg.provider["ocw-llms"]).toEqual({
+    npm: "@ai-sdk/openai-compatible",
+    name: "Open CoWork",
+    options: {
+      baseURL: "https://cowork.example.com:10444/llm/v1",
+      apiKey: "{env:TOKEN}",
+    },
+    models: { m1: {} },
+  });
+  expect(cfg.mcp.tools).toEqual({
+    type: "remote",
+    enabled: true,
+    url: "https://cowork.example.com:10444/mcp/agent/connections/tools",
+    headers: { Authorization: "Bearer {env:COWORK_MCP_TOKEN}" },
+    oauth: false,
+  });
+});
+
+test("published org config deep-merges over the provider", () => {
+  const cfg = build({
+    publicUrl,
+    models: [],
+    published: {
+      provider: { x: { options: { baseURL: "https://llms.example.com/v1" } } },
+      model: "x/m",
+    },
+    toolsEnabled: true,
+  });
+  expect(cfg.model).toBe("x/m");
+  expect(cfg.provider.x.options.baseURL).toBe("https://llms.example.com/v1");
+});
+
+test("a published ocw-llms baseURL does not replace the workload URL", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: {
+      provider: {
+        "ocw-llms": {
+          npm: "x",
+          options: { baseURL: "https://llms.example.com/v1", apiKey: "k" },
+        },
+      },
+    },
+    toolsEnabled: true,
+  });
+  expect(cfg.provider["ocw-llms"].npm).toBe("@ai-sdk/openai-compatible");
+  expect(cfg.provider["ocw-llms"].options).toMatchObject({
+    baseURL: "https://cowork.example.com:10444/llm/v1",
+    apiKey: "{env:TOKEN}",
+  });
+});
+
+test("a public-origin instructions URL is dropped in a workspace", () => {
+  const cfg = build({
+    publicUrl,
+    models: [],
+    published: { instructions: ["https://cowork.example.com/org/rules.md"] },
+    toolsEnabled: false,
+  });
+  expect(cfg.instructions ?? []).toEqual([]);
+  expect(lines).toContain("workspace: dropped 1 instructions url(s)");
+});
+
+test("no tools entry without config.mcp", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: false,
+  });
+  expect(cfg.mcp?.tools).toBeUndefined();
+});

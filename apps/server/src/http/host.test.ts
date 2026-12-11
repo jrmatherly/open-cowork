@@ -20,7 +20,12 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
-import { allowedOrigins, hostGate, isWorkspaceHost } from "./host.js";
+import {
+  allowedOrigins,
+  hostGate,
+  isWorkspaceHost,
+  workspaceDomain,
+} from "./host.js";
 
 // Gate decisions against a stub app: "passed" means the gate called next().
 // http:// URLs, as @hono/node-server builds behind the plain-HTTP gateway: WHATWG URL drops :443 from https:// before hostOf sees it.
@@ -121,6 +126,15 @@ test("isWorkspaceHost returns the slug of a ws host only", async () => {
   expect(await slug("http://ws-012345678.test/")).toBeNull();
   expect(await slug("http://ws-0123456789.evil.test/")).toBeNull();
   expect(await slug(`http://${PUBLIC}/`)).toBeNull();
+});
+
+test("workspaceDomain is the public host's parent", () => {
+  expect(
+    workspaceDomain({ ...config, publicUrl: "https://cowork.example.com" }),
+  ).toBe("example.com");
+  expect(
+    workspaceDomain({ ...config, publicUrl: "http://localhost:8080" }),
+  ).toBeNull();
 });
 
 // Paths Envoy passes on the public host undecoded and un-normalised.

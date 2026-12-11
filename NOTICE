@@ -128,3 +128,16 @@ repository. The image installs openwork-server and OpenCode unmodified; their
 notices are in images/workspace/THIRD_PARTY_NOTICES, which the image ships at
 /usr/share/licenses/open-cowork-workspace/.
 ================================================================================
+
+================================================================================
+OpenShell (ai-openshell/openshell), commit e72f46c928c3a7f981920eebd4d78ced7bd52c84
+Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. Apache License 2.0.
+================================================================================
+
+apps/server/src/workspaces/render.ts adapts the sandbox pod securityContext
+from crates/openshell-driver-kubernetes/src/driver.rs (lines 8263-8276 at the
+commit above): runAsUser/runAsGroup/runAsNonRoot, fsGroup with
+fsGroupChangePolicy OnRootMismatch, empty supplementalGroups with
+supplementalGroupsPolicy Strict, and the RuntimeDefault seccomp profile. It
+drops OpenShell's sysctls and dnsPolicy: None. No file is copied. The Apache
+License 2.0 is at https://www.apache.org/licenses/LICENSE-2.0.

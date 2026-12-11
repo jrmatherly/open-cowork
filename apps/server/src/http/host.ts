@@ -20,13 +20,19 @@ export function isPublicHost(c: Context, config: Config): boolean {
   return hostOf(c) === hostOfUrl(config.publicUrl);
 }
 
-/** The slug of a `ws-<10 hex>.<parent of the public hostname>` host, else null. */
+/** The public hostname minus its first label, which workspace hosts sit under; null when it has no dot. */
+export function workspaceDomain(config: Config): string | null {
+  const host = new URL(config.publicUrl).hostname.toLowerCase();
+  const dot = host.indexOf(".");
+  return dot === -1 ? null : host.slice(dot + 1);
+}
+
+/** The slug of a `ws-<10 hex>.<workspaceDomain>` host, else null. */
 export function isWorkspaceHost(c: Context, config: Config): string | null {
-  const parent = new URL(config.publicUrl).hostname.toLowerCase();
-  const dot = parent.indexOf(".");
-  if (dot === -1) return null;
+  const domain = workspaceDomain(config);
+  if (domain === null) return null;
   const m = /^ws-([0-9a-f]{10})\.(.+)$/.exec(hostOf(c));
-  return m !== null && m[2] === parent.slice(dot + 1) ? (m[1] as string) : null;
+  return m !== null && m[2] === domain ? (m[1] as string) : null;
 }
 
 /**
