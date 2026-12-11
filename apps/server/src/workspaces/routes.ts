@@ -32,6 +32,8 @@ function refusal(c: Context<AppEnv>, e: unknown) {
  */
 function isVisit(c: Context): boolean {
   if ((c.req.header("sec-purpose") ?? "").includes("prefetch")) return false;
+  // An open tab's socket reconnecting is background traffic, whatever its headers say.
+  if (c.req.header("upgrade") !== undefined) return false;
   const mode = c.req.header("sec-fetch-mode");
   const dest = c.req.header("sec-fetch-dest");
   if (dest !== undefined) return dest === "document";

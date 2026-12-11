@@ -54,13 +54,22 @@ export const WAIT_JS = `"use strict";
 (() => {
   const note = document.getElementById("wait");
   const SLOW = ${JSON.stringify(SLOW)};
+  const RELOADED = "cowork-wait-reload";
   let startingSince = null;
+  let errors = 0;
+  function stop() {
+    note.textContent = SLOW;
+  }
   async function poll() {
     let res;
     try {
       res = await fetch("/_cowork/status", { cache: "no-store" });
     } catch {
-      // Envoy answered with a redirect to sign-in, which connect-src blocks: a top-level load signs in again.
+      // Envoy answered with a redirect to sign-in, which connect-src blocks: a top-level load signs in
+      // again. A second failure soon after means something else blocks the fetch, so do not loop.
+      const last = Number(sessionStorage.getItem(RELOADED) ?? 0);
+      if (Date.now() - last < 10_000) return stop();
+      sessionStorage.setItem(RELOADED, String(Date.now()));
       location.reload();
       return;
     }
@@ -74,13 +83,16 @@ export const WAIT_JS = `"use strict";
       location.reload();
       return;
     }
-    // Suspended (the start timed out), absent, or an error body: polling will not change it.
-    if (state !== "starting") {
-      note.textContent = SLOW;
+    // An error body (a cluster read failed) may pass; three in a row will not.
+    if (state === undefined && ++errors < 3) {
+      setTimeout(poll, 2_000);
       return;
     }
+    // Suspended (the start timed out) or absent: polling will not change it.
+    if (state !== "starting") return stop();
+    errors = 0;
     startingSince ??= Date.now();
-    if (Date.now() - startingSince >= 180_000) note.textContent = SLOW;
+    if (Date.now() - startingSince >= 180_000) stop();
     setTimeout(poll, 2_000);
   }
   if (note?.dataset.state === "full") setTimeout(() => location.reload(), 60_000);

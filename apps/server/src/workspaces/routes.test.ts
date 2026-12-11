@@ -283,6 +283,18 @@ forEachServerEngine(
       expect(s.svc?.resume).not.toHaveBeenCalled();
     });
 
+    test("ws host WebSocket handshake does not resume", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const r = await request(s.app, "GET", "/pty", {
+        host,
+        headers: { upgrade: "websocket", connection: "Upgrade" },
+      });
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ error: "workspace_suspended" });
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+    });
+
     test("ws host prefetch navigation does not resume", async () => {
       const s = setup();
       const { host } = await suspended(s);
@@ -340,9 +352,6 @@ forEachServerEngine(
 
     test("wait.js shows the slow-start text", () => {
       expect(WAIT_JS).toContain(SLOW);
-      expect(WAIT_JS).toMatch(
-        /state !== "starting"\) \{\s*note\.textContent = SLOW;\s*return;/,
-      );
       expect(WAIT_JS).toContain("180_000");
       expect(WAIT_JS).toContain('"/_cowork/status"');
       expect(WAIT_JS).toContain("2_000");
