@@ -269,6 +269,15 @@ describe("validateOrgConfig", () => {
     ]);
   });
 
+  test("disabled_providers cannot disable ocw-llms", () => {
+    expect(errorsOf({ disabled_providers: ["openai", "ocw-llms"] })).toEqual([
+      {
+        path: "$.disabled_providers",
+        message: "must not include ocw-llms, the org's only provider",
+      },
+    ]);
+  });
+
   test("agent.<name> takes only its listed keys, an ocw-llms model and tightening permissions", () => {
     expect(
       errorsOf({

@@ -220,7 +220,11 @@ const rootRules = (origin: string): Check =>
     model: ocwModel,
     small_model: ocwModel,
     enabled_providers: strs,
-    disabled_providers: strs,
+    disabled_providers: (v, path, fail) => {
+      strs(v, path, fail);
+      if (Array.isArray(v) && v.includes(OCW_PROVIDER_ID))
+        fail(path, "must not include ocw-llms, the org's only provider");
+    },
     agent: each(
       fields({
         description: str,

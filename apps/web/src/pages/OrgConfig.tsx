@@ -340,7 +340,8 @@ export function OrgConfig() {
                 server, and a few settings. No MCP entries, plugins, local
                 commands, other providers or {"{env:…}"}. The server adds the
                 model provider's address and key, and the tools MCP entry when
-                MCP is enabled, for each user.
+                MCP is enabled, for each user, and always sets enabled_providers
+                to ocw-llms, so a published enabled_providers has no effect.
               </p>
               <ProblemAlert p={problem} where="editor" />
               <label>
