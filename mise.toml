@@ -10,5 +10,6 @@ opencode = "1.18.33"
 
 [env]
 # Guard for a bare `opencode` run here: OpenCode 1.x would migrate the OpenWork
-# desktop's live database (~/.local/share/opencode/opencode.db). Only the database moves.
+# desktop's live database (~/.local/share/opencode/opencode.db). Only the database
+# moves; login, config and cache stay shared, so test through scripts/opencode-clean.sh.
 OPENCODE_DB = "{{config_root}}/.opencode-clean/bare.db"
