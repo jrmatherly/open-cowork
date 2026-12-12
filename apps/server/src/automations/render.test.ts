@@ -125,11 +125,15 @@ test("render puts automation-id on jobTemplate metadata", () => {
   }
 });
 
-test("every container sets a memory limit", () => {
+// The namespace quota counts both: a container missing either is refused (FailedCreate on the Job only).
+test("every container sets a memory request and limit", () => {
   const pod = podOf(row());
   const all = [...(pod?.containers ?? []), ...(pod?.initContainers ?? [])];
   expect(all.length).toBeGreaterThan(0);
-  for (const c of all) expect(c.resources?.limits?.memory).toBe("1Gi");
+  for (const c of all) {
+    expect(c.resources?.requests?.memory).toBe("512Mi");
+    expect(c.resources?.limits?.memory).toBe("1Gi");
+  }
 });
 
 test("no secret material in the CronJob", () => {
