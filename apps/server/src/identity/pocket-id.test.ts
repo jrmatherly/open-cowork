@@ -25,7 +25,7 @@ test("adapter pages, sorts, maps names and sends X-API-Key", async () => {
   const q = (r: Request) => new URL(r.url).searchParams;
   expect(calls.map((r) => q(r).get("pagination[page]"))).toEqual(["1", "2"]);
   const first = calls[0] as Request;
-  expect(new URL(first.url).pathname).toBe("/api/users");
+  expect(new URL(first.url).pathname).toBe("/api/admin/users");
   expect(q(first).get("pagination[limit]")).toBe("100");
   expect(q(first).get("sort[column]")).toBe("createdAt");
   expect(q(first).get("sort[direction]")).toBe("asc");
@@ -156,7 +156,7 @@ test("createUser posts the user with its groups and returns the id", async () =>
   const req = calls[0] as Request;
   expect([req.method, new URL(req.url).pathname]).toEqual([
     "POST",
-    "/api/users",
+    "/api/admin/users",
   ]);
   expect(req.headers.get("x-api-key")).toBe("k");
   expect(req.headers.get("content-type")).toBe("application/json");
@@ -207,15 +207,21 @@ test("createUser throws PocketIdError 409 with the property in use", async () =>
     const a = createPocketIdAdmin({
       issuer: ISS,
       apiKey: "k",
-      // Pocket ID v2.19.3's AlreadyInUseError body.
+      // Pocket ID v3.0.0's problem-details body (middleware/error_handler.go, dto.ProblemDto).
       fetch: async () =>
         Response.json(
           {
-            error: `${property} is already in use`,
+            title: "Conflict",
+            status: 409,
+            detail: `${property} is already in use`,
             code: "already_in_use",
             details: { property },
+            request_id: "r1",
           },
-          { status: 409 },
+          {
+            status: 409,
+            headers: { "content-type": "application/problem+json" },
+          },
         ),
     });
     await expect(
@@ -230,7 +236,7 @@ test("createUser throws PocketIdError 409 with the property in use", async () =>
   }
 });
 
-test("listGroups pages through /api/user-groups", async () => {
+test("listGroups pages through /api/admin/user-groups", async () => {
   const calls: Request[] = [];
   const g = (n: number) => ({
     id: `g${n}`,
@@ -257,8 +263,8 @@ test("listGroups pages through /api/user-groups", async () => {
     { id: "g2", name: "n2", friendlyName: "F2" },
   ]);
   expect(calls.map((r) => new URL(r.url).pathname)).toEqual([
-    "/api/user-groups",
-    "/api/user-groups",
+    "/api/admin/user-groups",
+    "/api/admin/user-groups",
   ]);
 });
 
@@ -276,7 +282,7 @@ test("setUserGroups puts the group ids", async () => {
   const req = calls[0] as Request;
   expect([req.method, new URL(req.url).pathname]).toEqual([
     "PUT",
-    `/api/users/${U2}/user-groups`,
+    `/api/admin/users/${U2}/user-groups`,
   ]);
   expect(await req.json()).toEqual({ userGroupIds: ["g1", "g2"] });
 });
@@ -322,5 +328,5 @@ test("getUser reads one user and refuses an id that is not one", async () => {
   ]);
   await expect(a.getUser("..")).rejects.toMatchObject({ status: 404 });
   await expect(a.getUser("abc")).rejects.toMatchObject({ status: 404 });
-  expect(calls).toEqual([`/api/users/${U2.toUpperCase()}`]);
+  expect(calls).toEqual([`/api/admin/users/${U2.toUpperCase()}`]);
 });
