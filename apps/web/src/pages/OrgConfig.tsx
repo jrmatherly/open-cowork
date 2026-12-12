@@ -341,7 +341,10 @@ export function OrgConfig() {
                 commands, other providers or {"{env:…}"}. The server adds the
                 model provider's address and key, and the tools MCP entry when
                 MCP is enabled, for each user, and always sets enabled_providers
-                to ocw-llms, so a published enabled_providers has no effect.
+                to ocw-llms, so a published enabled_providers has no effect. A
+                published model (for example ocw-llms/claude-haiku-5-5) is also
+                the desktop app's default for new chats (desktops on the v2
+                engine), unless a workspace has its own default.
               </p>
               <ProblemAlert p={problem} where="editor" />
               <label>

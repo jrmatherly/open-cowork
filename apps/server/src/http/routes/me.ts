@@ -1,5 +1,10 @@
+import { getValidPublished } from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
+import {
+  OCW_DESKTOP_PROVIDER_ID,
+  OCW_PROVIDER_ID,
+} from "../../models/offered.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
 
@@ -69,7 +74,27 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet.
-  app.get("/v1/me/desktop-config", user, (c) => c.json({}));
+  app.get("/v1/me/desktop-config", user, async (c) => {
+    const row = await getValidPublished(deps.db, config.org.id, {
+      origin: config.publicUrl,
+    });
+    const model = (row?.config as { model?: unknown } | null)?.model;
+    const prefix = `${OCW_PROVIDER_ID}/`;
+    if (
+      typeof model !== "string" ||
+      !model.startsWith(prefix) ||
+      model.length === prefix.length
+    )
+      return c.json({});
+    // The desktop keys our provider by its list id, not ocw-llms; the published model is the CLI's default too.
+    return c.json({
+      defaultModel: {
+        providerID: OCW_DESKTOP_PROVIDER_ID,
+        modelID: model.slice(prefix.length),
+        source: "organization",
+      },
+    });
+  });
 
   // The desktop onboarding page fails on a 404 here (no fallback, unlike its other lists); we offer no marketplaces.
   app.get("/v1/marketplaces", user, (c) => c.json({ items: [] }));

@@ -1,4 +1,5 @@
 import { accepts, isSessionEnding } from "@open-cowork/contract";
+import { publish, saveDraft, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
@@ -181,6 +182,33 @@ forEachServerEngine(
       });
       expect(r.status).toBe(200);
       expect(await r.json()).toEqual({});
+    });
+
+    test("desktop-config serves the published org model as the desktop's default", async () => {
+      const publishConfig = (cfg: object) =>
+        withTx(db, async (t) => {
+          const { version } = await saveDraft(t, deps.config.org.id, cfg, U1);
+          await publish(t, deps.config.org.id, version, U1);
+        });
+      const get = () =>
+        json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        );
+      await publishConfig({ model: "ocw-llms/claude-haiku-5-5" });
+      expect(await get()).toEqual({
+        defaultModel: {
+          providerID: "lpr_ocw_llms",
+          modelID: "claude-haiku-5-5",
+          source: "organization",
+        },
+      });
+      await publishConfig({ model: "ocw-llms/" });
+      expect(await get()).toEqual({});
+      await publishConfig({});
+      expect(await get()).toEqual({});
     });
 
     test("bearer sign-out revokes; next /v1/me is session_revoked; admin host is 404", async () => {
