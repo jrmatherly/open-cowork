@@ -330,3 +330,28 @@ test("getUser reads one user and refuses an id that is not one", async () => {
   await expect(a.getUser("abc")).rejects.toMatchObject({ status: 404 });
   expect(calls).toEqual([`/api/admin/users/${U2.toUpperCase()}`]);
 });
+
+test("a key without the scope surfaces as PocketIdError 403 forbidden", async () => {
+  // Pocket ID v3.0.0 answers a key lacking users:read this way (authz, dto.ProblemDto).
+  const a = createPocketIdAdmin({
+    issuer: ISS,
+    apiKey: "k",
+    fetch: async () =>
+      Response.json(
+        {
+          title: "Forbidden",
+          status: 403,
+          detail: "forbidden",
+          code: "forbidden",
+        },
+        {
+          status: 403,
+          headers: { "content-type": "application/problem+json" },
+        },
+      ),
+  });
+  await expect(a.listUsers()).rejects.toMatchObject({
+    status: 403,
+    code: "forbidden",
+  });
+});
