@@ -52,6 +52,27 @@ describe("validateAutomation", () => {
       expect(ok({ schedule }), schedule).toBe(false);
   });
 
+  test("refuses out-of-range and unparseable schedules without throwing", () => {
+    for (const schedule of [
+      "60 * * * *",
+      "0 25 * * *",
+      "0 0 32 * *",
+      "0 0 * 13 *",
+      "*/0 * * * *",
+      "0 0 1-0 * *",
+      "0 0 30 2 *",
+      "toString",
+      "constructor",
+      "__proto__",
+      "*/999 * * * *",
+      "0 0 * * 0007",
+    ])
+      expect(
+        validateAutomation(base({ schedule }), offered),
+        schedule,
+      ).toMatchObject({ ok: false, error: { error: "invalid_request" } });
+  });
+
   test("accepts the standard descriptors and named days", () => {
     for (const schedule of [
       "@yearly",
@@ -91,7 +112,24 @@ describe("validateAutomation", () => {
   test("accepts UTC and Etc/UTC; rejects an unknown or Local time zone", () => {
     for (const timeZone of ["UTC", "Etc/UTC", "Europe/London"])
       expect(ok({ timeZone }), timeZone).toBe(true);
-    for (const timeZone of ["Mars/Base", "Local", "local", "", "../etc"])
+    for (const timeZone of [
+      "Asia/Kolkata",
+      "Etc/GMT+5",
+      "America/Argentina/Buenos_Aires",
+    ])
+      expect(ok({ timeZone }), timeZone).toBe(true);
+    for (const timeZone of [
+      "Mars/Base",
+      "Local",
+      "local",
+      "",
+      "../etc",
+      "utc",
+      "america/new_york",
+      "America/NEW_YORK",
+      "+05",
+      "+0530",
+    ])
       expect(ok({ timeZone }), timeZone).toBe(false);
   });
 
@@ -109,6 +147,12 @@ describe("validateAutomation", () => {
     expect(ok({ activeDeadlineSeconds: 7200 })).toBe(true);
     expect(ok({ prompt: "" })).toBe(false);
     expect(ok({ prompt: "x".repeat(16001) })).toBe(false);
+  });
+
+  test("names the field in a zod message", () => {
+    expect(validateAutomation(base({ enabled: "yes" }), offered)).toMatchObject(
+      { ok: false, error: { message: /^enabled: / } },
+    );
   });
 
   test("rejects a non-object and unknown keys", () => {

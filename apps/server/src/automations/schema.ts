@@ -19,21 +19,22 @@ const MONTHS = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)$/i;
 const DAYS = /^(sun|mon|tue|wed|thu|fri|sat)$/i;
 
 /**
- * Whether one field is something both Kubernetes and cron-parser read the same way: numbers, `*`,
- * ranges, lists and steps, `?` in the day fields, and names in the month and day-of-week fields.
- * It refuses cron-parser extensions Kubernetes rejects (`L`, `W`, `H`, `#`) and day-of-week 7.
+ * Whether one field is in a subset both Kubernetes and cron-parser read the same way: 1-2 digit
+ * numbers, `*`, ranges, lists and steps, `?` in the day fields, and names in the month and
+ * day-of-week fields. It refuses cron-parser extensions Kubernetes rejects (`L`, `W`, `H`, `#`)
+ * and day-of-week 7. Range limits are left to cron-parser (`validSchedule`).
  */
 function fieldOk(field: string, index: number): boolean {
   return field.split(",").every((part) => {
     const [range = "", step, extra] = part.split("/");
-    if (extra !== undefined || (step !== undefined && !/^\d+$/.test(step)))
+    if (extra !== undefined || (step !== undefined && !/^\d{1,2}$/.test(step)))
       return false;
     if (range === "*") return true;
     if (range === "?") return index === 2 || index === 4;
     const ends = range.split("-");
     if (ends.length > 2) return false;
     return ends.every((atom) => {
-      if (/^\d+$/.test(atom)) return index !== 4 || Number(atom) <= 6;
+      if (/^\d{1,2}$/.test(atom)) return index !== 4 || Number(atom) <= 6;
       return (
         (index === 3 && MONTHS.test(atom)) || (index === 4 && DAYS.test(atom))
       );
@@ -43,13 +44,16 @@ function fieldOk(field: string, index: number): boolean {
 
 /** The 5-field form of a schedule Kubernetes accepts, or null. */
 function standardFields(schedule: string): string | null {
-  const descriptor = DESCRIPTORS[schedule];
-  if (descriptor !== undefined) return descriptor;
+  if (Object.hasOwn(DESCRIPTORS, schedule))
+    return DESCRIPTORS[schedule] ?? null;
   const fields = schedule.trim().split(/\s+/);
   return fields.length === 5 && fields.every(fieldOk) ? fields.join(" ") : null;
 }
 
-/** The shortest gap between the next 50 fire times, in minutes, evaluated in `tz`. */
+/**
+ * The shortest gap between the next 50 fire times from 2026-01-01, in minutes, evaluated in `tz`.
+ * shortcut: a sample, so a rare short gap (a month boundary) can be missed; the 15-minute floor is a rate limit, not a guarantee.
+ */
 export function minIntervalMinutes(schedule: string, tz: string): number {
   const fields = standardFields(schedule);
   if (fields === null) throw new Error("unsupported schedule");
@@ -67,13 +71,34 @@ export function minIntervalMinutes(schedule: string, tz: string): number {
   return min / 60_000;
 }
 
+/**
+ * Kubernetes' form, and values cron-parser can schedule. This also refuses some schedules
+ * Kubernetes would take, such as `0 0 30 2 *` (a day that never comes) or overlapping lists.
+ */
+function validSchedule(schedule: string): boolean {
+  try {
+    minIntervalMinutes(schedule, "UTC");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An IANA zone name as Go's time.LoadLocation reads it: case-sensitive, no offsets, no `Local`.
+ * Intl is case-insensitive and takes offsets, so each part must start with an uppercase letter,
+ * and a name Intl resolves to itself must match its case exactly.
+ * shortcut: an alias Intl renames (Asia/Kolkata -> Asia/Calcutta) is not case-checked past its first letter; the CronJob apply refuses it.
+ */
 function validZone(tz: string): boolean {
-  if (/^local$/i.test(tz)) return false;
-  if (!tz.split("/").every((p) => /^[A-Za-z.\-_0-9+]{1,14}$/.test(p)))
+  if (tz === "Local") return false;
+  if (!tz.split("/").every((p) => /^[A-Z][A-Za-z.\-_0-9+]{0,13}$/.test(p)))
     return false;
   try {
-    new Intl.DateTimeFormat(undefined, { timeZone: tz });
-    return true;
+    const resolved = new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+    }).resolvedOptions().timeZone;
+    return resolved.toLowerCase() !== tz.toLowerCase() || resolved === tz;
   } catch {
     return false;
   }
@@ -86,9 +111,9 @@ export const AutomationInput = z.strictObject({
       /^[a-z0-9]([a-z0-9-]{0,36}[a-z0-9])?$/,
       "name must be 1-38 lowercase letters, digits or hyphens, starting and ending with a letter or digit",
     ),
-  schedule: z.string().refine((s) => standardFields(s) !== null, {
+  schedule: z.string().refine(validSchedule, {
     message:
-      "schedule must have 5 fields or be one of @yearly, @annually, @monthly, @weekly, @daily, @midnight, @hourly",
+      "schedule must be a valid 5-field cron expression or one of @yearly, @annually, @monthly, @weekly, @daily, @midnight, @hourly",
   }),
   timeZone: z
     .string()
@@ -127,7 +152,13 @@ export function validateAutomation(
 ): Result<AutomationInput, InvalidRequest> {
   const parsed = AutomationInput.safeParse(input);
   if (!parsed.success)
-    return invalid(parsed.error.issues.map((i) => i.message).join("; "));
+    return invalid(
+      parsed.error.issues
+        .map((i) =>
+          i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
+        )
+        .join("; "),
+    );
   const value = parsed.data;
   const model = bareModel(value.model);
   if (model === null || !offered.includes(model))
