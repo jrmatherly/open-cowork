@@ -30,6 +30,10 @@ const labelsOf = (a: AutomationRow) => ({
   "open-cowork.dev/owner": sha256(a.user_id).slice(0, 16),
 });
 
+const GITIGNORE_KEY = "open-cowork.dev/opencode-gitignore";
+const GITIGNORE =
+  "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n";
+
 const metadataOf = (a: AutomationRow, config: Config) => ({
   name: objectName(a),
   namespace: automationsOf(config).namespace,
@@ -104,7 +108,7 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
           activeDeadlineSeconds: a.active_deadline_seconds,
           // No ttlSecondsAfterFinished: it would delete Jobs before history reads them.
           template: {
-            metadata: { labels },
+            metadata: { labels, annotations: { [GITIGNORE_KEY]: GITIGNORE } },
             spec: {
               runtimeClassName: "gvisor",
               restartPolicy: "Never",
@@ -146,22 +150,46 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
                     capabilities: { drop: ["ALL"] },
                   },
                   // gVisor adds 32Mi per pod, so every container sets a memory limit.
+                  // OpenCode peaks near 630Mi (gVisor reads ~590Mi); three runs at 640Mi + 32Mi fit the 2Gi quota.
                   resources: {
-                    requests: { cpu: "250m", memory: "512Mi" },
+                    requests: { cpu: "250m", memory: "640Mi" },
                     limits: { memory: "1Gi" },
                   },
                   volumeMounts: [
                     { name: "data", mountPath: "/data" },
                     { name: "work", mountPath: "/work" },
                     { name: "tmp", mountPath: "/tmp" },
+                    { name: "config", mountPath: "/data/.config" },
+                    {
+                      name: "opencode-config",
+                      mountPath: "/data/.config/opencode",
+                      readOnly: true,
+                    },
                   ],
                 },
               ],
               volumes: [
-                // Each run installs about 191 MB of npm packages under HOME.
                 { name: "data", emptyDir: { sizeLimit: "2Gi" } },
                 { name: "work", emptyDir: { sizeLimit: "1Gi" } },
                 { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
+                // Without it the runtime makes /data/.config root-owned for the mount below,
+                // and tools a prompt runs could not write ~/.config.
+                { name: "config", emptyDir: { sizeLimit: "256Mi" } },
+                // OpenCode skips its per-run plugin npm install only when its config
+                // folder is unwritable, and crashes unless .gitignore is already there.
+                {
+                  name: "opencode-config",
+                  downwardAPI: {
+                    items: [
+                      {
+                        path: ".gitignore",
+                        fieldRef: {
+                          fieldPath: `metadata.annotations['${GITIGNORE_KEY}']`,
+                        },
+                      },
+                    ],
+                  },
+                },
               ],
             },
           },

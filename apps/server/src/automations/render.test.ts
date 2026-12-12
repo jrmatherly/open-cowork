@@ -71,12 +71,18 @@ test("cronjob is hardened and forbids overlap", () => {
   const c = pod?.containers[0];
   expect(c?.name).toBe("opencode");
   expect(c?.image).toBe(IMAGE);
-  expect(c?.resources?.requests).toEqual({ cpu: "250m", memory: "512Mi" });
+  expect(c?.resources?.requests).toEqual({ cpu: "250m", memory: "640Mi" });
   // A read-only root needs these: HOME is /data.
   expect(c?.volumeMounts).toEqual([
     { name: "data", mountPath: "/data" },
     { name: "work", mountPath: "/work" },
     { name: "tmp", mountPath: "/tmp" },
+    { name: "config", mountPath: "/data/.config" },
+    {
+      name: "opencode-config",
+      mountPath: "/data/.config/opencode",
+      readOnly: true,
+    },
   ]);
   expect(c?.securityContext).toMatchObject({
     readOnlyRootFilesystem: true,
@@ -103,6 +109,21 @@ test("cronjob is hardened and forbids overlap", () => {
     { name: "data", emptyDir: { sizeLimit: "2Gi" } },
     { name: "work", emptyDir: { sizeLimit: "1Gi" } },
     { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
+    { name: "config", emptyDir: { sizeLimit: "256Mi" } },
+    {
+      name: "opencode-config",
+      downwardAPI: {
+        items: [
+          {
+            path: ".gitignore",
+            fieldRef: {
+              fieldPath:
+                "metadata.annotations['open-cowork.dev/opencode-gitignore']",
+            },
+          },
+        ],
+      },
+    },
   ]);
   const job = cj.spec?.jobTemplate.spec;
   expect(job?.backoffLimit).toBe(0);
@@ -125,13 +146,22 @@ test("render puts automation-id on jobTemplate metadata", () => {
   }
 });
 
+test("the pod template carries the .gitignore text for the read-only OpenCode config folder", () => {
+  const tpl = renderCronJob(row(), config).spec?.jobTemplate.spec?.template;
+  expect(
+    tpl?.metadata?.annotations?.["open-cowork.dev/opencode-gitignore"],
+  ).toBe(
+    "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n",
+  );
+});
+
 // The namespace quota counts both: a container missing either is refused (FailedCreate on the Job only).
 test("every container sets a memory request and limit", () => {
   const pod = podOf(row());
   const all = [...(pod?.containers ?? []), ...(pod?.initContainers ?? [])];
   expect(all.length).toBeGreaterThan(0);
   for (const c of all) {
-    expect(c.resources?.requests?.memory).toBe("512Mi");
+    expect(c.resources?.requests?.memory).toBe("640Mi");
     expect(c.resources?.limits?.memory).toBe("1Gi");
   }
 });
