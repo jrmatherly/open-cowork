@@ -1,0 +1,118 @@
+import { describe, expect, test } from "vitest";
+import { minIntervalMinutes, validateAutomation } from "./schema.js";
+
+const offered = ["claude-sonnet-5-5", "m1"];
+const base = (extra: Record<string, unknown> = {}) => ({
+  name: "daily-digest",
+  schedule: "0 7 * * *",
+  timeZone: "UTC",
+  prompt: "Summarise my day",
+  model: "claude-sonnet-5-5",
+  enabled: true,
+  activeDeadlineSeconds: 1800,
+  ownerUserId: "u1",
+  ...extra,
+});
+const ok = (extra: Record<string, unknown>) =>
+  validateAutomation(base(extra), offered).ok;
+
+describe("validateAutomation", () => {
+  test("accepts a valid input and defaults the time zone to America/New_York", () => {
+    const { timeZone: _, ...noZone } = base();
+    expect(validateAutomation(noZone, offered)).toEqual({
+      ok: true,
+      value: { ...base(), timeZone: "America/New_York" },
+    });
+  });
+
+  test("rejects schedules more frequent than 15 minutes", () => {
+    expect(
+      validateAutomation(base({ schedule: "*/5 * * * *" }), offered),
+    ).toMatchObject({
+      ok: false,
+      error: { error: "invalid_request", message: /15 minutes/ },
+    });
+    expect(ok({ schedule: "*/15 * * * *" })).toBe(true);
+    expect(ok({ schedule: "0,10 * * * *" })).toBe(false);
+  });
+
+  test("rejects 6-field, 4-field, L, #, W, H and day-of-week 7", () => {
+    for (const schedule of [
+      "0 0 3 * * *",
+      "0 3 * *",
+      "0 3 L * *",
+      "0 3 * * 7",
+      "0 3 * * 1#2",
+      "0 3 15W * *",
+      "H 3 * * *",
+      "0 3 * * 5-7",
+      "@every 1h",
+      "@reboot",
+    ])
+      expect(ok({ schedule }), schedule).toBe(false);
+  });
+
+  test("accepts the standard descriptors and named days", () => {
+    for (const schedule of [
+      "@yearly",
+      "@annually",
+      "@monthly",
+      "@weekly",
+      "@daily",
+      "@midnight",
+      "@hourly",
+      "0 9 * * MON-FRI",
+      "30 2 1 JAN *",
+    ])
+      expect(ok({ schedule }), schedule).toBe(true);
+  });
+
+  test("accepts @daily and evaluates it in the given zone", () => {
+    expect(minIntervalMinutes("@daily", "America/New_York")).toBe(24 * 60);
+    expect(minIntervalMinutes("@midnight", "UTC")).toBe(24 * 60);
+    expect(minIntervalMinutes("*/15 * * * *", "Asia/Kolkata")).toBe(15);
+  });
+
+  test("rejects a model that is not offered", () => {
+    expect(validateAutomation(base({ model: "gpt-x" }), offered)).toMatchObject(
+      { ok: false, error: { message: /model/ } },
+    );
+  });
+
+  test("accepts both provider prefixes and stores the bare id", () => {
+    for (const model of ["lpr_ocw_llms/m1", "ocw-llms/m1", "m1"])
+      expect(validateAutomation(base({ model }), offered)).toMatchObject({
+        ok: true,
+        value: { model: "m1" },
+      });
+    expect(ok({ model: "other/m1" })).toBe(false);
+  });
+
+  test("accepts UTC and Etc/UTC; rejects an unknown or Local time zone", () => {
+    for (const timeZone of ["UTC", "Etc/UTC", "Europe/London"])
+      expect(ok({ timeZone }), timeZone).toBe(true);
+    for (const timeZone of ["Mars/Base", "Local", "local", "", "../etc"])
+      expect(ok({ timeZone }), timeZone).toBe(false);
+  });
+
+  test("rejects names that are not DNS-safe", () => {
+    for (const name of ["My Job", "my-job-", "-job", "a".repeat(39), ""])
+      expect(ok({ name }), name).toBe(false);
+    expect(ok({ name: "a" })).toBe(true);
+    expect(ok({ name: "a".repeat(38) })).toBe(true);
+  });
+
+  test("rejects deadlines outside 60..7200 and a bad prompt", () => {
+    expect(ok({ activeDeadlineSeconds: 59 })).toBe(false);
+    expect(ok({ activeDeadlineSeconds: 7201 })).toBe(false);
+    expect(ok({ activeDeadlineSeconds: 60.5 })).toBe(false);
+    expect(ok({ activeDeadlineSeconds: 7200 })).toBe(true);
+    expect(ok({ prompt: "" })).toBe(false);
+    expect(ok({ prompt: "x".repeat(16001) })).toBe(false);
+  });
+
+  test("rejects a non-object and unknown keys", () => {
+    expect(validateAutomation(null, offered).ok).toBe(false);
+    expect(ok({ extra: 1 })).toBe(false);
+  });
+});

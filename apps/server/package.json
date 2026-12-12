@@ -29,6 +29,7 @@
     "@kubernetes/client-node": "2.0.2",
     "@open-cowork/core": "workspace:*",
     "better-auth": "1.7.29",
+    "cron-parser": "5.10.7",
     "hono": "4.13.23",
     "oauth4webapi": "3.8.9",
     "zod": "4.6.7"

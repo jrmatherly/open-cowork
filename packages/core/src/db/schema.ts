@@ -353,6 +353,14 @@ export type AutomationsTable = {
   last_status: string | null;
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
+  org_id: string;
+  status: Generated<
+    "ok" | "suspended_no_key" | "suspended_access" | "invalid_model"
+  >;
+  status_reason: string | null;
+  mcp_token_id: string | null;
+  rendered_hash: string | null;
+  created_by: string | null;
 };
 
 /** At most one published version per org. */
