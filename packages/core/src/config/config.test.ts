@@ -382,6 +382,9 @@ const automationImage = `ghcr.io/anomalyco/opencode:1.18.33@sha256:${"a".repeat(
 test("automations is absent without OCW_AUTOMATION_IMAGE", () => {
   expect(loadConfig(base).automations).toBeUndefined();
   expect(
+    loadConfig({ ...base, OCW_AUTOMATION_IMAGE: "" }).automations,
+  ).toBeUndefined();
+  expect(
     loadConfig({ ...base, OCW_AUTOMATION_NAMESPACE: "auto" }).automations,
   ).toBeUndefined();
 });

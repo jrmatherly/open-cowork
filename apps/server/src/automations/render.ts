@@ -158,7 +158,7 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
                 // Each run installs about 191 MB of npm packages under HOME.
                 { name: "data", emptyDir: { sizeLimit: "2Gi" } },
                 { name: "work", emptyDir: { sizeLimit: "1Gi" } },
-                { name: "tmp", emptyDir: {} },
+                { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
               ],
             },
           },

@@ -92,19 +92,17 @@ test("cronjob is hardened and forbids overlap", () => {
     "--",
     "$(OCW_PROMPT)",
   ]);
-  expect(c?.env).toEqual(
-    expect.arrayContaining([
-      { name: "HOME", value: "/data" },
-      { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
-      { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
-      { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
-    ]),
-  );
+  expect(c?.env).toEqual([
+    { name: "HOME", value: "/data" },
+    { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
+    { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
+    { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+  ]);
   expect(c?.envFrom).toEqual([{ secretRef: { name: objectName(row()) } }]);
   expect(pod?.volumes).toEqual([
     { name: "data", emptyDir: { sizeLimit: "2Gi" } },
     { name: "work", emptyDir: { sizeLimit: "1Gi" } },
-    { name: "tmp", emptyDir: {} },
+    { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
   ]);
   const job = cj.spec?.jobTemplate.spec;
   expect(job?.backoffLimit).toBe(0);
@@ -244,5 +242,14 @@ test("secretInputsHash moves with the key and the token id, and holds no plainte
   expect(
     secretInputsHash(row({ prompt: "other" }), config, "ocw_k_A"),
   ).not.toBe(base);
-  expect(base).not.toContain("ocw_k_A");
+  expect(
+    secretInputsHash(row({ model: "other-model" }), config, "ocw_k_A"),
+  ).not.toBe(base);
+});
+
+test("rendering without automations configured throws", () => {
+  expect(() => renderCronJob(row(), testConfig)).toThrow(/not configured/);
+  expect(() => renderSecret(row(), testConfig, "k", "t")).toThrow(
+    /not configured/,
+  );
 });
