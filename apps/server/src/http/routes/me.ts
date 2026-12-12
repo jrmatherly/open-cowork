@@ -71,5 +71,8 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet.
   app.get("/v1/me/desktop-config", user, (c) => c.json({}));
 
+  // The desktop onboarding page fails on a 404 here (no fallback, unlike its other lists); we offer no marketplaces.
+  app.get("/v1/marketplaces", user, (c) => c.json({ items: [] }));
+
   return app;
 }

@@ -233,12 +233,29 @@ forEachServerEngine(
         "/v1/me/activation",
         "/v1/notifications?limit=20",
         "/v1/resources",
-        "/v1/marketplaces?status=active&limit=100",
       ]) {
         const r = await request(app, "GET", p, { host: PUBLIC, bearer: token });
         expect(r.status).toBe(404);
         expect(await r.json()).toEqual({ error: "not_found" });
       }
+    });
+
+    test("marketplaces is an empty list, so the desktop onboarding page loads", async () => {
+      const r = await request(
+        app,
+        "GET",
+        "/v1/marketplaces?status=active&limit=100",
+        {
+          host: PUBLIC,
+          bearer: token,
+        },
+      );
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ items: [] });
+      const anon = await request(app, "GET", "/v1/marketplaces", {
+        host: PUBLIC,
+      });
+      expect(anon.status).toBe(401);
     });
   },
   {
