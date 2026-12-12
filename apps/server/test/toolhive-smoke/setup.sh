@@ -3,7 +3,7 @@
 # Usage: apps/server/test/toolhive-smoke/setup.sh [toolhive_version]
 set -euo pipefail
 
-version=${1:-0.77.0}
+version=${1:-0.79.1}
 here=apps/server/test/toolhive-smoke
 
 # kind copies the host's proxy settings into the node; a proxy on the host's loopback is unreachable there.

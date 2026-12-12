@@ -3,8 +3,8 @@
 Checks what source alone cannot show about ToolHive's operator and vMCP, against open-cowork's real Cedar compiler, policy client and composite helper (P4 Task 14). It gates every ToolHive bump.
 
 ```sh
-apps/server/test/toolhive-smoke/setup.sh 0.77.0
-TOOLHIVE_VERSION=0.77.0 node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
+apps/server/test/toolhive-smoke/setup.sh 0.79.1
+TOOLHIVE_VERSION=0.79.1 node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
 # The token-exchange spike (P4 Task 15), on the same cluster:
 apps/server/test/toolhive-smoke/exchange/setup.sh
 node --experimental-strip-types apps/server/test/toolhive-smoke/exchange/run.ts

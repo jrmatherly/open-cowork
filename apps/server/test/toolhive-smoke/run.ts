@@ -11,7 +11,7 @@ import { replayDesktopProbe } from "./probe-replay.ts";
 const NS = "smoke";
 const HOST = "cowork.example.com";
 const PORT = Number(process.env.SMOKE_PORT ?? 18080);
-const VERSION = process.env.TOOLHIVE_VERSION ?? "0.77.0";
+const VERSION = process.env.TOOLHIVE_VERSION ?? "0.79.1";
 const AGENT = "/mcp/agent";
 const TOOLS = "/mcp/agent/connections/tools";
 
@@ -622,6 +622,7 @@ try {
       : `wrong names still allow: listed ${names.join(",")}, call ${call.status}`;
   });
 
+  // Measured only on 0.77.0, so every later version prints this until someone records it.
   if (VERSION !== "0.77.0") {
     console.log(
       "NOTE introspection_http_without_env: re-deploy without INSECURE_DISABLE_URL_VALIDATION by hand and record whether t-allow gets 200.",

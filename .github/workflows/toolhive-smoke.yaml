@@ -9,7 +9,7 @@ on:
     inputs:
       toolhive_version:
         description: ToolHive operator and CRD chart version
-        default: "0.77.0"
+        default: "0.79.1"
         required: true
   pull_request:
     paths:
@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      TOOLHIVE_VERSION: ${{ inputs.toolhive_version || '0.77.0' }}
+      TOOLHIVE_VERSION: ${{ inputs.toolhive_version || '0.79.1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
