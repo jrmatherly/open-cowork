@@ -54,7 +54,11 @@ const MODE_MANAGER = "open-cowork-mode";
 const isCode = (e: unknown, code: number) =>
   e instanceof ApiException && e.code === code;
 
-async function unless<T>(code: number, p: Promise<T>): Promise<T | null> {
+/** `p`, or null when it fails with HTTP `code`. */
+export async function unless<T>(
+  code: number,
+  p: Promise<T>,
+): Promise<T | null> {
   try {
     return await p;
   } catch (e) {

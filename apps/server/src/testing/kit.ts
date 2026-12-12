@@ -164,5 +164,6 @@ export function forEachServerEngine(
   );
 }
 
+export { FakeAutomationCluster } from "./fake-cluster.js";
 export { type RequestInit, request } from "./http.js";
 export { fakeBilling, fakeCpa } from "./models.js";

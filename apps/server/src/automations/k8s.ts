@@ -1,0 +1,187 @@
+import {
+  CoreV1Api,
+  type KubeConfig,
+  type KubernetesObject,
+  KubernetesObjectApi,
+  PatchStrategy,
+  type V1CronJob,
+  type V1Job,
+  type V1Secret,
+} from "@kubernetes/client-node";
+import { type ObjectApi, unless } from "../workspaces/kube.js";
+
+export interface AutomationCluster {
+  /** Server-side apply of the whole Secret as `open-cowork`, forced. */
+  applySecret(s: V1Secret): Promise<void>;
+  applyCronJob(c: V1CronJob): Promise<void>;
+  getCronJob(name: string): Promise<V1CronJob | null>;
+  /** The CronJob (Foreground, so its Jobs go first) and the Secret; NotFound is fine. */
+  deleteAll(name: string): Promise<void>;
+  /** Names of every CronJob open-cowork manages in the namespace. */
+  listManagedCronJobs(): Promise<string[]>;
+  createJob(j: V1Job): Promise<void>;
+  listJobs(automationId: string): Promise<V1Job[]>;
+  deleteJob(name: string): Promise<void>;
+  /** The last `maxBytes` of the Job pod's `opencode` log; empty when no container has started. */
+  readLog(jobName: string, maxBytes: number): Promise<string>;
+}
+
+export type AutomationObjectApi = ObjectApi & Pick<KubernetesObjectApi, "list">;
+export type PodLogApi = Pick<CoreV1Api, "readNamespacedPodLog">;
+
+type Kind = { apiVersion: string; kind: string };
+
+const MANAGER = "open-cowork";
+const CRONJOB = { apiVersion: "batch/v1", kind: "CronJob" };
+const JOB = { apiVersion: "batch/v1", kind: "Job" };
+const SECRET = { apiVersion: "v1", kind: "Secret" };
+
+/** The last `n` bytes of `s`. */
+export function tailBytes(s: string, n: number): string {
+  const b = Buffer.from(s);
+  return b.subarray(Math.max(0, b.length - n)).toString();
+}
+
+export class KubeAutomationCluster implements AutomationCluster {
+  readonly #api: AutomationObjectApi;
+  readonly #core: PodLogApi;
+  readonly #ns: string;
+
+  constructor(o: { api: AutomationObjectApi; core: PodLogApi; ns: string }) {
+    this.#api = o.api;
+    this.#core = o.core;
+    this.#ns = o.ns;
+  }
+
+  #ref(kind: Kind, name: string) {
+    return { ...kind, metadata: { name, namespace: this.#ns } };
+  }
+
+  async #apply(obj: object) {
+    await this.#api.patch(
+      obj as KubernetesObject,
+      undefined,
+      undefined,
+      MANAGER,
+      true,
+      PatchStrategy.ServerSideApply,
+    );
+  }
+
+  async #list<T extends KubernetesObject>(
+    kind: Kind,
+    labelSelector: string,
+  ): Promise<T[]> {
+    const r = await this.#api.list<T>(
+      kind.apiVersion,
+      kind.kind,
+      this.#ns,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      labelSelector,
+    );
+    return r.items;
+  }
+
+  #delete(kind: Kind, name: string, propagationPolicy?: string) {
+    return unless(
+      404,
+      this.#api.delete(
+        this.#ref(kind, name),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        propagationPolicy,
+      ),
+    );
+  }
+
+  applySecret(s: V1Secret) {
+    return this.#apply(s);
+  }
+
+  applyCronJob(c: V1CronJob) {
+    return this.#apply(c);
+  }
+
+  getCronJob(name: string) {
+    return unless(404, this.#api.read<V1CronJob>(this.#ref(CRONJOB, name)));
+  }
+
+  async deleteAll(name: string) {
+    await this.#delete(CRONJOB, name, "Foreground");
+    await this.#delete(SECRET, name);
+  }
+
+  async listManagedCronJobs() {
+    const items = await this.#list<V1CronJob>(
+      CRONJOB,
+      `app.kubernetes.io/managed-by=${MANAGER}`,
+    );
+    return items.flatMap((c) => c.metadata?.name ?? []);
+  }
+
+  async createJob(j: V1Job) {
+    await this.#api.create(j as KubernetesObject);
+  }
+
+  listJobs(automationId: string) {
+    return this.#list<V1Job>(
+      JOB,
+      `open-cowork.dev/automation-id=${automationId}`,
+    );
+  }
+
+  async deleteJob(name: string) {
+    // batch/v1 orphans a Job's pods by default.
+    await this.#delete(JOB, name, "Background");
+  }
+
+  async readLog(jobName: string, maxBytes: number) {
+    const pods = await this.#list(
+      { apiVersion: "v1", kind: "Pod" },
+      `batch.kubernetes.io/job-name=${jobName}`,
+    );
+    // The list is by name; an evicted pod's replacement is the newest.
+    const name = pods
+      .map((p) => p.metadata)
+      .sort(
+        (a, b) =>
+          new Date(a?.creationTimestamp ?? 0).getTime() -
+          new Date(b?.creationTimestamp ?? 0).getTime(),
+      )
+      .at(-1)?.name;
+    if (name === undefined) return "";
+    // 400 while the container is still waiting to start; 404 if the pod went after the list.
+    const log = await unless(
+      404,
+      unless(
+        400,
+        this.#core.readNamespacedPodLog({
+          name,
+          namespace: this.#ns,
+          container: "opencode",
+          tailLines: 2000,
+          // limitBytes keeps the first bytes, so it is only a cap; the tail is cut below.
+          limitBytes: 1 << 20,
+        }),
+      ),
+    );
+    return tailBytes(log ?? "", maxBytes);
+  }
+}
+
+/** The in-cluster client; open-cowork's Role in the automations namespace allows these calls. */
+export function kubeAutomationCluster(
+  kc: KubeConfig,
+  ns: string,
+): KubeAutomationCluster {
+  return new KubeAutomationCluster({
+    api: KubernetesObjectApi.makeApiClient(kc),
+    core: kc.makeApiClient(CoreV1Api),
+    ns,
+  });
+}
