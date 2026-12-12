@@ -317,22 +317,25 @@ test("workspaces reads _FILE variants and defaults idleMinutes 30, maxRunning 3,
     maxRunning: 3,
     storage: "10Gi",
   });
-  expect(
-    loadConfig({
-      ...base,
-      ...ws,
-      WORKSPACE_NAMESPACE: "ws",
-      WORKSPACE_IDLE_MINUTES: "10",
-      WORKSPACE_MAX_RUNNING: "5",
-      WORKSPACE_STORAGE: "20Gi",
-      PROMETHEUS_URL: "http://prom.observability.svc:9090",
-    }).workspaces,
-  ).toMatchObject({
+});
+
+test("workspaces ignores PROMETHEUS_URL", () => {
+  const cfg = loadConfig({
+    ...base,
+    ...ws,
+    WORKSPACE_NAMESPACE: "ws",
+    WORKSPACE_IDLE_MINUTES: "10",
+    WORKSPACE_MAX_RUNNING: "5",
+    WORKSPACE_STORAGE: "20Gi",
+    PROMETHEUS_URL: "http://prom.observability.svc:9090",
+  });
+  expect(cfg.workspaces).toEqual({
     namespace: "ws",
+    image: ws.WORKSPACE_IMAGE,
+    oidcClientId: ws.WORKSPACE_OIDC_CLIENT_ID,
     idleMinutes: 10,
     maxRunning: 5,
     storage: "20Gi",
-    prometheusUrl: "http://prom.observability.svc:9090",
   });
 });
 

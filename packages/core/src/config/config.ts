@@ -55,7 +55,6 @@ export type Config = {
     maxRunning: number;
     /** The request of a new workspace claim. */
     storage: string;
-    prometheusUrl?: string;
   };
 };
 
@@ -216,7 +215,6 @@ const schema = z
       .string()
       .regex(/^[1-9][0-9]*(Mi|Gi|Ti)$/)
       .default("10Gi"),
-    PROMETHEUS_URL: z.url({ protocol: /^https?$/ }).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.WORKSPACES_ENABLED === "true") {
@@ -340,9 +338,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             idleMinutes: v.WORKSPACE_IDLE_MINUTES,
             maxRunning: v.WORKSPACE_MAX_RUNNING,
             storage: v.WORKSPACE_STORAGE,
-            ...(v.PROMETHEUS_URL !== undefined && {
-              prometheusUrl: v.PROMETHEUS_URL,
-            }),
           }
         : undefined,
   };
