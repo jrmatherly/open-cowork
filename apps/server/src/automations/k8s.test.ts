@@ -187,7 +187,7 @@ test("readLog returns the last maxBytes of the newest pod's tailLines read", asy
     name: "auto-x-m1-abcde",
     namespace: "automations",
     container: "opencode",
-    tailLines: 2000,
+    tailLines: 500,
     limitBytes: 1 << 20,
   });
 });
@@ -222,5 +222,28 @@ test("the fake cluster's scheduled run copies jobTemplate labels onto the Job", 
   expect(job.metadata?.labels?.["open-cowork.dev/automation-id"]).toBe(ID);
   expect((await fake.listJobs(ID)).map((j) => j.metadata?.name)).toEqual([
     job.metadata?.name,
+  ]);
+});
+
+test("the fake keeps a CronJob's uid and deletes only the Jobs it owns", async () => {
+  const fake = new FakeAutomationCluster();
+  await fake.applyCronJob(renderCronJob(row, config));
+  const name = "auto-0f1e2d3c-daily-digest";
+  const uid = (await fake.getCronJob(name))?.metadata?.uid;
+  expect(uid).toBeTruthy();
+  await fake.applyCronJob(renderCronJob(row, config));
+  expect((await fake.getCronJob(name))?.metadata?.uid).toBe(uid);
+  const owned = fake.runScheduled(name);
+  expect(owned.metadata?.ownerReferences?.[0]).toMatchObject({
+    kind: "CronJob",
+    uid,
+    controller: true,
+  });
+  await fake.createJob({
+    metadata: { name: "stray", labels: owned.metadata?.labels },
+  });
+  await fake.deleteAll(name);
+  expect((await fake.listJobs(ID)).map((j) => j.metadata?.name)).toEqual([
+    "stray",
   ]);
 });

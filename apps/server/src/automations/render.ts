@@ -9,6 +9,9 @@ import {
 } from "../models/offered.js";
 import type { AutomationRow } from "./schema.js";
 
+/** The run container; the log read names it. */
+export const CONTAINER = "opencode";
+
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** 52 chars at most (38-char name), so a manual Job's suffix keeps Job names within 63. */
@@ -116,7 +119,7 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
               },
               containers: [
                 {
-                  name: "opencode",
+                  name: CONTAINER,
                   image: automationsOf(config).image,
                   workingDir: "/work",
                   // `--` keeps a prompt starting with `-` from being read as a flag.

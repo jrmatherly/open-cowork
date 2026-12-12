@@ -1,4 +1,5 @@
 // Vitest-free, like testing/models.ts.
+import { randomUUID } from "node:crypto";
 import type { V1CronJob, V1Job, V1Secret } from "@kubernetes/client-node";
 import { type AutomationCluster, tailBytes } from "../automations/k8s.js";
 
@@ -21,26 +22,38 @@ export class FakeAutomationCluster implements AutomationCluster {
     this.secrets.set(nameOf(s), structuredClone(s));
   }
 
+  /** Keeps the uid across re-applies, as the API server does. */
   async applyCronJob(c: V1CronJob) {
     this.ops.push(`applyCronJob ${nameOf(c)}`);
-    this.cronJobs.set(nameOf(c), structuredClone(c));
+    const uid = this.cronJobs.get(nameOf(c))?.metadata?.uid ?? randomUUID();
+    const stored = structuredClone(c);
+    stored.metadata = { ...stored.metadata, uid };
+    this.cronJobs.set(nameOf(c), stored);
   }
 
   async getCronJob(name: string) {
     return structuredClone(this.cronJobs.get(name)) ?? null;
   }
 
+  /** Jobs go only when the CronJob owns them, as the garbage collector decides. */
   async deleteAll(name: string) {
     this.ops.push(`deleteAll ${name}`);
-    const id = idOf(this.cronJobs.get(name) ?? {});
+    const uid = this.cronJobs.get(name)?.metadata?.uid;
     this.cronJobs.delete(name);
     this.secrets.delete(name);
     for (const [n, j] of this.jobs)
-      if (id && idOf(j) === id) this.jobs.delete(n);
+      if (uid && j.metadata?.ownerReferences?.some((o) => o.uid === uid))
+        this.jobs.delete(n);
   }
 
   async listManagedCronJobs() {
-    return [...this.cronJobs.keys()];
+    return [...this.cronJobs.values()]
+      .filter(
+        (c) =>
+          c.metadata?.labels?.["app.kubernetes.io/managed-by"] ===
+          "open-cowork",
+      )
+      .map(nameOf);
   }
 
   async createJob(j: V1Job) {
@@ -63,7 +76,7 @@ export class FakeAutomationCluster implements AutomationCluster {
     return tailBytes(this.logs.get(jobName) ?? "", maxBytes);
   }
 
-  /** What the CronJob controller does on a schedule: a Job with the template's labels and annotations. */
+  /** What the CronJob controller does on a schedule: a Job it owns, with the template's labels and annotations. */
   runScheduled(cronJobName: string): V1Job {
     const cj = this.cronJobs.get(cronJobName);
     if (cj === undefined) throw new Error(`no CronJob ${cronJobName}`);
@@ -76,6 +89,15 @@ export class FakeAutomationCluster implements AutomationCluster {
         namespace: cj.metadata?.namespace,
         labels: { ...t?.metadata?.labels },
         annotations: { ...t?.metadata?.annotations },
+        ownerReferences: [
+          {
+            apiVersion: "batch/v1",
+            kind: "CronJob",
+            name: cronJobName,
+            uid: cj.metadata?.uid ?? "",
+            controller: true,
+          },
+        ],
       },
       spec: structuredClone(t?.spec),
     };

@@ -9,6 +9,7 @@ import {
   type V1Secret,
 } from "@kubernetes/client-node";
 import { type ObjectApi, unless } from "../workspaces/kube.js";
+import { CONTAINER } from "./render.js";
 
 export interface AutomationCluster {
   /** Server-side apply of the whole Secret as `open-cowork`, forced. */
@@ -163,9 +164,9 @@ export class KubeAutomationCluster implements AutomationCluster {
         this.#core.readNamespacedPodLog({
           name,
           namespace: this.#ns,
-          container: "opencode",
-          tailLines: 2000,
-          // limitBytes keeps the first bytes, so it is only a cap; the tail is cut below.
+          container: CONTAINER,
+          // limitBytes keeps the first bytes of this window, so the window stays small enough that it rarely bites.
+          tailLines: 500,
           limitBytes: 1 << 20,
         }),
       ),
