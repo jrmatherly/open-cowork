@@ -7,7 +7,7 @@ export type PocketUser = {
   groups: { id: string; name: string; friendlyName: string }[];
 };
 
-/** Pocket ID's admin API. The only code that knows its URLs. */
+/** Pocket ID's admin API (v3: under `/api/admin`). The only code that knows its URLs. */
 export interface PocketIdAdmin {
   listUsers(): Promise<PocketUser[]>;
   listGroups(): Promise<PocketGroup[]>;
@@ -90,7 +90,7 @@ export const USER_ID =
 
 function userPath(userId: string): string {
   if (!USER_ID.test(userId)) throw new PocketIdError(404);
-  return `/api/users/${userId}`;
+  return `/api/admin/users/${userId}`;
 }
 
 export function createPocketIdAdmin(opts: {
@@ -171,7 +171,7 @@ export function createPocketIdAdmin(opts: {
 
   return {
     async listUsers() {
-      return (await listAll<UserDto>("/api/users")).map(toUser);
+      return (await listAll<UserDto>("/api/admin/users")).map(toUser);
     },
     async getUser(userId) {
       return toUser(
@@ -179,18 +179,20 @@ export function createPocketIdAdmin(opts: {
       );
     },
     async listGroups() {
-      return (await listAll<PocketGroup>("/api/user-groups")).map((g) => ({
-        id: g.id,
-        name: g.name,
-        friendlyName: g.friendlyName,
-      }));
+      return (await listAll<PocketGroup>("/api/admin/user-groups")).map(
+        (g) => ({
+          id: g.id,
+          name: g.name,
+          friendlyName: g.friendlyName,
+        }),
+      );
     },
     async createUser(u) {
       // Pocket ID stores displayName as sent, with no default; its own admin
       // form sends the full name, and its user list shows it.
       const displayName = `${u.firstName} ${u.lastName}`.trim();
       const created = await call<{ id?: unknown } | undefined>(
-        new URL("/api/users", opts.issuer),
+        new URL("/api/admin/users", opts.issuer),
         { method: "POST", body: JSON.stringify({ ...u, displayName }) },
       );
       // A lost insert race can answer 201 with an empty user; a non-UUID id could never be edited later.
