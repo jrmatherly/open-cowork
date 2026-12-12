@@ -8,6 +8,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 type SpendWindow = { usedPercent: number; resetsAt: string | null };
 type BudgetStatus = {
@@ -321,7 +322,7 @@ export function Keys() {
           {data.users.length === 0 ? (
             <p>No one holds a model key yet</p>
           ) : (
-            <table aria-label="Model keys">
+            <ScrollTable label="Model keys">
               <thead>
                 <tr>
                   <th>Email</th>
@@ -386,7 +387,7 @@ export function Keys() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
 
           <form aria-label="Override for any user" onSubmit={overrideAny}>

@@ -89,7 +89,6 @@ apps/web/src/api/client.ts | apps/web/src/api/client.ts | adapted
 apps/web/src/pages/Shell.tsx | apps/web/src/pages/Shell.tsx | adapted
 apps/web/src/pages/Shell.test.tsx | apps/web/src/pages/Shell.test.tsx | adapted
 apps/web/src/pages/NotFound.tsx | apps/web/src/pages/NotFound.tsx | adapted
-apps/web/src/styles.css | apps/web/src/styles.css | verbatim
 apps/web/src/test-render.tsx | apps/web/src/assistant/test-render.tsx | verbatim
 apps/web/src/pages/Audit.tsx | apps/web/src/pages/Audit.tsx | adapted
 apps/web/src/pages/audit-line.ts | apps/web/src/pages/Audit.tsx | adapted

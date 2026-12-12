@@ -9,6 +9,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 // The JSON of core's OrgConfigVersion and the server's 422 details.
 type Version = {
@@ -393,7 +394,7 @@ export function OrgConfig() {
             {versions.length === 0 ? (
               <p>No versions yet</p>
             ) : (
-              <table aria-label="Org config versions">
+              <ScrollTable label="Org config versions">
                 <thead>
                   <tr>
                     <th>Version</th>
@@ -439,7 +440,7 @@ export function OrgConfig() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ScrollTable>
             )}
           </section>
           {view !== null && (

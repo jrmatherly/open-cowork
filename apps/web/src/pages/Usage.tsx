@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { errorText } from "../api/admin";
 import { api } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 type UsageRow = {
   day: string;
@@ -181,7 +182,7 @@ export function Usage() {
             Total: {cost(total)} · {n(total.inTok)} in · {n(total.outTok)} out
           </output>
           {rows.length === 0 && <p>No usage in this range</p>}
-          <table aria-label="Usage">
+          <ScrollTable label="Usage">
             <thead>
               <tr>
                 <th>{GROUPS[groupBy].name}</th>
@@ -210,7 +211,7 @@ export function Usage() {
                 );
               })}
             </tbody>
-          </table>
+          </ScrollTable>
         </>
       )}
     </main>

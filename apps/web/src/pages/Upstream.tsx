@@ -8,6 +8,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 // The JSON of P4's ProviderAdminView and UpstreamConnectionAdminView (`upstream/admin.ts`).
 type Provider = {
@@ -291,7 +292,7 @@ export function Upstream() {
       ) : (
         <>
           <h2>Providers</h2>
-          <table aria-label="Providers">
+          <ScrollTable label="Providers">
             <thead>
               <tr>
                 <th>Provider</th>
@@ -412,7 +413,7 @@ export function Upstream() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScrollTable>
 
           {editingProvider !== null && (
             <form
@@ -502,7 +503,7 @@ export function Upstream() {
           {connections === null ? null : connections.length === 0 ? (
             <p>No one has connected an upstream account yet</p>
           ) : (
-            <table aria-label="Connections">
+            <ScrollTable label="Connections">
               <thead>
                 <tr>
                   <th>User</th>
@@ -569,7 +570,7 @@ export function Upstream() {
                   );
                 })}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
         </>
       )}

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 // The JSON of P8's AutomationView, AutomationDetail and RunView (P8 Tasks 5 and 7), and P4's UserConnectionView.
 type Status = "ok" | "suspended_no_key" | "suspended_access" | "invalid_model";
@@ -503,7 +504,7 @@ export function Automations() {
           {list.length === 0 ? (
             <p>No automations yet</p>
           ) : (
-            <table aria-label="Automations">
+            <ScrollTable label="Automations">
               <thead>
                 <tr>
                   <th>Name</th>
@@ -550,7 +551,7 @@ export function Automations() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
 
           {editing !== null && (
@@ -596,7 +597,7 @@ export function Automations() {
               ) : panel.runs.length === 0 ? (
                 <p>No runs yet</p>
               ) : (
-                <table aria-label={`Runs of ${panel.a.name}`}>
+                <ScrollTable label={`Runs of ${panel.a.name}`}>
                   <thead>
                     <tr>
                       <th>Job</th>
@@ -625,7 +626,7 @@ export function Automations() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ScrollTable>
               )}
               {panel.log !== null && (
                 <>
@@ -646,7 +647,7 @@ export function Automations() {
                 ) : panel.connections.length === 0 ? (
                   <p>The owner has no connected services</p>
                 ) : (
-                  <table aria-label={`Services of ${panel.a.name}`}>
+                  <ScrollTable label={`Services of ${panel.a.name}`}>
                     <thead>
                       <tr>
                         <th>Service</th>
@@ -675,7 +676,7 @@ export function Automations() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ScrollTable>
                 )}
               </section>
               <button type="button" className="secondary" onClick={closePanel}>

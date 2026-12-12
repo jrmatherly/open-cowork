@@ -7,6 +7,7 @@ import {
 } from "react";
 import { errorText, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 type ClientKind = "desktop" | "cli" | "workspace" | "automation";
 type Grant = {
@@ -443,7 +444,7 @@ export function McpGrants() {
           {listed.length === 0 ? (
             <p>No grants yet</p>
           ) : (
-            <table aria-label="Grants">
+            <ScrollTable label="Grants">
               <thead>
                 <tr>
                   <th>Subject</th>
@@ -483,7 +484,7 @@ export function McpGrants() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
           <form
             aria-label="Add a grant"
@@ -633,7 +634,7 @@ export function McpGrants() {
             </section>
           )}
           <h2>Versions</h2>
-          <table aria-label="Policy versions">
+          <ScrollTable label="Policy versions">
             <thead>
               <tr>
                 <th>Version</th>
@@ -682,7 +683,7 @@ export function McpGrants() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScrollTable>
           <form aria-label="Test as user" onSubmit={testAsUser}>
             <fieldset>
               <legend>Test as user</legend>

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 // The JSON of P7's WorkspaceView and the GET /api/admin/workspaces body (P7 Task 10).
 type State = "absent" | "suspended" | "starting" | "ready" | "full" | "revoked";
@@ -230,7 +231,7 @@ export function Workspaces() {
           {data.workspaces.length === 0 ? (
             <p>No one has a workspace yet</p>
           ) : (
-            <table aria-label="Workspaces">
+            <ScrollTable label="Workspaces">
               <thead>
                 <tr>
                   <th>User</th>
@@ -287,7 +288,7 @@ export function Workspaces() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
         </>
       )}

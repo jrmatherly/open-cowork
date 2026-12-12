@@ -80,6 +80,8 @@ export function Shell({ nav }: { nav: ReactNode }) {
   return (
     <MeContext value={state.me}>
       <header className="top">
+        {/* new code: the product name above the navigation. */}
+        <p className="brand">Open CoWork admin</p>
         <nav aria-label="Main">
           <ul>{nav}</ul>
         </nav>

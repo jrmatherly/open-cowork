@@ -7,6 +7,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus } from "../api/admin";
 import { api, post } from "../api/client";
+import { ScrollTable } from "./ScrollTable";
 
 type User = {
   id: string;
@@ -193,7 +194,7 @@ export function Users() {
       ) : users.length === 0 ? (
         <p>{shown === "" ? "No users synced yet" : "No users match"}</p>
       ) : (
-        <table>
+        <ScrollTable label="Users">
           <thead>
             <tr>
               <th>Email</th>
@@ -232,7 +233,7 @@ export function Users() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </ScrollTable>
       )}
       {next !== null && (
         <button

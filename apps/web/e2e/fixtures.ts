@@ -36,14 +36,19 @@ export async function signIn(
   await page.waitForURL(`${base}${next}`);
 }
 
-/** No axe violations, and no sideways scroll. */
+/** No axe violations and no sideways scroll, at the current size and at a phone's width. */
 export async function expectAccessible(page: Page): Promise<void> {
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
+  const size = page.viewportSize();
+  for (const width of [size?.width ?? 1280, 390]) {
+    await page.setViewportSize({ width, height: size?.height ?? 720 });
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+  if (size !== null) await page.setViewportSize(size);
 }
 
 /** The default budget both specs PUT to /api/admin/budgets/default. */

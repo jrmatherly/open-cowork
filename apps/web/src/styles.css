@@ -1,30 +1,27 @@
-/* Copied from AI-OS-MultiUser apps/web/src/styles.css @ ff1417a8 (verbatim).
-   Copyright (c) 2026 Nate Herk. MIT License; see NOTICE. */
+/* The admin portal's theme. It styles the pages' own elements (tables,
+   fieldsets, labels, status lines), so the pages carry almost no classes.
+   The CSP allows only same-origin stylesheets: no web fonts, no inline styles. */
+
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --fg: #1a1a1a;
-  --muted: #555555;
-  --border: #c8c8c8;
-  --accent: #1d4ed8;
-  --on-accent: #ffffff;
-  --error: #b91c1c;
-  --mark: #fde68a;
+  --bg: light-dark(#f5f6f8, #0e1014);
+  --surface: light-dark(#ffffff, #161920);
+  --subtle: light-dark(#f0f2f5, #1c2029);
+  --fg: light-dark(#14171c, #e7e9ed);
+  --muted: light-dark(#5a6270, #9ba3b0);
+  --border: light-dark(#dcdfe5, #2a2f3a);
+  /* Form controls need 3:1 against their background (WCAG 1.4.11); dividers don't. */
+  --control-border: light-dark(#868d9a, #646c7a);
+  --accent: light-dark(#2b59c3, #86a8ff);
+  --accent-soft: light-dark(#e8eefc, #1d2740);
+  --on-accent: light-dark(#ffffff, #0b1530);
+  --error: light-dark(#b42318, #ff8f85);
+  --mark: light-dark(#fde68a, #5c4a00);
+  --radius: 8px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
   line-height: 1.5;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121212;
-    --fg: #ececec;
-    --muted: #b0b0b0;
-    --border: #4a4a4a;
-    --accent: #8ab4ff;
-    --on-accent: #0b1a33;
-    --error: #ff8a8a;
-    --mark: #5c4a00;
-  }
 }
 
 * {
@@ -41,204 +38,45 @@ a {
   color: var(--accent);
 }
 
-main.narrow {
-  max-width: 28rem;
-  margin: 3rem auto;
-  padding: 0 1rem;
-}
-
-main.wide {
-  max-width: 60rem;
-  margin: 2rem auto;
-  padding: 0 1rem;
-}
-
-form {
-  display: grid;
-  gap: 1rem;
-}
-
-label {
-  display: grid;
-  gap: 0.25rem;
-  font-weight: 600;
-}
-
-button {
-  font: inherit;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--on-accent);
-  cursor: pointer;
-}
-
-button.secondary {
-  background: transparent;
-  color: var(--accent);
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.hint {
-  margin: -0.75rem 0 0;
-  color: var(--muted);
-  font-size: 0.9rem;
+h1 {
+  margin: 0 0 1.25rem;
+  font-size: 1.6rem;
+  line-height: 1.25;
 }
 
-.error {
-  color: var(--error);
-}
-
-.warning {
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--error);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--error) 8%, var(--bg));
-}
-
-.scopes {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0;
-  list-style: none;
-}
-
-.check {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  font-weight: normal;
-}
-
-.providers {
-  display: grid;
-  gap: 0.5rem;
-  margin: 1.5rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.providers button {
-  width: 100%;
-}
-
-header.top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1.5rem;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
-header.top ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-header.top a.active {
-  font-weight: 700;
-}
-
-input,
-textarea {
-  width: 100%;
-  font: inherit;
-  font-weight: normal;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
-}
-
-textarea {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.9rem;
-  resize: vertical;
-}
-
-.check input {
-  width: auto;
-  margin: 0.3rem 0 0;
+h2 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.15rem;
 }
 
 h1,
 h2,
 label,
-header.top a,
 p[role="status"],
 p[role="alert"] {
   overflow-wrap: anywhere;
 }
 
-a.button {
-  display: inline-block;
-  padding: 0.5rem 1rem;
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--on-accent);
-  text-decoration: none;
+code,
+pre,
+textarea {
+  font-family: var(--mono);
+  font-size: 0.875rem;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-}
-
-.crumb,
-.meta,
-.path {
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.crumb {
-  margin-bottom: 0;
-}
-
-.path,
-.meta {
+/* Wrapped, not scrolled: a scroll box with nothing to focus fails keyboard users. */
+pre {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-ul.notes {
-  margin: 1rem 0;
-  padding: 0;
-  list-style: none;
-}
-
-ul.notes li {
-  display: grid;
-  gap: 0.125rem;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--border);
-}
-
-ul.notes li a {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.snippet {
-  margin: 0.25rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--subtle);
 }
 
 mark {
@@ -246,313 +84,378 @@ mark {
   color: inherit;
 }
 
-form.search {
-  grid-template-columns: 1fr auto;
-  align-items: end;
-}
+/* Frame: a sidebar on a wide screen, a scrolling top bar on a narrow one. */
 
-.editor {
-  display: grid;
-  gap: 1.5rem;
-}
-
-@media (min-width: 60rem) {
-  main.wide:has(.editor) {
-    max-width: 90rem;
-  }
-
-  .editor {
-    grid-template-columns: 1fr 1fr;
-    align-items: start;
-  }
-}
-
-.panel {
-  padding: 0 1rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  min-width: 0;
-}
-
-.panel h2,
-.panel h3 {
-  font-size: 1rem;
-  color: var(--muted);
-}
-
-.notice {
-  padding: 0 1rem;
-  border: 1px solid var(--error);
-  border-radius: 6px;
-}
-
-.markdown {
-  overflow-wrap: anywhere;
-}
-
-.markdown pre {
-  overflow-x: auto;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.markdown table {
-  display: block;
-  overflow-x: auto;
-  border-collapse: collapse;
-}
-
-/* A cell broken anywhere reads one letter to a line on a phone; the table scrolls instead. */
-.markdown th,
-.markdown td {
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--border);
-  overflow-wrap: normal;
-}
-
-.markdown .plain,
-.markdown.plain {
-  white-space: pre-wrap;
-}
-
-.markdown blockquote {
-  margin-left: 0;
-  padding-left: 1rem;
-  border-left: 3px solid var(--border);
-  color: var(--muted);
-}
-
-section + section {
-  margin-top: 2rem;
-}
-
-.markdown input {
-  width: auto;
-}
-
-.notice,
-main > .panel {
-  margin-bottom: 1.5rem;
-}
-
-nav.personal {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.5rem;
-  padding: 0.5rem 1rem;
+header.top {
   border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
-/* Above any page's main, so it keeps its own side gutter. */
-.notice.unseen {
-  margin: 1rem;
-}
-
-nav.personal p {
+header.top .brand {
   margin: 0;
-  font-weight: 600;
-}
-
-nav.personal ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-nav.personal a.active {
+  padding: 0.75rem 1rem 0;
   font-weight: 700;
 }
 
-svg.lock {
-  width: 1em;
-  height: 1em;
-  vertical-align: -0.125em;
-}
-
-ol.codes {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 1.05rem;
-  line-height: 1.8;
-}
-
-ul.people,
-ul.activity {
-  margin: 1rem 0;
-  padding: 0;
+header.top ul {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  overflow-x: auto;
   list-style: none;
 }
 
-ul.people > li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--border);
-}
-
-ul.people .name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-ul.people .meta {
-  flex: 1 1 12rem;
-}
-
-/* An app's name, details and scopes, beside its button. */
-ul.people .connection {
-  flex: 1 1 16rem;
-}
-
-ul.activity li {
-  padding: 0.375rem 0;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-
-/* Otherwise it is as wide as its longest option, such as a long email. As a
-   grid item, it needs min-width too, or its content minimum beats max-width. */
-select {
-  min-width: 0;
-  max-width: 100%;
-  font: inherit;
-  font-weight: normal;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
+header.top a {
+  display: block;
+  padding: 0.4rem 0.7rem;
   border-radius: 6px;
-  background: var(--bg);
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+header.top a:hover {
+  background: var(--subtle);
   color: var(--fg);
 }
 
-p.secret {
-  display: grid;
-  gap: 0.25rem;
+header.top a.active {
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 600;
 }
 
-p.secret code {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-weight: normal;
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-
-/* An approval: every value keeps its whitespace, and marks show where it is. */
-.approval {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-section.approval {
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-/* What the assistant sent, set apart from the page's own sentences. */
-.approval .value {
-  font-family: ui-monospace, monospace;
-}
-
-.approval ol.diff {
-  padding: 0;
-  list-style: none;
-}
-
-.approval .added {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
-}
-
-.approval .removed {
-  background: color-mix(in srgb, var(--error) 8%, var(--bg));
-}
-
-.approval .sign {
-  display: inline-block;
-  width: 2ch;
-}
-
-.approval .ws {
-  outline: 1px dotted var(--muted);
-}
-
-.approval [data-mark]::before {
-  content: attr(data-mark);
-  color: var(--muted);
-}
-
-.approval .buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-/* The assistant page: the conversations beside the open one on a wide screen. */
-@media (min-width: 60rem) {
-  main.chat {
+@media (min-width: 64rem) {
+  #root:has(> header.top) {
     display: grid;
-    grid-template-columns: 14rem minmax(0, 1fr);
-    gap: 0 2rem;
+    grid-template-columns: 15rem minmax(0, 1fr);
     align-items: start;
   }
 
-  main.chat h1 {
-    grid-column: 1 / -1;
+  /* Sticky only here: on a phone a sticky bar would cover the field that has focus. */
+  header.top {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  header.top .brand {
+    padding: 1.25rem 1.25rem 0.75rem;
+  }
+
+  header.top ul {
+    flex-direction: column;
+    padding: 0.25rem 0.75rem;
+    overflow: visible;
   }
 }
 
-nav.chats ul {
+main.wide {
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+/* Space between stacked blocks; zero specificity, so headings keep their own margins. */
+:where(main.wide, main.wide section) > * + * {
+  margin-top: 1rem;
+}
+
+main.narrow {
+  max-width: 28rem;
+  margin: 3rem auto;
+  padding: 0 1rem;
+}
+
+@media (max-width: 40rem) {
+  main.wide {
+    padding: 1.25rem 1rem 3rem;
+  }
+}
+
+/* Controls. */
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* In a form, a button keeps its own width; the next one shares its row. */
+:is(form, fieldset) > button {
+  flex: 0 0 auto;
+}
+
+/* Row actions: small buttons side by side. */
+td > button {
+  min-height: 1.9rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.875rem;
+}
+
+td > button + button {
+  margin-left: 0.375rem;
+}
+
+button:hover {
+  filter: brightness(1.08);
+}
+
+button.secondary,
+button[aria-pressed="false"] {
+  border-color: var(--control-border);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+button.secondary:hover,
+button[aria-pressed="false"]:hover {
+  border-color: var(--accent);
+  filter: none;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+  filter: none;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-weight: normal;
+}
+
+textarea {
+  resize: vertical;
+}
+
+/* A single-line field reads better at a bounded width; textareas take the full row. */
+input,
+select {
+  max-width: 40rem;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--accent);
+  outline-offset: 0;
+}
+
+/* Forms: each field takes a full row; buttons that follow each other share one. */
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 0.5rem;
+}
+
+:is(form, fieldset) > * {
+  flex: 1 1 100%;
+}
+
+label {
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 600;
+}
+
+label:has(> input:is([type="checkbox"], [type="radio"])),
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: normal;
+}
+
+label > input:is([type="checkbox"], [type="radio"]) {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 0.5rem;
+  min-width: 0;
+  margin-inline: 0;
+  padding: 1rem 1.25rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+legend {
+  padding: 0 0.375rem;
+  font-weight: 600;
+}
+
+fieldset fieldset {
+  gap: 0.5rem;
+  background: transparent;
+}
+
+/* A group of toggle buttons, such as Usage's group-by: one tight row. */
+fieldset:has(> button[aria-pressed]) {
+  gap: 0.375rem;
+}
+
+.hint {
+  margin: -0.5rem 0 0;
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: normal;
+}
+
+/* Tables. */
+
+table {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border-spacing: 0;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+th,
+td {
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+  vertical-align: middle;
+}
+
+thead th {
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+/* anywhere, so long emails and ids wrap and row actions stay in view on a laptop. */
+td,
+tbody th {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+/* The row-actions cell: as narrow as its buttons. */
+td:has(> button) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+tbody tr:hover :is(td, th) {
+  background: var(--subtle);
+}
+
+/* ScrollTable's box: a wide table scrolls here, never the page. */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius);
+}
+
+/* Messages. */
+
+p[role="status"],
+p[role="alert"],
+.warning {
+  padding: 0.6rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+p[role="alert"],
+.warning {
+  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+  background: color-mix(in srgb, var(--error) 8%, var(--surface));
+}
+
+.error {
+  color: var(--error);
+}
+
+/* Lists. */
+
+.scopes {
+  display: grid;
+  margin: 0;
+  gap: 0.5rem;
   padding: 0;
   list-style: none;
 }
 
-nav.chats li {
-  padding: 0.25rem 0;
-  overflow-wrap: anywhere;
-}
-
-nav.chats a.active {
-  font-weight: 700;
-}
-
-.transcript h2,
-.waiting > h2 {
-  margin-bottom: 0.25rem;
-  font-size: 1rem;
-  color: var(--muted);
-}
-
-.transcript .prompt {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.transcript .tool {
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.waiting {
-  display: grid;
-  gap: 0.75rem;
+ul.activity {
   margin: 1rem 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  list-style: none;
 }
 
-/* The administrator's line keeps its line breaks and is never read as markup. */
-.notice .operator {
-  white-space: pre-wrap;
+ul.activity:empty {
+  display: none;
+}
+
+ul.activity li {
+  padding: 0.5rem 0.9rem;
   overflow-wrap: anywhere;
 }
 
-/* A skill version's buttons, each with the sentence on what it does. */
-.approval .decision {
-  flex: 1 1 16rem;
+ul.activity li + li {
+  border-top: 1px solid var(--border);
+}
+
+output {
+  display: block;
+}
+
+form > h2 {
+  margin: 0.5rem 0 0;
+}
+
+ins {
+  background: color-mix(in srgb, light-dark(#18794e, #6fd3a0) 18%, transparent);
+  text-decoration: none;
+}
+
+del {
+  background: color-mix(in srgb, var(--error) 14%, transparent);
 }
