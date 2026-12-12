@@ -454,7 +454,11 @@ export function createWorkspaceService(
       );
       return true;
     });
-    if (!admitted) return "full";
+    if (!admitted) {
+      // A log line, not an audit row: a full tab reloads every 60 s.
+      log(`workspace ${started.slug} refused: full`);
+      return "full";
+    }
     watchReady(userId);
     return "starting";
   }

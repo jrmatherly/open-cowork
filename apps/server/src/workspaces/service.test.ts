@@ -302,6 +302,9 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect(s.kube.sandboxes.get(`ws-${slugFor(u)}`)?.mode).toBe("Suspended");
     expect(await tokens(u)).toEqual([]);
     expect((await row(u))?.mode).toBe("suspended");
+    expect(s.log.filter((l) => l.includes("refused"))).toEqual([
+      `workspace ${slugFor(u)} refused: full`,
+    ]);
   });
 
   test("resume mints a fresh token before Running", async () => {
@@ -314,6 +317,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     s.kube.calls.length = 0;
     clock.advance(HOUR);
     expect(await s.svc.resume(u)).toBe("starting");
+    expect(s.log.some((l) => l.includes("refused"))).toBe(false);
     expect(s.kube.calls.slice(-2)).toEqual(["apply:Secret", "setMode:Running"]);
     expect(s.kube.calls).not.toContain("createSandbox");
     const all = await tokens(u);
