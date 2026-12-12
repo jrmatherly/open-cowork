@@ -337,6 +337,12 @@ export type WorkspacesTable = {
   token_key_id: string | null;
 };
 
+export type AutomationStatus =
+  | "ok"
+  | "suspended_no_key"
+  | "suspended_access"
+  | "invalid_model";
+
 export type AutomationsTable = {
   id: Generated<string>;
   user_id: string;
@@ -354,9 +360,7 @@ export type AutomationsTable = {
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
   org_id: string;
-  status: Generated<
-    "ok" | "suspended_no_key" | "suspended_access" | "invalid_model"
-  >;
+  status: Generated<AutomationStatus>;
   status_reason: string | null;
   mcp_token_id: string | null;
   rendered_hash: string | null;

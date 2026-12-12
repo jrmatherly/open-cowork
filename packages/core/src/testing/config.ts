@@ -41,3 +41,9 @@ export const testWorkspacesConfig: NonNullable<Config["workspaces"]> = {
   maxRunning: 3,
   storage: "10Gi",
 };
+
+/** An `automations` block for tests that turn automations on; `testConfig` keeps it absent. */
+export const testAutomationsConfig: NonNullable<Config["automations"]> = {
+  image: `ghcr.io/anomalyco/opencode:1.18.33@sha256:${"0".repeat(64)}`,
+  namespace: "automations",
+};

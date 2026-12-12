@@ -1,4 +1,5 @@
 export {
+  testAutomationsConfig,
   testConfig,
   testCpaConfig,
   testWorkspacesConfig,

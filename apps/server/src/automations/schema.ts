@@ -1,3 +1,4 @@
+import type { AutomationStatus } from "@open-cowork/core";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { OCW_DESKTOP_PROVIDER_ID, OCW_PROVIDER_ID } from "../models/offered.js";
@@ -169,3 +170,19 @@ export function validateAutomation(
     );
   return { ok: true, value: { ...value, model } };
 }
+
+/** The `app.automations` columns the render and the reconciler read. */
+export type AutomationRow = {
+  id: string;
+  user_id: string;
+  name: string;
+  cron: string;
+  tz: string;
+  prompt: string;
+  /** Bare model id, without a provider prefix. */
+  model: string;
+  enabled: boolean;
+  active_deadline_seconds: number;
+  status: AutomationStatus;
+  mcp_token_id: string | null;
+};

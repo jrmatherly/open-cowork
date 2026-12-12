@@ -1,0 +1,248 @@
+import type { Config } from "@open-cowork/core";
+import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
+import { expect, test } from "vitest";
+import {
+  cronJobHash,
+  objectName,
+  renderCronJob,
+  renderOpencodeConfig,
+  renderSecret,
+  secretInputsHash,
+} from "./render.js";
+import type { AutomationRow } from "./schema.js";
+
+const ID = "0f1e2d3c-4b5a-4968-8776-655443322110";
+const IMAGE = testAutomationsConfig.image;
+const config: Config = { ...testConfig, automations: testAutomationsConfig };
+
+const row = (over: Partial<AutomationRow> = {}): AutomationRow => ({
+  id: ID,
+  user_id: "user-1",
+  name: "daily-digest",
+  cron: "0 9 * * *",
+  tz: "America/New_York",
+  prompt: "prompt text",
+  model: "claude-sonnet-5-5",
+  enabled: true,
+  active_deadline_seconds: 1800,
+  status: "ok",
+  mcp_token_id: "11111111-2222-4333-8444-555555555555",
+  ...over,
+});
+
+const decoded = (s: ReturnType<typeof renderSecret>) =>
+  Object.fromEntries(
+    Object.entries(s.data ?? {}).map(([k, v]) => [
+      k,
+      Buffer.from(v, "base64").toString(),
+    ]),
+  );
+
+const podOf = (a: AutomationRow) =>
+  renderCronJob(a, config).spec?.jobTemplate.spec?.template.spec;
+
+test("cronjob is hardened and forbids overlap", () => {
+  const cj = renderCronJob(row(), config);
+  expect(cj).toMatchObject({ apiVersion: "batch/v1", kind: "CronJob" });
+  expect(cj.metadata).toMatchObject({
+    name: objectName(row()),
+    namespace: "automations",
+  });
+  expect(cj.spec?.concurrencyPolicy).toBe("Forbid");
+  expect(cj.spec?.schedule).toBe("0 9 * * *");
+  expect(cj.spec).toMatchObject({
+    timeZone: "America/New_York",
+    startingDeadlineSeconds: 300,
+    successfulJobsHistoryLimit: 3,
+    failedJobsHistoryLimit: 3,
+  });
+  const pod = podOf(row());
+  expect(pod?.runtimeClassName).toBe("gvisor");
+  expect(pod?.restartPolicy).toBe("Never");
+  expect(pod?.automountServiceAccountToken).toBe(false);
+  expect(pod?.enableServiceLinks).toBe(false);
+  expect(pod?.securityContext).toMatchObject({
+    runAsNonRoot: true,
+    runAsUser: 1000,
+    runAsGroup: 1000,
+    fsGroup: 1000,
+    seccompProfile: { type: "RuntimeDefault" },
+  });
+  const c = pod?.containers[0];
+  expect(c?.name).toBe("opencode");
+  expect(c?.image).toBe(IMAGE);
+  expect(c?.resources?.requests).toEqual({ cpu: "250m", memory: "512Mi" });
+  // A read-only root needs these: HOME is /data.
+  expect(c?.volumeMounts).toEqual([
+    { name: "data", mountPath: "/data" },
+    { name: "work", mountPath: "/work" },
+    { name: "tmp", mountPath: "/tmp" },
+  ]);
+  expect(c?.securityContext).toMatchObject({
+    readOnlyRootFilesystem: true,
+    allowPrivilegeEscalation: false,
+    capabilities: { drop: ["ALL"] },
+  });
+  expect(c?.workingDir).toBe("/work");
+  expect(c?.args).toEqual([
+    "run",
+    "--print-logs",
+    "--log-level",
+    "WARN",
+    "--",
+    "$(OCW_PROMPT)",
+  ]);
+  expect(c?.env).toEqual(
+    expect.arrayContaining([
+      { name: "HOME", value: "/data" },
+      { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
+      { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
+      { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+    ]),
+  );
+  expect(c?.envFrom).toEqual([{ secretRef: { name: objectName(row()) } }]);
+  expect(pod?.volumes).toEqual([
+    { name: "data", emptyDir: { sizeLimit: "2Gi" } },
+    { name: "work", emptyDir: { sizeLimit: "1Gi" } },
+    { name: "tmp", emptyDir: {} },
+  ]);
+  const job = cj.spec?.jobTemplate.spec;
+  expect(job?.backoffLimit).toBe(0);
+  expect(job?.activeDeadlineSeconds).toBe(1800);
+  expect(job?.ttlSecondsAfterFinished).toBeUndefined();
+});
+
+test("render puts automation-id on jobTemplate metadata", () => {
+  const cj = renderCronJob(row(), config);
+  for (const labels of [
+    cj.metadata?.labels,
+    cj.spec?.jobTemplate.metadata?.labels,
+    cj.spec?.jobTemplate.spec?.template.metadata?.labels,
+    renderSecret(row(), config, "k", "t").metadata?.labels,
+  ]) {
+    expect(labels?.["open-cowork.dev/automation-id"]).toBe(ID);
+    expect(labels?.["app.kubernetes.io/managed-by"]).toBe("open-cowork");
+    expect(labels?.["open-cowork.dev/owner"]).toMatch(/^[0-9a-f]{16}$/);
+    expect(JSON.stringify(labels)).not.toContain("user-1");
+  }
+});
+
+test("every container sets a memory limit", () => {
+  const pod = podOf(row());
+  const all = [...(pod?.containers ?? []), ...(pod?.initContainers ?? [])];
+  expect(all.length).toBeGreaterThan(0);
+  for (const c of all) expect(c.resources?.limits?.memory).toBe("1Gi");
+});
+
+test("no secret material in the CronJob", () => {
+  expect(JSON.stringify(renderCronJob(row(), config))).not.toMatch(
+    /ocw_k_|ocw_m_|prompt text/,
+  );
+});
+
+test("config reads the key and token from env, on the gateway routes, offering only ocw-llms", () => {
+  const c = JSON.parse(renderOpencodeConfig(row(), config));
+  // testConfig.publicUrl is https://cowork.test
+  expect(c.provider["ocw-llms"].options).toEqual({
+    baseURL: "https://cowork.test:10444/llm/v1",
+    apiKey: "{env:TOKEN}",
+  });
+  expect(c.provider["ocw-llms"].models).toEqual({ "claude-sonnet-5-5": {} });
+  expect(c.mcp.tools).toMatchObject({
+    url: "https://cowork.test:10444/mcp/agent/connections/tools",
+    headers: { Authorization: "Bearer {env:COWORK_MCP_TOKEN}" },
+  });
+  expect(c.enabled_providers).toEqual(["ocw-llms"]);
+  expect(c.model).toBe("ocw-llms/claude-sonnet-5-5");
+  expect(c.permission).toEqual({ external_directory: "allow" });
+  expect(c).toMatchObject({
+    $schema: "https://opencode.ai/config.json",
+    autoupdate: false,
+    share: "disabled",
+  });
+});
+
+test("secret carries the owner's key and the automation token; the config holds neither", () => {
+  const data = decoded(renderSecret(row(), config, "ocw_k_A", "ocw_m_B"));
+  expect(data).toMatchObject({
+    TOKEN: "ocw_k_A",
+    COWORK_MCP_TOKEN: "ocw_m_B",
+    OCW_PROMPT: "prompt text",
+  });
+  expect(data.OPENCODE_CONFIG_CONTENT).toBe(
+    renderOpencodeConfig(row(), config),
+  );
+  expect(data.OPENCODE_CONFIG_CONTENT).not.toMatch(/ocw_k_|ocw_m_/);
+});
+
+test("secret has apiVersion and kind", () => {
+  expect(renderSecret(row(), config, "k", "t")).toMatchObject({
+    apiVersion: "v1",
+    kind: "Secret",
+    type: "Opaque",
+    metadata: { name: objectName(row()), namespace: "automations" },
+  });
+});
+
+test("disabled or non-ok automations render suspend: true", () => {
+  expect(renderCronJob(row(), config).spec?.suspend).toBe(false);
+  expect(renderCronJob(row({ enabled: false }), config).spec?.suspend).toBe(
+    true,
+  );
+  for (const status of [
+    "suspended_no_key",
+    "suspended_access",
+    "invalid_model",
+  ] as const)
+    expect(renderCronJob(row({ status }), config).spec?.suspend).toBe(true);
+});
+
+test("objectName stays within 52 chars", () => {
+  const name = objectName(row({ name: "a".repeat(38) }));
+  expect(name).toBe(`auto-0f1e2d3c-${"a".repeat(38)}`);
+  expect(name.length).toBe(52);
+});
+
+test("a schedule-only change moves cronJobHash, not secretInputsHash", () => {
+  const b = row({ cron: "0 10 * * *" });
+  expect(cronJobHash(b, config)).not.toBe(cronJobHash(row(), config));
+  expect(secretInputsHash(b, config, "k")).toBe(
+    secretInputsHash(row(), config, "k"),
+  );
+});
+
+test("a render change moves cronJobHash", () => {
+  const other: Config = {
+    ...config,
+    automations: { image: `${IMAGE.slice(0, -1)}1`, namespace: "automations" },
+  };
+  expect(cronJobHash(row(), other)).not.toBe(cronJobHash(row(), config));
+  expect(cronJobHash(row({ active_deadline_seconds: 600 }), config)).not.toBe(
+    cronJobHash(row(), config),
+  );
+});
+
+test("a publicUrl change moves secretInputsHash, not cronJobHash", () => {
+  const other = { ...config, publicUrl: "https://cowork.other" };
+  expect(secretInputsHash(row(), other, "k")).not.toBe(
+    secretInputsHash(row(), config, "k"),
+  );
+  expect(cronJobHash(row(), other)).toBe(cronJobHash(row(), config));
+});
+
+test("secretInputsHash moves with the key and the token id, and holds no plaintext key", () => {
+  const base = secretInputsHash(row(), config, "ocw_k_A");
+  expect(base).toMatch(/^[0-9a-f]{64}$/);
+  expect(secretInputsHash(row(), config, "ocw_k_B")).not.toBe(base);
+  expect(
+    secretInputsHash(
+      row({ mcp_token_id: "99999999-2222-4333-8444-555555555555" }),
+      config,
+      "ocw_k_A",
+    ),
+  ).not.toBe(base);
+  expect(
+    secretInputsHash(row({ prompt: "other" }), config, "ocw_k_A"),
+  ).not.toBe(base);
+  expect(base).not.toContain("ocw_k_A");
+});
