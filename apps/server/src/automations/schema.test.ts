@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { minIntervalMinutes, validateAutomation } from "./schema.js";
+import { minIntervalMinutes, nextRunAt, validateAutomation } from "./schema.js";
 
 const offered = ["claude-sonnet-5-5", "m1"];
 const base = (extra: Record<string, unknown> = {}) => ({
@@ -92,6 +92,17 @@ describe("validateAutomation", () => {
     expect(minIntervalMinutes("@daily", "America/New_York")).toBe(24 * 60);
     expect(minIntervalMinutes("@midnight", "UTC")).toBe(24 * 60);
     expect(minIntervalMinutes("*/15 * * * *", "Asia/Kolkata")).toBe(15);
+  });
+
+  test("nextRunAt is the next fire time in the zone, or null for an unsupported schedule", () => {
+    const from = new Date("2026-12-12T12:00:00Z");
+    expect(
+      nextRunAt("0 9 * * *", "America/New_York", from)?.toISOString(),
+    ).toBe("2026-12-12T14:00:00.000Z");
+    expect(nextRunAt("@hourly", "UTC", from)?.toISOString()).toBe(
+      "2026-12-12T13:00:00.000Z",
+    );
+    expect(nextRunAt("0 0 L * *", "UTC", from)).toBeNull();
   });
 
   test("rejects a model that is not offered", () => {

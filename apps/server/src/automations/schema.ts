@@ -72,6 +72,19 @@ export function minIntervalMinutes(schedule: string, tz: string): number {
   return min / 60_000;
 }
 
+/** The first fire time after `from`, evaluated in `tz`, or null for a schedule Kubernetes refuses. */
+export function nextRunAt(
+  schedule: string,
+  tz: string,
+  from: Date,
+): Date | null {
+  const fields = standardFields(schedule);
+  if (fields === null) return null;
+  return CronExpressionParser.parse(fields, { tz, currentDate: from })
+    .next()
+    .toDate();
+}
+
 /**
  * Kubernetes' form, and values cron-parser can schedule. This also refuses some schedules
  * Kubernetes would take, such as `0 0 30 2 *` (a day that never comes) or overlapping lists.

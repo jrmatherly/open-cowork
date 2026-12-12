@@ -5,7 +5,10 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 
 // new code: the body shape is `{error, message?}`, not AI-OS's `{error: {code, message}}`.
-export type ErrorBody = { error: string; message?: string };
+export type ErrorBody = { error: string; message?: string } & Record<
+  string,
+  string
+>;
 
 /** An error whose code and message are fixed, so they may reach the client. */
 export class HttpError extends Error {
@@ -14,6 +17,8 @@ export class HttpError extends Error {
     readonly status: ContentfulStatusCode,
     readonly code: string,
     message?: string,
+    // new code: fixed fields a client reads beside `error`, such as run-now's `status`.
+    readonly fields: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -63,8 +68,8 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
     return [
       e.status,
       e.message === ""
-        ? { error: e.code }
-        : { error: e.code, message: e.message },
+        ? { ...e.fields, error: e.code }
+        : { ...e.fields, error: e.code, message: e.message },
     ];
   }
   // new code: a route that calls schema.parse() itself answers as readBody does.

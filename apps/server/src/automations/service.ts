@@ -1,0 +1,512 @@
+import { randomUUID } from "node:crypto";
+import type { V1CronJob, V1Job } from "@kubernetes/client-node";
+import type { Config, Db, Tx } from "@open-cowork/core";
+import { auditedWrite } from "../admin/audit-write.js";
+import { HttpError } from "../http/errors.js";
+import { accessOf } from "../identity/access.js";
+import { revokeWorkloadTokens } from "../mcp/tokens.js";
+import { UpstreamUnavailable } from "../models/errors.js";
+import type { LlmKeyService } from "../models/llm-keys.js";
+import { withUserLock } from "../workspaces/lock.js";
+import type { AutomationCluster } from "./k8s.js";
+import {
+  cronJobHash,
+  objectName,
+  renderCronJob,
+  renderSecret,
+  secretInputsHash,
+} from "./render.js";
+import {
+  type AutomationInput,
+  type AutomationRow,
+  nextRunAt,
+  validateAutomation,
+} from "./schema.js";
+import { mintAutomationToken } from "./tokens.js";
+
+export type Actor = { userId: string; ip?: string };
+
+export type AutomationDeps = {
+  db: Db;
+  config: Config;
+  cluster: AutomationCluster;
+  keys: Pick<LlmKeyService, "ensureKey" | "getActiveKeyPlaintext">;
+  offered: () => Promise<string[]>;
+  now: () => number;
+  log: (line: string) => void;
+};
+
+export type AutomationView = {
+  id: string;
+  name: string;
+  ownerUserId: string;
+  ownerEmail: string;
+  schedule: string;
+  timeZone: string;
+  model: string;
+  enabled: boolean;
+  activeDeadlineSeconds: number;
+  status: AutomationRow["status"];
+  statusReason: string | null;
+  nextRunAt: string | null;
+  promptPreview: string;
+};
+export type AutomationDetail = AutomationView & { prompt: string };
+
+export type RunView = {
+  jobName: string;
+  trigger: "schedule" | "manual";
+  startedAt: string | null;
+  finishedAt: string | null;
+  status: "running" | "succeeded" | "failed" | "deadline_exceeded";
+};
+
+const LOG_BYTES = 65_536;
+const TOKEN_MARGIN_MS = 24 * 3600_000;
+const MANUAL = "cronjob.kubernetes.io/instantiate";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const notFound = () => new HttpError(404, "not_found");
+
+const isUniqueViolation = (e: unknown) =>
+  typeof e === "object" && e !== null && "code" in e && e.code === "23505";
+
+/** Every mint, render and apply for one automation runs under this lock. */
+export const withAutomationLock = <T>(id: string, fn: () => Promise<T>) =>
+  withUserLock(`automation:${id}`, fn);
+
+const iso = (d: Date | undefined) => (d ? new Date(d).toISOString() : null);
+
+/** Only final conditions count: `FailureTarget` and `SuccessCriteriaMet` are still running. */
+export function runView(j: V1Job): RunView {
+  const final = j.status?.conditions?.find(
+    (c) =>
+      c.status === "True" && (c.type === "Complete" || c.type === "Failed"),
+  );
+  return {
+    jobName: j.metadata?.name ?? "",
+    trigger:
+      j.metadata?.annotations?.[MANUAL] === "manual" ? "manual" : "schedule",
+    startedAt: iso(j.status?.startTime),
+    finishedAt: final
+      ? iso(j.status?.completionTime ?? final.lastTransitionTime)
+      : null,
+    status:
+      final === undefined
+        ? "running"
+        : final.type === "Complete"
+          ? "succeeded"
+          : final.reason === "DeadlineExceeded"
+            ? "deadline_exceeded"
+            : "failed",
+  };
+}
+
+/** A Job from the CronJob's template, as `kubectl create job --from=cronjob/<name>` builds it. */
+function manualJob(cj: V1CronJob, name: string): V1Job {
+  const t = cj.spec?.jobTemplate;
+  const uid = cj.metadata?.uid;
+  if (!uid) throw new Error("CronJob has no uid");
+  return {
+    apiVersion: "batch/v1",
+    kind: "Job",
+    metadata: {
+      name,
+      namespace: cj.metadata?.namespace,
+      labels: { ...t?.metadata?.labels },
+      annotations: { ...t?.metadata?.annotations, [MANUAL]: "manual" },
+      // No blockOwnerDeletion: it would need cronjobs/finalizers.
+      ownerReferences: [
+        {
+          apiVersion: "batch/v1",
+          kind: "CronJob",
+          name: cj.metadata?.name ?? "",
+          uid,
+          controller: true,
+        },
+      ],
+    },
+    spec: t?.spec,
+  };
+}
+
+type DbRow = AutomationRow & { status_reason: string | null };
+
+const toRow = (r: AutomationRow): AutomationRow => ({
+  id: r.id,
+  user_id: r.user_id,
+  name: r.name,
+  cron: r.cron,
+  tz: r.tz,
+  prompt: r.prompt,
+  model: r.model,
+  enabled: r.enabled,
+  active_deadline_seconds: r.active_deadline_seconds,
+  status: r.status,
+  mcp_token_id: r.mcp_token_id,
+});
+
+const inputOf = (a: AutomationRow): AutomationInput => ({
+  name: a.name,
+  schedule: a.cron,
+  timeZone: a.tz,
+  prompt: a.prompt,
+  model: a.model,
+  enabled: a.enabled,
+  activeDeadlineSeconds: a.active_deadline_seconds,
+  ownerUserId: a.user_id,
+});
+
+export class AutomationService {
+  constructor(private readonly deps: AutomationDeps) {}
+
+  async create(input: AutomationInput, actor: Actor): Promise<AutomationView> {
+    const { db, config } = this.deps;
+    await this.#requireMember(input.ownerUserId);
+    const v = await this.#validate(input);
+    const taken = await db.kysely
+      .selectFrom("app.automations")
+      .select("id")
+      .where("org_id", "=", config.org.id)
+      .where("name", "=", v.name)
+      .executeTakeFirst();
+    if (taken) throw new HttpError(409, "name_taken");
+    const a: AutomationRow = {
+      id: randomUUID(),
+      user_id: v.ownerUserId,
+      name: v.name,
+      cron: v.schedule,
+      tz: v.timeZone,
+      prompt: v.prompt,
+      model: v.model,
+      enabled: v.enabled,
+      active_deadline_seconds: v.activeDeadlineSeconds,
+      status: "ok",
+      mcp_token_id: null,
+    };
+    await withAutomationLock(a.id, async () => {
+      const modelKey = await this.#modelKey(v.ownerUserId);
+      await this.#write(
+        actor,
+        "automation.create",
+        a.id,
+        { name: a.name, ownerUserId: a.user_id },
+        (trx) =>
+          trx
+            .insertInto("app.automations")
+            .values({
+              ...a,
+              org_id: config.org.id,
+              cronjob_name: objectName(a),
+              created_by: actor.userId,
+            })
+            .execute()
+            .catch((e: unknown) => {
+              // A create of the same name that passed the check above first.
+              throw isUniqueViolation(e) ? new HttpError(409, "name_taken") : e;
+            }),
+      );
+      await this.applyLocked(a, modelKey);
+    });
+    return this.get(a.id);
+  }
+
+  /** `name` and `ownerUserId` never change: a new name moves `objectName`, and a new owner would leave the old owner's tokens live. */
+  update(
+    id: string,
+    patch: Partial<AutomationInput>,
+    actor: Actor,
+  ): Promise<AutomationView> {
+    return withAutomationLock(id, async () => {
+      const a = await this.row(id);
+      if (
+        (patch.name !== undefined && patch.name !== a.name) ||
+        (patch.ownerUserId !== undefined && patch.ownerUserId !== a.user_id)
+      )
+        throw new HttpError(
+          400,
+          "invalid_request",
+          "name and ownerUserId cannot change",
+        );
+      await this.#requireMember(a.user_id);
+      const given = Object.fromEntries(
+        Object.entries(patch).filter(([, x]) => x !== undefined),
+      );
+      // The stored model stays valid after the org stops offering it, so the automation can still be edited.
+      const v = await this.#validate({ ...inputOf(a), ...given }, a.model);
+      const modelKey = await this.#modelKey(a.user_id);
+      await this.#write(
+        actor,
+        "automation.update",
+        id,
+        { fields: Object.keys(given) },
+        (trx) =>
+          trx
+            .updateTable("app.automations")
+            .set({
+              cron: v.schedule,
+              tz: v.timeZone,
+              prompt: v.prompt,
+              model: v.model,
+              enabled: v.enabled,
+              active_deadline_seconds: v.activeDeadlineSeconds,
+              updated_at: new Date(this.deps.now()),
+            })
+            .where("id", "=", id)
+            .execute(),
+      );
+      await this.applyLocked(a, modelKey);
+      return this.get(id);
+    });
+  }
+
+  remove(id: string, actor: Actor): Promise<void> {
+    const { db, cluster } = this.deps;
+    return withAutomationLock(id, async () => {
+      const a = await this.row(id);
+      await revokeWorkloadTokens(
+        db,
+        { kind: "automation", subjectRef: id },
+        new Date(this.deps.now()),
+      );
+      for (const j of await cluster.listJobs(id))
+        await cluster.deleteJob(j.metadata?.name ?? "");
+      await cluster.deleteAll(objectName(a));
+      await this.#write(
+        actor,
+        "automation.remove",
+        id,
+        { name: a.name },
+        (trx) =>
+          trx.deleteFrom("app.automations").where("id", "=", id).execute(),
+      );
+    });
+  }
+
+  runNow(id: string, actor: Actor): Promise<{ jobName: string }> {
+    const { cluster } = this.deps;
+    return withAutomationLock(id, async () => {
+      const a = await this.row(id);
+      await this.#requireMember(a.user_id);
+      if (a.status !== "ok")
+        throw new HttpError(409, "automation_not_runnable", undefined, {
+          status: a.status,
+        });
+      // The CronJob's Forbid does not cover manual Jobs.
+      if (
+        (await cluster.listJobs(id)).some(
+          (j) => runView(j).status === "running",
+        )
+      )
+        throw new HttpError(409, "already_running");
+      await this.applyLocked(a, await this.#modelKey(a.user_id));
+      const cj = await cluster.getCronJob(objectName(a));
+      if (cj === null) throw notFound();
+      const jobName = `${objectName(a)}-m${this.deps.now().toString(36)}`;
+      await cluster.createJob(manualJob(cj, jobName));
+      await this.#write(
+        actor,
+        "automation.run",
+        id,
+        { jobName },
+        async () => {},
+      );
+      return { jobName };
+    });
+  }
+
+  /** Pending runs first, then newest first. */
+  async history(id: string): Promise<RunView[]> {
+    await this.row(id);
+    // ISO strings of one format order as their times do; compared by code unit, not locale.
+    const key = (r: RunView) => r.startedAt ?? "\uffff";
+    return (await this.deps.cluster.listJobs(id))
+      .map(runView)
+      .sort((x, y) => (key(x) < key(y) ? 1 : key(x) > key(y) ? -1 : 0));
+  }
+
+  /** Only a Job of this automation: `jobName` comes from the caller. */
+  async runLog(id: string, jobName: string): Promise<string> {
+    const { cluster } = this.deps;
+    await this.row(id);
+    const jobs = await cluster.listJobs(id);
+    if (!jobs.some((j) => j.metadata?.name === jobName)) throw notFound();
+    return cluster.readLog(jobName, LOG_BYTES);
+  }
+
+  apply(a: AutomationRow, modelKey: string | null): Promise<void> {
+    return withAutomationLock(a.id, () => this.applyLocked(a, modelKey));
+  }
+
+  /**
+   * For callers holding the lock. Re-reads the row, since `a` may predate an apply that ran
+   * while this call waited. Every Secret write mints: open-cowork never holds a token's plaintext.
+   * A null `modelKey` (a suspension) applies the CronJob only and keeps the stored Secret hash.
+   */
+  async applyLocked(a: AutomationRow, modelKey: string | null): Promise<void> {
+    const { db, config, cluster } = this.deps;
+    const cur = await this.#select(a.id)
+      .select("rendered_hash")
+      .executeTakeFirst();
+    if (cur === undefined) return;
+    let row = toRow(cur);
+    const [cjStored, secretStored] = (cur.rendered_hash ?? ".").split(".");
+    const cjHash = cronJobHash(row, config);
+    let secretHash =
+      modelKey === null
+        ? (secretStored ?? "")
+        : secretInputsHash(row, config, modelKey);
+    if (
+      modelKey !== null &&
+      (secretHash !== secretStored || !(await this.#tokenGood(row)))
+    ) {
+      const t = await mintAutomationToken(db, row, new Date(this.deps.now()));
+      row = { ...row, mcp_token_id: t.tokenId };
+      secretHash = secretInputsHash(row, config, modelKey);
+      await cluster.applySecret(renderSecret(row, config, modelKey, t.token));
+    }
+    if (cjHash !== cjStored)
+      await cluster.applyCronJob(renderCronJob(row, config));
+    await db.kysely
+      .updateTable("app.automations")
+      .set({ rendered_hash: `${cjHash}.${secretHash}` })
+      .where("id", "=", a.id)
+      .execute();
+  }
+
+  async row(id: string): Promise<AutomationRow> {
+    if (!UUID.test(id)) throw notFound();
+    const r = await this.#select(id).executeTakeFirst();
+    if (r === undefined) throw notFound();
+    return toRow(r);
+  }
+
+  async get(id: string): Promise<AutomationDetail> {
+    if (!UUID.test(id)) throw notFound();
+    const r = await this.#views().where("a.id", "=", id).executeTakeFirst();
+    if (r === undefined) throw notFound();
+    return { ...this.#view(r), prompt: r.prompt };
+  }
+
+  async list(): Promise<AutomationView[]> {
+    return (await this.#views().orderBy("a.name").execute()).map((r) =>
+      this.#view(r),
+    );
+  }
+
+  #select(id: string) {
+    return this.deps.db.kysely
+      .selectFrom("app.automations")
+      .select([
+        "id",
+        "user_id",
+        "name",
+        "cron",
+        "tz",
+        "prompt",
+        "model",
+        "enabled",
+        "active_deadline_seconds",
+        "status",
+        "mcp_token_id",
+      ])
+      .where("id", "=", id);
+  }
+
+  #views() {
+    return this.deps.db.kysely
+      .selectFrom("app.automations as a")
+      .innerJoin("app.users as u", "u.id", "a.user_id")
+      .selectAll("a")
+      .select("u.email as owner_email");
+  }
+
+  #view(r: DbRow & { owner_email: string }): AutomationView {
+    return {
+      id: r.id,
+      name: r.name,
+      ownerUserId: r.user_id,
+      ownerEmail: r.owner_email,
+      schedule: r.cron,
+      timeZone: r.tz,
+      model: r.model,
+      enabled: r.enabled,
+      activeDeadlineSeconds: r.active_deadline_seconds,
+      status: r.status,
+      statusReason: r.status_reason,
+      nextRunAt:
+        r.enabled && r.status === "ok"
+          ? (nextRunAt(
+              r.cron,
+              r.tz,
+              new Date(this.deps.now()),
+            )?.toISOString() ?? null)
+          : null,
+      promptPreview: r.prompt.slice(0, 200),
+    };
+  }
+
+  /** The row's own token is live for another 24 h. */
+  async #tokenGood(a: AutomationRow): Promise<boolean> {
+    if (a.mcp_token_id === null) return false;
+    const t = await this.deps.db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select(["revoked_at", "expires_at"])
+      .where("id", "=", a.mcp_token_id)
+      .executeTakeFirst();
+    return (
+      t !== undefined &&
+      t.revoked_at === null &&
+      new Date(t.expires_at).getTime() > this.deps.now() + TOKEN_MARGIN_MS
+    );
+  }
+
+  /** Before any key call: an unknown id is not a member either, so it never reaches an FK error. */
+  async #requireMember(userId: string): Promise<void> {
+    const { db, config } = this.deps;
+    if ((await accessOf(db, config, userId))?.isMember !== true)
+      throw new HttpError(409, "owner_not_member");
+  }
+
+  async #validate(input: unknown, keep?: string): Promise<AutomationInput> {
+    const offered = await this.deps.offered();
+    const r = validateAutomation(
+      input,
+      keep === undefined ? offered : [...offered, keep],
+    );
+    if (!r.ok) throw new HttpError(400, "invalid_request", r.error.message);
+    return r.value;
+  }
+
+  async #modelKey(userId: string): Promise<string> {
+    const { keys } = this.deps;
+    await keys.ensureKey(userId);
+    // Revoked between the two calls.
+    const key = await keys.getActiveKeyPlaintext(userId);
+    if (key === null) throw new UpstreamUnavailable();
+    return key;
+  }
+
+  /** The row write and its audit row in one transaction, or an error audit row; no key, mint or cluster call may run in `change` (PGlite hangs). */
+  #write(
+    actor: Actor,
+    action: string,
+    id: string,
+    after: unknown,
+    change: (trx: Tx) => Promise<unknown>,
+  ): Promise<unknown> {
+    return auditedWrite(
+      this.deps,
+      {
+        actorSub: actor.userId,
+        actorKind: "user",
+        action,
+        targetType: "automation",
+        targetId: id,
+        after,
+        ip: actor.ip,
+      },
+      change,
+    );
+  }
+}

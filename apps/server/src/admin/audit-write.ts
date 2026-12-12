@@ -31,12 +31,24 @@ export async function adminWrite<T>(
   >,
   fn: (trx: Tx) => Promise<T>,
 ): Promise<T> {
-  const event = {
-    ...ev,
-    actorSub: (c.var.principal as Principal).userId,
-    actorKind: "user",
-    ip: clientIp(c, deps.config),
-  } as const;
+  return auditedWrite(
+    deps,
+    {
+      ...ev,
+      actorSub: (c.var.principal as Principal).userId,
+      actorKind: "user",
+      ip: clientIp(c, deps.config),
+    },
+    fn,
+  );
+}
+
+/** `adminWrite` without the request: the caller names the actor. The same rules for `fn` apply. */
+export async function auditedWrite<T>(
+  deps: Pick<ServerDeps, "db" | "log">,
+  event: Omit<AuditEvent, "result">,
+  fn: (trx: Tx) => Promise<T>,
+): Promise<T> {
   let done: [T, string];
   try {
     done = await withTx(deps.db, async (trx) => {

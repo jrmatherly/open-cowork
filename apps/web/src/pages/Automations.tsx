@@ -78,6 +78,7 @@ const TEXT: Record<string, string> = {
   models_not_configured: "Models are not configured on this server",
   owner_not_member: "The owner is not a member (cowork_users)",
   already_running: "Already running",
+  name_taken: "An automation with that name already exists",
   automation_not_runnable: "This automation cannot run now",
   automations_not_configured: "Automations are not enabled on this server",
   not_found: "Not found; it may have been removed",
