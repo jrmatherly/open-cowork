@@ -121,3 +121,19 @@ test("a __proto__ key stays data", () => {
   expect(cfg.polluted).toBeUndefined();
   expect(Object.getPrototypeOf(cfg)).toBe(Object.prototype);
 });
+
+test("the served config offers only ocw-llms, whatever is published", () => {
+  for (const published of [
+    null,
+    { enabled_providers: ["openai", "opencode"] },
+    { enabled_providers: [] },
+  ]) {
+    const cfg = renderRemoteConfig({
+      baseURL,
+      models: ["m1"],
+      published,
+      tools: null,
+    });
+    expect(cfg.enabled_providers).toEqual(["ocw-llms"]);
+  }
+});

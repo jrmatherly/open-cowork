@@ -424,8 +424,9 @@ forEachServerEngine(
       }
     });
 
-    test("remote config with no published version is {provider:{ocw-llms…}, mcp:{tools:…}}", async () => {
+    test("remote config with no published version is {provider:{ocw-llms…}, enabled_providers, mcp:{tools:…}}", async () => {
       expect(await json(await fetchConfig())).toEqual({
+        enabled_providers: ["ocw-llms"],
         provider: {
           "ocw-llms": {
             npm: "@ai-sdk/openai-compatible",

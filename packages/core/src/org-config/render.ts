@@ -37,8 +37,10 @@ const withoutOwned = (m: unknown) =>
  * last. `npm` and `options` (`baseURL`, `apiKey`) replace whatever was
  * published, each `ocw-llms` model loses the keys that could reroute it, and
  * the `tools` MCP entry replaces any published one, so no published value can
- * redirect model calls or MCP access, validated or not. `models` null omits the
- * model list; `tools` null adds no MCP entry.
+ * redirect model calls or MCP access, validated or not. `enabled_providers` is
+ * always `ocw-llms`: OpenCode's built-in provider offers free hosted models
+ * outside the org's budgets. `models` null omits the model list; `tools` null
+ * adds no MCP entry.
  */
 export function renderRemoteConfig(input: {
   baseURL: string;
@@ -73,6 +75,7 @@ export function renderRemoteConfig(input: {
       options: { baseURL: input.baseURL, apiKey: "{env:TOKEN}" },
     },
   };
+  out.enabled_providers = [OCW_PROVIDER_ID];
   if (input.tools !== null) {
     out.mcp = {
       ...(isObj(out.mcp) ? out.mcp : {}),

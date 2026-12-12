@@ -1,4 +1,4 @@
-import { OCW_PROVIDER_ID, renderRemoteConfig } from "@open-cowork/core";
+import { renderRemoteConfig } from "@open-cowork/core";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
 import { OCW_LLM_PUBLIC_PATH, workloadOrigin } from "../models/offered.js";
 
@@ -28,11 +28,7 @@ function withoutPublicInstructions(
   return { ...published, instructions: kept };
 }
 
-/**
- * The `opencode.json` a workspace pod mounts: models and tools on the workload port, keys read from the pod env.
- * `enabled_providers` is set last: OpenCode's built-in provider offers free hosted models, and a workspace
- * must offer only the org's.
- */
+/** The `opencode.json` a workspace pod mounts: models and tools on the workload port, keys read from the pod env. */
 export function buildWorkspaceOpenCodeConfig(
   input: {
     publicUrl: string;
@@ -43,7 +39,7 @@ export function buildWorkspaceOpenCodeConfig(
   log: (line: string) => void,
 ): object {
   const origin = workloadOrigin(input.publicUrl);
-  const cfg = renderRemoteConfig({
+  return renderRemoteConfig({
     baseURL: new URL(OCW_LLM_PUBLIC_PATH, origin).href,
     models: input.models,
     published: withoutPublicInstructions(input.published, input.publicUrl, log),
@@ -51,5 +47,4 @@ export function buildWorkspaceOpenCodeConfig(
       ? { url: MCP_TOOLS_URL(origin), token: "{env:COWORK_MCP_TOKEN}" }
       : null,
   });
-  return { ...cfg, enabled_providers: [OCW_PROVIDER_ID] };
 }
