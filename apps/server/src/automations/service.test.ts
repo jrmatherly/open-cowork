@@ -212,6 +212,22 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     ).rejects.toMatchObject({ status: 400, code: "invalid_request" });
   });
 
+  test("update to an offered model resumes an invalid_model automation", async () => {
+    const { id } = await svc.create(input(), admin);
+    await db.kysely
+      .updateTable("app.automations")
+      .set({ status: "invalid_model" })
+      .where("id", "=", id)
+      .execute();
+    offered = ["other-model"];
+    expect((await svc.update(id, { prompt: "again" }, admin)).status).toBe(
+      "invalid_model",
+    );
+    const v = await svc.update(id, { model: "other-model" }, admin);
+    expect(v.status).toBe("ok");
+    expect(cluster.cronJobs.get(await nameOf(id))?.spec?.suspend).toBe(false);
+  });
+
   test("update and run-now refuse when the stored owner is no longer a member", async () => {
     const { id } = await svc.create(input(), admin);
     await db.kysely

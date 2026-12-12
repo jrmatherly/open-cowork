@@ -78,7 +78,7 @@ export const withAutomationLock = <T>(id: string, fn: () => Promise<T>) =>
 const iso = (d: Date | undefined) => (d ? new Date(d).toISOString() : null);
 
 /** Only final conditions count: `FailureTarget` and `SuccessCriteriaMet` are still running. */
-export function runView(j: V1Job): RunView {
+function runView(j: V1Job): RunView {
   const final = j.status?.conditions?.find(
     (c) =>
       c.status === "True" && (c.type === "Complete" || c.type === "Failed"),
@@ -251,6 +251,10 @@ export class AutomationService {
               enabled: v.enabled,
               active_deadline_seconds: v.activeDeadlineSeconds,
               updated_at: new Date(this.deps.now()),
+              // Member, key and an offered model are checked above, so a new model resumes at once.
+              ...(a.status === "invalid_model" && v.model !== a.model
+                ? { status: "ok" as const, status_reason: null }
+                : {}),
             })
             .where("id", "=", id)
             .execute(),

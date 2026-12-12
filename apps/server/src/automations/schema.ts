@@ -141,7 +141,7 @@ export const AutomationInput = z.strictObject({
 });
 export type AutomationInput = z.infer<typeof AutomationInput>;
 
-export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 type InvalidRequest = { error: "invalid_request"; message: string };
 
 const invalid = (message: string): Result<never, InvalidRequest> => ({

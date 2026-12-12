@@ -165,6 +165,11 @@ export function buildDeps(
   const { models } = deps;
   if (
     config.automations !== undefined &&
+    (config.mcp === undefined || models === undefined)
+  )
+    log("automations: off, needs the MCP and model (CPA) config");
+  if (
+    config.automations !== undefined &&
     config.mcp !== undefined &&
     models !== undefined
   ) {
