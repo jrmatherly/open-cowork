@@ -56,6 +56,8 @@ export type Config = {
     /** The request of a new workspace claim. */
     storage: string;
   };
+  /** Present only when OCW_AUTOMATION_IMAGE is set; absent turns automations off. */
+  automations?: { image: string; namespace: string };
 };
 
 export type UpstreamClient = { clientId: string; clientSecret: string };
@@ -215,6 +217,12 @@ const schema = z
       .string()
       .regex(/^[1-9][0-9]*(Mi|Gi|Ti)$/)
       .default("10Gi"),
+    // A tag alone can move; the digest pins what every CronJob runs.
+    OCW_AUTOMATION_IMAGE: z
+      .string()
+      .regex(/@sha256:[0-9a-f]{64}$/)
+      .optional(),
+    OCW_AUTOMATION_NAMESPACE: nonEmpty.default("automations"),
   })
   .superRefine((v, ctx) => {
     if (v.WORKSPACES_ENABLED === "true") {
@@ -340,5 +348,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             storage: v.WORKSPACE_STORAGE,
           }
         : undefined,
+    automations: v.OCW_AUTOMATION_IMAGE
+      ? { image: v.OCW_AUTOMATION_IMAGE, namespace: v.OCW_AUTOMATION_NAMESPACE }
+      : undefined,
   };
 }

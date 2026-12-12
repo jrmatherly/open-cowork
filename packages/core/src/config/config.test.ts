@@ -376,3 +376,36 @@ test("WORKSPACES_ENABLED with a dotless PUBLIC_URL host is a ConfigError", () =>
     }).workspaces,
   ).toBeUndefined();
 });
+
+const automationImage = `ghcr.io/anomalyco/opencode:1.18.33@sha256:${"a".repeat(64)}`;
+
+test("automations is absent without OCW_AUTOMATION_IMAGE", () => {
+  expect(loadConfig(base).automations).toBeUndefined();
+  expect(
+    loadConfig({ ...base, OCW_AUTOMATION_NAMESPACE: "auto" }).automations,
+  ).toBeUndefined();
+});
+
+test("an image without @sha256: fails loadConfig, naming OCW_AUTOMATION_IMAGE", () => {
+  for (const image of [
+    "ghcr.io/anomalyco/opencode:1.18.33",
+    "ghcr.io/anomalyco/opencode:1.18.33@sha256:abc",
+    `${automationImage}x`,
+  ]) {
+    const load = () => loadConfig({ ...base, OCW_AUTOMATION_IMAGE: image });
+    expect(load).toThrow(ConfigError);
+    expect(load).toThrow(/OCW_AUTOMATION_IMAGE/);
+  }
+});
+
+test("namespace defaults to automations", () => {
+  const on = { ...base, OCW_AUTOMATION_IMAGE: automationImage };
+  expect(loadConfig(on).automations).toEqual({
+    image: automationImage,
+    namespace: "automations",
+  });
+  expect(
+    loadConfig({ ...on, OCW_AUTOMATION_NAMESPACE: "auto" }).automations
+      ?.namespace,
+  ).toBe("auto");
+});
