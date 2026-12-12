@@ -1,0 +1,111 @@
+import { type Context, Hono } from "hono";
+import { z } from "zod";
+import { adminWrite } from "../admin/audit-write.js";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { clientIp } from "../http/client-ip.js";
+import { HttpError, readBody } from "../http/errors.js";
+import { type Principal, requireAdmin } from "../http/principal.js";
+import { listOfferedModels } from "../models/offered.js";
+import { isProviderId } from "../upstream/providers.js";
+import {
+  listConnectionsForUser,
+  setAutomationOptIn,
+} from "../upstream/store.js";
+import { AutomationInput } from "./schema.js";
+import type { Actor } from "./service.js";
+
+// Without the default, an absent timeZone would reset the stored zone; the service validates the merged input.
+const Patch = AutomationInput.partial().extend({
+  timeZone: z.string().optional(),
+});
+const OptIn = z.strictObject({ allowAutomations: z.boolean() });
+
+const BASE = "/api/admin/automations";
+
+/** The Automations page API. The service writes the audit rows; only the opt-in PUT audits here. */
+export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  // The admin check first, so a non-admin gets 403 even with automations off.
+  app.use(`${BASE}/*`, requireAdmin(deps), async (_c, next) => {
+    if (deps.automations === undefined)
+      throw new HttpError(503, "automations_not_configured");
+    await next();
+  });
+  // biome-ignore lint/style/noNonNullAssertion: the middleware above has checked it.
+  const service = () => deps.automations!.service;
+
+  const principal = (c: Context<AppEnv>) => c.var.principal as Principal;
+  const actor = (c: Context<AppEnv>): Actor => ({
+    userId: principal(c).userId,
+    ip: clientIp(c, deps.config),
+  });
+
+  app.get(`${BASE}/models`, async (c) =>
+    c.json({ models: await listOfferedModels(deps) }),
+  );
+
+  app.get(BASE, async (c) => c.json({ automations: await service().list() }));
+
+  app.post(BASE, async (c) => {
+    const body = await readBody(c, AutomationInput);
+    return c.json(await service().create(body, actor(c)), 201);
+  });
+
+  app.get(`${BASE}/:id`, async (c) =>
+    c.json(await service().get(c.req.param("id"))),
+  );
+
+  app.patch(`${BASE}/:id`, async (c) => {
+    const patch = await readBody(c, Patch);
+    return c.json(await service().update(c.req.param("id"), patch, actor(c)));
+  });
+
+  app.delete(`${BASE}/:id`, async (c) => {
+    await service().remove(c.req.param("id"), actor(c));
+    return c.body(null, 204);
+  });
+
+  app.post(`${BASE}/:id/run`, async (c) =>
+    c.json(await service().runNow(c.req.param("id"), actor(c)), 202),
+  );
+
+  app.get(`${BASE}/:id/runs`, async (c) =>
+    c.json({ runs: await service().history(c.req.param("id")) }),
+  );
+
+  app.get(`${BASE}/:id/runs/:jobName/log`, async (c) =>
+    c.text(await service().runLog(c.req.param("id"), c.req.param("jobName"))),
+  );
+
+  app.get(`${BASE}/:id/upstream`, async (c) => {
+    const a = await service().row(c.req.param("id"));
+    return c.json({
+      connections: await listConnectionsForUser(deps.db, a.user_id),
+    });
+  });
+
+  // D19: only the owner opts in, for all their automations; no connection for the provider changes nothing.
+  app.put(`${BASE}/:id/upstream/:provider`, async (c) => {
+    const provider = c.req.param("provider");
+    if (!isProviderId(provider)) throw new HttpError(404, "not_found");
+    const { allowAutomations: allow } = await readBody(c, OptIn);
+    const a = await service().row(c.req.param("id"));
+    if (principal(c).userId !== a.user_id)
+      throw new HttpError(403, "owner_only");
+    await setAutomationOptIn(deps.db, a.user_id, provider, allow);
+    await adminWrite(
+      deps,
+      c,
+      {
+        action: "upstream.automation_opt_in",
+        targetType: "user",
+        targetId: a.user_id,
+        after: { provider, allow },
+      },
+      async () => {},
+    );
+    return c.body(null, 204);
+  });
+
+  return app;
+}

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { automationAdminRoutes } from "../automations/admin-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { auditRoutes } from "./audit.js";
 import { mcpGrantRoutes } from "./mcp-grants.js";
@@ -18,5 +19,6 @@ export function adminRoutes(deps: ServerDeps): Hono<AppEnv> {
     .route("/", upstreamConnectionRoutes(deps))
     .route("/", orgConfigRoutes(deps))
     .route("/", auditRoutes(deps))
-    .route("/", workspaceAdminRoutes(deps));
+    .route("/", workspaceAdminRoutes(deps))
+    .route("/", automationAdminRoutes(deps));
 }
