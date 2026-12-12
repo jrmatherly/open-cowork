@@ -62,7 +62,7 @@ export type RunView = {
 };
 
 const LOG_BYTES = 65_536;
-const TOKEN_MARGIN_MS = 24 * 3600_000;
+export const TOKEN_MARGIN_MS = 24 * 3600_000;
 const MANUAL = "cronjob.kubernetes.io/instantiate";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -334,7 +334,7 @@ export class AutomationService {
     return cluster.readLog(jobName, LOG_BYTES);
   }
 
-  apply(a: AutomationRow, modelKey: string | null): Promise<void> {
+  apply(a: AutomationRow, modelKey: string | null): Promise<boolean> {
     return withAutomationLock(a.id, () => this.applyLocked(a, modelKey));
   }
 
@@ -342,15 +342,24 @@ export class AutomationService {
    * For callers holding the lock. Re-reads the row, since `a` may predate an apply that ran
    * while this call waited. Every Secret write mints: open-cowork never holds a token's plaintext.
    * A null `modelKey` (a suspension) applies the CronJob only and keeps the stored Secret hash.
+   * `force` ignores the stored hashes, for objects deleted out of band.
+   * True when it wrote the Secret or the CronJob.
    */
-  async applyLocked(a: AutomationRow, modelKey: string | null): Promise<void> {
+  async applyLocked(
+    a: AutomationRow,
+    modelKey: string | null,
+    force = false,
+  ): Promise<boolean> {
     const { db, config, cluster } = this.deps;
     const cur = await this.#select(a.id)
       .select("rendered_hash")
       .executeTakeFirst();
-    if (cur === undefined) return;
+    if (cur === undefined) return false;
     let row = toRow(cur);
-    const [cjStored, secretStored] = (cur.rendered_hash ?? ".").split(".");
+    let wrote = false;
+    const [cjStored, secretStored] = (
+      (force ? null : cur.rendered_hash) ?? "."
+    ).split(".");
     const cjHash = cronJobHash(row, config);
     let secretHash =
       modelKey === null
@@ -364,14 +373,20 @@ export class AutomationService {
       row = { ...row, mcp_token_id: t.tokenId };
       secretHash = secretInputsHash(row, config, modelKey);
       await cluster.applySecret(renderSecret(row, config, modelKey, t.token));
+      wrote = true;
     }
-    if (cjHash !== cjStored)
+    if (cjHash !== cjStored) {
       await cluster.applyCronJob(renderCronJob(row, config));
-    await db.kysely
-      .updateTable("app.automations")
-      .set({ rendered_hash: `${cjHash}.${secretHash}` })
-      .where("id", "=", a.id)
-      .execute();
+      wrote = true;
+    }
+    const next = `${cjHash}.${secretHash}`;
+    if (next !== cur.rendered_hash)
+      await db.kysely
+        .updateTable("app.automations")
+        .set({ rendered_hash: next })
+        .where("id", "=", a.id)
+        .execute();
+    return wrote;
   }
 
   async row(id: string): Promise<AutomationRow> {

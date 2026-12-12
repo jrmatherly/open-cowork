@@ -3,6 +3,8 @@
 import type { EventEmitter } from "node:events";
 import type { Config, Db } from "@open-cowork/core";
 import type { Auth } from "./auth/auth.js";
+import type { AutomationCluster } from "./automations/k8s.js";
+import type { AutomationService } from "./automations/service.js";
 import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
@@ -42,6 +44,8 @@ export type ServerDeps = {
   };
   // new code: P7's per-user workspaces, set only when `config.workspaces` is and the in-cluster Kubernetes config loads.
   workspaces?: WorkspaceService;
+  // new code: P8's automations, set only when `config.automations`, `config.mcp` and `models` are and the in-cluster Kubernetes config loads.
+  automations?: { service: AutomationService; cluster: AutomationCluster };
 };
 
 // new code: P2's Principal, set by the require* middleware.

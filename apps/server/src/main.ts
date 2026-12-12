@@ -11,6 +11,13 @@ import {
   openDatabase,
 } from "@open-cowork/core";
 import { createAuth } from "./auth/auth.js";
+import { kubeAutomationCluster } from "./automations/k8s.js";
+import {
+  onKeyChanged as onAutomationKeyChanged,
+  startAutomationLoops,
+  suspendOnAccessEnd,
+} from "./automations/reconcile.js";
+import { AutomationService } from "./automations/service.js";
 import type { ServerDeps } from "./deps.js";
 import { createApp } from "./http/app.js";
 import { closeWithin, trackRequests } from "./http/close.js";
@@ -28,6 +35,7 @@ import { migrateAll } from "./migrate-all.js";
 import { AuthBackoff } from "./models/auth-backoff.js";
 import { CpaClient } from "./models/cpa-client.js";
 import { KeyBillingClient } from "./models/key-billing-client.js";
+import { listOfferedModels } from "./models/offered.js";
 import type { ModelsDeps } from "./models/plans.js";
 import { startReconciler } from "./models/reconcile.js";
 import { buildModels } from "./models/wiring.js";
@@ -63,7 +71,11 @@ export function inClusterConfig(): KubeConfig | undefined {
 }
 
 /** `startReaper` comes with the workspace service and runs on its kube; it returns the reaper's stop. */
-type BuiltDeps = ServerDeps & { startReaper?: () => () => Promise<void> };
+type BuiltDeps = ServerDeps & {
+  startReaper?: () => () => Promise<void>;
+  // new code: P8's rotation and reconcile loops; returns their stop.
+  startAutomations?: () => () => void;
+};
 
 /** The deployed wiring. */
 export function buildDeps(
@@ -147,6 +159,34 @@ export function buildDeps(
         createReaper(deps, svc, kube, { tickMs: 60_000 }).stop;
       deps.accessRevoked.push(revokeOnAccessEnd(svc));
       deps.models?.events.on("key-changed", onKeyChanged(svc, log));
+    }
+  }
+  // new code: P8's automations, after P5's block so the key is already revoked when access ends.
+  const { models } = deps;
+  if (
+    config.automations !== undefined &&
+    config.mcp !== undefined &&
+    models !== undefined
+  ) {
+    if (kc === undefined) {
+      log("automations: no in-cluster Kubernetes config");
+    } else {
+      const cluster = kubeAutomationCluster(kc, config.automations.namespace);
+      const service = new AutomationService({
+        db,
+        config,
+        cluster,
+        keys: models.keys,
+        offered: () => listOfferedModels(deps),
+        now,
+        log,
+      });
+      const automations = { service, cluster };
+      deps.automations = automations;
+      const r = { config, db, log, now, automations, models };
+      deps.startAutomations = () => startAutomationLoops(r);
+      deps.accessRevoked.push(suspendOnAccessEnd(r));
+      models.events.on("key-changed", onAutomationKeyChanged(r));
     }
   }
   return deps;
@@ -252,6 +292,8 @@ export async function run(): Promise<void> {
       : startUsage({ ...deps, models }, config.cpa);
   // new code: P7's reaper, whenever the workspace service is on.
   const stopReaper = deps.startReaper?.() ?? (async () => {});
+  // new code: P8's token rotation and reconcile loops.
+  const stopAutomations = deps.startAutomations?.() ?? (() => {});
   const stop = () => {
     stopSync();
     const reaperStopped = Promise.race([
@@ -260,6 +302,7 @@ export async function run(): Promise<void> {
     ]);
     stopKeepAlive();
     stopReconciler();
+    stopAutomations();
     const usageStopped = stopUsage();
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.

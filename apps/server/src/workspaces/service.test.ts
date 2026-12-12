@@ -575,7 +575,12 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     await vi.waitFor(() => expect(s.kube.calls).toContain("deletePod"));
     await new Promise((r) => setTimeout(r, 30));
     expect(s.kube.calls.filter((c) => c === "deletePod")).toHaveLength(1);
-    expect((await audits(running)).at(-1)).toBe("workspace.cycled:key-rotated");
+    // The audit row commits after the pod delete; a slow database can take longer than the pause above.
+    await vi.waitFor(async () =>
+      expect((await audits(running)).at(-1)).toBe(
+        "workspace.cycled:key-rotated",
+      ),
+    );
     expect(await tokens(parked)).toHaveLength(1);
   });
 
