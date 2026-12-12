@@ -47,6 +47,22 @@ test("published org config deep-merges over the provider", () => {
   expect(cfg.provider.x.options.baseURL).toBe("https://llms.example.com/v1");
 });
 
+test("a workspace offers only ocw-llms, whatever is published", () => {
+  for (const published of [
+    null,
+    { enabled_providers: ["openai", "opencode"] },
+    { enabled_providers: [] },
+  ]) {
+    const cfg = build({
+      publicUrl,
+      models: ["m1"],
+      published,
+      toolsEnabled: true,
+    });
+    expect(cfg.enabled_providers).toEqual(["ocw-llms"]);
+  }
+});
+
 test("a published ocw-llms baseURL does not replace the workload URL", () => {
   const cfg = build({
     publicUrl,

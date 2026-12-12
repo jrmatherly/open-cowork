@@ -13,7 +13,7 @@ fi
 tmp=$(mktemp -d)
 cfg=$(mktemp -d)
 # The renderer mounts the org config here (Task 6); the engine must offer its provider.
-printf '%s' '{"provider":{"ocw-llms":{"npm":"@ai-sdk/openai-compatible","name":"Open CoWork","options":{"baseURL":"https://cowork.example.com:10444/llm/v1","apiKey":"{env:TOKEN}"},"models":{"m1":{}}}}}' >"$cfg/opencode.json"
+printf '%s' '{"provider":{"ocw-llms":{"npm":"@ai-sdk/openai-compatible","name":"Open CoWork","options":{"baseURL":"https://cowork.example.com:10444/llm/v1","apiKey":"{env:TOKEN}"},"models":{"m1":{}}}},"enabled_providers":["ocw-llms"]}' >"$cfg/opencode.json"
 chmod 0755 "$cfg" && chmod 0644 "$cfg/opencode.json"
 # the image runs as uid 1000 and mktemp -d makes 0700 owned by the runner (uid 1001 on GitHub-hosted Ubuntu), so /data would not be writable; Docker Desktop hides this
 chmod 0777 "$tmp"
@@ -48,7 +48,8 @@ wait_health
 curl -fsS http://localhost:8787/health | jq -e '.opencodeVersion == "1.18.33"'
 [ "$(docker exec ws opencode --version)" = 1.18.33 ]
 curl -fsS -H 'Authorization: Bearer t' http://localhost:8787/opencode/session/status | jq -e 'type == "object"'
-curl -fsS -H 'Authorization: Bearer t' http://localhost:8787/opencode/config/providers | jq -e '[.. | objects | select(.id? == "ocw-llms")] | length > 0'
+# Only the org's provider: OpenCode's built-in one offers free hosted models (the server sets enabled_providers).
+curl -fsS -H 'Authorization: Bearer t' http://localhost:8787/opencode/config/providers | jq -e '[.providers[].id] == ["ocw-llms"]'
 docker exec ws test -s /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_NOTICES
 [ "$(docker exec ws cat /proc/1/comm)" = tini ]
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: ws-x.workspaces.svc.cluster.local' http://localhost:8787/health)" = 200 ]
