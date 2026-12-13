@@ -65,15 +65,16 @@ export const WAIT_JS = `"use strict";
     try {
       res = await fetch("/_cowork/status", { cache: "no-store" });
     } catch {
-      // Envoy answered with a redirect to sign-in, which connect-src blocks: a top-level load signs in
-      // again. A second failure soon after means something else blocks the fetch, so do not loop.
+      // The fetch itself failed (network, or a redirect connect-src blocks): a top-level load recovers.
+      // A second failure soon after means something else blocks the fetch, so do not loop.
       const last = Number(sessionStorage.getItem(RELOADED) ?? 0);
       if (Date.now() - last < 10_000) return stop();
       sessionStorage.setItem(RELOADED, String(Date.now()));
       location.reload();
       return;
     }
-    // Not ours: the route has moved to the workspace.
+    // Not ours: the route has moved to the workspace, or the gateway's sign-in expired (its 401 is not
+    // JSON). A top-level load handles both.
     if (!(res.headers.get("content-type") ?? "").startsWith("application/json")) {
       location.reload();
       return;

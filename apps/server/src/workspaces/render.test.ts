@@ -162,6 +162,35 @@ test("security policy admits only the owner's sub, from the id-token cookie", ()
   expect(sp.spec.oidc.clientSecret).toEqual({ name: "ws-oidc" });
 });
 
+test("the security policy keeps refresh grants past the Pocket ID session", () => {
+  const sp = j(renderWorkspace(input).securityPolicy);
+  expect(sp.spec.oidc.scopes).toEqual([
+    "openid",
+    "profile",
+    "email",
+    "groups",
+    "offline_access",
+  ]);
+});
+
+test("the security policy sends only navigations to sign-in", () => {
+  const { denyRedirect } = j(renderWorkspace(input).securityPolicy).spec.oidc;
+  expect(denyRedirect).toEqual({
+    headers: [
+      {
+        name: "sec-fetch-mode",
+        type: "RegularExpression",
+        value: "cors|no-cors|same-origin|websocket",
+      },
+    ],
+  });
+  // Envoy Gateway matches it as an RE2 SafeRegex: the whole value.
+  const re = new RegExp(`^(?:${denyRedirect.headers[0].value})$`);
+  for (const mode of ["cors", "no-cors", "same-origin", "websocket"])
+    expect(re.test(mode)).toBe(true);
+  expect(re.test("navigate")).toBe(false);
+});
+
 test("the security policy binds to the user's route", () => {
   // A policy that targets nothing leaves the host public on envoy-external.
   const { securityPolicy, route } = renderWorkspace(input);
