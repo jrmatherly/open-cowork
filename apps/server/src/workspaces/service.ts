@@ -529,9 +529,11 @@ export function createWorkspaceService(
         // A suspended workspace picks up the new key at its next resume.
         if (row?.mode !== "running") return;
         nextStart(userId);
-        const token = await freshSecret(userId, await secretInputs(row));
-        // A pod template change reaches only the next pod, so the Sandbox goes before the delete.
+        const inputs = await secretInputs(row);
+        // A template change reaches only the next pod: apply it before the Secret, so a pod still on the old
+        // template never runs with a Secret its mounts do not match, and before the delete.
         await kube.apply(renderWorkspace(inputOf(userId)).sandbox);
+        const token = await freshSecret(userId, inputs);
         // The delete before the route: a failed one leaves the route on the pod that still runs.
         await kube.deletePod(row.sandbox_name);
         await kube.apply(renderRoute(inputOf(userId), "launcher"));

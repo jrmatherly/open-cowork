@@ -440,6 +440,28 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     ]);
   });
 
+  test("admit evicts a tab-less v1 workspace before an older v2 one, which has no tab count", async () => {
+    const s = await setup();
+    const [a, b, c, d] = [
+      await user(),
+      await user(),
+      await user(),
+      await user(),
+    ];
+    s.v2.add(await readyWorkspace(s, a));
+    clock.advance(MIN);
+    await readyWorkspace(s, b);
+    clock.advance(MIN);
+    s.tabs.set(await readyWorkspace(s, c), 1);
+    clock.advance(10 * MIN);
+    expect((await s.svc.ensure(d)).state).toBe("starting");
+    expect([await mode(a), await mode(b), await mode(c)]).toEqual([
+      "running",
+      "suspended",
+      "running",
+    ]);
+  });
+
   test("admit never evicts a workspace whose probe fails", async () => {
     const s = await setup({ maxRunning: 2 });
     const [a, b, c] = [await user(), await user(), await user()];
