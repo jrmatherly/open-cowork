@@ -1,14 +1,28 @@
 Third-party software in the open-cowork-workspace image
 
-The image installs these unmodified.
-
-openwork-server 0.18.76 (npm), built from different-ai/openwork apps/server,
+openwork-server 0.18.79 (npm), built from different-ai/openwork apps/server,
 which that repository's LICENSE places under the MIT License (its enterprise
 edition directory is excluded and is not used).
 Copyright (c) 2026 Different AI
 
+Modified in this image: the build changes the web UI that openwork-server
+bundles (web/assets/app-*.js and web/index.html), using patch-web-ui.mjs from
+the open-cowork repository.
+1. A failed or skipped "OpenWork Connect" check shows no status in the
+   account menu.
+2. Settings > Advanced > Diagnostics shows a different sentence for that case.
+3. The analytics key and host built into the web UI are replaced by values
+   the page reads from the organization's server. With none set, the web UI
+   sends no analytics.
+4. index.html loads that server's /_cowork/analytics.js before the web UI.
+5. The web UI sends the signed-in member's id to the analytics service only
+   when the organization's server turns that on.
+6. The "Sign in" buttons of a signed-out web UI open the workspace's own
+   address, where the organization's server signs the member in.
+Nothing else in openwork-server is changed.
+
 OpenCode 1.18.33 (anomalyco/opencode release binary, linux-x64-baseline) and
-OpenCode 2.4.3 (npm @opencode/cli-linux-x64-baseline).
+OpenCode 2.4.3 (npm @opencode/cli-linux-x64-baseline) are installed unmodified.
 MIT License.
 Copyright (c) 2025 opencode
 

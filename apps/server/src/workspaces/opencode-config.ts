@@ -39,7 +39,7 @@ const fileRef = (name: string) => `{file:${OPENCODE_DIR}/${name}}`;
 /** The member's workspace folder: the engine's working directory in the pod. */
 const WORKSPACE_DIR = "/data/workspace";
 
-/** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.76; re-check on a bump). */
+/** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.79; re-check on a bump). */
 const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
 
 /**

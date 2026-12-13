@@ -7,7 +7,7 @@ ADD --checksum=sha256:440ca65423e99505cf285f8660684503cc54f6f9e6b64cfcd11bf41236
     "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode.tar.gz
 RUN tar -xzf /tmp/opencode.tar.gz -C /tmp opencode
 
-# The v2 engine: the artifact openwork-server 0.18.76 pins (opencode-v2-artifacts.json, linux-x64-baseline;
+# The v2 engine: the artifact openwork-server 0.18.79 pins (opencode-v2-artifacts.json, linux-x64-baseline;
 # this sha256 is of the tarball whose sha512 the manifest lists).
 FROM base AS opencode2
 ADD --checksum=sha256:802cd5f4e1a974380b3cb2fa6c2f087374fd1f0ec971891ab694d45389ba7ae0 \
@@ -15,7 +15,7 @@ ADD --checksum=sha256:802cd5f4e1a974380b3cb2fa6c2f087374fd1f0ec971891ab694d45389
 RUN tar -xzf /tmp/opencode2.tgz -C /tmp package/bin/opencode
 
 FROM base
-ARG OPENWORK_SERVER_VERSION=0.18.76
+ARG OPENWORK_SERVER_VERSION=0.18.79
 
 # git: OpenCode snapshots and members' own repos; ca-certificates: TLS to the org gateway;
 # tini: PID 1 that reaps the agent's orphaned background processes in a long-lived workspace.
@@ -25,6 +25,12 @@ RUN apt-get update \
 
 RUN npm install -g "openwork-server@${OPENWORK_SERVER_VERSION}" \
  && npm cache clean --force
+
+# The entry chunk is cached immutable under a name that changes only with the openwork-server version, so
+# these edits change only together with OPENWORK_SERVER_VERSION. A drifted anchor or hash fails the build.
+RUN --mount=type=bind,source=patch-web-ui.mjs,target=/tmp/patch-web-ui.mjs \
+    node /tmp/patch-web-ui.mjs /usr/local/lib/node_modules/openwork-server \
+ && node --check /usr/local/lib/node_modules/openwork-server/web/assets/app-*.js
 
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
 COPY --from=opencode2 --chmod=0755 /tmp/package/bin/opencode /usr/local/lib/opencode2/opencode

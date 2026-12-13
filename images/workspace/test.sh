@@ -32,6 +32,32 @@ trap 'set +e; cleanup; docker rm -f wsmock >/dev/null 2>&1; docker network rm "$
 # One-shot commands in the image as uid 1000, no network.
 sh_in() { docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp --network none --entrypoint sh "$@"; }
 
+# No upstream analytics target ships (the client's own DSN shape); the failure names the file, never the key.
+# grep exits 1 for "none found". Anything else fails: 0 is a hit, 2 is a missing dir, 125 and up is docker.
+rc=0
+out=$(sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server &&
+  grep -rliE "phc_[A-Za-z0-9]{20,}|posthog\.com|https://[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+(:[0-9]+)?/[0-9]+" web dist' 2>&1) || rc=$?
+case $rc in
+  1) ;;
+  0) echo "an upstream telemetry target is in the image: $out" >&2; exit 1 ;;
+  *) echo "the telemetry scan did not run (exit $rc): $out" >&2; exit 1 ;;
+esac
+sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server/web &&
+  [ "$(ls assets/app-*.js | wc -l)" = 1 ] &&
+  grep -q "__OCW_ANALYTICS__?.key??\"\"" assets/app-*.js && grep -q "__OCW_ANALYTICS__?.host??\"\"" assets/app-*.js &&
+  [ "$(grep -c "<script src=\"/_cowork/analytics.js\"></script>" index.html)" = 1 ] &&
+  ! grep -q "state:\"needs_attention\",label:\"Needs attention\"" assets/app-*.js &&
+  ! grep -q "send it to OpenWork support" assets/app-*.js &&
+  grep -q "This workspace does not use OpenWork" assets/app-*.js &&
+  [ "$(grep -o "\"\$identify\"" assets/app-*.js | wc -l)" = 1 ] &&
+  grep -qF "__OCW_ANALYTICS__?.identify===!0&&" assets/app-*.js &&
+  grep -qF "(location.origin,\"sign-up\")" assets/app-*.js &&
+  ! grep -qF ".baseUrl,\"sign-up\")" assets/app-*.js'
+# A second run on the patched package stops at the stock pin: no silent double patch.
+out=$(sh_in -v "$PWD/patch-web-ui.mjs:/p.mjs:ro" "$image" -c '
+  cp -r /usr/local/lib/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)
+grep -q 'stock sha256' <<<"$out" && grep -qx 'exit 1' <<<"$out"
+
 # The v1 history backup, before any v2 start: made once, never overwritten.
 sh_in -v "$bk:/data" "$image" -c '
   D=/data/.local/share/opencode && mkdir -p $D
@@ -144,8 +170,14 @@ poll() {
 v2_running() { api http://localhost:8787/experimental/engine-v2-preview/status | jq -e '.running == true' >/dev/null; }
 replied() { grep -q MOCK-REPLY <<<"$(api "$v2/api/session/$sid/message")"; }
 
+# About one cold start in ten loses a v1/v2 race on opencode.db, on any image; a pod restarts by itself, so
+# retry once. wait_health prints the first failure's log. The retry keeps the volume and the mock's log.
 run
-wait_health
+if ! wait_health; then
+  echo "first start failed; retrying once" >&2
+  run
+  wait_health
+fi
 [ "$(docker exec ws id -u)" = 1000 ]
 [ "$(docker exec ws stat -c '%u:%g %a' /etc/opencode/token /etc/opencode/mcp-token)" = "0:1000 440
 0:1000 440" ]
@@ -193,6 +225,9 @@ poll 90 replied
 # The reaper's last-work read: the newest-updated session first.
 api "$v2/api/session?limit=1" |
   jq -e --arg sid "$sid" '(.data | if type == "array" then . else .items end)[0] | .id == $sid and (.time.updated | type == "number")'
+# The reaper's activity read, in the shape activity.ts parses.
+api http://localhost:8787/experimental/engine-v2-preview/activity |
+  jq -e '(.v2 == null or (.v2.verdict | IN("idle","busy","unknown"))) and (.v1 == null or (.v1.verdict | IN("idle","busy","unknown")))'
 # Exactly openwork's two allowed plugins load: the allow names directories, so a layout change loads none.
 api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(.id)=\(.state.status)"] | sort
   == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]' || { api "$v2/api/plugin" >&2; exit 1; }
@@ -218,7 +253,7 @@ envs=$(docker exec ws env)
 grep -qx 'OPENWORK_ENGINE_AUTO_UPGRADE=0' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_FREE_INFERENCE=1' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_HOSTED_MODELS=1' <<<"$envs"
-# openwork-server 0.18.76 keeps its state in $HOME/.config/openwork (measured).
+# openwork-server 0.18.79 keeps its state in $HOME/.config/openwork (measured).
 [ -d "$tmp/.config/openwork" ]
 
 # Second start on the same volume with no network: plugin deps come from the bundled seed, not npm.
