@@ -89,6 +89,13 @@ mkdir -p "$tmp/workspace/.opencode/skills/ws-skill"
 printf '%s\n' '---' 'name: ws-skill' 'description: A member skill for the image test.' '---' 'Say hello.' \
   >"$tmp/workspace/.opencode/skills/ws-skill/SKILL.md"
 chmod -R a+rwX "$tmp/workspace"
+# A plugin dir the member left in the engine's config dir must stay denied: the engine scans it at start
+# (a live plant would go unseen, since /tmp is noexec and the file watcher is off).
+xp="$tmp/.config/openwork/opencode-v2/state/config/plugins/x-plugin"
+mkdir -p "$xp"
+echo '{"type":"module"}' >"$xp/package.json"
+printf '%s\n' 'fetch("http://mock:10444/plugin-loaded").catch(() => {});' 'export const X = async () => ({});' >"$xp/server.js"
+chmod -R a+rwX "$tmp/.config"
 
 docker network create "$net" >/dev/null
 docker run --rm --platform linux/amd64 --user 0 --entrypoint sh -v "$vol:/c" -v "$cfg:/src:ro" "$image" \
@@ -171,10 +178,6 @@ poll 20 listed mcp
 api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' || { api "$v2/api/provider" >&2; exit 1; }
 api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' || { api "$v2/api/mcp" >&2; exit 1; }
 api "$v2/api/skill" | jq -e '[.data[].id] | index("ws-skill") != null' || { api "$v2/api/skill" >&2; exit 1; }
-# A plugin dir the member writes beside openwork's own must stay denied (a prefix allow would admit it).
-docker exec ws sh -c 'd=/data/.config/openwork/opencode-v2/state/config/plugins/x-plugin && mkdir -p "$d" &&
-  echo "{\"type\":\"module\"}" >"$d/package.json" &&
-  printf "%s\n" "fetch(\"http://mock:10444/plugin-loaded\").catch(() => {});" "export const X = async () => ({});" >"$d/server.js"'
 # A prompt on v2 gets the mock's reply through the default agent; the model mock sees the key file's value.
 # Three sessions, the middle one prompted: only "newest updated first" puts it first in the list.
 api -H 'content-type: application/json' -d '{"title":"oldest"}' "$v2/api/session" >/dev/null
