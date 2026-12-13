@@ -382,15 +382,18 @@ td:has(> button) {
 /* The row actions stay in view while a wide table scrolls. Not on a phone,
    where several buttons would cover most of the table. */
 @media (min-width: 40rem) {
-  td:last-child:has(> button),
-  table:has(td:last-child > button) thead th:last-child {
+  table:has(td:last-child > button) :is(td, th):last-child {
     position: sticky;
     right: 0;
     box-shadow: -1px 0 0 var(--border);
   }
 
-  td:last-child:has(> button) {
+  table:has(td:last-child > button) td:last-child {
     background: var(--surface);
+  }
+
+  table:has(td:last-child > button) tbody tr:hover td:last-child {
+    background: var(--subtle);
   }
 }
 
