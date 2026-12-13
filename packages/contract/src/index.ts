@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 export { accepts, isSessionEnding, SESSION_ENDING_CODES } from "./accepts.js";
+export type {
+  GatewayUsageBucket,
+  GatewayUsageStatus,
+} from "./openwork-client/gateway-usage-limits.js";
 export { parseDenAuthDeepLink } from "./openwork-client/links.js";
 export {
   connectionNeedsReconnect,

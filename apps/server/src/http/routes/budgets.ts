@@ -1,3 +1,7 @@
+import type {
+  GatewayUsageBucket,
+  GatewayUsageStatus,
+} from "@open-cowork/contract";
 import { sql } from "@open-cowork/core";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -13,6 +17,7 @@ import {
 import {
   getDefaultBudget,
   type ModelsDeps,
+  planRowsOf,
   setDefaultBudget,
   setUserBudget,
 } from "../../models/plans.js";
@@ -121,40 +126,162 @@ const actorOf = (p: Principal) => ({
   isAdmin: p.isAdmin,
 });
 
-/** `GET /v1/me/budget`: the caller's own windows, as percentages of their plan. */
+type Period = "day" | "week";
+const PERIOD_S: Record<Period, number> = { day: DAY_S, week: WEEK_S };
+const PERIOD_OF: Record<number, Period | undefined> = {
+  [DAY_S]: "day",
+  [WEEK_S]: "week",
+};
+const micro = (usd: number) => Math.round(usd * 1e6);
+
+type UsageInput = { orgId: string; memberId: string; now: Date } & (
+  | { row: KeyRow }
+  | { plans: { period: Period; limitUsd: number }[] }
+);
+
+// The client's z.iso.datetime() refuses offsets such as +00:00, so always send Z; a window not started yet ends one period from now.
+function resetAtOf(endAt: string | undefined, period: Period, now: Date) {
+  const end = endAt === undefined ? Number.NaN : Date.parse(endAt);
+  return new Date(
+    Number.isNaN(end) ? now.getTime() + PERIOD_S[period] * 1000 : end,
+  ).toISOString();
+}
+
+/** The desktop's Usage page status: our plan windows as its day and week buckets, in integer micro-USD. */
+export function gatewayUsageOf(input: UsageInput): GatewayUsageStatus {
+  const { orgId, memberId, now } = input;
+  const bucket = (o: {
+    id: string;
+    period: Period;
+    policyId: string;
+    policyName: string;
+    limitUsd: number;
+    usedUsd: number;
+    endAt?: string;
+  }): GatewayUsageBucket => {
+    const allowance = micro(o.limitUsd);
+    const used = micro(o.usedUsd);
+    return {
+      id: o.id,
+      timeframe: o.period,
+      policyId: o.policyId,
+      policyName: o.policyName,
+      baseAllowanceMicroUsd: allowance,
+      extensionMicroUsd: 0,
+      allowanceMicroUsd: allowance,
+      usedMicroUsd: used,
+      remainingMicroUsd: Math.max(0, allowance - used),
+      resetAt: resetAtOf(o.endAt, o.period, now),
+      hardLimit: true,
+      allowRequestReset: false,
+      canRequestReset: false,
+      resetRequestStatus: null,
+    };
+  };
+  const status = (
+    state: GatewayUsageStatus["state"],
+    buckets: GatewayUsageBucket[],
+  ): GatewayUsageStatus => ({
+    serverTime: now.toISOString(),
+    organizationId: orgId,
+    memberId,
+    state,
+    coverage: { complete: true, unpricedRequests: 0 },
+    buckets,
+  });
+
+  if ("plans" in input) {
+    if (input.plans.length === 0) return status("unlimited", []);
+    return status(
+      "within_limit",
+      input.plans.map((p) =>
+        bucket({
+          id: `ocw-plan-${p.period}`,
+          period: p.period,
+          policyId: `ocw-plan-${p.period}`,
+          policyName: "Your plan",
+          limitUsd: p.limitUsd,
+          usedUsd: 0,
+        }),
+      ),
+    );
+  }
+  const { row } = input;
+  if (row.unlimited) return status("unlimited", []);
+  const buckets = row.windows.flatMap((w) => {
+    const period = PERIOD_OF[w.period_seconds];
+    const spend = w.dimensions.find((d) => d.metric === "amount");
+    if (period === undefined || spend === undefined) return [];
+    return [
+      bucket({
+        id: w.id,
+        period,
+        policyId: row.plan_id ?? "ocw-plan",
+        policyName: row.plan_name ?? "Your plan",
+        limitUsd: spend.limit,
+        usedUsd: spend.used,
+        endAt: w.end_at,
+      }),
+    ];
+  });
+  const over = buckets.some((b) => b.usedMicroUsd >= b.allowanceMicroUsd);
+  return status(
+    row.blocked ? "blocked" : over ? "over_limit" : "within_limit",
+    buckets,
+  );
+}
+
+/** The plugin's row for the caller's live key (undefined until its first use), or 404 no_model_key. */
+async function rowOf(
+  d: ModelsDeps,
+  userId: string,
+): Promise<KeyRow | undefined> {
+  const key = await d.db.kysely
+    .selectFrom("app.llm_keys")
+    .select("caller_scope")
+    .where("user_id", "=", userId)
+    .where("status", "<>", "revoked")
+    .executeTakeFirst();
+  if (key?.caller_scope == null) throw new HttpError(404, "no_model_key");
+  return (await pluginRows(d)).get(key.caller_scope);
+}
+
+/** `GET /v1/me/budget` and the desktop's `GET /v1/gateway/usage-limits/me`: the caller's own windows. */
 export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.get("/v1/me/budget", requireUser(deps), async (c) => {
     const d = modelsOf(deps);
     const p = c.var.principal as Principal;
-    const key = await d.db.kysely
-      .selectFrom("app.llm_keys")
-      .select("caller_scope")
-      .where("user_id", "=", p.userId)
-      .where("status", "<>", "revoked")
-      .executeTakeFirst();
-    if (key?.caller_scope == null) throw new HttpError(404, "no_model_key");
-    const row = (await pluginRows(d)).get(key.caller_scope);
+    const row = await rowOf(d, p.userId);
     if (row !== undefined) return c.json(statusOf(row, CONCURRENCY_DEFAULT));
     // Not listed by the plugin yet: the limit is what the user's plan will set.
-    const plans = await d.db.kysely
-      .selectFrom("app.budgets")
-      .select(["scope", "concurrency"])
-      .where("period", "=", "week")
-      .where((eb) =>
-        eb.or([
-          eb.and([eb("scope", "=", "user"), eb("subject", "=", p.userId)]),
-          eb.and([
-            eb("scope", "=", "org"),
-            eb("subject", "=", d.config.org.id),
-          ]),
-        ]),
-      )
-      .execute();
-    const own =
-      plans.find((x) => x.scope === "user") ??
-      plans.find((x) => x.scope === "org");
-    return c.json(statusOf(undefined, own?.concurrency ?? CONCURRENCY_DEFAULT));
+    const plan = await planRowsOf(d, p.userId);
+    return c.json(
+      statusOf(undefined, plan?.week.concurrency ?? CONCURRENCY_DEFAULT),
+    );
+  });
+  app.get("/v1/gateway/usage-limits/me", requireUser(deps), async (c) => {
+    const d = modelsOf(deps);
+    const p = c.var.principal as Principal;
+    const row = await rowOf(d, p.userId);
+    const who = {
+      orgId: p.orgId,
+      memberId: p.userId,
+      now: new Date(deps.now()),
+    };
+    if (row !== undefined) return c.json(gatewayUsageOf({ ...who, row }));
+    // Before the key's first use the plugin doesn't list it; show its plan with nothing spent, as /v1/me/budget does.
+    const plan = await planRowsOf(d, p.userId);
+    const plans =
+      plan === null
+        ? []
+        : [
+            ...(plan.day === undefined
+              ? []
+              : [{ period: "day" as const, limitUsd: plan.day.limit }]),
+            { period: "week" as const, limitUsd: plan.week.limit },
+          ];
+    return c.json(gatewayUsageOf({ ...who, plans }));
   });
   return app;
 }

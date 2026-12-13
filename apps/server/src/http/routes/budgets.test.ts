@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { accepts } from "@open-cowork/contract";
+import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { KeyRow } from "../../models/key-billing-client.js";
 import { OCW_DESKTOP_PROVIDER_ID } from "../../models/offered.js";
 import { setDefaultBudget } from "../../models/plans.js";
@@ -13,6 +14,7 @@ import {
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import { runLogin } from "../../testing/mock-idp.js";
 import { fakeBilling, fakeCpa } from "../../testing/models.js";
+import { gatewayUsageOf } from "./budgets.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -237,6 +239,60 @@ forEachServerEngine(
       );
       expect(body.weekly.usedPercent).toBe(70);
       expect(body.daily.usedPercent).toBe(10);
+    });
+
+    test("usage limits come from the plugin row, for the active org", async () => {
+      await withDefault();
+      await models().keys.ensureKey(U2);
+      billing.keyRows = [
+        keyRow(await scope(U2), [
+          {
+            ...window({ period: 86400, name: "daily", percent: 25 }),
+            end_at: "2026-12-14T00:00:00Z",
+          },
+        ]),
+      ];
+      const res = await request(app, "GET", "/v1/gateway/usage-limits/me", {
+        bearer,
+      });
+      expect(res.status).toBe(200);
+      const body = await json(res);
+      expect(accepts.gatewayUsageStatus(body)).toBe(true);
+      expect(body.buckets).toHaveLength(1);
+      const orgs = await json(
+        await request(app, "GET", "/v1/me/orgs", { bearer }),
+      );
+      expect(body.organizationId).toBe(orgs.activeOrgId);
+      expect(body.memberId).toBe(U2);
+    });
+
+    test("usage limits before first use come from the member's plan", async () => {
+      await withDefault();
+      await models().keys.ensureKey(U2);
+      billing.keyRows = [];
+      const body = await json(
+        await request(app, "GET", "/v1/gateway/usage-limits/me", { bearer }),
+      );
+      expect(accepts.gatewayUsageStatus(body)).toBe(true);
+      expect(
+        body.buckets.map(
+          (b: { timeframe: string; allowanceMicroUsd: number }) => [
+            b.timeframe,
+            b.allowanceMicroUsd,
+          ],
+        ),
+      ).toEqual([
+        ["day", 20_000_000],
+        ["week", 50_000_000],
+      ]);
+    });
+
+    test("usage limits are 404 no_model_key without a key", async () => {
+      const res = await request(app, "GET", "/v1/gateway/usage-limits/me", {
+        bearer,
+      });
+      expect(res.status).toBe(404);
+      expect(await json(res)).toEqual({ error: "no_model_key" });
     });
 
     test("me/budget is 404 no_model_key without a key and 503 without models", async () => {
@@ -524,3 +580,145 @@ forEachServerEngine(
     ],
   },
 );
+
+describe("gatewayUsageOf", () => {
+  const now = new Date("2026-12-13T12:00:00.000Z");
+  const base = { orgId: "org_1", memberId: "u_1", now };
+  const win = (
+    period: number,
+    limit: number,
+    used: number,
+    endAt?: string,
+  ): KeyRow["windows"][number] => ({
+    id: `w${period}`,
+    name: String(period),
+    period_seconds: period,
+    started: endAt !== undefined,
+    blocked: false,
+    ...(endAt !== undefined && { end_at: endAt }),
+    dimensions: [
+      {
+        metric: "amount",
+        limit,
+        used,
+        remaining: limit - used,
+        used_percent: (used / limit) * 100,
+        blocked: false,
+      },
+    ],
+  });
+  const row = (
+    windows: KeyRow["windows"],
+    o: Partial<KeyRow> = {},
+  ): KeyRow => ({
+    scope: "s",
+    in_config: true,
+    concurrency_limit: 3,
+    current_concurrency: 0,
+    blocked: false,
+    unlimited: false,
+    windows,
+    ...o,
+  });
+
+  test("day and week windows map to integer micro-USD buckets", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([
+        win(86400, 5, 1.25, "2026-12-14T00:00:00Z"),
+        win(604800, 20, 1.25, "2026-12-16T13:00:00Z"),
+        win(3600, 1, 0, "2026-12-13T13:00:00Z"),
+      ]),
+    });
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+    expect(status.state).toBe("within_limit");
+    expect(status.serverTime).toBe("2026-12-13T12:00:00.000Z");
+    expect(status.buckets.map((b) => b.timeframe)).toEqual(["day", "week"]);
+    expect(status.buckets[0]).toMatchObject({
+      allowanceMicroUsd: 5_000_000,
+      baseAllowanceMicroUsd: 5_000_000,
+      usedMicroUsd: 1_250_000,
+      remainingMicroUsd: 3_750_000,
+      resetAt: "2026-12-14T00:00:00.000Z",
+    });
+  });
+
+  test("a window that hasn't started resets one period from now", () => {
+    const [b] = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 0)]),
+    }).buckets;
+    expect(b?.resetAt).toBe("2026-12-14T12:00:00.000Z");
+  });
+
+  test("an offset end_at is sent as Z", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 0, "2026-12-14T00:00:00+00:00")]),
+    });
+    expect(status.buckets[0]?.resetAt).toBe("2026-12-14T00:00:00.000Z");
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+  });
+
+  test("an unparseable end_at resets one period from now, not a 500", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 0, "soon")]),
+    });
+    expect(status.buckets[0]?.resetAt).toBe("2026-12-14T12:00:00.000Z");
+  });
+
+  test("overspend is over_limit with nothing remaining", () => {
+    const status = gatewayUsageOf({ ...base, row: row([win(86400, 5, 6)]) });
+    expect(status.state).toBe("over_limit");
+    expect(status.buckets[0]?.remainingMicroUsd).toBe(0);
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+  });
+
+  test("an unlimited key has no buckets", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 0)], { unlimited: true }),
+    });
+    expect(status).toMatchObject({ state: "unlimited", buckets: [] });
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+  });
+
+  test("a blocked key is blocked", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 1)], { blocked: true }),
+    });
+    expect(status.state).toBe("blocked");
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+  });
+
+  test("plan amounts before first use show nothing used", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      plans: [
+        { period: "day", limitUsd: 2 },
+        { period: "week", limitUsd: 10 },
+      ],
+    });
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+    expect(status.state).toBe("within_limit");
+    expect(status.buckets).toMatchObject([
+      {
+        id: "ocw-plan-day",
+        policyId: "ocw-plan-day",
+        allowanceMicroUsd: 2_000_000,
+        usedMicroUsd: 0,
+        resetAt: "2026-12-14T12:00:00.000Z",
+      },
+      { id: "ocw-plan-week", allowanceMicroUsd: 10_000_000, usedMicroUsd: 0 },
+    ]);
+  });
+
+  test("no plan at all is unlimited", () => {
+    expect(gatewayUsageOf({ ...base, plans: [] })).toMatchObject({
+      state: "unlimited",
+      buckets: [],
+    });
+  });
+});

@@ -70,6 +70,17 @@ const org = (deps: Pick<ModelsDeps, "config">): Scope => ({
   subject: deps.config.org.id,
 });
 
+/** The rows that set a user's plan: their own budget if they have one, else the org's. */
+export async function planRowsOf(
+  deps: Pick<ModelsDeps, "db" | "config">,
+  userId: string,
+): Promise<BudgetRows | null> {
+  return (
+    (await rowsOf(deps.db, { scope: "user", subject: userId })) ??
+    (await rowsOf(deps.db, org(deps)))
+  );
+}
+
 export async function getDefaultBudget(
   db: Db,
   orgId: string,
