@@ -6,11 +6,11 @@ export {
 } from "./config.js";
 export {
   appliedCount,
-  dropDatabase,
   type EngineCtx,
   forEachEngine,
-  freshDatabase,
+  forEachPostgresPair,
   migrationCount,
+  type PairCtx,
 } from "./engines.js";
 export { TEST_ENV, testEnv } from "./env.js";
 export { columnTypes, countWhere, insert, tablesIn } from "./schema.js";

@@ -1,16 +1,6 @@
-import {
-  type Db,
-  DecryptError,
-  migrate,
-  open,
-  openDatabase,
-} from "@open-cowork/core";
-import {
-  dropDatabase,
-  freshDatabase,
-  testConfig,
-} from "@open-cowork/core/testing";
-import { beforeEach, describe, expect, test } from "vitest";
+import { type Db, DecryptError, open } from "@open-cowork/core";
+import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
+import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { fakeAs, providerRow } from "../testing/upstream.js";
@@ -433,35 +423,25 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
   });
 });
 
-const superUrl = process.env.TEST_PG_URL;
-describe.skipIf(!superUrl)("upstream store on PostgreSQL", () => {
+forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
   test("parallel_exchanges_refresh_once", async () => {
-    const url = await freshDatabase(superUrl ?? "");
-    const a = await openDatabase({ url });
-    const b = await openDatabase({ url });
-    try {
-      await migrate(a);
-      await seedProviders(a, testConfig);
-      await seedUser(a, U1);
-      const as = counter(150);
-      const depsA = storeDeps(a, { fetch: as.fetch });
-      const depsB = storeDeps(b, { fetch: as.fetch });
-      await saveConnection(
-        depsA,
-        U1,
-        "linear",
-        tokens({ accessExpiresAt: new Date(T0.getTime() - 1000) }),
-      );
-      const [x, y] = await Promise.all([
-        tokenForUse(depsA, U1, "linear"),
-        tokenForUse(depsB, U1, "linear"),
-      ]);
-      expect(as.count()).toBe(1);
-      expect(x).toMatchObject({ ok: true, accessToken: "access-r1" });
-      expect(y).toMatchObject({ ok: true, accessToken: "access-r1" });
-    } finally {
-      await Promise.allSettled([a.close(), b.close()]);
-      await dropDatabase(superUrl ?? "", url);
-    }
+    await seedProviders(a, testConfig);
+    await seedUser(a, U1);
+    const as = counter(150);
+    const depsA = storeDeps(a, { fetch: as.fetch });
+    const depsB = storeDeps(b, { fetch: as.fetch });
+    await saveConnection(
+      depsA,
+      U1,
+      "linear",
+      tokens({ accessExpiresAt: new Date(T0.getTime() - 1000) }),
+    );
+    const [x, y] = await Promise.all([
+      tokenForUse(depsA, U1, "linear"),
+      tokenForUse(depsB, U1, "linear"),
+    ]);
+    expect(as.count()).toBe(1);
+    expect(x).toMatchObject({ ok: true, accessToken: "access-r1" });
+    expect(y).toMatchObject({ ok: true, accessToken: "access-r1" });
   }, 30_000);
 });

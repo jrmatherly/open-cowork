@@ -1,5 +1,5 @@
 import { accepts } from "@open-cowork/contract";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { UpstreamUnavailable } from "../../models/errors.js";
 import { OCW_DESKTOP_PROVIDER_ID } from "../../models/offered.js";
 import { setDefaultBudget } from "../../models/plans.js";
@@ -154,12 +154,17 @@ forEachServerEngine("v1 llm providers", ({ db, config, deps, app, clock }) => {
     expect(res.status).toBe(503);
     expect(await read(res)).toEqual({ error: "upstream_unavailable" });
     expect(Date.now() - started).toBeLessThan(2_000);
-    const row = await db.kysely
-      .selectFrom("app.llm_keys")
-      .select("pushed_at")
-      .executeTakeFirstOrThrow();
+    // The budget also covers the key's insert, which carries on after the 503.
+    const row = await vi.waitFor(
+      () =>
+        db.kysely
+          .selectFrom("app.llm_keys")
+          .select("pushed_at")
+          .executeTakeFirstOrThrow(),
+      { timeout: 10_000 },
+    );
     expect(row.pushed_at).toBeNull();
-  });
+  }, 15_000);
 
   test("list reads the catalog with the caller's own key", async () => {
     await request(app, "GET", LIST, { bearer });

@@ -1,10 +1,6 @@
-import { type Db, migrate, openDatabase } from "@open-cowork/core";
-import {
-  dropDatabase,
-  freshDatabase,
-  testConfig,
-} from "@open-cowork/core/testing";
-import { beforeEach, describe, expect, test } from "vitest";
+import type { Db } from "@open-cowork/core";
+import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
+import { beforeEach, expect, test } from "vitest";
 import { endAccess } from "../identity/access.js";
 import { buildDeps } from "../main.js";
 import { mintCliToken } from "../mcp/tokens.js";
@@ -274,48 +270,38 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
   });
 });
 
-const superUrl = process.env.TEST_PG_URL;
-describe.skipIf(!superUrl)("upstream keep-alive on PostgreSQL", () => {
+forEachPostgresPair("upstream keep-alive on PostgreSQL", ({ a, b }) => {
   test("keepalive_runs_once_across_two_callers", async () => {
-    const url = await freshDatabase(superUrl ?? "");
-    const a = await openDatabase({ url });
-    const b = await openDatabase({ url });
-    try {
-      await migrate(a);
-      await seedProviders(a, testConfig);
-      await registerClients(a);
-      await seedUser(a, U1);
-      const as = tokenEndpoint("ok", 200);
-      const now = new Date();
-      await saveConnection(
-        {
-          db: a,
-          keyring: testConfig.keyring,
-          providers: async () => providerRow("linear"),
-          log: () => {},
-        },
-        U1,
-        "linear",
-        {
-          accessToken: "a0",
-          accessExpiresAt: null,
-          refreshToken: "r0",
-          refreshExpiresAt: new Date(now.getTime() + DAY),
-          scopes: [],
-          account: { id: null, label: null },
-        },
-      );
-      const depsOf = (db: Db) =>
-        makeTestDeps({ db, config: testConfig }, { fetch: as.fetch });
-      const [x, y] = await Promise.all([
-        keepAliveOnce(depsOf(a), now),
-        keepAliveOnce(depsOf(b), now),
-      ]);
-      expect([x, y].filter((r) => r === null)).toHaveLength(1);
-      expect(as.count()).toBe(1);
-    } finally {
-      await Promise.allSettled([a.close(), b.close()]);
-      await dropDatabase(superUrl ?? "", url);
-    }
+    await seedProviders(a, testConfig);
+    await registerClients(a);
+    await seedUser(a, U1);
+    const as = tokenEndpoint("ok", 200);
+    const now = new Date();
+    await saveConnection(
+      {
+        db: a,
+        keyring: testConfig.keyring,
+        providers: async () => providerRow("linear"),
+        log: () => {},
+      },
+      U1,
+      "linear",
+      {
+        accessToken: "a0",
+        accessExpiresAt: null,
+        refreshToken: "r0",
+        refreshExpiresAt: new Date(now.getTime() + DAY),
+        scopes: [],
+        account: { id: null, label: null },
+      },
+    );
+    const depsOf = (db: Db) =>
+      makeTestDeps({ db, config: testConfig }, { fetch: as.fetch });
+    const [x, y] = await Promise.all([
+      keepAliveOnce(depsOf(a), now),
+      keepAliveOnce(depsOf(b), now),
+    ]);
+    expect([x, y].filter((r) => r === null)).toHaveLength(1);
+    expect(as.count()).toBe(1);
   }, 30_000);
 });

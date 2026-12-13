@@ -39,7 +39,7 @@ SOFTWARE.
 
 destination | source | mode
 tsconfig.base.json | tsconfig.base.json | verbatim
-vitest.base.ts | vitest.base.ts | verbatim
+vitest.base.ts | vitest.base.ts | adapted
 vitest.tmp.ts | vitest.tmp.ts | verbatim
 package.json | package.json | adapted
 pnpm-workspace.yaml | pnpm-workspace.yaml | adapted

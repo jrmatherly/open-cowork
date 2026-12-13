@@ -1,14 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type Db, openDatabase } from "../db/connect.js";
-import { migrate } from "../db/migrate.js";
+import { beforeAll, expect, test } from "vitest";
+import type { Db } from "../db/connect.js";
 import { sql, withTx } from "../db/tx.js";
 import {
-  dropDatabase,
   forEachEngine,
-  freshDatabase,
+  forEachPostgresPair,
   insert,
   testConfig,
-  testEnv,
 } from "../testing/index.js";
 import {
   getPublished,
@@ -101,25 +98,7 @@ forEachEngine("valid published org config", ({ db }) => {
   });
 });
 
-const superUrl = testEnv("TEST_PG_URL");
-describe.skipIf(!superUrl)("org config publish on postgres", () => {
-  let url: string;
-  let dbA: Db;
-  let dbB: Db;
-  // Set-up in hooks: creating and migrating a database outlasts the 5 s test timeout under a parallel run.
-  beforeAll(async () => {
-    url = await freshDatabase(superUrl as string);
-    dbA = await openDatabase({ url });
-    dbB = await openDatabase({ url });
-    await migrate(dbA);
-  });
-  afterAll(async () => {
-    try {
-      await Promise.allSettled([dbA?.close(), dbB?.close()]);
-    } finally {
-      if (url !== undefined) await dropDatabase(superUrl as string, url);
-    }
-  });
+forEachPostgresPair("org config publish on postgres", ({ a: dbA, b: dbB }) => {
   test("concurrent publishes queue: both succeed and the later one stays published", async () => {
     await seedOrg(dbA);
     const save = (n: number) =>

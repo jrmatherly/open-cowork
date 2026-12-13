@@ -1,10 +1,6 @@
-import { migrate, openDatabase, sql, withTx } from "@open-cowork/core";
-import {
-  dropDatabase,
-  freshDatabase,
-  testConfig,
-} from "@open-cowork/core/testing";
-import { describe, expect, test } from "vitest";
+import { sql, withTx } from "@open-cowork/core";
+import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
+import { expect, test } from "vitest";
 import { endAccess } from "../identity/access.js";
 import { buildDeps } from "../main.js";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
@@ -270,70 +266,60 @@ forEachServerEngine("model budgets and plans", ({ db, config }) => {
   });
 });
 
-const superUrl = process.env.TEST_PG_URL;
-describe.skipIf(!superUrl)("model budgets on PostgreSQL", () => {
+forEachPostgresPair("model budgets on PostgreSQL", ({ a, b }) => {
   test("with no default, a reset waits for a first key still being inserted, then refuses", async () => {
-    const url = await freshDatabase(superUrl ?? "");
-    const a = await openDatabase({ url });
-    const b = await openDatabase({ url });
-    try {
-      await migrate(a);
-      await seedUser(a, U1);
-      const deps = withModels(makeTestDeps({ db: b, config: testConfig })).deps;
-      await setUserBudget(
-        deps,
-        U1,
-        { weeklyUsd: 10, dailyUsd: 5, concurrency: 2 },
-        ADMIN,
-      );
-      // ensureKey's insert transaction, held open after the insert: seat lock, key row, not yet committed.
-      let release = () => {};
-      const held = new Promise<void>((r) => {
-        release = r;
-      });
-      let inserted = () => {};
-      const ready = new Promise<void>((r) => {
-        inserted = r;
-      });
-      const insert = withTx(a, async (trx) => {
-        await sql`select pg_advisory_xact_lock(${SEAT_LOCK})`.execute(trx);
-        await trx
-          .insertInto("app.llm_keys")
-          .values({
-            user_id: U1,
-            prefix: "ocw_k_test",
-            sha256: Buffer.alloc(32, 1),
-            ciphertext: Buffer.alloc(16),
-            nonce: Buffer.alloc(12),
-            key_id: "k1",
-          })
-          .execute();
-        inserted();
-        await held;
-      });
-      await ready;
-      const reset = setUserBudget(deps, U1, null, ADMIN).then(
-        () => "reset",
-        (e: { code?: string }) => e.code,
-      );
-      const early = await Promise.race([
-        reset,
-        new Promise((r) => setTimeout(() => r("waiting"), 300)),
-      ]);
-      release();
-      await insert;
-      expect(early).toBe("waiting");
-      expect(await reset).toBe("default_budget_missing");
-      expect(
-        await a.kysely
-          .selectFrom("app.budgets")
-          .select("period")
-          .where("scope", "=", "user")
-          .execute(),
-      ).toHaveLength(2);
-    } finally {
-      await Promise.allSettled([a.close(), b.close()]);
-      await dropDatabase(superUrl ?? "", url);
-    }
+    await seedUser(a, U1);
+    const deps = withModels(makeTestDeps({ db: b, config: testConfig })).deps;
+    await setUserBudget(
+      deps,
+      U1,
+      { weeklyUsd: 10, dailyUsd: 5, concurrency: 2 },
+      ADMIN,
+    );
+    // ensureKey's insert transaction, held open after the insert: seat lock, key row, not yet committed.
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    let inserted = () => {};
+    const ready = new Promise<void>((r) => {
+      inserted = r;
+    });
+    const insert = withTx(a, async (trx) => {
+      await sql`select pg_advisory_xact_lock(${SEAT_LOCK})`.execute(trx);
+      await trx
+        .insertInto("app.llm_keys")
+        .values({
+          user_id: U1,
+          prefix: "ocw_k_test",
+          sha256: Buffer.alloc(32, 1),
+          ciphertext: Buffer.alloc(16),
+          nonce: Buffer.alloc(12),
+          key_id: "k1",
+        })
+        .execute();
+      inserted();
+      await held;
+    });
+    await ready;
+    const reset = setUserBudget(deps, U1, null, ADMIN).then(
+      () => "reset",
+      (e: { code?: string }) => e.code,
+    );
+    const early = await Promise.race([
+      reset,
+      new Promise((r) => setTimeout(() => r("waiting"), 300)),
+    ]);
+    release();
+    await insert;
+    expect(early).toBe("waiting");
+    expect(await reset).toBe("default_budget_missing");
+    expect(
+      await a.kysely
+        .selectFrom("app.budgets")
+        .select("period")
+        .where("scope", "=", "user")
+        .execute(),
+    ).toHaveLength(2);
   }, 30_000);
 });

@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Db, openDatabase } from "@open-cowork/core";
-import { dropDatabase, freshDatabase } from "@open-cowork/core/testing";
+import { forEachPostgresPair } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf } from "../../testing/identity.js";
 import { forEachServerEngine } from "../../testing/kit.js";
@@ -425,74 +424,66 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     await syncMcpBackends(db, atl);
     expect(await forbids()).toHaveLength(4);
   });
+});
 
-  test("concurrent_publish_is_409", async ({ skip }) => {
-    if (db.engine === "pglite") skip(); // one connection with re-entrant locks
-    const url = await freshDatabase(process.env.TEST_PG_URL ?? "");
-    const a: Db = await openDatabase({ url });
-    const b: Db = await openDatabase({ url });
-    try {
-      const { migrate } = await import("@open-cowork/core");
-      await migrate(a);
-      await a.kysely
-        .insertInto("app.mcp_backends")
-        .values({ id: "context7", kind: "entry", cr_name: "c", title: "c" })
-        .execute();
-      await a.kysely
-        .insertInto("app.mcp_grants")
-        .values({
-          subject_type: "group",
-          subject: "eng",
-          backend: "context7",
-          effect: "permit",
-          actions: ["call"],
-          created_by: "admin",
-        })
-        .execute();
-      const held = fakeCluster();
-      held.hold();
-      const first = await startPolicyApply(
-        a,
-        held,
-        { kind: "publish", actorSub: "admin" },
-        fastTime(true),
-      );
-      expect(first.started).toBe(true);
-      expect(
-        await startPolicyApply(
-          b,
-          fakeCluster(),
-          { kind: "publish", actorSub: "admin" },
-          fastTime(),
-        ),
-      ).toEqual({
-        started: false,
-        reason: "publish_in_progress",
-      });
-      held.release();
-      if (first.started) expect(await first.done).toBe("applied");
-      await b.kysely
-        .insertInto("app.mcp_grants")
-        .values({
-          subject_type: "group",
-          subject: "ops",
-          backend: "context7",
-          effect: "permit",
-          actions: ["call"],
-          created_by: "admin",
-        })
-        .execute();
-      const third = await startPolicyApply(
+// One connection with re-entrant locks on PGlite proves nothing here.
+forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
+  test("concurrent_publish_is_409", async () => {
+    await a.kysely
+      .insertInto("app.mcp_backends")
+      .values({ id: "context7", kind: "entry", cr_name: "c", title: "c" })
+      .execute();
+    await a.kysely
+      .insertInto("app.mcp_grants")
+      .values({
+        subject_type: "group",
+        subject: "eng",
+        backend: "context7",
+        effect: "permit",
+        actions: ["call"],
+        created_by: "admin",
+      })
+      .execute();
+    const held = fakeCluster();
+    held.hold();
+    const first = await startPolicyApply(
+      a,
+      held,
+      { kind: "publish", actorSub: "admin" },
+      fastTime(true),
+    );
+    expect(first.started).toBe(true);
+    expect(
+      await startPolicyApply(
         b,
         fakeCluster(),
         { kind: "publish", actorSub: "admin" },
         fastTime(),
-      );
-      expect(third.started).toBe(true);
-      if (third.started) await third.done;
-    } finally {
-      await Promise.allSettled([a.close(), b.close()]);
-      await dropDatabase(process.env.TEST_PG_URL ?? "", url);
-    }
+      ),
+    ).toEqual({
+      started: false,
+      reason: "publish_in_progress",
+    });
+    held.release();
+    if (first.started) expect(await first.done).toBe("applied");
+    await b.kysely
+      .insertInto("app.mcp_grants")
+      .values({
+        subject_type: "group",
+        subject: "ops",
+        backend: "context7",
+        effect: "permit",
+        actions: ["call"],
+        created_by: "admin",
+      })
+      .execute();
+    const third = await startPolicyApply(
+      b,
+      fakeCluster(),
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    expect(third.started).toBe(true);
+    if (third.started) await third.done;
   }, 30_000);
 });

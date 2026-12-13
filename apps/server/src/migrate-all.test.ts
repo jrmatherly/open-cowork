@@ -4,12 +4,10 @@ import { randomUUID } from "node:crypto";
 import { type Db, openDatabase } from "@open-cowork/core";
 import {
   appliedCount,
-  dropDatabase,
-  freshDatabase,
+  forEachPostgresPair,
   migrationCount,
   tablesIn,
   testConfig,
-  testEnv,
 } from "@open-cowork/core/testing";
 import { describe, expect, it } from "vitest";
 import { authStatements, migrateAll } from "./migrate-all.js";
@@ -74,22 +72,11 @@ describe("migrateAll creates auth.user, auth.session, auth.account, auth.verific
     MIGRATION_MS,
   );
 
-  const superUrl = testEnv("TEST_PG_URL");
-  it.skipIf(!superUrl)(
-    "postgres",
-    async () => {
-      const url = await freshDatabase(superUrl ?? "");
-      try {
-        const db = await openDatabase({ url });
-        try {
-          await migrateTwice(db, { ...testConfig, databaseUrl: url });
-        } finally {
-          await db.close();
-        }
-      } finally {
-        await dropDatabase(superUrl ?? "", url);
-      }
+  forEachPostgresPair(
+    "on postgres",
+    ({ a, config }) => {
+      it("migrates twice", () => migrateTwice(a, config), MIGRATION_MS);
     },
-    MIGRATION_MS,
+    { migrate: false },
   );
 });

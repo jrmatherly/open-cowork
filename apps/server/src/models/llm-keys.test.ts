@@ -1,11 +1,7 @@
 import { EventEmitter, once } from "node:events";
-import { type Db, migrate, openDatabase } from "@open-cowork/core";
-import {
-  dropDatabase,
-  freshDatabase,
-  testConfig,
-} from "@open-cowork/core/testing";
-import { beforeEach, describe, expect, test } from "vitest";
+import type { Db } from "@open-cowork/core";
+import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
+import { beforeEach, expect, test } from "vitest";
 import {
   lastAuditOf,
   seedUser,
@@ -293,56 +289,35 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
   });
 });
 
-const superUrl = process.env.TEST_PG_URL;
-describe.skipIf(!superUrl)("llm key lifecycle on PostgreSQL", () => {
-  async function twoPools() {
-    const url = await freshDatabase(superUrl ?? "");
-    const a = await openDatabase({ url });
-    const b = await openDatabase({ url });
-    await migrate(a);
-    return { a, b, url };
-  }
-
+forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {
   test("concurrent ensureKey creates one key", async () => {
-    const { a, b, url } = await twoPools();
-    try {
-      await seedUser(a, U1);
-      await seedDefaults(a);
-      const [x, y] = await Promise.all([
-        service(a).svc.ensureKey(U1),
-        service(b).svc.ensureKey(U1),
-      ]);
-      expect(x.llmKeyId).toBe(y.llmKeyId);
-      expect(
-        await a.kysely.selectFrom("app.llm_keys").selectAll().execute(),
-      ).toHaveLength(1);
-    } finally {
-      await Promise.allSettled([a.close(), b.close()]);
-      await dropDatabase(superUrl ?? "", url);
-    }
+    await seedUser(a, U1);
+    await seedDefaults(a);
+    const [x, y] = await Promise.all([
+      service(a).svc.ensureKey(U1),
+      service(b).svc.ensureKey(U1),
+    ]);
+    expect(x.llmKeyId).toBe(y.llmKeyId);
+    expect(
+      await a.kysely.selectFrom("app.llm_keys").selectAll().execute(),
+    ).toHaveLength(1);
   }, 30_000);
 
   test("concurrent first keys for two users cannot both pass the seat gate at 4", async () => {
-    const { a, b, url } = await twoPools();
-    try {
-      for (const u of [U1, U2, U3, U4, U5, U6]) await seedUser(a, u);
-      await seedDefaults(a);
-      const sa = service(a).svc;
-      for (const u of [U1, U2, U3, U4]) await sa.ensureKey(u);
-      const results = await Promise.allSettled([
-        sa.ensureKey(U5),
-        service(b).svc.ensureKey(U6),
-      ]);
-      const refused = results.filter(
-        (r) =>
-          r.status === "rejected" &&
-          (r.reason as { code?: string }).code === "seat_limit_pending_d7",
-      );
-      expect(refused).toHaveLength(1);
-      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    } finally {
-      await Promise.allSettled([a.close(), b.close()]);
-      await dropDatabase(superUrl ?? "", url);
-    }
+    for (const u of [U1, U2, U3, U4, U5, U6]) await seedUser(a, u);
+    await seedDefaults(a);
+    const sa = service(a).svc;
+    for (const u of [U1, U2, U3, U4]) await sa.ensureKey(u);
+    const results = await Promise.allSettled([
+      sa.ensureKey(U5),
+      service(b).svc.ensureKey(U6),
+    ]);
+    const refused = results.filter(
+      (r) =>
+        r.status === "rejected" &&
+        (r.reason as { code?: string }).code === "seat_limit_pending_d7",
+    );
+    expect(refused).toHaveLength(1);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   }, 30_000);
 });

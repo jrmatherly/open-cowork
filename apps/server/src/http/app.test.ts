@@ -3,14 +3,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Db, DecryptError, openDatabase } from "@open-cowork/core";
-import {
-  dropDatabase,
-  freshDatabase,
-  testConfig,
-  testEnv,
-} from "@open-cowork/core/testing";
+import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
 import { APIError } from "better-auth/api";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { migrateAll } from "../migrate-all.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
@@ -271,26 +266,17 @@ describe("/readyz before and after migrateAll", () => {
     // A full in-memory migrate: ~0.5 s alone, past 5 s when the whole suite runs in parallel.
   }, 15_000);
 
-  const superUrl = testEnv("TEST_PG_URL");
-  describe.skipIf(!superUrl)("postgres", () => {
-    let url: string | undefined;
-    let db: Db | undefined;
-    beforeAll(async () => {
-      url = await freshDatabase(superUrl ?? "");
-      db = await openDatabase({ url });
-    });
-    afterAll(async () => {
-      await db?.close();
-      if (url !== undefined) await dropDatabase(superUrl ?? "", url);
-    });
-    test("503, then 200", async () => {
-      if (db === undefined || url === undefined) throw new Error("no db");
-      const config = { ...testConfig, databaseUrl: url };
-      const before = await readyz(db, config);
-      expect(before.status).toBe(503);
-      expect(await before.json()).toEqual({ error: "not_ready" });
-      await migrateAll(db, config);
-      expect((await readyz(db, config)).status).toBe(200);
-    });
-  });
+  forEachPostgresPair(
+    "postgres",
+    ({ a: db, config }) => {
+      test("503, then 200", async () => {
+        const before = await readyz(db, config);
+        expect(before.status).toBe(503);
+        expect(await before.json()).toEqual({ error: "not_ready" });
+        await migrateAll(db, config);
+        expect((await readyz(db, config)).status).toBe(200);
+      });
+    },
+    { migrate: false },
+  );
 });

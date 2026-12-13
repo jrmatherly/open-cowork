@@ -149,3 +149,17 @@ test("every package vitest config merges vitest.base.ts", () => {
     );
   expect(missing).toEqual([]);
 });
+
+test("only the shared helpers in packages/core/src/testing create test databases", () => {
+  const hits = grepTracked(/freshDatabase\(|create database|drop database/i, [
+    "apps/",
+    "packages/",
+  ]).filter(
+    (hit) =>
+      !hit.startsWith("packages/core/src/testing/") &&
+      !hit.startsWith("packages/core/src/repo-rules.test.ts:") &&
+      // Playwright's server, outside Vitest: one database per process, dropped at exit.
+      !hit.startsWith("apps/server/src/testing/e2e-server.ts:"),
+  );
+  expect(hits).toEqual([]);
+});

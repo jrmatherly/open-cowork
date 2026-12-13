@@ -3,11 +3,12 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import pg from "pg";
-import { afterAll, beforeAll, describe } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe } from "vitest";
 import type { Config } from "../config/config.js";
 import { type Db, openDatabase } from "../db/connect.js";
 import { migrate, migrations } from "../db/migrate.js";
 import { testConfig } from "./config.js";
+import { runPrefix } from "./db-run.js";
 import { testEnv } from "./env.js";
 
 export type EngineCtx = { db: Db; config: Config };
@@ -28,7 +29,9 @@ function late<T extends object>(what: string): { value: T; set(v: T): void } {
   let target: T | undefined;
   const real = (): T => {
     if (target === undefined) {
-      throw new Error(`${what} is ready in beforeAll; read it inside a test`);
+      throw new Error(
+        `${what} is ready in a before hook; read it inside a test`,
+      );
     }
     return target;
   };
@@ -84,48 +87,65 @@ export function forEachEngine(
     describe("postgres", () => {
       const { ctx, setDb, setConfig } = lateCtx();
       let db: Db | undefined;
-      let url: string | undefined;
       beforeAll(async () => {
-        url = await freshDatabase(superUrl);
+        const url = await freshDatabase(superUrl);
         setConfig({ ...testConfig, databaseUrl: url });
         db = await openDatabase({ url });
         setDb(db);
         await migrate(db, opts);
       });
-      afterAll(async () => {
-        try {
-          await db?.close();
-        } finally {
-          if (url !== undefined) await dropDatabase(superUrl, url);
-        }
-      });
+      afterAll(() => db?.close());
       body(ctx);
     });
   });
 }
 
+export type PairCtx = { a: Db; b: Db; config: Config };
+
+// new code
+/**
+ * PostgreSQL only, skipped without TEST_PG_URL: before each test, a fresh
+ * database with two separate pools `a` and `b`, so two sessions really
+ * contend (PGlite has one session, and its advisory locks are re-entrant).
+ * `a` migrates it unless `migrate` is false. `config.databaseUrl` names it.
+ */
+export function forEachPostgresPair(
+  name: string,
+  body: (ctx: PairCtx) => void,
+  opts: { migrate?: boolean } = {},
+): void {
+  const superUrl = testEnv("TEST_PG_URL");
+  describe.skipIf(!superUrl)(name, () => {
+    const a = late<Db>("ctx.a");
+    const b = late<Db>("ctx.b");
+    const config = late<Config>("ctx.config");
+    let pools: Db[] = [];
+    beforeEach(async () => {
+      const url = await freshDatabase(superUrl as string);
+      pools = await Promise.all([openDatabase({ url }), openDatabase({ url })]);
+      a.set(pools[0] as Db);
+      b.set(pools[1] as Db);
+      config.set({ ...testConfig, databaseUrl: url });
+      if (opts.migrate !== false) await migrate(a.value);
+    });
+    afterEach(async () => {
+      await Promise.allSettled(pools.map((d) => d.close()));
+    });
+    body({ a: a.value, b: b.value, config: config.value });
+  });
+}
+
 // new code: a bare database per suite; AI-OS's role set-up arrives with the schema that needs it.
-/** Creates an empty database `cowork_<random>` on the server at `superUrl` and returns its URL. */
-export async function freshDatabase(superUrl: string): Promise<string> {
-  const database = `cowork_${randomUUID().replaceAll("-", "")}`;
-  await asSuperuser(superUrl, [`create database "${database}"`]);
+/**
+ * Creates an empty database `cowork_<run>_<random>` on the server at `superUrl`
+ * and returns its URL. It is dropped when the run ends (`db-run.ts`).
+ */
+async function freshDatabase(superUrl: string): Promise<string> {
+  const database = `${runPrefix()}${randomUUID().replaceAll("-", "")}`;
+  await asSuperuser(superUrl, `create database "${database}"`);
   const url = new URL(superUrl);
   url.pathname = `/${database}`;
   return url.toString();
-}
-
-/** Drops the database `freshDatabase` made at `url`, ending its connections. */
-export async function dropDatabase(
-  superUrl: string,
-  url: string,
-): Promise<void> {
-  const database = new URL(url).pathname.slice(1);
-  if (!/^cowork_[0-9a-f]{32}$/.test(database)) {
-    throw new Error("dropDatabase only drops databases freshDatabase made");
-  }
-  await asSuperuser(superUrl, [
-    `drop database if exists "${database}" with (force)`,
-  ]);
 }
 
 /** How many migrations the database records. */
@@ -138,15 +158,15 @@ export async function appliedCount(db: Db): Promise<number> {
   return r.rows[0]?.n ?? 0;
 }
 
-/** Runs `statements` in order on one connection. */
-async function asSuperuser(url: string, statements: string[]): Promise<void> {
+/** Runs `statement` on a connection of its own. */
+async function asSuperuser(url: string, statement: string): Promise<void> {
   const client = new pg.Client({
     connectionString: url,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
   await client.connect();
   try {
-    for (const s of statements) await client.query(s);
+    await client.query(statement);
   } finally {
     await client.end();
   }
