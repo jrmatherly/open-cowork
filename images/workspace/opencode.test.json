@@ -1,0 +1,66 @@
+{
+  "provider": {
+    "ocw-llms": {
+      "name": "Open CoWork",
+      "models": {
+        "m1": {}
+      },
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "http://mock:10444/llm/v1",
+        "apiKey": "{file:/etc/opencode/token}"
+      }
+    }
+  },
+  "enabled_providers": [
+    "ocw-llms"
+  ],
+  "mcp": {
+    "tools": {
+      "type": "remote",
+      "enabled": true,
+      "url": "http://mock:10444/mcp/agent/connections/tools",
+      "headers": {
+        "Authorization": "Bearer {file:/etc/opencode/mcp-token}"
+      },
+      "oauth": false
+    }
+  },
+  "policies": [
+    {
+      "action": "mcp.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "mcp.use",
+      "resource": "tools",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "ocw-llms",
+      "effect": "allow"
+    },
+    {
+      "action": "plugin.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "skill.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "integration.connect",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ]
+}

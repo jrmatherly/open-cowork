@@ -152,3 +152,16 @@ test("a workspace config has no {env: reference anywhere", () => {
     expect(JSON.stringify(cfg)).not.toContain("{env:");
   }
 });
+
+test("the workspace image test mounts this exact config", async () => {
+  // images/workspace/test.sh runs the engine on this file against a mock at `mock`; `vitest -u` rewrites it.
+  const cfg = build({
+    publicUrl: "http://mock",
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+  });
+  await expect(`${JSON.stringify(cfg, null, 2)}\n`).toMatchFileSnapshot(
+    "../../../../images/workspace/opencode.test.json",
+  );
+});
