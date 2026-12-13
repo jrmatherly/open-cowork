@@ -141,6 +141,16 @@ test("a workspace config carries the managed policies, whatever is published", (
   ]);
 });
 
+test("a workspace never shares a chat, whatever is published", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: { share: "auto" },
+    toolsEnabled: true,
+  });
+  expect(cfg.share).toBe("disabled");
+});
+
 test("a workspace config has no {env: reference anywhere", () => {
   for (const toolsEnabled of [true, false]) {
     const cfg = build({

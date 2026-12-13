@@ -70,5 +70,6 @@ export function buildWorkspaceOpenCodeConfig(
       ? { url: MCP_TOOLS_URL(origin), token: fileRef(MCP_TOKEN_FILE) }
       : null,
   });
-  return { ...cfg, policies: WORKSPACE_POLICIES };
+  // Managed values outrank a member's project config on v2; v1 ignored project config entirely.
+  return { ...cfg, share: "disabled", policies: WORKSPACE_POLICIES };
 }

@@ -26,6 +26,7 @@
       "oauth": false
     }
   },
+  "share": "disabled",
   "policies": [
     {
       "action": "mcp.use",
