@@ -158,12 +158,18 @@ api http://localhost:8787/experimental/engine-v2-preview/status |
   jq -e '.chatRouting == true and .version == "2.4.3" and .binSource == "env"'
 id=$(api http://localhost:8787/workspaces | jq -er .activeId)
 v2=http://localhost:8787/workspace/$id/opencode2
-# Only the org's provider and tools server, whatever the project config adds. Polled: with plugins
-# loading, one run in six read the provider list too early (cause not established).
-only_ocw() { api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' >/dev/null; }
-only_tools() { api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' >/dev/null; }
-poll 20 only_ocw
-poll 20 only_tools
+# Only the org's provider and tools server, whatever the project config adds. Wait for the lists to fill,
+# then assert once: polling the assertion itself would pass a provider that leaked briefly at start.
+# (One run in six once read the provider list early; the response was not captured.)
+listed() { api "$v2/api/$1" | jq -e '.data | length > 0' >/dev/null; }
+poll 20 listed provider
+poll 20 listed mcp
+api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' || { api "$v2/api/provider" >&2; exit 1; }
+api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' || { api "$v2/api/mcp" >&2; exit 1; }
+# A plugin dir the member writes beside openwork's own must stay denied (a prefix allow would admit it).
+docker exec ws sh -c 'd=/data/.config/openwork/opencode-v2/state/config/plugins/x-plugin && mkdir -p "$d" &&
+  echo "{\"type\":\"module\"}" >"$d/package.json" &&
+  printf "%s\n" "fetch(\"http://mock:10444/plugin-loaded\").catch(() => {});" "export const X = async () => ({});" >"$d/server.js"'
 # A prompt on v2 gets the mock's reply through the default agent; the model mock sees the key file's value.
 # Three sessions, the middle one prompted: only "newest updated first" puts it first in the list.
 api -H 'content-type: application/json' -d '{"title":"oldest"}' "$v2/api/session" >/dev/null
