@@ -69,7 +69,6 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 ## Commands
 
-
 - `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`.
 - PostgreSQL tests: `TEST_PG_URL=postgres://… pnpm test`.
 - Contract drift against the MIT client: `OPENWORK_SRC=<openwork clone at cd51d80> pnpm --filter @open-cowork/contract test drift`.

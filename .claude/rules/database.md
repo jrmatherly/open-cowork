@@ -10,7 +10,7 @@ paths:
 - **Layout:**
   - All app tables live in schema `app`. Better Auth owns schema `auth`. The migrations table is `public.cowork_migrations`.
   - Only `packages/core/src/db` and `packages/core/src/testing` import `kysely` (enforced by a Biome rule). Everything else goes through `withTx(db, fn)`.
-- **A committed migration is never edited.** Change things with a new migration whose name is reserved in the roadmap's Consistency ledger; take the next number after the highest in `packages/core/src/db/migrations/`. The runner applies unrecorded names in list order.
+- **A committed migration is never edited.** Change things with a new migration whose name is reserved in the roadmap's Consistency ledger; reserve the next number after the highest in the ledger (names are reserved before their files exist, so never count only `packages/core/src/db/migrations/`). The runner applies unrecorded names in list order.
 - **Sealed data:**
   - Columns stay beside their `nonce` and `key_id` (`^k[0-9]{1,4}$`), from `seal(config.keyring, …)`. Never store a plaintext secret.
   - Token tables store `sha256 bytea` (32 bytes) only.
