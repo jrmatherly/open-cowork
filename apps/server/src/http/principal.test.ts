@@ -81,6 +81,86 @@ forEachServerEngine(
       });
     });
 
+    test("a workspace session passes only on its owner's host", async () => {
+      await recordLogin(deps, member(U1));
+      const { token } = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "workspace",
+      });
+      const x = (env?: { wsOwner?: string }) =>
+        request(guarded(requireUser(deps)), "GET", "/x", {
+          bearer: token,
+          env,
+        });
+      const ok = await x({ wsOwner: U1 });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ userId: U1, via: "workspace" });
+      for (const env of [undefined, {}, { wsOwner: U2 }]) {
+        const r = await x(env);
+        expect(r.status, JSON.stringify(env)).toBe(401);
+        expect(await field(r, "error")).toBe("invalid_token");
+      }
+    });
+
+    test("a cookie fails on a ws- host", async () => {
+      const r = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (r.cookie === null) throw new Error("U1 did not sign in");
+      const x = (env?: { wsOwner: string }) =>
+        request(guarded(requireUser(deps)), "GET", "/x", {
+          cookie: r.cookie ?? "",
+          env,
+        });
+      expect((await x()).status).toBe(200);
+      const off = await x({ wsOwner: U1 });
+      expect(off.status).toBe(401);
+      expect(await field(off, "error")).toBe("invalid_token");
+    });
+
+    test("a desktop session fails with an owner", async () => {
+      await recordLogin(deps, member(U1));
+      const { token } = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "handoff",
+      });
+      const r = await request(guarded(requireUser(deps)), "GET", "/x", {
+        bearer: token,
+        env: { wsOwner: U1 },
+      });
+      expect(r.status).toBe(401);
+      expect(await field(r, "error")).toBe("invalid_token");
+    });
+
+    test("a workspace session signs out on its host", async () => {
+      await recordLogin(deps, member(U1));
+      const { token } = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "workspace",
+      });
+      const signOut = (env?: { wsOwner: string }) =>
+        request(app, "POST", "/api/auth/sign-out", {
+          host: PUBLIC,
+          bearer: token,
+          body: {},
+          env,
+        });
+      expect((await signOut()).status).toBe(401);
+      const r = await signOut({ wsOwner: U1 });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ success: true });
+      expect(
+        await field(
+          await request(guarded(requireUser(deps)), "GET", "/x", {
+            bearer: token,
+            env: { wsOwner: U1 },
+          }),
+          "error",
+        ),
+      ).toBe("session_revoked");
+    });
+
     test("non-member principal is session_revoked even with a live row", async () => {
       await recordLogin(deps, member(U1));
       const { token } = await createDesktopSession(deps, {

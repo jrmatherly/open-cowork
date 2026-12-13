@@ -83,7 +83,7 @@ export type SessionsDesktopTable = {
   sha256: Buffer;
   user_id: string;
   org_id: string | null;
-  via: "handoff" | "device";
+  via: "handoff" | "device" | "workspace";
   created_at: CreatedAt;
   last_used_at: DefaultedTimestamp;
   expires_at: Timestamp;
@@ -96,7 +96,7 @@ export type HandoffGrantsTable = {
   sha256: Buffer;
   user_id: string;
   org_id: string;
-  desktop_scheme: "openwork" | "openwork-dev";
+  desktop_scheme: "openwork" | "openwork-dev" | "web";
   created_at: CreatedAt;
   expires_at: Timestamp;
   used_at: NullableTimestamp;

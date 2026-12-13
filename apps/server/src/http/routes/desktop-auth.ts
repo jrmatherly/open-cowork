@@ -245,7 +245,14 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     const raw: unknown = await c.req.json().catch(() => null);
     const grant = grantOf(raw);
     if (grant === null) throw new HttpError(400, "invalid_request");
-    const body = await exchangeGrant(deps, grant, c.req.header("user-agent"));
+    // Set only on a ws- host, where exchangeGrant accepts only that owner's web grant.
+    const wsOwner = c.env?.wsOwner;
+    const body = await exchangeGrant(
+      deps,
+      grant,
+      c.req.header("user-agent"),
+      wsOwner,
+    );
     if (body === null) {
       throw new HttpError(
         400,
@@ -258,7 +265,8 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
         actorSub: body.user.id,
         actorKind: "user",
         action: "desktop.session.created",
-        after: { via: "handoff" },
+        // exchangeGrant succeeds with wsOwner set only for a web grant (onItsHost).
+        after: { via: wsOwner === undefined ? "handoff" : "workspace" },
         ip: clientIp(c, config),
         result: "ok",
       }),

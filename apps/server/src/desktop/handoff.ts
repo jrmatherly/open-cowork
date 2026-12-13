@@ -1,10 +1,12 @@
 import { hashToken, mintToken, withTx } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
-import { createDesktopSession } from "./sessions.js";
+import { createDesktopSession, onItsHost } from "./sessions.js";
 
 export const GRANT_TTL_MS = 120_000;
 export const DESKTOP_SCHEMES = ["openwork", "openwork-dev"] as const;
 export type DesktopScheme = (typeof DESKTOP_SCHEMES)[number];
+/** The scheme of a grant minted for a workspace's web UI, spent only on its owner's ws- host. */
+export const WEB_SCHEME = "web";
 
 export type ExchangeBody = {
   token: string;
@@ -19,7 +21,11 @@ export function isDesktopScheme(s: string | undefined): s is DesktopScheme {
 /** Mints an `ocw_g_` grant, valid for `GRANT_TTL_MS`, and stores only its hash. */
 export async function mintGrant(
   deps: Pick<ServerDeps, "db" | "now">,
-  opts: { userId: string; orgId: string; scheme: DesktopScheme },
+  opts: {
+    userId: string;
+    orgId: string;
+    scheme: DesktopScheme | typeof WEB_SCHEME;
+  },
 ): Promise<string> {
   const now = deps.now();
   const { token, sha256 } = mintToken("grant");
@@ -38,14 +44,17 @@ export async function mintGrant(
 }
 
 /**
- * Spends `grant` and opens a desktop session for its user, or null when the
- * grant is unknown, used or expired. One conditional update claims it, so two
- * concurrent exchanges cannot both win.
+ * Spends `grant` and opens a session for its user, or null when the grant is
+ * unknown, used or expired. One conditional update claims it, so two
+ * concurrent exchanges cannot both win. A `web` grant opens a workspace
+ * session and only on its owner's ws- host (`wsOwner`); a desktop grant only
+ * off any ws- host. A mismatch still spends the grant.
  */
 export async function exchangeGrant(
   deps: Pick<ServerDeps, "db" | "now">,
   grant: string,
   userAgent?: string,
+  wsOwner?: string,
 ): Promise<ExchangeBody | null> {
   const now = new Date(deps.now());
   return withTx(deps.db, async (t) => {
@@ -55,9 +64,11 @@ export async function exchangeGrant(
       .where("sha256", "=", hashToken(grant))
       .where("used_at", "is", null)
       .where("expires_at", ">", now)
-      .returning(["user_id", "org_id"])
+      .returning(["user_id", "org_id", "desktop_scheme"])
       .executeTakeFirst();
     if (claimed === undefined) return null;
+    const web = claimed.desktop_scheme === WEB_SCHEME;
+    if (!onItsHost(web, claimed.user_id, wsOwner)) return null;
     const user = await t
       .selectFrom("app.users")
       .select(["id", "email", "name"])
@@ -73,7 +84,7 @@ export async function exchangeGrant(
       {
         userId: user.id,
         orgId: organization.id,
-        via: "handoff",
+        via: web ? "workspace" : "handoff",
         userAgent,
       },
       t,

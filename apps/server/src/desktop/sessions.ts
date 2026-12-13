@@ -4,12 +4,51 @@ import type { ServerDeps } from "../deps.js";
 export const DESKTOP_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 /** Extend at most once a day, so a busy client does not write on every request. */
 export const SLIDE_AFTER_MS = 24 * 3600 * 1000;
+/** A workspace web UI's session: shorter, slides hourly, and never outlives a week from sign-in. */
+export const WORKSPACE_SESSION_TTL_MS = 12 * 3600 * 1000;
+export const WORKSPACE_SLIDE_AFTER_MS = 3600 * 1000;
+export const WORKSPACE_SESSION_MAX_MS = 7 * 24 * 3600 * 1000;
+
+type Via = "handoff" | "device" | "workspace";
+
+const LIFETIME: Record<
+  Via,
+  { ttl: number; slideAfter: number; maxAge: number }
+> = {
+  handoff: {
+    ttl: DESKTOP_SESSION_TTL_MS,
+    slideAfter: SLIDE_AFTER_MS,
+    maxAge: Number.POSITIVE_INFINITY,
+  },
+  device: {
+    ttl: DESKTOP_SESSION_TTL_MS,
+    slideAfter: SLIDE_AFTER_MS,
+    maxAge: Number.POSITIVE_INFINITY,
+  },
+  workspace: {
+    ttl: WORKSPACE_SESSION_TTL_MS,
+    slideAfter: WORKSPACE_SLIDE_AFTER_MS,
+    maxAge: WORKSPACE_SESSION_MAX_MS,
+  },
+};
+
+/**
+ * A workspace session or `web` grant is good only on its owner's ws- host
+ * (`wsOwner`); any other only off every ws- host.
+ */
+export function onItsHost(
+  workspace: boolean,
+  userId: string,
+  wsOwner: string | undefined,
+): boolean {
+  return workspace ? wsOwner === userId : wsOwner === undefined;
+}
 
 export type DesktopSession = {
   id: string;
   userId: string;
   orgId: string | null;
-  via: "handoff" | "device";
+  via: Via;
   expiresAt: Date;
 };
 
@@ -19,13 +58,13 @@ export async function createDesktopSession(
   opts: {
     userId: string;
     orgId: string;
-    via: "handoff" | "device";
+    via: Via;
     userAgent?: string;
   },
   trx?: Tx,
 ): Promise<{ token: string; expiresAt: Date }> {
   const now = new Date(deps.now());
-  const expiresAt = new Date(now.getTime() + DESKTOP_SESSION_TTL_MS);
+  const expiresAt = new Date(now.getTime() + LIFETIME[opts.via].ttl);
   const { token, sha256 } = mintToken("session");
   await (trx ?? deps.db.kysely)
     .insertInto("app.sessions_desktop")
@@ -44,12 +83,14 @@ export async function createDesktopSession(
 }
 
 /**
- * The live session `token` names. A live use slides `expires_at` to now + 30
- * days and stamps `last_used_at`, at most once per `SLIDE_AFTER_MS`.
+ * The live session `token` names, refused off its host (`onItsHost`). A live use slides `expires_at` to now + 30
+ * days and stamps `last_used_at`, at most once per `SLIDE_AFTER_MS`; a
+ * workspace session slides to now + 12 h hourly, capped at 7 days from creation.
  */
 export async function resolveDesktopSession(
   deps: Pick<ServerDeps, "db" | "now">,
   token: string,
+  wsOwner?: string,
 ): Promise<
   | { ok: true; session: DesktopSession }
   | { ok: false; code: "invalid_token" | "session_expired" | "session_revoked" }
@@ -65,6 +106,7 @@ export async function resolveDesktopSession(
       "s.user_id",
       "s.org_id",
       "s.via",
+      "s.created_at",
       "s.expires_at",
       "s.revoked_at",
       "u.status",
@@ -72,6 +114,10 @@ export async function resolveDesktopSession(
     .where("s.sha256", "=", hashToken(parsed))
     .executeTakeFirst();
   if (row === undefined) return { ok: false, code: "invalid_token" };
+  // First, so a request off the token's host learns nothing and extends nothing.
+  if (!onItsHost(row.via === "workspace", row.user_id, wsOwner)) {
+    return { ok: false, code: "invalid_token" };
+  }
   if (row.revoked_at !== null || row.status !== "active") {
     return { ok: false, code: "session_revoked" };
   }
@@ -79,12 +125,14 @@ export async function resolveDesktopSession(
   if (row.expires_at.getTime() <= now.getTime()) {
     return { ok: false, code: "session_expired" };
   }
+  const { ttl, slideAfter, maxAge } = LIFETIME[row.via];
+  const cap = row.created_at.getTime() + maxAge;
   let expiresAt = row.expires_at;
   if (
-    expiresAt.getTime() - now.getTime() <
-    DESKTOP_SESSION_TTL_MS - SLIDE_AFTER_MS
+    expiresAt.getTime() - now.getTime() < ttl - slideAfter &&
+    expiresAt.getTime() < cap
   ) {
-    expiresAt = new Date(now.getTime() + DESKTOP_SESSION_TTL_MS);
+    expiresAt = new Date(Math.min(now.getTime() + ttl, cap));
     await db.kysely
       .updateTable("app.sessions_desktop")
       .set({ expires_at: expiresAt, last_used_at: now })

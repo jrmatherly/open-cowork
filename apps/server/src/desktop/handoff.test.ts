@@ -8,6 +8,7 @@ import {
   exchange,
   lastAudit,
   PUBLIC,
+  sessionRow,
   U1,
   U2,
 } from "../testing/identity.js";
@@ -15,6 +16,7 @@ import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import {
   type ExchangeBody,
+  exchangeGrant,
   GRANT_TTL_MS,
   mintGrant,
   safeNext,
@@ -290,6 +292,60 @@ forEachServerEngine(
         { host: PUBLIC, cookie },
       );
       expect(ok.status).toBe(200);
+    });
+
+    const webGrant = () =>
+      mintGrant(deps, { userId: U1, orgId: "org_cowork", scheme: "web" });
+
+    test("a web grant opens a workspace session only for its owner", async () => {
+      const body = await exchangeGrant(deps, await webGrant(), "ua", U1);
+      expect(body?.user.id).toBe(U1);
+      expect((await sessionRow(db, body?.token ?? "")).via).toBe("workspace");
+    });
+
+    test("the exchange route spends a web grant on its owner's host and audits a workspace session", async () => {
+      const r = await request(
+        app,
+        "POST",
+        "/v1/auth/desktop-handoff/exchange",
+        {
+          host: PUBLIC,
+          body: { grant: await webGrant() },
+          env: { wsOwner: U1 },
+        },
+      );
+      expect(r.status).toBe(200);
+      expect(await lastAudit(db)).toMatchObject({
+        action: "desktop.session.created",
+        actorSub: U1,
+        after: { via: "workspace" },
+      });
+      const off = await request(
+        app,
+        "POST",
+        "/v1/auth/desktop-handoff/exchange",
+        {
+          host: PUBLIC,
+          body: { grant: await webGrant() },
+        },
+      );
+      expect(off.status).toBe(400);
+    });
+
+    test("a web grant fails without a wsOwner", async () => {
+      expect(await exchangeGrant(deps, await webGrant(), "ua")).toBeNull();
+    });
+
+    test("a desktop grant fails with a wsOwner", async () => {
+      expect(await exchangeGrant(deps, grant, "ua", U1)).toBeNull();
+    });
+
+    test("a mismatched grant is spent", async () => {
+      const g = await webGrant();
+      expect(await exchangeGrant(deps, g, "ua", U2)).toBeNull();
+      expect(await exchangeGrant(deps, g, "ua", U1)).toBeNull();
+      expect(await exchangeGrant(deps, grant, "ua", U1)).toBeNull();
+      expect(await exchangeGrant(deps, grant, "ua")).toBeNull();
     });
   },
   {

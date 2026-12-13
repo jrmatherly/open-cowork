@@ -14,7 +14,7 @@ export type Principal = {
   groups: string[];
   isAdmin: boolean;
   orgId: string;
-  via: "desktop" | "browser";
+  via: "desktop" | "browser" | "workspace";
   sessionId: string;
 };
 
@@ -66,17 +66,19 @@ async function principalOf(
 async function fromBearer(
   deps: ServerDeps,
   header: string,
+  c: Context<AppEnv>,
 ): Promise<Principal> {
   const token = BEARER.exec(header)?.[1];
   if (token === undefined) throw ended("invalid_token");
-  const r = await resolveDesktopSession(deps, token);
+  // c.env is undefined under app.request without bindings.
+  const r = await resolveDesktopSession(deps, token, c.env?.wsOwner);
   if (!r.ok) throw ended(r.code);
   const { session } = r;
   return principalOf(
     deps,
     session.userId,
     session.orgId,
-    "desktop",
+    session.via === "workspace" ? "workspace" : "desktop",
     session.id,
   );
 }
@@ -86,6 +88,8 @@ async function fromCookie(
   which: "public" | "admin",
   c: Context<AppEnv>,
 ): Promise<Principal> {
+  // A ws- host is signed in by its owner's bearer only, never by a cookie.
+  if (c.env?.wsOwner !== undefined) throw ended("invalid_token");
   // /v1 is exempt from the app-wide origin check, so cookie writes are checked here, before any lookup.
   if (!SAFE_METHODS.has(c.req.method)) {
     const sent = c.req.header("origin");
@@ -114,7 +118,7 @@ export function requireDesktop(deps: ServerDeps): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const header = c.req.header("authorization");
     if (header === undefined) throw ended("unauthorized");
-    c.set("principal", await fromBearer(deps, header));
+    c.set("principal", await fromBearer(deps, header, c));
     await next();
   };
 }
@@ -138,7 +142,7 @@ export function requireUser(deps: ServerDeps): MiddlewareHandler<AppEnv> {
       "principal",
       header === undefined
         ? await fromCookie(deps, "public", c)
-        : await fromBearer(deps, header),
+        : await fromBearer(deps, header, c),
     );
     await next();
   };

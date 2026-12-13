@@ -14,6 +14,7 @@ import * as workspaceTokens from "./migrations/0010_workspace_tokens.js";
 import * as automationsRuntime from "./migrations/0011_automations_runtime.js";
 import * as providerScopeOverride from "./migrations/0012_provider_scope_override.js";
 import * as upstreamRequestedScopes from "./migrations/0013_upstream_requested_scopes.js";
+import * as workspaceSessions from "./migrations/0014_workspace_sessions.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -41,6 +42,7 @@ export const migrations: readonly Migration[] = [
   ["0012_provider_scope_override", providerScopeOverride.up],
   // new code: P4 follow-up, the scopes each connect requested (stale-scope check).
   ["0013_upstream_requested_scopes", upstreamRequestedScopes.up],
+  ["0014_workspace_sessions", workspaceSessions.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

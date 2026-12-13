@@ -63,7 +63,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     if ((id ?? org.id) !== org.id || (slug ?? org.slug) !== org.slug) {
       return c.json({ error: "organization_not_found" }, 404);
     }
-    if (p.via === "desktop") {
+    if (p.via !== "browser") {
       await deps.db.kysely
         .updateTable("app.sessions_desktop")
         .set({ org_id: org.id })

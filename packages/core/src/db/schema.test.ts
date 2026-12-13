@@ -129,6 +129,14 @@ forEachEngine("schema 0001-0002", ({ db }) => {
         sha256: Buffer.alloc(31),
       }),
     ).rejects.toThrow(/sessions_desktop_sha256_check/);
+    await insert(db, "app.sessions_desktop", {
+      ...session(u),
+      via: "workspace",
+    });
+    await insert(db, "app.handoff_grants", {
+      ...grant(u, o),
+      desktop_scheme: "web",
+    });
     await expect(
       insert(db, "app.sessions_desktop", { ...session(u), via: "password" }),
     ).rejects.toThrow(/sessions_desktop_via_check/);
@@ -655,5 +663,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0013_upstream_requested_scopes");
+  expect(latestMigration).toBe("0014_workspace_sessions");
 });

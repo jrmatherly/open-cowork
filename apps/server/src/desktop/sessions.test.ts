@@ -9,6 +9,9 @@ import {
   resolveDesktopSession,
   revokeDesktopSession,
   SLIDE_AFTER_MS,
+  WORKSPACE_SESSION_MAX_MS,
+  WORKSPACE_SESSION_TTL_MS,
+  WORKSPACE_SLIDE_AFTER_MS,
 } from "./sessions.js";
 
 forEachServerEngine(
@@ -75,6 +78,51 @@ forEachServerEngine(
       expect(await resolveDesktopSession(deps, b.token)).toEqual({
         ok: false,
         code: "session_revoked",
+      });
+    });
+
+    test("workspace sessions slide by the hour to 12 h and stop at 7 d", async () => {
+      const created = clock.now();
+      const { token, expiresAt } = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "workspace",
+      });
+      expect(expiresAt).toEqual(new Date(created + WORKSPACE_SESSION_TTL_MS));
+
+      clock.advance(30 * 60_000);
+      await resolveDesktopSession(deps, token, U1);
+      expect((await sessionRow(db, token)).expires_at).toEqual(expiresAt);
+      clock.advance(WORKSPACE_SLIDE_AFTER_MS);
+      expect(await resolveDesktopSession(deps, token, U1)).toMatchObject({
+        ok: true,
+        session: { via: "workspace" },
+      });
+      expect((await sessionRow(db, token)).expires_at).toEqual(
+        new Date(clock.now() + WORKSPACE_SESSION_TTL_MS),
+      );
+      // Off its owner's host it is refused and not extended.
+      const slid = (await sessionRow(db, token)).expires_at;
+      clock.advance(2 * WORKSPACE_SLIDE_AFTER_MS);
+      for (const owner of [undefined, U2]) {
+        expect(await resolveDesktopSession(deps, token, owner)).toEqual({
+          ok: false,
+          code: "invalid_token",
+        });
+      }
+      expect((await sessionRow(db, token)).expires_at).toEqual(slid);
+      // Used every 6 h, it lives to its 7-day cap and no further.
+      while (clock.now() < created + WORKSPACE_SESSION_MAX_MS - 6 * 3_600_000) {
+        clock.advance(6 * 3_600_000);
+        expect((await resolveDesktopSession(deps, token, U1)).ok).toBe(true);
+      }
+      expect((await sessionRow(db, token)).expires_at.getTime()).toBe(
+        created + WORKSPACE_SESSION_MAX_MS,
+      );
+      clock.advance(6 * 3_600_000);
+      expect(await resolveDesktopSession(deps, token, U1)).toEqual({
+        ok: false,
+        code: "session_expired",
       });
     });
 

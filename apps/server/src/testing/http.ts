@@ -11,6 +11,8 @@ export type RequestInit = {
   form?: Record<string, string>;
   cookie?: string;
   headers?: Record<string, string>;
+  /** Hono bindings, as the `ws-` host dispatch sets them. */
+  env?: AppEnv["Bindings"];
 };
 
 /**
@@ -41,13 +43,17 @@ export function request(
   }
   Object.assign(headers, init.headers);
   return Promise.resolve(
-    app.request(`${origin}${path}`, {
-      method,
-      headers,
-      ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
-      ...(init.form !== undefined && {
-        body: new URLSearchParams(init.form).toString(),
-      }),
-    }),
+    app.request(
+      `${origin}${path}`,
+      {
+        method,
+        headers,
+        ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+        ...(init.form !== undefined && {
+          body: new URLSearchParams(init.form).toString(),
+        }),
+      },
+      init.env,
+    ),
   );
 }

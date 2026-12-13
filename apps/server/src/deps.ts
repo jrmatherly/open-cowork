@@ -49,4 +49,8 @@ export type ServerDeps = {
 };
 
 // new code: P2's Principal, set by the require* middleware.
-export type AppEnv = { Variables: { principal?: Principal } };
+export type AppEnv = {
+  // wsOwner: the user whose ws- host this request reached, set only by that host's dispatch.
+  Bindings: { wsOwner?: string };
+  Variables: { principal?: Principal };
+};

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mintToken, randomUserCode } from "@open-cowork/core";
 import { expect, test } from "vitest";
-import { seedUser, U1 } from "../testing/identity.js";
+import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { SWEEP_GRACE_MS, sweepExpired } from "./sweep.js";
 
@@ -67,5 +67,38 @@ forEachServerEngine("sweep", ({ deps, db, config, clock }) => {
     expect(grants).toEqual(
       expect.arrayContaining([hex(recentUsed), hex(live)]),
     );
+  });
+
+  test("expired sessions are deleted", async () => {
+    await seedUser(db, U2);
+    const at = (msAgo: number) => new Date(clock.now() - msAgo);
+    const session = async (expiresAt: Date) => {
+      const { sha256 } = mintToken("session");
+      await db.kysely
+        .insertInto("app.sessions_desktop")
+        .values({
+          sha256,
+          user_id: U2,
+          org_id: config.org.id,
+          via: "workspace",
+          expires_at: expiresAt,
+        })
+        .execute();
+      return sha256.toString("hex");
+    };
+    const old = await session(at(SWEEP_GRACE_MS + 1_000));
+    const recent = await session(at(60_000));
+    const live = await session(at(-60_000));
+
+    await sweepExpired(deps);
+
+    const left = (
+      await db.kysely
+        .selectFrom("app.sessions_desktop")
+        .select("sha256")
+        .execute()
+    ).map((r) => Buffer.from(r.sha256).toString("hex"));
+    expect(left).not.toContain(old);
+    expect(left).toEqual(expect.arrayContaining([recent, live]));
   });
 });
