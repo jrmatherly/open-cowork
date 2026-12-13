@@ -48,14 +48,11 @@ quit_openwork() { # <app path> <why>
 # OpenWork's own free models would sit beside the organization's. This desktop setting hides
 # them; OPENWORK_* names are stripped before the app sees them, so it is a VITE_ one. The merge
 # keeps every other entry (they may be the person's secrets) and never prints the file.
-hide_openwork_models() { # <app path>
-  local app=$1 envfile result
-  envfile="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/env.json"
-  local next="$envfile.ocw-tmp"
-  mkdir -p "$(dirname "$envfile")"
-  result=$(
+# Prints same, changed, malformed or failed. With an empty <out> it only checks.
+merge_env() { # <env.json> <out>
+  (
     umask 077
-    /usr/bin/osascript -l JavaScript - "$envfile" "$next" <<'JS'
+    /usr/bin/osascript -l JavaScript - "$1" "$2" <<'JS'
 ObjC.import("Foundation");
 function run(argv) {
   const [path, out] = argv;
@@ -69,6 +66,7 @@ function run(argv) {
   }
   const ours = doc.variables.filter((v) => v && v.key === KEY);
   if (ours.length === 1 && ours[0].value === "1") return "same";
+  if (!out) return "changed";
   doc.variables = doc.variables.filter((v) => !(v && v.key === KEY));
   doc.variables.push({ key: KEY, value: "1", updatedAt: now });
   doc.updatedAt = now;
@@ -76,15 +74,23 @@ function run(argv) {
   return ok ? "changed" : "failed";
 }
 JS
-  ) || result=failed
+  ) || echo failed
+}
+
+hide_openwork_models() { # <app path>
+  local app=$1 envfile result
+  envfile="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/env.json"
+  local next="$envfile.ocw-tmp"
+  mkdir -p "$(dirname "$envfile")"
+  result=$(merge_env "$envfile" "")
+  if [[ $result == changed ]]; then
+    # Quit first, then merge the file as the app left it: a running OpenWork writes its own copy back.
+    quit_openwork "$app" "so it stops offering OpenWork's free models"
+    result=$(merge_env "$envfile" "$next")
+  fi
   case $result in
     same) say "OpenWork already hides its own free models." ;;
     changed)
-      # Quit before the swap: a running OpenWork writes its own copy of the variables back.
-      (quit_openwork "$app" "so it stops offering OpenWork's free models") || {
-        rm -f "$next"
-        exit 1
-      }
       chmod 600 "$next"
       mv "$next" "$envfile"
       say "OpenWork now offers only your organization's models."
