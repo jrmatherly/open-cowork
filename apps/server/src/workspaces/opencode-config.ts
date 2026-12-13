@@ -70,6 +70,8 @@ export function buildWorkspaceOpenCodeConfig(
     models: string[];
     published: object | null;
     toolsEnabled: boolean;
+    /** The fetched org skill set, listed last: the later entry wins an id clash with a member's skill. */
+    orgSkillsDir?: string;
   },
   log: (line: string) => void,
 ): object {
@@ -94,7 +96,10 @@ export function buildWorkspaceOpenCodeConfig(
   return {
     ...cfg,
     instructions: [...instructions, `${WORKSPACE_DIR}/AGENTS.md`],
-    skills: [`${WORKSPACE_DIR}/.opencode/skills`],
+    skills: [
+      `${WORKSPACE_DIR}/.opencode/skills`,
+      ...(input.orgSkillsDir ? [input.orgSkillsDir] : []),
+    ],
     share: "disabled",
     policies: WORKSPACE_POLICIES,
   };

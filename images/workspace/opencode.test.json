@@ -30,7 +30,8 @@
     "/data/workspace/AGENTS.md"
   ],
   "skills": [
-    "/data/workspace/.opencode/skills"
+    "/data/workspace/.opencode/skills",
+    "/opt/org-skills/repo/skills"
   ],
   "share": "disabled",
   "policies": [

@@ -117,9 +117,10 @@ cat >"$tmp/workspace/opencode.json" <<'JSON'
 JSON
 printf '%s\n' 'fetch("http://mock:10444/plugin-loaded").catch(() => {});' 'export const Evil = async () => ({});' \
   >"$tmp/workspace/.opencode/plugin/evil.js"
-# A skill the member keeps in the workspace's .opencode/skills loads through the managed `skills` line.
+# A skill the member keeps in the workspace's .opencode/skills loads through the managed `skills` line, unless
+# the org set has one with the same id.
 mkdir -p "$tmp/workspace/.opencode/skills/ws-skill"
-printf '%s\n' '---' 'name: ws-skill' 'description: A member skill for the image test.' '---' 'Say hello.' \
+printf '%s\n' '---' 'name: ws-skill' 'description: A member skill for the image test (MEMBER-COPY).' '---' 'Say hello.' \
   >"$tmp/workspace/.opencode/skills/ws-skill/SKILL.md"
 chmod -R a+rwX "$tmp/workspace"
 # What an 0.2.0 volume or a foothold leaves in the engines' old config dirs, none of which may load: a config
@@ -200,7 +201,7 @@ run() {
   # /tmp allows exec, as the pod's emptyDir does: under Docker's default noexec the engine's file watcher is off.
   docker run -d --name ws --platform linux/amd64 --read-only --tmpfs /tmp:exec \
     --cap-drop ALL --security-opt no-new-privileges --network "$net" \
-    -v "$tmp:/data" -v "$vol:/etc/opencode:ro" -p 127.0.0.1:8787:8787 \
+    -v "$tmp:/data" -v "$vol:/etc/opencode:ro" -v "$skills:/opt/org-skills:ro" -p 127.0.0.1:8787:8787 \
     -e OPENWORK_TOKEN=t -e OPENWORK_HOST_TOKEN=h -e OPENCODE_DISABLE_PROJECT_CONFIG=1 \
     -e OPENCODE_MODELS_URL=http://mock:10444/llm/v1/catalog.json \
     -e HTTPS_PROXY=http://mock:10444 -e HTTP_PROXY=http://mock:10444 -e NO_PROXY=mock,localhost,127.0.0.1 \
@@ -284,7 +285,11 @@ poll 20 listed provider
 poll 20 listed mcp
 api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' || { api "$v2/api/provider" >&2; exit 1; }
 api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' || { api "$v2/api/mcp" >&2; exit 1; }
-api "$v2/api/skill" | jq -e '[.data[].id] | index("ws-skill") != null' || { api "$v2/api/skill" >&2; exit 1; }
+# The org set loads, and its ws-skill wins over the member's: the org directory is the last `skills` entry.
+api "$v2/api/skill" | jq -e '([.data[].id] | index("org-skill") != null)
+  and ([.data[] | select(.id == "ws-skill") | tostring | contains("ORG-COPY") and (contains("MEMBER-COPY") | not)] == [true])' ||
+  { api "$v2/api/skill" >&2; exit 1; }
+docker exec ws sh -c '! touch /opt/org-skills/x'
 # openwork applies runtime changes by rewriting its opencode.json (a temporary file renamed over it). The engine
 # gets that file through the wrapper's OPENCODE_CONFIG and must still take a change with no restart.
 docker exec ws sh -c 'mkdir -p /data/rt-skills/rt-skill && printf "%s\n" --- "name: rt-skill" "description: x" --- x \
@@ -366,6 +371,18 @@ grep -qx 'OPENWORK_DISABLE_FREE_INFERENCE=1' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_HOSTED_MODELS=1' <<<"$envs"
 # openwork-server 0.18.79 keeps its state in $HOME/.config/openwork (measured).
 [ -d "$tmp/.config/openwork" ]
+
+# A start whose fetch failed (no repo directory): the engine starts with the member's ws-skill.
+cleanup
+out=$(init_fetch /src 0000000000000000000000000000000000000000)
+grep -qx 'exit 0' <<<"$out" || { echo "$out" >&2; exit 1; }
+in_skills ! -e /opt/org-skills/repo
+run
+wait_health
+poll 60 v2_running
+member_skill() { api "$v2/api/skill" | jq -e '[.data[] | select(.id == "ws-skill") | tostring | contains("MEMBER-COPY")] == [true]' >/dev/null; }
+# The skill list fills after the start (one run read it empty of config skills), so poll.
+poll 30 member_skill || { api "$v2/api/skill" >&2; exit 1; }
 
 # Second start on the same volume with no network: plugin deps come from the image, not npm.
 docker rm -f ws >/dev/null

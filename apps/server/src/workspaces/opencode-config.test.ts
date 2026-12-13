@@ -125,6 +125,30 @@ test("the workspace root's AGENTS.md and skills load, whatever is published", ()
   expect(cfg.skills).toEqual(["/data/workspace/.opencode/skills"]);
 });
 
+test("the org skills directory comes last, so the org copy wins", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+    orgSkillsDir: "/opt/org-skills/repo/skills",
+  });
+  expect(cfg.skills).toEqual([
+    "/data/workspace/.opencode/skills",
+    "/opt/org-skills/repo/skills",
+  ]);
+});
+
+test("no org entry without one", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+  });
+  expect(cfg.skills).toEqual(["/data/workspace/.opencode/skills"]);
+});
+
 test("no tools entry without config.mcp", () => {
   const cfg = build({
     publicUrl,
@@ -194,6 +218,7 @@ test("the workspace image test mounts this exact config", async () => {
     models: ["m1"],
     published: null,
     toolsEnabled: true,
+    orgSkillsDir: "/opt/org-skills/repo/skills",
   });
   await expect(`${JSON.stringify(cfg, null, 2)}\n`).toMatchFileSnapshot(
     "../../../../images/workspace/opencode.test.json",

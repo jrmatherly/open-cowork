@@ -29,6 +29,7 @@ import { buildWorkspaceOpenCodeConfig } from "./opencode-config.js";
 import {
   healthUrl,
   hostFor,
+  orgSkillsDir,
   renderClaim,
   renderRoute,
   renderSandboxSeed,
@@ -354,6 +355,9 @@ export function createWorkspaceService(
         models: offered,
         published: published?.config ?? null,
         toolsEnabled: config.mcp !== undefined,
+        orgSkillsDir:
+          config.workspaces?.skills &&
+          orgSkillsDir(config.workspaces.skills.path),
       },
       log,
     );
