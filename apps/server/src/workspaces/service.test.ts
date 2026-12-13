@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { hashToken } from "@open-cowork/core";
-import { testWorkspacesConfig } from "@open-cowork/core/testing";
+import { testConfig, testWorkspacesConfig } from "@open-cowork/core/testing";
 import { expect, test, vi } from "vitest";
 import { HttpError } from "../http/errors.js";
 import {
@@ -16,6 +16,7 @@ import {
   createWorkspaceService,
   onKeyChanged,
   type WorkspaceService,
+  workspaceInput,
 } from "./service.js";
 
 const HOUR = 3_600_000;
@@ -622,4 +623,14 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       expect(s.log).toContain("error: workspace key-changed rotated HttpError"),
     );
   });
+});
+
+test("a workspace reads its model catalog from the workload port", () => {
+  const { modelsUrl } = workspaceInput(
+    { ...testConfig, workspaces: testWorkspacesConfig },
+    "u",
+  );
+  const origin = new URL(testConfig.publicUrl);
+  origin.port = "10444";
+  expect(modelsUrl).toBe(`${origin.origin}/llm/v1/catalog.json`);
 });

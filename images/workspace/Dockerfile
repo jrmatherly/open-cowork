@@ -7,6 +7,13 @@ ADD --checksum=sha256:440ca65423e99505cf285f8660684503cc54f6f9e6b64cfcd11bf41236
     "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode.tar.gz
 RUN tar -xzf /tmp/opencode.tar.gz -C /tmp opencode
 
+# The v2 engine: the artifact openwork-server 0.18.76 pins (opencode-v2-artifacts.json, linux-x64-baseline;
+# this sha256 is of the tarball whose sha512 the manifest lists).
+FROM base AS opencode2
+ADD --checksum=sha256:802cd5f4e1a974380b3cb2fa6c2f087374fd1f0ec971891ab694d45389ba7ae0 \
+    "https://registry.npmjs.org/@opencode/cli-linux-x64-baseline/-/cli-linux-x64-baseline-2.4.3.tgz" /tmp/opencode2.tgz
+RUN tar -xzf /tmp/opencode2.tgz -C /tmp package/bin/opencode
+
 FROM base
 ARG OPENWORK_SERVER_VERSION=0.18.76
 
@@ -20,14 +27,18 @@ RUN npm install -g "openwork-server@${OPENWORK_SERVER_VERSION}" \
  && npm cache clean --force
 
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
+COPY --from=opencode2 --chmod=0755 /tmp/package/bin/opencode /usr/local/bin/opencode2
 
-COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --chmod=0755 entrypoint.sh v2-backup.sh /usr/local/bin/
 COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_NOTICES
 
-# AUTO_UPGRADE=0 keeps OpenCode v1, the only engine that gets the full env (TOKEN, COWORK_MCP_TOKEN).
+# ENGINE_V2_PREVIEW=chat routes chat to the bundled v2 engine (v1 still runs beside it). AUTO_UPGRADE=0 is a
+# no-op while the preview is set, and keeps an emptied preview from upgrading on its own.
 # The two DISABLE flags keep prompts off hosted OpenWork inference, outside the org's models and budgets.
 ENV HOME=/data \
     OPENWORK_OPENCODE_BIN=/usr/local/bin/opencode \
+    OPENWORK_OPENCODE2_BIN=/usr/local/bin/opencode2 \
+    OPENWORK_ENGINE_V2_PREVIEW=chat \
     OPENWORK_NO_UPDATE_CHECK=1 \
     OPENWORK_ENGINE_AUTO_UPGRADE=0 \
     OPENWORK_DISABLE_FREE_INFERENCE=1 \

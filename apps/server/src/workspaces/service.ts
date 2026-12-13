@@ -18,7 +18,11 @@ import {
   revokeWorkloadTokens,
 } from "../mcp/tokens.js";
 import { UpstreamUnavailable } from "../models/errors.js";
-import { listOfferedModels } from "../models/offered.js";
+import {
+  listOfferedModels,
+  OCW_LLM_PUBLIC_PATH,
+  workloadOrigin,
+} from "../models/offered.js";
 import type { SandboxStatus, WorkspaceKube } from "./kube.js";
 import { tryWithUserLock, withUserLock } from "./lock.js";
 import { buildWorkspaceOpenCodeConfig } from "./opencode-config.js";
@@ -143,6 +147,10 @@ export function workspaceInput(config: Config, userId: string): WorkspaceInput {
     issuer: config.pocketId.issuer,
     oidcClientId: ws.oidcClientId,
     storage: ws.storage,
+    modelsUrl: new URL(
+      `${OCW_LLM_PUBLIC_PATH}/catalog.json`,
+      workloadOrigin(config.publicUrl),
+    ).href,
   };
 }
 

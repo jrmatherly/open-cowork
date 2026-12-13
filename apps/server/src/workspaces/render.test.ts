@@ -19,6 +19,7 @@ const input: WorkspaceInput = {
   issuer: "https://auth.example.com",
   oidcClientId: "ws-client-id",
   storage: "10Gi",
+  modelsUrl: "https://cowork.example.com:10444/llm/v1/catalog.json",
 };
 
 // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
@@ -70,6 +71,7 @@ test("sandbox is gvisor, restricted, mode-free, on workspace storage", () => {
   expect(c.readinessProbe.httpGet).toEqual({ path: "/health", port: 8787 });
   expect(c.env.map((e: { name: string }) => e.name).sort()).toEqual([
     "OPENCODE_DISABLE_PROJECT_CONFIG",
+    "OPENCODE_MODELS_URL",
     "OPENWORK_ALLOWED_HOSTS",
     "OPENWORK_HOST_TOKEN",
     "OPENWORK_TOKEN",
@@ -85,6 +87,10 @@ test("sandbox is gvisor, restricted, mode-free, on workspace storage", () => {
   ).toBe(
     "ws-0123456789.example.com,ws-0123456789.workspaces.svc.cluster.local",
   );
+  // OpenCode v2 would otherwise fetch its model catalog from the internet.
+  expect(
+    c.env.find((e: { name: string }) => e.name === "OPENCODE_MODELS_URL"),
+  ).toEqual({ name: "OPENCODE_MODELS_URL", value: input.modelsUrl });
   expect(c.volumeMounts).toContainEqual({ name: "data", mountPath: "/data" });
   expect(pod.volumes).toContainEqual({
     name: "data",

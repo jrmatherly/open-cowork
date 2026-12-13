@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 mkdir -p /data/workspace /data/.config/opencode
+v2-backup.sh
 # OPENWORK_OPENCODE_BIN skips openwork-server's own seed, so seed the plugin deps here, offline.
 # Reseed when the volume was seeded from another image's tgz (the PVC outlives image bumps).
 # Extract beside it, then rename: a start killed mid-extract must not leave a half-seeded node_modules.

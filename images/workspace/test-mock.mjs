@@ -1,4 +1,5 @@
 // Model and tools mock for test.sh: logs the Authorization header of every request, one JSON line each.
+// It is also the containers' HTTPS proxy: every CONNECT is logged and refused.
 import http from "node:http";
 import { json } from "node:stream/consumers";
 
@@ -11,7 +12,7 @@ http
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (o) =>
         res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: "m1", ...o })}\n\n`);
-      send({ choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] });
+      send({ choices: [{ index: 0, delta: { role: "assistant", content: "MOCK-REPLY" }, finish_reason: null }] });
       send({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
       send({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
       res.write("data: [DONE]\n\n");
@@ -42,5 +43,10 @@ http
     }
     res.writeHead(404);
     res.end();
+  })
+  .on("connect", (req, sock) => {
+    console.log(JSON.stringify({ method: "CONNECT", url: req.url, auth: null }));
+    sock.on("error", () => {});
+    sock.end("HTTP/1.1 403 Forbidden\r\n\r\n");
   })
   .listen(10444);

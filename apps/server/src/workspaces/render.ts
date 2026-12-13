@@ -10,6 +10,8 @@ export type WorkspaceInput = {
   issuer: string;
   oidcClientId: string;
   storage: string;
+  /** OPENCODE_MODELS_URL: points OpenCode v2's catalog fetch at the org gateway, never the internet; an error answer is fine. */
+  modelsUrl: string;
 };
 
 export type WorkspaceObjects = {
@@ -151,6 +153,7 @@ function sandboxOf(i: WorkspaceInput): object {
                 })),
                 // A cloned repo's opencode.json could read the key files; no org validator can stop it. The v1 engine needs this; v2 has the policies.
                 { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+                { name: "OPENCODE_MODELS_URL", value: i.modelsUrl },
                 // Envoy keeps the public host; open-cowork's probes use the Service name.
                 {
                   name: "OPENWORK_ALLOWED_HOSTS",

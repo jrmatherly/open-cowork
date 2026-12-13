@@ -7,11 +7,12 @@ which that repository's LICENSE places under the MIT License (its enterprise
 edition directory is excluded and is not used).
 Copyright (c) 2026 Different AI
 
-OpenCode 1.18.33 (anomalyco/opencode release binary, linux-x64-baseline).
+OpenCode 1.18.33 (anomalyco/opencode release binary, linux-x64-baseline) and
+OpenCode 2.4.3 (npm @opencode/cli-linux-x64-baseline).
 MIT License.
 Copyright (c) 2025 opencode
 
-Both are distributed under this license:
+All are distributed under this license:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
