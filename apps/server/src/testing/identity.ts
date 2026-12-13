@@ -198,11 +198,12 @@ export async function seedUser(
 export async function createDesktopSessionRow(
   db: Db,
   userId: string,
+  via: "handoff" | "workspace" = "handoff",
 ): Promise<string> {
   const { token, sha256 } = mintToken("session");
   await db.kysely
     .insertInto("app.sessions_desktop")
-    .values({ sha256, user_id: userId, via: "handoff", expires_at: later() })
+    .values({ sha256, user_id: userId, via, expires_at: later() })
     .execute();
   return token;
 }

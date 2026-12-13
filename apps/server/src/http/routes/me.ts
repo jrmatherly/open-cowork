@@ -86,10 +86,12 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       model.length === prefix.length
     )
       return c.json({});
-    // The desktop keys our provider by its list id, not ocw-llms; the published model is the CLI's default too.
+    // The desktop keys our provider by its list id; a workspace's pod mounts it as ocw-llms.
+    const p = c.var.principal as Principal;
     return c.json({
       defaultModel: {
-        providerID: OCW_DESKTOP_PROVIDER_ID,
+        providerID:
+          p.via === "workspace" ? OCW_PROVIDER_ID : OCW_DESKTOP_PROVIDER_ID,
         modelID: model.slice(prefix.length),
         source: "organization",
       },

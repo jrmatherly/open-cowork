@@ -77,6 +77,8 @@ export function createApp(
 
   // Method, path, status and duration: never a body, a query string or a header.
   app.use(async (c, next) => {
+    // A ws- host's re-dispatched call was logged once already, under its outer path.
+    if (c.env?.wsOwner !== undefined) return next();
     const start = performance.now();
     await next();
     const ms = Math.round(performance.now() - start);
@@ -92,7 +94,7 @@ export function createApp(
   app.use(hostGate(deps.config));
   // new code: P7's ws-* hosts, answered in full before the Origin check and every route group.
   if (deps.config.workspaces !== undefined) {
-    app.use(workspaceHostRoutes(deps));
+    app.use(workspaceHostRoutes(deps, app));
   }
 
   app.use(async (c, next) => {

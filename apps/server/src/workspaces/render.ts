@@ -59,6 +59,14 @@ export const podOrigin = (slug: string, namespace: string) =>
 
 const LAUNCHER = { name: "open-cowork", namespace: "open-cowork", port: 8080 };
 
+/** Paths on a `ws-` host that open-cowork answers even while the Sandbox serves the rest. */
+const LAUNCHER_PATHS = [
+  { type: "PathPrefix", value: "/_cowork/" },
+  { type: "PathPrefix", value: "/api/den/" },
+  { type: "PathPrefix", value: "/api/auth/" },
+  { type: "PathPrefix", value: "/dashboard" },
+] as const;
+
 const nameOf = (i: WorkspaceInput) => workspaceName(i.slug);
 
 const labelsOf = (i: WorkspaceInput) => ({
@@ -280,6 +288,7 @@ export function renderRoute(
         { name: "envoy-external", namespace: "network", sectionName: "https" },
       ],
       hostnames: [hostFor(input.slug, input.domain)],
+      // routeBackend reads rules[0]; the more specific matches below win regardless of order.
       rules: [
         {
           backendRefs:
@@ -287,6 +296,10 @@ export function renderRoute(
               ? [LAUNCHER]
               : [{ name: nameOf(input), port: PORT }],
         },
+        ...LAUNCHER_PATHS.map((path) => ({
+          matches: [{ path }],
+          backendRefs: [LAUNCHER],
+        })),
       ],
     },
   };

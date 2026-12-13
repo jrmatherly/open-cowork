@@ -4,6 +4,7 @@ import {
   renderClaim,
   renderRoute,
   renderWorkspace,
+  routeBackend,
   slugFor,
   type WorkspaceInput,
   workspaceSecret,
@@ -259,6 +260,27 @@ test("route backend flips between launcher and sandbox", () => {
     { name: "envoy-internal", namespace: "network", sectionName: "https" },
     { name: "envoy-external", namespace: "network", sectionName: "https" },
   ]);
+});
+
+test("route sends our paths to the launcher on both backends", () => {
+  for (const backend of ["launcher", "sandbox"] as const) {
+    const route = renderRoute(input, backend);
+    const rules = j(route).spec.rules;
+    expect(rules.slice(1)).toEqual(
+      [
+        { type: "PathPrefix", value: "/_cowork/" },
+        { type: "PathPrefix", value: "/api/den/" },
+        { type: "PathPrefix", value: "/api/auth/" },
+        { type: "PathPrefix", value: "/dashboard" },
+      ].map((path) => ({
+        matches: [{ path }],
+        backendRefs: [
+          { name: "open-cowork", namespace: "open-cowork", port: 8080 },
+        ],
+      })),
+    );
+    expect(routeBackend(route)).toBe(backend);
+  }
 });
 
 test("every object carries the managed-by and user labels", () => {

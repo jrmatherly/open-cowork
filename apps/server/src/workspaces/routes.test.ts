@@ -367,8 +367,15 @@ forEachServerEngine(
     test("ws host never reaches /api/auth, /auth/sign-in, /device, /v1/me, /admin, /.well-known/opencode or /cli", async () => {
       const s = setup();
       const { host } = await suspended(s);
+      // /api/auth/* is the workspace API's: only a bearer sign-out, everything else 404 (api-routes.test).
+      for (const method of ["GET", "POST"]) {
+        const r = await request(s.app, method, "/api/auth/get-session", {
+          host,
+          headers: nav,
+        });
+        expect(r.status, method).toBe(404);
+      }
       const paths = [
-        "/api/auth/get-session",
         "/auth/sign-in",
         "/device",
         "/v1/me",

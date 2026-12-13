@@ -235,6 +235,35 @@ forEachServerEngine(
       expect(await get()).toEqual({});
     });
 
+    test("desktop-config names the pod provider for a workspace session", async () => {
+      await withTx(db, async (t) => {
+        const { version } = await saveDraft(
+          t,
+          deps.config.org.id,
+          { model: "ocw-llms/claude-haiku-5-5" },
+          U1,
+        );
+        await publish(t, deps.config.org.id, version, U1);
+      });
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "workspace",
+      });
+      const r = await request(app, "GET", "/v1/me/desktop-config", {
+        host: PUBLIC,
+        bearer: ws.token,
+        env: { wsOwner: U1 },
+      });
+      expect(await r.json()).toEqual({
+        defaultModel: {
+          providerID: "ocw-llms",
+          modelID: "claude-haiku-5-5",
+          source: "organization",
+        },
+      });
+    });
+
     test("bearer sign-out revokes; next /v1/me is session_revoked; admin host is 404", async () => {
       expect(
         (

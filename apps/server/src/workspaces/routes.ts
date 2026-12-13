@@ -5,6 +5,7 @@ import { HttpError } from "../http/errors.js";
 import { isWorkspaceHost } from "../http/host.js";
 import { memberAccess } from "../http/member-access.js";
 import { notMemberPage } from "../http/pages.js";
+import { workspaceApi } from "./api-routes.js";
 import { REFUSALS, refusalPage, WAIT_JS, waitPage } from "./wait-page.js";
 
 const NOT_CONFIGURED = "workspaces_not_configured";
@@ -63,16 +64,18 @@ export function workspaceLauncherRoutes(deps: ServerDeps): Hono<AppEnv> {
 }
 
 /**
- * Every request on a `ws-*` host while its route is on the launcher. It never
- * calls `next()` there, so no other route (Better Auth, /v1, /device, the
- * probes) is reachable on a workspace host.
+ * Every request on a `ws-*` host that reaches us. It calls `next()` only for a
+ * request `workspaceApi` re-dispatched through `app` with the owner bound, so
+ * nothing else (Better Auth, /v1, /device, the probes) is reachable directly.
  */
 export function workspaceHostRoutes(
   deps: ServerDeps,
+  app: Hono<AppEnv>,
 ): MiddlewareHandler<AppEnv> {
   const { config } = deps;
   const maxRunning = config.workspaces?.maxRunning ?? 0;
   return async (c, next) => {
+    if (c.env?.wsOwner !== undefined) return next();
     const slug = isWorkspaceHost(c, config);
     if (slug === null) return next();
     c.header("cache-control", "no-store");
@@ -89,7 +92,15 @@ export function workspaceHostRoutes(
     if (owner === null) return c.json({ error: "not_found" }, 404);
     const { userId } = owner;
 
-    if (get && isVisit(c) && c.req.path !== "/_cowork/status") {
+    const path = c.req.path;
+    if (get && (path === "/dashboard" || path.startsWith("/dashboard/"))) {
+      return c.redirect(`${config.publicUrl}/home`);
+    }
+    if (path.startsWith("/api/den/") || path.startsWith("/api/auth/")) {
+      return workspaceApi(c, app, userId);
+    }
+
+    if (get && isVisit(c) && path !== "/_cowork/status") {
       try {
         const state = await svc.resume(userId);
         if (state === "revoked") return notMember(c, config);

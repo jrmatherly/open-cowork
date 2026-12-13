@@ -66,7 +66,9 @@ export function llmProvidersRoute(
   app.get("/v1/llm-providers", user, async (c) => {
     const p = c.var.principal as Principal;
     const { models } = deps;
-    if (models === undefined) return c.json({ llmProviders: [] });
+    // A workspace's pod mounts its provider; listing one here would mint a second key.
+    if (models === undefined || p.via === "workspace")
+      return c.json({ llmProviders: [] });
     try {
       const { body } = await within(budget, provider(deps, models, p.userId));
       return c.json({ llmProviders: [body] });

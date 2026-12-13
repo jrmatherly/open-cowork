@@ -296,7 +296,12 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
   // A desktop bearer signs out here; a browser's cookie sign-out goes on to Better Auth.
   const desktop = requireDesktop(deps);
   app.post("/api/auth/sign-out", async (c, next) => {
-    if (c.req.header("authorization") === undefined) return next();
+    // A ws- host has no cookie sign-in, so requireDesktop answers 401 there.
+    if (
+      c.req.header("authorization") === undefined &&
+      c.env?.wsOwner === undefined
+    )
+      return next();
     // The host gate passes /api/auth/* on the admin host, which has no desktop sessions.
     if (isAdminHost(c, config)) throw new HttpError(404, "not_found");
     await desktop(c, async () => {});

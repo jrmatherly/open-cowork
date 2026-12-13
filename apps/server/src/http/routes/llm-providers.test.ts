@@ -101,6 +101,21 @@ forEachServerEngine("v1 llm providers", ({ db, config, deps, app, clock }) => {
     expect(JSON.stringify(body)).not.toMatch(/ocw_k_/);
   });
 
+  test("a workspace session lists none and mints no key", async () => {
+    const ws = await createDesktopSessionRow(db, U1, "workspace");
+    const res = await request(app, "GET", LIST, {
+      bearer: ws,
+      env: { wsOwner: U1 },
+    });
+    expect(res.status).toBe(200);
+    const body = await read(res);
+    expect(body).toEqual({ llmProviders: [] });
+    expect(accepts.llmProviders(body)).toBe(true);
+    expect(
+      await db.kysely.selectFrom("app.llm_keys").selectAll().execute(),
+    ).toEqual([]);
+  });
+
   test("connect returns the caller's own key under llmProvider.apiKey", async () => {
     const list = await read(await request(app, "GET", LIST, { bearer }));
     const body = await read(await request(app, "GET", CONNECT, { bearer }));
