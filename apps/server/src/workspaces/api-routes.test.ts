@@ -198,10 +198,31 @@ forEachServerEngine(
     });
 
     test("dashboard links go to the member home page", async () => {
-      for (const path of ["/dashboard", "/dashboard/ai-gateway?tab=x"]) {
+      for (const path of [
+        "/dashboard/ai-gateway?tab=x",
+        "/dashboard/members",
+        "/dashboard/mcp-connections/new/github",
+      ]) {
         const r = await request(app, "GET", path, { host });
         expect(r.status).toBe(302);
         expect(r.headers.get("location")).toBe(`${publicUrl}/home`);
+      }
+    });
+
+    test("the web UI's own dashboard pages are not sent home", async () => {
+      for (const path of [
+        "/dashboard",
+        "/dashboard/apps/x",
+        "/dashboard/membersx",
+      ]) {
+        const r = await request(app, "GET", path, { host });
+        // A visit to a workspace that isn't serving yet: the wait page, not a redirect home.
+        expect([path, r.status, r.headers.get("location")]).toEqual([
+          path,
+          200,
+          null,
+        ]);
+        expect(await r.text()).toContain("Starting your workspace");
       }
     });
   },

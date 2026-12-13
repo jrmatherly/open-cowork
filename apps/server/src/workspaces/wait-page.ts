@@ -80,8 +80,14 @@ export const WAIT_JS = `"use strict";
       return;
     }
     const { state } = await res.json().catch(() => ({}));
+    // Ready: the root signs in through the enter page; any other path (a deep link, a /den-auth link
+    // caught while the gateway catches up) loads again as it was.
     if (state === "ready") {
-      location.replace("/_cowork/enter");
+      if (location.pathname === "/" || location.pathname === "/_cowork/enter") {
+        location.replace("/_cowork/enter");
+      } else {
+        location.reload();
+      }
       return;
     }
     // An error body (a cluster read failed) may pass; three in a row will not.

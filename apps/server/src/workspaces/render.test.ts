@@ -266,20 +266,31 @@ test("route sends our paths to the launcher on both backends", () => {
   for (const backend of ["launcher", "sandbox"] as const) {
     const route = renderRoute(input, backend);
     const rules = j(route).spec.rules;
-    expect(rules.slice(1)).toEqual(
-      [
+    const launcher = [
+      { name: "open-cowork", namespace: "open-cowork", port: 8080 },
+    ];
+    expect(rules.slice(1)).toEqual([
+      ...[
         { type: "PathPrefix", value: "/_cowork/" },
         { type: "PathPrefix", value: "/api/den/" },
         { type: "PathPrefix", value: "/api/auth/" },
-        { type: "PathPrefix", value: "/dashboard" },
         { type: "Exact", value: "/" },
-      ].map((path) => ({
-        matches: [{ path }],
-        backendRefs: [
-          { name: "open-cowork", namespace: "open-cowork", port: 8080 },
-        ],
-      })),
-    );
+      ].map((path) => ({ matches: [{ path }], backendRefs: launcher })),
+      // The web UI's own /dashboard and /dashboard/apps/* stay on the backend.
+      {
+        matches: [
+          "/dashboard/ai-gateway",
+          "/dashboard/library",
+          "/dashboard/members",
+          "/dashboard/billing",
+          "/dashboard/my-usage",
+          "/dashboard/your-connections",
+          "/dashboard/mcp-connections",
+          "/dashboard/inference",
+        ].map((value) => ({ path: { type: "PathPrefix", value } })),
+        backendRefs: launcher,
+      },
+    ]);
     expect(routeBackend(route)).toBe(backend);
   }
 });

@@ -13,6 +13,7 @@ import { slidingWindow } from "../http/rate-limit.js";
 import { accessOf } from "../identity/access.js";
 import { workspaceApi } from "./api-routes.js";
 import { workspaceIdTokens } from "./id-token.js";
+import { DEN_DASHBOARD_PATHS } from "./render.js";
 import type { WorkspaceState } from "./service.js";
 import {
   ENTER_JS,
@@ -151,7 +152,10 @@ export function workspaceHostRoutes(
     const { userId } = owner;
 
     const path = c.req.path;
-    if (get && (path === "/dashboard" || path.startsWith("/dashboard/"))) {
+    const denDashboard = DEN_DASHBOARD_PATHS.some(
+      (p) => path === p || path.startsWith(`${p}/`),
+    );
+    if (get && denDashboard) {
       return c.redirect(`${config.publicUrl}/home`);
     }
     const api = path.startsWith("/api/den/") || path.startsWith("/api/auth/");

@@ -4,7 +4,12 @@ import { ENTER_FAILED, ENTER_JS, SLOW, WAIT_JS } from "./wait-page.js";
 /** Runs WAIT_JS against fakes; `step()` fires the next pending timer and settles its promises. */
 function run(
   answers: (() => Promise<Response>)[],
-  opts: { state?: string; lastReload?: number; clock?: () => number } = {},
+  opts: {
+    state?: string;
+    lastReload?: number;
+    clock?: () => number;
+    path?: string;
+  } = {},
 ) {
   const note = {
     textContent: "",
@@ -28,6 +33,7 @@ function run(
     { getElementById: () => note },
     () => answers[out.fetches++]?.() ?? new Promise(() => {}),
     {
+      pathname: opts.path ?? "/",
       reload: () => out.reloads++,
       replace: (u: string) => out.replaced.push(u),
     },
@@ -71,6 +77,26 @@ describe("wait.js", () => {
     expect(w.out.note.textContent).toBe(SLOW);
     expect(w.pending()).toBe(0);
     expect(w.out.reloads).toBe(0);
+  });
+
+  test("ready on another path reloads it in place", async () => {
+    for (const path of ["/session/abc", "/den-auth", "/dashboard"]) {
+      const w = run([json({ state: "ready" })], { path });
+      await w.step();
+      expect([path, w.out.reloads, w.out.replaced]).toEqual([path, 1, []]);
+    }
+  });
+
+  test("ready on the root or the enter page goes to enter", async () => {
+    for (const path of ["/", "/_cowork/enter"]) {
+      const w = run([json({ state: "ready" })], { path });
+      await w.step();
+      expect([path, w.out.replaced, w.out.reloads]).toEqual([
+        path,
+        ["/_cowork/enter"],
+        0,
+      ]);
+    }
   });
 
   test("ready goes to enter; a failed fetch reloads", async () => {

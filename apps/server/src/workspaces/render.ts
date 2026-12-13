@@ -64,9 +64,24 @@ const LAUNCHER_PATHS = [
   { type: "PathPrefix", value: "/_cowork/" },
   { type: "PathPrefix", value: "/api/den/" },
   { type: "PathPrefix", value: "/api/auth/" },
-  { type: "PathPrefix", value: "/dashboard" },
   // The enter page signs the web UI in; the client's own "Sign in" goes to `/?webAuth=1…`.
   { type: "Exact", value: "/" },
+] as const;
+
+/**
+ * The Den dashboard pages the web UI links to on its Den base URL (MIT client
+ * `den-dashboard-links.ts`, `den.ts` at v0.18.79). `/dashboard` and
+ * `/dashboard/apps/*` are the web UI's own pages and stay on the backend.
+ */
+export const DEN_DASHBOARD_PATHS = [
+  "/dashboard/ai-gateway",
+  "/dashboard/library",
+  "/dashboard/members",
+  "/dashboard/billing",
+  "/dashboard/my-usage",
+  "/dashboard/your-connections",
+  "/dashboard/mcp-connections",
+  "/dashboard/inference",
 ] as const;
 
 const nameOf = (i: WorkspaceInput) => workspaceName(i.slug);
@@ -302,6 +317,13 @@ export function renderRoute(
           matches: [{ path }],
           backendRefs: [LAUNCHER],
         })),
+        // One rule: Gateway API allows 16 rules per route, 64 matches per rule.
+        {
+          matches: DEN_DASHBOARD_PATHS.map((value) => ({
+            path: { type: "PathPrefix", value },
+          })),
+          backendRefs: [LAUNCHER],
+        },
       ],
     },
   };
