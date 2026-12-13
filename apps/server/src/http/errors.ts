@@ -74,6 +74,16 @@ export function toErrorBody(e: unknown): [ContentfulStatusCode, ErrorBody] {
   }
   // new code: a route that calls schema.parse() itself answers as readBody does.
   if (e instanceof z.ZodError) return toErrorBody(invalidInput(e));
+  // new code: Postgres refuses a NUL in any text. Nearly always it came from the request (path, query or body); upstream data with one answers 400 too, unlogged.
+  if ((e as { code?: unknown } | null)?.code === "22021") {
+    return [
+      400,
+      {
+        error: "invalid_request",
+        message: "The input contains a character that is not allowed",
+      },
+    ];
+  }
   // new code: any Better Auth refusal passes on its status and code, never its message.
   if (isAPIError(e)) {
     const status = e.statusCode;

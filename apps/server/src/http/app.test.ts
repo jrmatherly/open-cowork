@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Db, DecryptError, openDatabase } from "@open-cowork/core";
+import { type Db, DecryptError, openDatabase, sql } from "@open-cowork/core";
 import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
 import { APIError } from "better-auth/api";
 import { describe, expect, test } from "vitest";
@@ -42,6 +42,17 @@ forEachServerEngine("app", (ctx) => {
     );
     expect(r.status).toBe(404);
     expect(await r.json()).toEqual({ error: "not_found" });
+  });
+
+  test("a NUL that reaches Postgres is 400 invalid_request, not 500", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.get("/probe/:id", async (c) => {
+      await sql`select ${c.req.param("id")}::text`.execute(ctx.db.kysely);
+      return c.json({ ok: true });
+    });
+    const r = await request(app, "GET", "/probe/a%00b");
+    expect(r.status).toBe(400);
+    expect(await r.json()).toMatchObject({ error: "invalid_request" });
   });
 
   test("HttpError body shape", async () => {
