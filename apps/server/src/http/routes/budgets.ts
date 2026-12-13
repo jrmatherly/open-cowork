@@ -139,11 +139,15 @@ type UsageInput = { orgId: string; memberId: string; now: Date } & (
   | { plans: { period: Period; limitUsd: number }[] }
 );
 
-// The client's z.iso.datetime() refuses offsets such as +00:00, so always send Z; a window not started yet ends one period from now.
+// The client's z.iso.datetime() refuses offsets such as +00:00, so always send Z. A window not
+// started, or already ended, resets one period from now: the client refetches at resetAt, at
+// least every second, so a past resetAt would poll every second.
 function resetAtOf(endAt: string | undefined, period: Period, now: Date) {
   const end = endAt === undefined ? Number.NaN : Date.parse(endAt);
   return new Date(
-    Number.isNaN(end) ? now.getTime() + PERIOD_S[period] * 1000 : end,
+    Number.isNaN(end) || end <= now.getTime()
+      ? now.getTime() + PERIOD_S[period] * 1000
+      : end,
   ).toISOString();
 }
 

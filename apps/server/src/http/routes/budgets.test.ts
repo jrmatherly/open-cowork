@@ -668,6 +668,14 @@ describe("gatewayUsageOf", () => {
     expect(status.buckets[0]?.resetAt).toBe("2026-12-14T12:00:00.000Z");
   });
 
+  test("an ended window resets one period from now, so the desktop doesn't poll every second", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 0, "2026-12-13T00:00:00Z")]),
+    });
+    expect(status.buckets[0]?.resetAt).toBe("2026-12-14T12:00:00.000Z");
+  });
+
   test("overspend is over_limit with nothing remaining", () => {
     const status = gatewayUsageOf({ ...base, row: row([win(86400, 5, 6)]) });
     expect(status.state).toBe("over_limit");
