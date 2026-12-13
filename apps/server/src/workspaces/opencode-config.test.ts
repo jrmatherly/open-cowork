@@ -136,6 +136,17 @@ test("a workspace config carries the managed policies, whatever is published", (
     { action: "provider.use", resource: "*", effect: "deny" },
     { action: "provider.use", resource: "ocw-llms", effect: "allow" },
     { action: "plugin.use", resource: "*", effect: "deny" },
+    {
+      action: "plugin.use",
+      resource:
+        "/data/.config/openwork/opencode-v2/state/visible-reasoning-plugin",
+      effect: "allow",
+    },
+    {
+      action: "plugin.use",
+      resource: "/data/.config/openwork/opencode-v2/state/mcp-results-plugin",
+      effect: "allow",
+    },
     { action: "skill.use", resource: "*", effect: "deny" },
     { action: "integration.connect", resource: "*", effect: "deny" },
   ]);

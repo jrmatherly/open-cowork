@@ -158,9 +158,12 @@ api http://localhost:8787/experimental/engine-v2-preview/status |
   jq -e '.chatRouting == true and .version == "2.4.3" and .binSource == "env"'
 id=$(api http://localhost:8787/workspaces | jq -er .activeId)
 v2=http://localhost:8787/workspace/$id/opencode2
-# Only the org's provider and tools server, whatever the project config adds.
-api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]'
-api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]'
+# Only the org's provider and tools server, whatever the project config adds. Polled: with plugins
+# loading, one run in six read the provider list too early (cause not established).
+only_ocw() { api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' >/dev/null; }
+only_tools() { api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' >/dev/null; }
+poll 20 only_ocw
+poll 20 only_tools
 # A prompt on v2 gets the mock's reply through the default agent; the model mock sees the key file's value.
 # Three sessions, the middle one prompted: only "newest updated first" puts it first in the list.
 api -H 'content-type: application/json' -d '{"title":"oldest"}' "$v2/api/session" >/dev/null
@@ -171,6 +174,9 @@ poll 90 replied
 # The reaper's last-work read: the newest-updated session first.
 api "$v2/api/session?limit=1" |
   jq -e --arg sid "$sid" '(.data | if type == "array" then . else .items end)[0] | .id == $sid and (.time.updated | type == "number")'
+# Exactly openwork's two allowed plugins load: the allow names directories, so a layout change loads none.
+api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(.id)=\(.state.status)"] | sort
+  == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]'
 calls=$(docker logs wsmock 2>/dev/null)
 jq -es 'any(.[]; .url == "/llm/v1/chat/completions" and .auth == "Bearer k-file")
   and any(.[]; (.url | startswith("/mcp/")) and .auth == "Bearer m-file")

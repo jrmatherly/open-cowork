@@ -54,6 +54,16 @@
       "effect": "deny"
     },
     {
+      "action": "plugin.use",
+      "resource": "/data/.config/openwork/opencode-v2/state/visible-reasoning-plugin",
+      "effect": "allow"
+    },
+    {
+      "action": "plugin.use",
+      "resource": "/data/.config/openwork/opencode-v2/state/mcp-results-plugin",
+      "effect": "allow"
+    },
+    {
       "action": "skill.use",
       "resource": "*",
       "effect": "deny"

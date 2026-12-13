@@ -36,9 +36,14 @@ function withoutPublicInstructions(
 /** A `{file:}` reference to a mounted key: OpenCode v2 passes the engine only an env allowlist. */
 const fileRef = (name: string) => `{file:${OPENCODE_DIR}/${name}}`;
 
+/** Where openwork-server 0.18.x installs its own v2 plugins in a workspace. */
+const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
+
 /**
  * Managed policies (OpenCode 2.x; `/etc/opencode` outranks project config): only the org's
- * tools server and model provider, no plugins, skills or integrations.
+ * tools server and model provider, two of openwork's own plugins, no skills or integrations.
+ * The last matching rule wins, so each allow follows its deny. A plugin allow is an exact
+ * absolute directory: `*` crosses `/` and would admit a member-written plugin dir.
  */
 const WORKSPACE_POLICIES = [
   { action: "mcp.use", resource: "*", effect: "deny" },
@@ -46,6 +51,11 @@ const WORKSPACE_POLICIES = [
   { action: "provider.use", resource: "*", effect: "deny" },
   { action: "provider.use", resource: OCW_PROVIDER_ID, effect: "allow" },
   { action: "plugin.use", resource: "*", effect: "deny" },
+  ...["visible-reasoning", "mcp-results"].map((name) => ({
+    action: "plugin.use",
+    resource: `${OPENWORK_V2_PLUGINS}/${name}-plugin`,
+    effect: "allow",
+  })),
   { action: "skill.use", resource: "*", effect: "deny" },
   { action: "integration.connect", resource: "*", effect: "deny" },
 ];
