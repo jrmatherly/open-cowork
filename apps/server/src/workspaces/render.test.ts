@@ -63,7 +63,7 @@ test("sandbox is gvisor, restricted, mode-free, on workspace storage", () => {
     capabilities: { drop: ["ALL"] },
   });
   expect(c.resources).toEqual({
-    requests: { cpu: "100m", memory: "768Mi" },
+    requests: { cpu: "100m", memory: "896Mi" },
     limits: { memory: "2Gi" },
   }); // no CPU limit on purpose: a gVisor sandbox (Sentry + Gofer + workload) must not be throttled. If one is ever added, it is >= 2 (P1 rulings X2).
   for (const k of [...pod.containers, ...(pod.initContainers ?? [])])

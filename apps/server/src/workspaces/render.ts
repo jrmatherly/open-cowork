@@ -162,8 +162,9 @@ function sandboxOf(i: WorkspaceInput): object {
               ],
               readinessProbe: { httpGet: { path: "/health", port: PORT } },
               // No CPU limit: a gVisor sandbox (Sentry + Gofer + workload) must not be throttled.
+              // Memory: the v2 image rests at ~800-830Mi pod-level under gVisor (measured).
               resources: {
-                requests: { cpu: "100m", memory: "768Mi" },
+                requests: { cpu: "100m", memory: "896Mi" },
                 limits: { memory: "2Gi" },
               },
               securityContext: {
