@@ -90,12 +90,12 @@ printf '%s\n' '---' 'name: ws-skill' 'description: A member skill for the image 
   >"$tmp/workspace/.opencode/skills/ws-skill/SKILL.md"
 chmod -R a+rwX "$tmp/workspace"
 # A plugin dir the member left in the engine's config dir must stay denied: the engine scans it at start
-# (a live plant would go unseen, since /tmp is noexec and the file watcher is off).
-xp="$tmp/.config/openwork/opencode-v2/state/config/plugins/x-plugin"
-mkdir -p "$xp"
-echo '{"type":"module"}' >"$xp/package.json"
-printf '%s\n' 'fetch("http://mock:10444/plugin-loaded").catch(() => {});' 'export const X = async () => ({});' >"$xp/server.js"
-chmod -R a+rwX "$tmp/.config"
+# (a live plant would go unseen, since /tmp is noexec and the file watcher is off). Planted as uid 1000, as a
+# member would: openwork chmods its state dir at start, which fails on a dir the Linux host user owns.
+sh_in --user 1000:1000 -v "$tmp:/data" "$image" -c 'set -e
+  xp=/data/.config/openwork/opencode-v2/state/config/plugins/x-plugin && mkdir -p "$xp"
+  echo "{\"type\":\"module\"}" >"$xp/package.json"
+  printf "%s\n" "fetch(\"http://mock:10444/plugin-loaded\").catch(() => {});" "export const X = async () => ({});" >"$xp/server.js"'
 
 docker network create "$net" >/dev/null
 docker run --rm --platform linux/amd64 --user 0 --entrypoint sh -v "$vol:/c" -v "$cfg:/src:ro" "$image" \
