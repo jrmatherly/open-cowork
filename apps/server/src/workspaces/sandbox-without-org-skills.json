@@ -1,0 +1,167 @@
+{
+  "apiVersion": "agents.x-k8s.io/v1beta1",
+  "kind": "Sandbox",
+  "metadata": {
+    "name": "ws-0123456789",
+    "namespace": "workspaces",
+    "labels": {
+      "app.kubernetes.io/name": "open-cowork-workspace",
+      "app.kubernetes.io/managed-by": "open-cowork",
+      "cowork/user": "0123456789"
+    }
+  },
+  "spec": {
+    "service": false,
+    "podTemplate": {
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/name": "open-cowork-workspace",
+          "app.kubernetes.io/managed-by": "open-cowork",
+          "cowork/user": "0123456789"
+        }
+      },
+      "spec": {
+        "runtimeClassName": "gvisor",
+        "nodeSelector": {
+          "open-cowork.dev/workspace-node": "true"
+        },
+        "automountServiceAccountToken": false,
+        "enableServiceLinks": false,
+        "securityContext": {
+          "runAsUser": 1000,
+          "runAsGroup": 1000,
+          "runAsNonRoot": true,
+          "fsGroup": 1000,
+          "fsGroupChangePolicy": "OnRootMismatch",
+          "supplementalGroups": [],
+          "supplementalGroupsPolicy": "Strict",
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "containers": [
+          {
+            "name": "workspace",
+            "image": "ghcr.io/example/open-cowork-workspace:1.0.0",
+            "ports": [
+              {
+                "name": "http",
+                "containerPort": 8787
+              }
+            ],
+            "env": [
+              {
+                "name": "OPENWORK_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "ws-0123456789",
+                    "key": "OPENWORK_TOKEN"
+                  }
+                }
+              },
+              {
+                "name": "OPENWORK_HOST_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "ws-0123456789",
+                    "key": "OPENWORK_HOST_TOKEN"
+                  }
+                }
+              },
+              {
+                "name": "OPENCODE_DISABLE_PROJECT_CONFIG",
+                "value": "1"
+              },
+              {
+                "name": "OPENCODE_MODELS_URL",
+                "value": "https://cowork.example.com:10444/llm/v1/catalog.json"
+              },
+              {
+                "name": "OPENWORK_ALLOWED_HOSTS",
+                "value": "ws-0123456789.example.com,ws-0123456789.workspaces.svc.cluster.local"
+              }
+            ],
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/health",
+                "port": 8787
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "896Mi"
+              },
+              "limits": {
+                "memory": "2Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": ["ALL"]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "data",
+                "mountPath": "/data"
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "opencode",
+                "mountPath": "/etc/opencode",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "data-ws-0123456789"
+            }
+          },
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "1Gi"
+            }
+          },
+          {
+            "name": "opencode",
+            "projected": {
+              "defaultMode": 288,
+              "sources": [
+                {
+                  "secret": {
+                    "name": "ws-0123456789",
+                    "items": [
+                      {
+                        "key": "opencode.json",
+                        "path": "opencode.json"
+                      },
+                      {
+                        "key": "TOKEN",
+                        "path": "token"
+                      },
+                      {
+                        "key": "COWORK_MCP_TOKEN",
+                        "path": "mcp-token"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

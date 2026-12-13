@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   hostFor,
@@ -343,9 +344,17 @@ const podOf = (i: WorkspaceInput) =>
   j(renderWorkspace(i).sandbox).spec.podTemplate.spec;
 
 test("a workspace without org skills renders no init container", () => {
+  // The Sandbox as render.ts made it before org skills (6a6a3e8), for this input. Edit the file by hand, never by -u.
+  expect(renderWorkspace(input).sandbox).toEqual(
+    JSON.parse(
+      readFileSync(
+        new URL("./sandbox-without-org-skills.json", import.meta.url),
+        "utf8",
+      ),
+    ),
+  );
   const pod = podOf(input);
-  expect(pod.initContainers).toBeUndefined();
-  // Strip the three skills additions from a skills render and today's template is what is left.
+  // Skills add the init container, the emptyDir and the mount, and change nothing else.
   const withSkills = podOf({ ...input, skills });
   const { initContainers: _, ...rest } = withSkills;
   expect({
