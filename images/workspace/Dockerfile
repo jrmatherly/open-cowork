@@ -35,6 +35,13 @@ RUN --mount=type=bind,source=patch-web-ui.mjs,target=/tmp/patch-web-ui.mjs \
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
 COPY --from=opencode2 --chmod=0755 /tmp/package/bin/opencode /usr/local/lib/opencode2/opencode
 COPY --chmod=0755 opencode2.sh /usr/local/bin/opencode2
+# v1 writes .gitignore into its config dir and answers 500 when it cannot (measured), so it ships with it.
+RUN mkdir -p /usr/local/share/opencode2/config /usr/local/share/opencode1/opencode \
+ && tar -xzf /usr/local/lib/node_modules/openwork-server/dist/opencode-plugin-deps-*.tgz \
+      -C /usr/local/share/opencode1/opencode \
+ && printf 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n' \
+      >/usr/local/share/opencode1/opencode/.gitignore
+COPY --chmod=0755 opencode1.sh /usr/local/bin/opencode1
 
 COPY --chmod=0755 entrypoint.sh v2-backup.sh /usr/local/bin/
 COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_NOTICES
@@ -43,7 +50,7 @@ COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_N
 # no-op while the preview is set, and keeps an emptied preview from upgrading on its own.
 # The two DISABLE flags keep prompts off hosted OpenWork inference, outside the org's models and budgets.
 ENV HOME=/data \
-    OPENWORK_OPENCODE_BIN=/usr/local/bin/opencode \
+    OPENWORK_OPENCODE_BIN=/usr/local/bin/opencode1 \
     OPENWORK_OPENCODE2_BIN=/usr/local/bin/opencode2 \
     OPENWORK_ENGINE_V2_PREVIEW=chat \
     OPENWORK_NO_UPDATE_CHECK=1 \
