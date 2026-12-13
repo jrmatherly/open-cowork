@@ -150,7 +150,9 @@ poll 60 v2_running
 # The engine itself runs with project config off (the opencode2 wrapper).
 grep -qx 'OPENCODE_CONFIG_PROJECT_DISABLE=1' <<<"$(docker exec ws sh -c '
   for p in /proc/[0-9]*; do
-    if grep -qa /usr/local/lib/opencode2/opencode "$p/cmdline" 2>/dev/null; then tr "\0" "\n" <"$p/environ"; fi
+    if [ "$(tr "\0" "\n" <"$p/cmdline" 2>/dev/null | head -1)" = /usr/local/lib/opencode2/opencode ]; then
+      tr "\0" "\n" <"$p/environ"
+    fi
   done')"
 api http://localhost:8787/experimental/engine-v2-preview/status |
   jq -e '.chatRouting == true and .version == "2.4.3" and .binSource == "env"'
@@ -160,11 +162,13 @@ v2=http://localhost:8787/workspace/$id/opencode2
 api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]'
 api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]'
 # A prompt on v2 gets the mock's reply through the default agent; the model mock sees the key file's value.
+# Three sessions, the middle one prompted: only "newest updated first" puts it first in the list.
+api -H 'content-type: application/json' -d '{"title":"oldest"}' "$v2/api/session" >/dev/null
 sid=$(api -H 'content-type: application/json' -d '{"title":"probe"}' "$v2/api/session" | jq -er .data.id)
-api -H 'content-type: application/json' -d '{"title":"newer"}' "$v2/api/session" >/dev/null
+api -H 'content-type: application/json' -d '{"title":"newest"}' "$v2/api/session" >/dev/null
 api -H 'content-type: application/json' -d '{"text":"say hi"}' "$v2/api/session/$sid/prompt" >/dev/null
 poll 90 replied
-# The reaper's last-work read: the newest-updated session first (the prompted one, though created earlier).
+# The reaper's last-work read: the newest-updated session first.
 api "$v2/api/session?limit=1" |
   jq -e --arg sid "$sid" '(.data | if type == "array" then . else .items end)[0] | .id == $sid and (.time.updated | type == "number")'
 calls=$(docker logs wsmock 2>/dev/null)
