@@ -1,8 +1,14 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { ConfigError, loadConfig, parseAuthSecrets } from "./config.js";
+import {
+  ConfigError,
+  loadConfig,
+  parseAuthSecrets,
+  REFUSED_ANALYTICS_KEY_SHA256,
+} from "./config.js";
 
 const base = {
   PUBLIC_URL: "https://cowork.example.test",
@@ -411,4 +417,91 @@ test("namespace defaults to automations", () => {
     loadConfig({ ...on, OCW_AUTOMATION_NAMESPACE: "auto" }).automations
       ?.namespace,
   ).toBe("auto");
+});
+
+const KEY = `phc_${"Ab".repeat(21)}C`;
+const PH_HOST = "https://ph.example.com";
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+test("workspace analytics is off unless both variables are set", () => {
+  expect(loadConfig({ ...base, ...ws }).workspaces?.analytics).toBeUndefined();
+  expect(() =>
+    loadConfig({ ...base, ...ws, WORKSPACE_ANALYTICS_POSTHOG_KEY: KEY }),
+  ).toThrow(/WORKSPACE_ANALYTICS_POSTHOG_HOST/);
+  expect(() =>
+    loadConfig({ ...base, ...ws, WORKSPACE_ANALYTICS_POSTHOG_HOST: PH_HOST }),
+  ).toThrow(/WORKSPACE_ANALYTICS_POSTHOG_KEY/);
+});
+
+test("workspace analytics keeps the key and the host's path", () => {
+  const analyticsOf = (host: string) =>
+    loadConfig({
+      ...base,
+      ...ws,
+      WORKSPACE_ANALYTICS_POSTHOG_KEY: KEY,
+      WORKSPACE_ANALYTICS_POSTHOG_HOST: host,
+    }).workspaces?.analytics;
+  expect(analyticsOf(`${PH_HOST}/ingest/`)).toEqual({
+    posthogKey: KEY,
+    posthogHost: `${PH_HOST}/ingest`,
+  });
+  expect(analyticsOf(PH_HOST)).toEqual({
+    posthogKey: KEY,
+    posthogHost: PH_HOST,
+  });
+  expect(analyticsOf(`${PH_HOST}/`)?.posthogHost).toBe(PH_HOST);
+});
+
+test("workspace analytics refuses a malformed key and a bad host", () => {
+  const cases = [
+    ["WORKSPACE_ANALYTICS_POSTHOG_KEY", "not-a-key", PH_HOST],
+    ["WORKSPACE_ANALYTICS_POSTHOG_HOST", KEY, "http://ph.example.com"],
+    ["WORKSPACE_ANALYTICS_POSTHOG_HOST", KEY, "https://u:pw@ph.example.com"],
+    ["WORKSPACE_ANALYTICS_POSTHOG_HOST", KEY, `${PH_HOST}/?q=1`],
+    ["WORKSPACE_ANALYTICS_POSTHOG_HOST", KEY, `${PH_HOST}/#frag`],
+  ] as const;
+  for (const [name, key, host] of cases) {
+    let err: unknown;
+    try {
+      loadConfig({
+        ...base,
+        ...ws,
+        WORKSPACE_ANALYTICS_POSTHOG_KEY: key,
+        WORKSPACE_ANALYTICS_POSTHOG_HOST: host,
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err, host).toBeInstanceOf(ConfigError);
+    const message = (err as Error).message;
+    expect(message).toContain(name);
+    expect(message).not.toContain(name.endsWith("KEY") ? key : host);
+  }
+});
+
+test("the refused list is the pinned upstream hash, and loadConfig checks it", () => {
+  expect(REFUSED_ANALYTICS_KEY_SHA256).toEqual([
+    "39e3249059a1bf0f38d203ab3d7ffb2cb2e4a7da35587f5cafad95e61745cd28",
+  ]);
+  const env = {
+    ...base,
+    ...ws,
+    WORKSPACE_ANALYTICS_POSTHOG_KEY: KEY,
+    WORKSPACE_ANALYTICS_POSTHOG_HOST: PH_HOST,
+  };
+  expect(() =>
+    loadConfig(env, { refusedAnalyticsKeys: [sha256(KEY)] }),
+  ).toThrow(/WORKSPACE_ANALYTICS_POSTHOG_KEY/);
+  expect(loadConfig(env).workspaces?.analytics?.posthogKey).toBe(KEY);
+});
+
+test("WORKSPACE_ANALYTICS_POSTHOG_KEY_FILE is read", () => {
+  expect(
+    loadConfig({
+      ...base,
+      ...ws,
+      WORKSPACE_ANALYTICS_POSTHOG_KEY_FILE: secretFile(`${KEY}\n`),
+      WORKSPACE_ANALYTICS_POSTHOG_HOST: PH_HOST,
+    }).workspaces?.analytics,
+  ).toEqual({ posthogKey: KEY, posthogHost: PH_HOST });
 });

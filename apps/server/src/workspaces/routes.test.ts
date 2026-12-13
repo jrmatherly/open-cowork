@@ -39,13 +39,17 @@ forEachServerEngine(
         noModels?: boolean;
         noService?: boolean;
         noWorkspacesConfig?: boolean;
+        analytics?: { posthogKey: string; posthogHost: string };
       } = {},
     ) {
       const kube = fakeKube();
       const p5 = fakeModels();
       const config = o.noWorkspacesConfig
         ? kitDeps.config
-        : { ...kitDeps.config, workspaces: testWorkspacesConfig };
+        : {
+            ...kitDeps.config,
+            workspaces: { ...testWorkspacesConfig, analytics: o.analytics },
+          };
       const deps = makeTestDeps(
         { db, config },
         {
@@ -503,6 +507,59 @@ forEachServerEngine(
       expect(r.headers.get("content-type")).toMatch(/^text\/javascript/);
       expect(r.headers.get("cache-control")).toBe("no-cache");
       expect(await r.text()).toBe(ENTER_JS);
+    });
+
+    const ANALYTICS_PREFIX = "window.__OCW_ANALYTICS__=";
+
+    test("analytics.js answers null when no key is configured", async () => {
+      const s = setup();
+      const { host } = await ready(s);
+      const r = await request(s.app, "GET", "/_cowork/analytics.js", { host });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toBe(
+        "text/javascript; charset=utf-8",
+      );
+      expect(r.headers.get("cache-control")).toBe("no-cache");
+      expect(await r.text()).toBe(`${ANALYTICS_PREFIX}null;`);
+    });
+
+    test("analytics.js carries the configured key and host and nothing else", async () => {
+      const analytics = {
+        posthogKey: `phc_${"x".repeat(43)}`,
+        posthogHost: "https://ph.example.test/ingest",
+      };
+      const s = setup({ analytics });
+      const { host } = await ready(s);
+      const r = await request(s.app, "GET", "/_cowork/analytics.js", { host });
+      expect(r.status).toBe(200);
+      const body = await r.text();
+      expect(body.startsWith(ANALYTICS_PREFIX)).toBe(true);
+      expect(body.endsWith(";")).toBe(true);
+      expect(JSON.parse(body.slice(ANALYTICS_PREFIX.length, -1))).toEqual({
+        key: analytics.posthogKey,
+        host: analytics.posthogHost,
+      });
+    });
+
+    test("analytics.js is served before the owner lookup, for GET only", async () => {
+      const s = setup();
+      const host = "ws-0123456789.test";
+      const get = await request(s.app, "GET", "/_cowork/analytics.js", {
+        host,
+      });
+      expect(get.status).toBe(200);
+      expect(await get.text()).toBe(`${ANALYTICS_PREFIX}null;`);
+      const post = await request(s.app, "POST", "/_cowork/analytics.js", {
+        host,
+      });
+      expect(post.status).toBe(404);
+      expect(await post.json()).toEqual({ error: "not_found" });
+    });
+
+    test("analytics.js is not served on the public host", async () => {
+      const r = await request(setup().app, "GET", "/_cowork/analytics.js");
+      expect(r.status).toBe(404);
+      expect(await r.json()).toEqual({ error: "not_found" });
     });
 
     test("grant returns a link the client parses", async () => {

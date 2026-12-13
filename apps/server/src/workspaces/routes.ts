@@ -27,11 +27,6 @@ import {
 const GRANT_LIMIT = 10;
 const GRANT_WINDOW_MS = 60_000;
 
-const SCRIPTS: Record<string, string> = {
-  "/_cowork/wait.js": WAIT_JS,
-  "/_cowork/enter.js": ENTER_JS,
-};
-
 const NOT_CONFIGURED = "workspaces_not_configured";
 
 const notMember = (c: Context<AppEnv>, config: Config) =>
@@ -104,6 +99,19 @@ export function workspaceHostRoutes(
   const grantWait = slidingWindow(deps.now, GRANT_LIMIT, GRANT_WINDOW_MS);
 
   const scheme = new URL(config.publicUrl).protocol;
+  const analytics = config.workspaces?.analytics;
+  const scripts: Record<string, string> = {
+    "/_cowork/wait.js": WAIT_JS,
+    "/_cowork/enter.js": ENTER_JS,
+    "/_cowork/analytics.js": `window.__OCW_ANALYTICS__=${
+      analytics
+        ? JSON.stringify({
+            key: analytics.posthogKey,
+            host: analytics.posthogHost,
+          })
+        : "null"
+    };`,
+  };
 
   /**
    * `POST /_cowork/grant`: a `web` grant for the owner, proven by Envoy's ID token
@@ -140,7 +148,7 @@ export function workspaceHostRoutes(
     const svc = deps.workspaces;
     if (svc === undefined) return c.json({ error: NOT_CONFIGURED }, 503);
     const get = c.req.method === "GET";
-    const script = get ? SCRIPTS[c.req.path] : undefined;
+    const script = get ? scripts[c.req.path] : undefined;
     if (script !== undefined) {
       return c.body(script, 200, {
         "cache-control": "no-cache",

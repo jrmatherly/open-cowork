@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ConfigError, isSecureUrl, parse } from "./env.js";
 
@@ -55,6 +56,8 @@ export type Config = {
     maxRunning: number;
     /** The request of a new workspace claim. */
     storage: string;
+    /** Our own PostHog for the workspace web UI; absent turns analytics off. */
+    analytics?: { posthogKey: string; posthogHost: string };
   };
   /** Present only when OCW_AUTOMATION_IMAGE is set; absent turns automations off. */
   automations?: { image: string; namespace: string };
@@ -111,6 +114,26 @@ export function parseKeyring(raw: string): Keyring {
   if (current === undefined) throw fail();
   return { current, keys };
 }
+
+/** SHA-256 of PostHog keys that must never be configured: upstream OpenWork's own project key. */
+export const REFUSED_ANALYTICS_KEY_SHA256: readonly string[] = [
+  "39e3249059a1bf0f38d203ab3d7ffb2cb2e4a7da35587f5cafad95e61745cd28",
+];
+
+export function isRefusedAnalyticsKey(
+  key: string,
+  refused: readonly string[],
+): boolean {
+  return refused.includes(createHash("sha256").update(key).digest("hex"));
+}
+
+const isPosthogHost = (u: string) => {
+  if (!URL.canParse(u) || /[?#]/.test(u)) return false;
+  const url = new URL(u);
+  return (
+    url.protocol === "https:" && url.username === "" && url.password === ""
+  );
+};
 
 const succeeds = (f: () => unknown) => {
   try {
@@ -217,6 +240,19 @@ const schema = z
       .string()
       .regex(/^[1-9][0-9]*(Mi|Gi|Ti)$/)
       .default("10Gi"),
+    WORKSPACE_ANALYTICS_POSTHOG_KEY: z
+      .string()
+      .regex(/^phc_[A-Za-z0-9]{20,}$/)
+      .optional(),
+    // PostHog's api_host is often a reverse proxy under a path, so the path is kept.
+    WORKSPACE_ANALYTICS_POSTHOG_HOST: z
+      .string()
+      .refine(isPosthogHost)
+      .transform((u) => {
+        const url = new URL(u);
+        return url.origin + url.pathname.replace(/\/+$/, "");
+      })
+      .optional(),
     // A tag alone can move; the digest pins what every CronJob runs.
     OCW_AUTOMATION_IMAGE: z
       .string()
@@ -225,6 +261,18 @@ const schema = z
     OCW_AUTOMATION_NAMESPACE: nonEmpty.default("automations"),
   })
   .superRefine((v, ctx) => {
+    const key = v.WORKSPACE_ANALYTICS_POSTHOG_KEY;
+    const host = v.WORKSPACE_ANALYTICS_POSTHOG_HOST;
+    if ((key === undefined) !== (host === undefined))
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          key === undefined
+            ? "WORKSPACE_ANALYTICS_POSTHOG_KEY"
+            : "WORKSPACE_ANALYTICS_POSTHOG_HOST",
+        ],
+        message: "set both or neither",
+      });
     if (v.WORKSPACES_ENABLED === "true") {
       for (const name of [
         "WORKSPACE_IMAGE",
@@ -288,8 +336,24 @@ function upstreamOf(v: Env): UpstreamClients | undefined {
 }
 
 /** Reads and validates the whole environment. Errors name variables, never values. */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { refusedAnalyticsKeys?: readonly string[] } = {},
+): Config {
   const v = parse(schema, env);
+  const posthogKey = v.WORKSPACE_ANALYTICS_POSTHOG_KEY;
+  if (
+    posthogKey !== undefined &&
+    isRefusedAnalyticsKey(
+      posthogKey,
+      opts.refusedAnalyticsKeys ?? REFUSED_ANALYTICS_KEY_SHA256,
+    )
+  ) {
+    throw new ConfigError(
+      "WORKSPACE_ANALYTICS_POSTHOG_KEY is a refused key; use your own PostHog project",
+      ["WORKSPACE_ANALYTICS_POSTHOG_KEY"],
+    );
+  }
   return {
     publicUrl: v.PUBLIC_URL,
     adminUrl: v.ADMIN_URL,
@@ -346,6 +410,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             idleMinutes: v.WORKSPACE_IDLE_MINUTES,
             maxRunning: v.WORKSPACE_MAX_RUNNING,
             storage: v.WORKSPACE_STORAGE,
+            analytics:
+              posthogKey !== undefined &&
+              v.WORKSPACE_ANALYTICS_POSTHOG_HOST !== undefined
+                ? {
+                    posthogKey,
+                    posthogHost: v.WORKSPACE_ANALYTICS_POSTHOG_HOST,
+                  }
+                : undefined,
           }
         : undefined,
     automations: v.OCW_AUTOMATION_IMAGE
