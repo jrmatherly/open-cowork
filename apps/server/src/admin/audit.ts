@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { requireAdmin } from "../http/principal.js";
+import { emailsOf } from "./emails.js";
 
 const MAX = 200;
 const positive = (digits: number) =>
@@ -50,19 +51,7 @@ export function auditRoutes(deps: ServerDeps): Hono<AppEnv> {
       if (r.actorSub !== null) ids.add(r.actorSub);
       if (r.targetType === "user" && r.targetId !== null) ids.add(r.targetId);
     }
-    const emails = new Map(
-      ids.size === 0
-        ? []
-        : (
-            await deps.db.kysely
-              .selectFrom("app.users")
-              .select(["id", "email"])
-              .where("id", "in", [...ids])
-              .execute()
-          ).map((u) => [u.id, u.email]),
-    );
-    const email = (id: string | null) =>
-      id === null ? null : (emails.get(id) ?? null);
+    const email = await emailsOf(deps.db, ids);
     // adminWrite records a failure's code, and a created user's email before it has an id, in `after`.
     const fromAfter = (after: unknown, key: string) => {
       const v = (after as Record<string, unknown> | null)?.[key];

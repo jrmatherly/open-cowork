@@ -14,6 +14,7 @@ import {
   grantFromRow,
 } from "../mcp/policy/versions.js";
 import { adminWrite } from "./audit-write.js";
+import { activeUserIdsByEmail, emailsOf } from "./emails.js";
 
 type Listed = Grant & { createdBy: string };
 
@@ -44,6 +45,23 @@ const GrantBody = z.object({
     .strict()
     .default({}),
 });
+
+/** An admin names a user by email; the grant, like Cedar, keys on the user's id. */
+async function bySub<G extends Omit<Grant, "id">>(trx: Tx, g: G): Promise<G> {
+  if (g.subjectType !== "user" || !g.subject?.includes("@")) return g;
+  const ids = await activeUserIdsByEmail(trx, g.subject);
+  if (ids.length === 0) {
+    throw new HttpError(400, "unknown_user", "No active user has this email");
+  }
+  if (ids.length > 1) {
+    throw new HttpError(
+      400,
+      "ambiguous_user",
+      "More than one active user has this email; name the user by id",
+    );
+  }
+  return { ...g, subject: ids[0] as string };
+}
 
 /** Every row of `mcp_grants`, with who added it ("system" for P4's seeded forbids). */
 export async function listGrants(db: Db): Promise<Listed[]> {
@@ -131,9 +149,20 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const admin = requireAdmin(deps);
 
-  app.get("/api/admin/mcp/grants", admin, async (c) =>
-    c.json({ grants: await listGrants(deps.db) }),
-  );
+  app.get("/api/admin/mcp/grants", admin, async (c) => {
+    const grants = await listGrants(deps.db);
+    const email = await emailsOf(
+      deps.db,
+      grants.flatMap((g) => [g.createdBy, g.subject]),
+    );
+    return c.json({
+      grants: grants.map((g) => ({
+        ...g,
+        subjectEmail: g.subjectType === "user" ? email(g.subject) : null,
+        createdByEmail: email(g.createdBy),
+      })),
+    });
+  });
 
   app.post("/api/admin/mcp/grants", admin, async (c) => {
     const body = await readBody(c, GrantBody);
@@ -148,7 +177,7 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
         targetId: id,
         after: body,
       },
-      (trx) => addGrant(trx, body, actor, id),
+      async (trx) => addGrant(trx, await bySub(trx, body), actor, id),
     );
     return c.json(grant, 201);
   });

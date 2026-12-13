@@ -243,6 +243,33 @@ it("publish 400 invalid_grant shows the server message", async () => {
   expect(alertText(c)).toContain("Grant g9: invalid tool");
 });
 
+it("user grants and creators show by email", async () => {
+  const BEA = {
+    ...ENG,
+    id: "g3",
+    subjectType: "user",
+    subject: "u2",
+    subjectEmail: "bea@x.test",
+    createdByEmail: "ada@x.test",
+  };
+  page({
+    "GET /api/admin/mcp/grants": { grants: [BEA] },
+    "GET /api/admin/mcp/policy/versions": {
+      versions: [{ ...version(6, "applied"), createdByEmail: "ada@x.test" }],
+    },
+  });
+  const c = await at("/admin/mcp");
+  const row = c.querySelector("tbody tr") as HTMLElement;
+  expect(row.textContent).toContain("user bea@x.test");
+  expect(row.textContent).toContain("ada@x.test");
+  expect(row.textContent).not.toContain("u2");
+  expect(button(c, "Delete bea@x.test on context7 (all tools)")).toBeDefined();
+  const versions = c.querySelector(
+    'table[aria-label="Policy versions"]',
+  ) as HTMLElement;
+  expect(versions.textContent).toContain("by ada@x.test");
+});
+
 it("system rows have no Delete", async () => {
   page();
   const c = await at("/admin/mcp");

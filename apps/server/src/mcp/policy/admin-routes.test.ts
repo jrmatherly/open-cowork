@@ -157,6 +157,8 @@ forEachServerEngine(
       expect(list.versions[0]).toMatchObject({
         version: body.versionId,
         status: "pending",
+        createdBy: U1,
+        createdByEmail: `${U1}@x.test`,
       });
       expect(list.versions[0]).not.toHaveProperty("cedarText");
       const busy = await call("POST", "/api/admin/mcp/policy/publish");
@@ -178,6 +180,7 @@ forEachServerEngine(
         status: "applied",
         error: null,
         createdBy: U1,
+        createdByEmail: `${U1}@x.test`,
       });
       expect(typeof view.createdAt).toBe("string");
       expect(typeof view.appliedAt).toBe("string");

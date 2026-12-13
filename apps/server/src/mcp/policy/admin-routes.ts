@@ -1,6 +1,7 @@
 import { appendAudit, withTx } from "@open-cowork/core";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { emailsOf } from "../../admin/emails.js";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import { clientIp } from "../../http/client-ip.js";
 import { HttpError, readBody } from "../../http/errors.js";
@@ -18,12 +19,15 @@ import {
   trackApply,
 } from "./versions.js";
 
-/** `PolicyVersionRow` for the portal: no Cedar text, dates as ISO strings. */
-const view = ({ cedarText: _, ...r }: PolicyVersionRow) => ({
-  ...r,
-  createdAt: r.createdAt.toISOString(),
-  appliedAt: r.appliedAt?.toISOString() ?? null,
-});
+/** `PolicyVersionRow` for the portal: no Cedar text, dates as ISO strings, and the creator's email. */
+const view =
+  (email: (id: string | null) => string | null) =>
+  ({ cedarText: _, ...r }: PolicyVersionRow) => ({
+    ...r,
+    createdByEmail: email(r.createdBy),
+    createdAt: r.createdAt.toISOString(),
+    appliedAt: r.appliedAt?.toISOString() ?? null,
+  });
 
 const hint = z.boolean().optional();
 const DRY_RUN = z.object({
@@ -69,7 +73,12 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.get("/api/admin/mcp/policy/versions", admin, async (c) => {
     cluster();
-    return c.json({ versions: (await listPolicyVersions(deps.db)).map(view) });
+    const rows = await listPolicyVersions(deps.db);
+    const email = await emailsOf(
+      deps.db,
+      rows.map((r) => r.createdBy),
+    );
+    return c.json({ versions: rows.map(view(email)) });
   });
 
   app.get("/api/admin/mcp/policy/versions/:version", admin, async (c) => {
@@ -77,7 +86,7 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     const version = versionParam(c.req.param("version"));
     const row = await getPolicyVersion(deps.db, version);
     if (row === null) throw new HttpError(404, "not_found");
-    return c.json(view(row));
+    return c.json(view(await emailsOf(deps.db, [row.createdBy]))(row));
   });
 
   app.post("/api/admin/mcp/policy/publish", admin, async (c) => {

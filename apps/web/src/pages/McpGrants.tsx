@@ -20,6 +20,9 @@ type Grant = {
   actions: ("call" | "read")[];
   conditions: { clientKind?: ClientKind; readOnlyOnly?: boolean };
   createdBy: string;
+  // The server's lookups of `subject` (user grants only) and `createdBy`; null when unknown.
+  subjectEmail?: string | null;
+  createdByEmail?: string | null;
 };
 type Backend = { id: string; title: string };
 // The body of P4's `view` (`mcp/policy/admin-routes.ts`), which exports no type.
@@ -36,6 +39,7 @@ type PolicyVersionView = {
   error: string | null;
   sha256: string;
   createdBy: string;
+  createdByEmail?: string | null;
   createdAt: string;
   appliedAt: string | null;
 };
@@ -78,8 +82,9 @@ const UNKNOWN: Record<string, string> = {
 
 const target = (g: Pick<Grant, "backend" | "tool">) =>
   `${g.backend}${g.tool === null ? " (all tools)" : ` / ${g.tool}`}`;
-const rowName = (g: Pick<Grant, "subject" | "backend" | "tool">) =>
-  `${g.subject ?? "everyone"} on ${target(g)}`;
+const rowName = (
+  g: Pick<Grant, "subject" | "subjectEmail" | "backend" | "tool">,
+) => `${g.subjectEmail ?? g.subject ?? "everyone"} on ${target(g)}`;
 const isAllowListEntry = (g: Grant) =>
   g.effect === "permit" && g.conditions.clientKind === "automation";
 const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
@@ -463,7 +468,7 @@ export function McpGrants() {
                     <td>
                       {g.subjectType === "all"
                         ? "everyone"
-                        : `${g.subjectType} ${g.subject}`}
+                        : `${g.subjectType} ${g.subjectEmail ?? g.subject}`}
                     </td>
                     <td>{g.backend}</td>
                     <td>{g.tool ?? "all tools"}</td>
@@ -473,7 +478,7 @@ export function McpGrants() {
                       {g.conditions.clientKind ?? "any"}
                       {g.conditions.readOnlyOnly && ", unless read-only"}
                     </td>
-                    <td>{g.createdBy}</td>
+                    <td>{g.createdByEmail ?? g.createdBy}</td>
                     <td>
                       {/* A seeded row can only be re-seeded while its backend is synced. */}
                       {g.createdBy === "system" &&
@@ -501,12 +506,12 @@ export function McpGrants() {
                   onChange={(e) => setEveryone(e.target.value === "all")}
                 >
                   <option value="group">Group</option>
-                  <option value="user">User (Pocket ID sub)</option>
+                  <option value="user">User (email)</option>
                   <option value="all">Everyone</option>
                 </select>
               </label>
               <label>
-                Group or user
+                Group name or user email
                 <input name="subject" disabled={everyone} />
               </label>
               <label>
@@ -652,7 +657,7 @@ export function McpGrants() {
                   <td>{v.status}</td>
                   <td>{v.error ?? ""}</td>
                   <td>
-                    {when(v.createdAt)} by {v.createdBy}
+                    {when(v.createdAt)} by {v.createdByEmail ?? v.createdBy}
                   </td>
                   <td>{when(v.appliedAt)}</td>
                   <td>

@@ -223,8 +223,101 @@ forEachServerEngine(
       expect(grants).toHaveLength(2);
       expect(grants).toEqual(
         expect.arrayContaining([
-          { ...GRANT, id: g.id, createdBy: U1 },
-          expect.objectContaining({ tool: "x", createdBy: "system" }),
+          {
+            ...GRANT,
+            id: g.id,
+            createdBy: U1,
+            createdByEmail: `${U1}@x.test`,
+            subjectEmail: null,
+          },
+          expect.objectContaining({
+            tool: "x",
+            createdBy: "system",
+            createdByEmail: null,
+          }),
+        ]),
+      );
+    });
+
+    test("a user grant added by email is stored under the user's id and listed with the email", async () => {
+      const res = await add({
+        ...GRANT,
+        subjectType: "user",
+        subject: `${U1.toUpperCase()}@X.TEST`,
+      });
+      expect(res.status).toBe(201);
+      expect((await json(res)).subject).toBe(U1);
+      const { grants } = await json(await call("GET", "/api/admin/mcp/grants"));
+      expect(grants).toEqual([
+        expect.objectContaining({
+          subjectType: "user",
+          subject: U1,
+          subjectEmail: `${U1}@x.test`,
+        }),
+      ]);
+    });
+
+    test("a user grant for an unknown email is 400 unknown_user, and audited", async () => {
+      const res = await add({
+        ...GRANT,
+        subjectType: "user",
+        subject: "nobody@x.test",
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "unknown_user" });
+      expect(await lastAuditOf(db, "mcp.grant.added")).toMatchObject({
+        result: "error",
+      });
+    });
+
+    test("an email shared with a removed user resolves to the active one; two active ones are 400 ambiguous_user", async () => {
+      const users = (id: string, status: "active" | "removed") => ({
+        id,
+        email: "Shared@x.test",
+        name: id,
+        status,
+      });
+      await db.kysely
+        .insertInto("app.users")
+        .values([users("dup-old", "removed"), users("dup-new", "active")])
+        .execute();
+      const ok = await add({
+        ...GRANT,
+        subjectType: "user",
+        subject: "shared@x.test",
+      });
+      expect(ok.status).toBe(201);
+      expect((await json(ok)).subject).toBe("dup-new");
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "active" })
+        .where("id", "=", "dup-old")
+        .execute();
+      const twice = await add({
+        ...GRANT,
+        subjectType: "user",
+        subject: "shared@x.test",
+      });
+      expect(twice.status).toBe(400);
+      expect(await twice.json()).toMatchObject({ error: "ambiguous_user" });
+      await db.kysely
+        .deleteFrom("app.users")
+        .where("id", "in", ["dup-old", "dup-new"])
+        .execute();
+    });
+
+    test("a user subject with no user row lists a null email; a group name with @ is kept as typed", async () => {
+      await add({ ...GRANT, subjectType: "user", subject: "gone-sub" });
+      await add({ ...GRANT, subject: "team@example" });
+      const { grants } = await json(await call("GET", "/api/admin/mcp/grants"));
+      expect(grants).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ subject: "gone-sub", subjectEmail: null }),
+          expect.objectContaining({
+            subjectType: "group",
+            subject: "team@example",
+            subjectEmail: null,
+          }),
         ]),
       );
     });
