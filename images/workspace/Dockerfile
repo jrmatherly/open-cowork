@@ -27,7 +27,8 @@ RUN npm install -g "openwork-server@${OPENWORK_SERVER_VERSION}" \
  && npm cache clean --force
 
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
-COPY --from=opencode2 --chmod=0755 /tmp/package/bin/opencode /usr/local/bin/opencode2
+COPY --from=opencode2 --chmod=0755 /tmp/package/bin/opencode /usr/local/lib/opencode2/opencode
+COPY --chmod=0755 opencode2.sh /usr/local/bin/opencode2
 
 COPY --chmod=0755 entrypoint.sh v2-backup.sh /usr/local/bin/
 COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_NOTICES

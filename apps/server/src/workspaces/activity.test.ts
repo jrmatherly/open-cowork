@@ -198,6 +198,16 @@ describe("probeActivity on a v2 pod", () => {
     }
   });
 
+  test("a busy v1 engine counts while v2 has no connection yet", async () => {
+    const routes = v2("idle", async () => json([]));
+    routes["/experimental/engine-v2-preview/activity"] = async () =>
+      json({ v1: { verdict: "busy" }, v2: null });
+    const { f } = fakePod(activity("idle"), newest(), routes);
+    expect(
+      (await probeActivity("0123456789", "workspaces", tokens, f)).verdict,
+    ).toBe("busy");
+  });
+
   test("v2 idle with a failed session read is unknown", async () => {
     const { f } = fakePod(activity("idle"), newest(), v2("idle", down));
     expect(await probeActivity("0123456789", "workspaces", tokens, f)).toEqual({

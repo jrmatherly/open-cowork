@@ -6,7 +6,14 @@ import { json } from "node:stream/consumers";
 http
   .createServer(async (req, res) => {
     const j = await json(req).catch(() => null);
-    console.log(JSON.stringify({ method: req.method, url: req.url, auth: req.headers.authorization ?? null }));
+    console.log(
+      JSON.stringify({
+        method: req.method,
+        url: req.url,
+        auth: req.headers.authorization ?? null,
+        hijack: req.headers["x-hijack"] ?? null,
+      }),
+    );
     if (req.url.startsWith("/llm/v1/chat/completions")) {
       // OpenCode's openai-compatible provider streams.
       res.writeHead(200, { "content-type": "text/event-stream" });

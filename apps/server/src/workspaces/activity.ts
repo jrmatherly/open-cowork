@@ -38,7 +38,8 @@ const engineVerdict = z.object({
 });
 const v2Activity = z.object({
   v1: engineVerdict.optional(),
-  v2: engineVerdict,
+  // null while the v2 engine has no connection yet.
+  v2: engineVerdict.nullable(),
 });
 const activeWorkspace = z.object({ activeId: z.string().min(1) });
 // The openwork proxy passes the engine's list through in any of these shapes (server.ts:1750-1751 @ v0.18.76).
@@ -106,7 +107,7 @@ export async function probeActivity(
     ]);
     // A v1 session from before chat moved to v2 may still be running.
     const verdict =
-      activity?.v1?.verdict === "busy" ? "busy" : activity?.v2.verdict;
+      activity?.v1?.verdict === "busy" ? "busy" : activity?.v2?.verdict;
     return judged(verdict, sessions, null, sessions !== undefined);
   }
   const [runtime, sessions] = await Promise.all([

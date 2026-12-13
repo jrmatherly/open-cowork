@@ -532,7 +532,7 @@ export function createWorkspaceService(
         const token = await freshSecret(userId, await secretInputs(row));
         // A pod template change reaches only the next pod, so the Sandbox goes before the delete.
         await kube.apply(renderWorkspace(inputOf(userId)).sandbox);
-        // The delete first: a failed one leaves the route on the pod that still runs.
+        // The delete before the route: a failed one leaves the route on the pod that still runs.
         await kube.deletePod(row.sandbox_name);
         await kube.apply(renderRoute(inputOf(userId), "launcher"));
         await record(userId, "workspace.cycled", reason, setRow(userId, token));
