@@ -224,6 +224,9 @@ importers:
       hono:
         specifier: 4.13.23
         version: 4.13.23
+      jose:
+        specifier: 6.3.0
+        version: 6.3.0
       oauth4webapi:
         specifier: 3.8.9
         version: 3.8.9
@@ -237,9 +240,6 @@ importers:
       '@open-cowork/contract':
         specifier: workspace:*
         version: link:../../packages/contract
-      jose:
-        specifier: 6.3.0
-        version: 6.3.0
 
   apps/web:
     dependencies:
