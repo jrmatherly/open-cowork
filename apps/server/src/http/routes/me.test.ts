@@ -297,6 +297,7 @@ forEachServerEngine(
         "/v1/inference-providers/device-share-options?providerIds=anthropic",
         accepts.deviceShareOptions,
       ],
+      ["/v1/remote-devices", accepts.remoteDevices],
     ] as const;
 
     test.each(reads)(
@@ -322,6 +323,38 @@ forEachServerEngine(
       );
       expect(body.canShare).toBe(false);
     });
+
+    // The desktop's device reporter stops retrying only on 404 with error feature_disabled.
+    test.each([
+      [
+        "PUT",
+        "/v1/remote-devices/this-computer",
+        "Remote devices aren't available on this server.",
+      ],
+      [
+        "POST",
+        "/v1/remote-devices",
+        "Adding computers isn't available on this server.",
+      ],
+    ] as const)(
+      "%s %s is refused as feature_disabled",
+      async (method, path, message) => {
+        const r = await request(app, method, path, {
+          host: PUBLIC,
+          bearer: token,
+          body: {},
+        });
+        expect(r.status).toBe(404);
+        const body = await json(r);
+        expect(body.error).toBe("feature_disabled");
+        expect(body.message).toBe(message);
+        const anon = await request(app, method, path, {
+          host: PUBLIC,
+          body: {},
+        });
+        expect(anon.status).toBe(401);
+      },
+    );
   },
   {
     idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],

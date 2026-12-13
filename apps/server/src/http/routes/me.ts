@@ -117,5 +117,22 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     }),
   );
 
+  // The desktop's device reporter stops retrying only on 404 feature_disabled.
+  app.get("/v1/remote-devices", user, (c) => c.json({ devices: [] }));
+  app.put("/v1/remote-devices/this-computer", user, () => {
+    throw new HttpError(
+      404,
+      "feature_disabled",
+      "Remote devices aren't available on this server.",
+    );
+  });
+  app.post("/v1/remote-devices", user, () => {
+    throw new HttpError(
+      404,
+      "feature_disabled",
+      "Adding computers isn't available on this server.",
+    );
+  });
+
   return app;
 }
