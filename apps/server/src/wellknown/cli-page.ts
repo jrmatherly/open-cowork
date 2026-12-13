@@ -18,7 +18,7 @@ export const cliPage = (origin: string) =>
 opencode auth login ${origin}
 opencode models</code></pre>
 <p>On Linux, use <code>wl-paste</code> or <code>xclip -o</code> in place of <code>pbpaste</code>.</p>
-<p>Use an OpenCode CLI of the same major version as the engine OpenWork runs.</p>
+<p>Use OpenCode 1.x, the line this server is tested with. If OpenWork runs on the same Mac, set <code>OPENCODE_DB</code> to a file of its own first (for example <code>export OPENCODE_DB="$HOME/.local/share/opencode/cli.db"</code>), so the CLI never creates the database OpenWork reads.</p>
 <p>After a key rotation, run <code>opencode auth login ${origin}</code> again; until then OpenCode reports <code>failed to fetch remote config</code>. OpenCode loads this config once per session: restart it after 72 hours to renew its MCP access.</p>`,
     html`<script src="/cli/reveal.js" defer></script>`,
   );
