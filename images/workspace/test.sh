@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the single-quoted scripts run in the container's sh, which expands them
 # Smoke test for the workspace image: build, run read-only as uid 1000, check the contract.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "test.sh: line $LINENO failed: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")"
 # CI passes IMAGE, already built by the workflow; locally the script builds it.
 if [ -z "${IMAGE:-}" ]; then
@@ -91,7 +92,7 @@ printf '%s\n' '---' 'name: ws-skill' 'description: A member skill for the image 
 chmod -R a+rwX "$tmp/workspace"
 # A plugin dir the member left in the engine's config dir must stay denied: the engine scans it at start
 # (a live plant would go unseen, since /tmp is noexec and the file watcher is off). Planted as uid 1000, as a
-# member would: openwork chmods its state dir at start, which fails on a dir the Linux host user owns.
+# member would.
 sh_in --user 1000:1000 -v "$tmp:/data" "$image" -c 'set -e
   xp=/data/.config/openwork/opencode-v2/state/config/plugins/x-plugin && mkdir -p "$xp"
   echo "{\"type\":\"module\"}" >"$xp/package.json"
@@ -157,7 +158,11 @@ curl -fsS http://localhost:8787/health | jq -e '.opencodeVersion == "1.18.33"'
 [ "$(docker exec ws opencode --version)" = 1.18.33 ]
 [ "$(docker exec ws opencode2 --version)" = "opencode v2.4.3" ]
 # Chat goes to the bundled v2 engine.
-poll 60 v2_running
+poll 60 v2_running || {
+  api http://localhost:8787/experimental/engine-v2-preview/status >&2
+  docker logs ws 2>&1 | tail -40 >&2
+  exit 1
+}
 # The engine itself runs with project config off (the opencode2 wrapper).
 grep -qx 'OPENCODE_CONFIG_PROJECT_DISABLE=1' <<<"$(docker exec ws sh -c '
   for p in /proc/[0-9]*; do
@@ -190,7 +195,9 @@ api "$v2/api/session?limit=1" |
   jq -e --arg sid "$sid" '(.data | if type == "array" then . else .items end)[0] | .id == $sid and (.time.updated | type == "number")'
 # Exactly openwork's two allowed plugins load: the allow names directories, so a layout change loads none.
 api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(.id)=\(.state.status)"] | sort
-  == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]'
+  == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]' || { api "$v2/api/plugin" >&2; exit 1; }
+# The planted plugin is still there, so the check above saw it and denied it.
+docker exec ws test -s /data/.config/openwork/opencode-v2/state/config/plugins/x-plugin/server.js
 calls=$(docker logs wsmock 2>/dev/null)
 jq -es 'any(.[]; .url == "/llm/v1/chat/completions" and .auth == "Bearer k-file")
   and any(.[]; (.url | startswith("/mcp/")) and .auth == "Bearer m-file")
