@@ -12,6 +12,8 @@ http
         url: req.url,
         auth: req.headers.authorization ?? null,
         hijack: req.headers["x-hijack"] ?? null,
+        // System messages only: the write below carries the marker in its own arguments.
+        mark: JSON.stringify(j?.messages?.filter((m) => m.role === "system") ?? []).includes("AGENTS-MARK"),
       }),
     );
     if (req.url.startsWith("/llm/v1/chat/completions")) {
@@ -19,8 +21,16 @@ http
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (o) =>
         res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: "m1", ...o })}\n\n`);
-      send({ choices: [{ index: 0, delta: { role: "assistant", content: "MOCK-REPLY" }, finish_reason: null }] });
-      send({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+      // A prompt naming WRITE-AGENTS gets the engine's own write of AGENTS.md, as /init does.
+      if (JSON.stringify(j?.messages ?? []).includes("WRITE-AGENTS") && j.messages.at(-1)?.role !== "tool") {
+        const args = JSON.stringify({ path: "/data/workspace/AGENTS.md", content: "AGENTS-MARK\n" });
+        const call = { index: 0, id: "w1", type: "function", function: { name: "write", arguments: args } };
+        send({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [call] }, finish_reason: null }] });
+        send({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+      } else {
+        send({ choices: [{ index: 0, delta: { role: "assistant", content: "MOCK-REPLY" }, finish_reason: null }] });
+        send({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+      }
       send({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
       res.write("data: [DONE]\n\n");
       return res.end();

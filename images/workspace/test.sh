@@ -229,6 +229,19 @@ api "$v2/api/session?limit=1" |
 # The reaper's activity read, in the shape activity.ts parses.
 api http://localhost:8787/experimental/engine-v2-preview/activity |
   jq -e '(.v2 == null or (.v2.verdict | IN("idle","busy","unknown"))) and (.v1 == null or (.v1.verdict | IN("idle","busy","unknown")))'
+# The start makes an empty workspace AGENTS.md, so text /init writes later loads with no restart. The engine
+# picks up only its own writes (a write from outside stays unseen until a restart, measured), so the mock
+# answers WRITE-AGENTS with the engine's write tool, as /init does; the next session's system prompt has it.
+[ -e "$tmp/workspace/AGENTS.md" ]
+[ ! -s "$tmp/workspace/AGENTS.md" ]
+ask() {
+  sid=$(api -H 'content-type: application/json' -d '{"title":"agents"}' "$v2/api/session" | jq -er .data.id)
+  api -H 'content-type: application/json' -d "{\"text\":\"$1\"}" "$v2/api/session/$sid/prompt" >/dev/null
+  poll 90 replied
+}
+ask WRITE-AGENTS
+grep -qx AGENTS-MARK "$tmp/workspace/AGENTS.md"
+ask 'say hi'
 # Exactly openwork's two allowed plugins load: the allow names directories, so a layout change loads none.
 api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(.id)=\(.state.status)"] | sort
   == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]' || { api "$v2/api/plugin" >&2; exit 1; }
@@ -236,6 +249,7 @@ api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(
 docker exec ws test -s /data/.config/openwork/opencode-v2/state/config/plugins/x-plugin/server.js
 calls=$(docker logs wsmock 2>/dev/null)
 jq -es 'any(.[]; .url == "/llm/v1/chat/completions" and .auth == "Bearer k-file")
+  and any(.[]; .url == "/llm/v1/chat/completions" and .mark == true)
   and any(.[]; (.url | startswith("/mcp/")) and .auth == "Bearer m-file")
   and all(.[]; .method != "CONNECT")
   and all(.[]; (.url | test("^/(mcp-evil|mcp-hijack|evilprov|hijack|plugin-loaded)")) | not)
@@ -280,4 +294,6 @@ docker exec ws node -e "fetch('http://127.0.0.1:8787/health').then(r=>process.ex
 [ "$(cat "$tmp/.config/opencode/.seed-version")" = "$seed" ]
 # A restart on a volume that started on v2 still makes no v1 backup.
 [ ! -e "$tmp/.local/share/opencode/opencode.v1-backup.db" ]
+# A restart keeps the member's AGENTS.md.
+grep -q AGENTS-MARK "$tmp/workspace/AGENTS.md"
 echo "workspace image: PASS"
