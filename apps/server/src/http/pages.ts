@@ -144,13 +144,25 @@ ${
 }
 </li>`;
 
+export const homePage = (opts: { email: string; workspaces: boolean }) =>
+  layout(
+    "Open CoWork",
+    html`<h1>Open CoWork</h1>
+<p>Signed in as ${opts.email}.</p>
+<ul>
+<li><a href="/connections">Connected accounts</a></li>
+<li><a href="/cli">Use the OpenCode CLI</a></li>
+${opts.workspaces ? html`<li><a href="/workspace">Open your browser workspace</a></li>` : ""}
+</ul>`,
+  );
+
 export const connectionsPage = (rows: ConnectionRow[]) =>
   layout(
     "Connected accounts",
     html`<h1>Connected accounts</h1>
 ${
   rows.length === 0
-    ? html`<p>Your organization has not granted you any service to connect.</p>`
+    ? html`<p>Your organization has not granted you any service to connect. <a href="/home">Back to your home page</a>.</p>`
     : html`<ul>
 ${rows.map(connectionItem)}
 </ul>`

@@ -59,19 +59,96 @@ forEachServerEngine(
       expect(bad.headers.get("content-type")).toMatch(/text\/html/);
       const bare = await request(app, "GET", "/", { host: PUBLIC });
       expect(bare.status).toBe(302);
-      expect(bare.headers.get("location")).toBe("/connections");
+      expect(bare.headers.get("location")).toBe("/home");
     });
 
-    test("the desktop's dashboard links land on the member page", async () => {
+    test('"/", "/dashboard" and "/dashboard/x" redirect to /home', async () => {
       for (const path of [
+        "/",
         "/dashboard",
         "/dashboard/ai-gateway?tab=ai-providers",
         "/dashboard/library?show=models",
       ]) {
         const r = await request(app, "GET", path, { host: PUBLIC });
         expect(r.status).toBe(302);
-        expect(r.headers.get("location")).toBe("/connections");
+        expect(r.headers.get("location")).toBe("/home");
       }
+    });
+
+    test("home sends a signed-out browser to sign-in", async () => {
+      const r = await request(app, "GET", "/home", { host: PUBLIC });
+      expect(r.status).toBe(302);
+      expect(r.headers.get("location")).toBe("/auth/sign-in?next=%2Fhome");
+      const done = await runLogin(app, idp, {
+        host: PUBLIC,
+        sub: U1,
+        start: r.headers.get("location") ?? "",
+      });
+      expect(done.location).toBe("/home");
+    });
+
+    const homeOf = async () => {
+      const r = await request(app, "GET", "/home", { host: PUBLIC, cookie });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      return r.text();
+    };
+
+    test("home lists connections, CLI and the workspace for a member", async () => {
+      const { email } = await db.kysely
+        .selectFrom("app.users")
+        .select("email")
+        .where("id", "=", U1)
+        .executeTakeFirstOrThrow();
+      deps.workspaces = {} as NonNullable<typeof deps.workspaces>;
+      try {
+        const page = await homeOf();
+        expect(page).toContain("<h1>Open CoWork</h1>");
+        expect(page).toContain(`Signed in as ${email}.`);
+        expect(page).toContain('<a href="/connections">Connected accounts</a>');
+        expect(page).toContain('<a href="/cli">Use the OpenCode CLI</a>');
+        expect(page).toContain(
+          '<a href="/workspace">Open your browser workspace</a>',
+        );
+      } finally {
+        deps.workspaces = undefined;
+      }
+    });
+
+    test("home hides the workspace link without workspaces", async () => {
+      const page = await homeOf();
+      expect(page).toContain('<a href="/connections">');
+      expect(page).not.toContain('href="/workspace"');
+    });
+
+    test("home is 403 for a non-member", async () => {
+      const u2 = await runLogin(app, idp, { host: PUBLIC, sub: U2 });
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "removed" })
+        .where("id", "=", U2)
+        .execute();
+      const r = await request(app, "GET", "/home", {
+        host: PUBLIC,
+        cookie: u2.cookie ?? "",
+      });
+      expect(r.status).toBe(403);
+      expect(r.headers.get("content-type")).toMatch(/text\/html/);
+    });
+
+    test("home is 404 on the admin host", async () => {
+      const r = await request(app, "GET", "/home", { host: ADMIN });
+      expect(r.status).toBe(404);
+    });
+
+    test("the empty connections page links home", async () => {
+      const r = await request(app, "GET", "/connections", {
+        host: PUBLIC,
+        cookie,
+      });
+      expect(await r.text()).toContain(
+        'Your organization has not granted you any service to connect. <a href="/home">Back to your home page</a>.',
+      );
     });
 
     test("sign-in page forwards the state cookie and completes through the mock", async () => {

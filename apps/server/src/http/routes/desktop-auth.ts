@@ -27,6 +27,7 @@ import {
   deviceDonePage,
   deviceEntryPage,
   handoffPage,
+  homePage,
   notMemberPage,
   signInAgainPage,
   signInFailedPage,
@@ -159,13 +160,30 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // The desktop opens these from fixed Den paths that nothing can configure; our member page is the nearest match.
   app.get("/", (c) => {
-    if (c.req.query("desktopAuth") !== "1") return c.redirect("/connections");
+    if (c.req.query("desktopAuth") !== "1") return c.redirect("/home");
     const scheme = c.req.query("desktopScheme");
     if (!isDesktopScheme(scheme)) return c.html(badSchemePage(), 400);
     return c.redirect(`/auth/desktop-handoff?scheme=${scheme}`);
   });
-  app.get("/dashboard", (c) => c.redirect("/connections"));
-  app.get("/dashboard/*", (c) => c.redirect("/connections"));
+  app.get("/dashboard", (c) => c.redirect("/home"));
+  app.get("/dashboard/*", (c) => c.redirect("/home"));
+
+  app.get("/home", async (c) => {
+    const access = await memberAccess(c);
+    if (access === "signed_out") {
+      return c.redirect(`/auth/sign-in?next=${encodeURIComponent("/home")}`);
+    }
+    if (access === "not_member") {
+      return c.html(notMemberPage(config.pocketId.usersGroup), 403);
+    }
+    c.header("cache-control", "no-store");
+    return c.html(
+      homePage({
+        email: access.user.email,
+        workspaces: deps.workspaces !== undefined,
+      }),
+    );
+  });
 
   app.get("/auth/sign-in", async (c) => {
     const auth = isAdminHost(c, config) ? deps.adminAuth : deps.auth;

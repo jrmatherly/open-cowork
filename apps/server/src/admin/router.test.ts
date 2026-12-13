@@ -125,7 +125,7 @@ forEachServerEngine(
       expect(r.headers.get("location")).toBe("/admin/");
       const pub = await request(app, "GET", "/", { host: PUBLIC });
       expect(pub.status).toBe(302);
-      expect(pub.headers.get("location")).toBe("/connections");
+      expect(pub.headers.get("location")).toBe("/home");
       const handoff = await request(
         app,
         "GET",
