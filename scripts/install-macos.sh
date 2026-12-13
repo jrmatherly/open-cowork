@@ -45,6 +45,58 @@ quit_openwork() { # <app path> <why>
   die "OpenWork is still running; quit it, then run this again"
 }
 
+# OpenWork's own free models would sit beside the organization's. This desktop setting hides
+# them; OPENWORK_* names are stripped before the app sees them, so it is a VITE_ one. The merge
+# keeps every other entry (they may be the person's secrets) and never prints the file.
+hide_openwork_models() { # <app path>
+  local app=$1 envfile result
+  envfile="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/env.json"
+  local next="$envfile.ocw-tmp"
+  mkdir -p "$(dirname "$envfile")"
+  result=$(
+    umask 077
+    /usr/bin/osascript -l JavaScript - "$envfile" "$next" <<'JS'
+ObjC.import("Foundation");
+function run(argv) {
+  const [path, out] = argv;
+  const KEY = "VITE_DISABLE_OPENWORK_MODELS";
+  const now = Date.now();
+  let doc = { schemaVersion: 1, updatedAt: now, variables: [] };
+  if ($.NSFileManager.defaultManager.fileExistsAtPath(path)) {
+    const text = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null));
+    try { doc = JSON.parse(text); } catch (e) { return "malformed"; }
+    if (doc === null || typeof doc !== "object" || !Array.isArray(doc.variables)) return "malformed";
+  }
+  const ours = doc.variables.filter((v) => v && v.key === KEY);
+  if (ours.length === 1 && ours[0].value === "1") return "same";
+  doc.variables = doc.variables.filter((v) => !(v && v.key === KEY));
+  doc.variables.push({ key: KEY, value: "1", updatedAt: now });
+  doc.updatedAt = now;
+  const ok = $(JSON.stringify(doc, null, 2) + "\n").writeToFileAtomicallyEncodingError(out, false, $.NSUTF8StringEncoding, null);
+  return ok ? "changed" : "failed";
+}
+JS
+  ) || result=failed
+  case $result in
+    same) say "OpenWork already hides its own free models." ;;
+    changed)
+      # Quit before the swap: a running OpenWork writes its own copy of the variables back.
+      (quit_openwork "$app" "so it stops offering OpenWork's free models") || {
+        rm -f "$next"
+        exit 1
+      }
+      chmod 600 "$next"
+      mv "$next" "$envfile"
+      say "OpenWork now offers only your organization's models."
+      ;;
+    malformed) say "Warning: $envfile is not valid OpenWork settings; left it alone. OpenWork may still offer its own free models." ;;
+    *)
+      rm -f "$next"
+      say "Warning: could not update $envfile; OpenWork may still offer its own free models."
+      ;;
+  esac
+}
+
 # Everything runs from main, called on the last line: a download cut short runs nothing.
 main() {
   [[ $(uname -s) == Darwin ]] || die "this script is for macOS"
@@ -144,6 +196,7 @@ main() {
     )
     say "OpenWork now points at $origin."
   fi
+  hide_openwork_models "$target"
 
   # 4. The OpenCode CLI (optional).
   local cli=${OCW_INSTALL_CLI:-}
