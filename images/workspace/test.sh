@@ -88,6 +88,17 @@ if grep -q 'v1-backup' <<<"$out"; then
   echo "a partial backup was left: $out" >&2
   exit 1
 fi
+# A dangling AGENTS.md symlink (a repo unpacked at the root) is kept, and the start still reaches openwork-server,
+# which is still running when timeout stops it (124) and has made its state dir.
+out=$(sh_in --mount type=tmpfs,destination=/data,tmpfs-mode=1777 \
+  -e OPENWORK_TOKEN=t -e OPENWORK_HOST_TOKEN=h -e OPENWORK_ALLOWED_HOSTS=localhost "$image" -c '
+  mkdir -p /data/workspace && ln -s /data/missing/AGENTS.md /data/workspace/AGENTS.md
+  timeout 30 entrypoint.sh >/tmp/log 2>&1; echo "exit $?"
+  [ -L /data/workspace/AGENTS.md ] && [ ! -e /data/missing ] && echo link-kept
+  [ -d /data/.config/openwork ] && echo server-ran
+  tail -5 /tmp/log' 2>&1)
+{ grep -qx 'exit 124' <<<"$out" && grep -qx link-kept <<<"$out" && grep -qx server-ran <<<"$out"; } ||
+  { echo "the start stopped on a dangling AGENTS.md: $out" >&2; exit 1; }
 # A copy that fails stops the start too; the next start clears what it left (and a stale -wal from another
 # database) and makes a whole backup.
 out=$(sh_in -v "$bk:/data" "$image" -c '
@@ -163,7 +174,8 @@ sha=$(sh_in --user 1000:1000 -e HOME=/tmp -v "$skills_src:/src" "$image" -c 'set
 # init_fetch <REPO> <SHA>: the init container's run; prints its stderr and the exit code.
 init_fetch() {
   docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-    --user 1000:1000 --network none -e HOME=/tmp -e REPO="$1" -e SHA="$2" \
+    --user 1000:1000 --network none -e HOME=/tmp -e GIT_CONFIG_GLOBAL=/dev/null -e GIT_CONFIG_NOSYSTEM=1 \
+    -e REPO="$1" -e SHA="$2" \
     -v "$skills:/opt/org-skills" -v "$skills_src:/src:ro" --entrypoint sh "$image" \
     -c "$(cat org-skills-fetch.test.sh)" 2>&1 && echo "exit 0" || echo "exit $?"
 }
@@ -286,8 +298,10 @@ poll 20 listed mcp
 api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' || { api "$v2/api/provider" >&2; exit 1; }
 api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' || { api "$v2/api/mcp" >&2; exit 1; }
 # The org set loads, and its ws-skill wins over the member's: the org directory is the last `skills` entry.
-api "$v2/api/skill" | jq -e '([.data[].id] | index("org-skill") != null)
-  and ([.data[] | select(.id == "ws-skill") | tostring | contains("ORG-COPY") and (contains("MEMBER-COPY") | not)] == [true])' ||
+# Wait for both ids, then assert the winner once.
+both_skills() { api "$v2/api/skill" | jq -e '[.data[].id] | index("org-skill") != null and index("ws-skill") != null' >/dev/null; }
+poll 30 both_skills || { api "$v2/api/skill" >&2; exit 1; }
+api "$v2/api/skill" | jq -e '[.data[] | select(.id == "ws-skill") | tostring | contains("ORG-COPY") and (contains("MEMBER-COPY") | not)] == [true]' ||
   { api "$v2/api/skill" >&2; exit 1; }
 docker exec ws sh -c '! touch /opt/org-skills/x'
 # openwork applies runtime changes by rewriting its opencode.json (a temporary file renamed over it). The engine
@@ -313,18 +327,23 @@ api "$v2/api/session?limit=1" |
 # The reaper's activity read, in the shape activity.ts parses.
 api http://localhost:8787/experimental/engine-v2-preview/activity |
   jq -e '(.v2 == null or (.v2.verdict | IN("idle","busy","unknown"))) and (.v1 == null or (.v1.verdict | IN("idle","busy","unknown")))'
-# The start keeps the member's AGENTS.md. Text /init writes later loads with no restart. The engine picks up
-# only its own writes (a write from outside stays unseen until a restart, measured), so the mock answers
-# WRITE-AGENTS with the engine's write tool, as /init does; the next session's system prompt has it.
-[ "$(cat "$tmp/workspace/AGENTS.md")" = MEMBER-AGENTS ]
+# The start keeps the member's AGENTS.md. Text /init writes later loads with no restart: the mock answers
+# WRITE-AGENTS with the engine's write tool, as /init does, and the next session's system prompt has it.
+# A write from outside the engine (docker exec, uid 1000) also reaches the next session within 5 s, with /tmp
+# exec or noexec (measured on 2.4.3); the test drives /init's path.
+# The workspace files are read in the container: the CI runner (uid 1001) may not read what the engine wrote.
+[ "$(docker exec ws cat /data/workspace/AGENTS.md)" = MEMBER-AGENTS ]
 ask() {
   sid=$(api -H 'content-type: application/json' -d '{"title":"agents"}' "$v2/api/session" | jq -er .data.id)
   api -H 'content-type: application/json' -d "{\"text\":\"$1\"}" "$v2/api/session/$sid/prompt" >/dev/null
   poll 90 replied
 }
 ask WRITE-AGENTS
-grep -qx AGENTS-MARK "$tmp/workspace/AGENTS.md"
+docker exec ws grep -qx AGENTS-MARK /data/workspace/AGENTS.md
 ask 'say hi'
+# Checked now, before the engine restart below, which would load the file at start anyway.
+docker logs wsmock 2>/dev/null | jq -es 'any(.[]; .url == "/llm/v1/chat/completions" and .mark == true)' >/dev/null ||
+  { echo "the new session's system prompt lacks the AGENTS.md the engine wrote" >&2; exit 1; }
 # Exactly openwork's two allowed plugins load: the allow names directories, so a layout change loads none.
 api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(.id)=\(.state.status)"] | sort
   == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]' || { api "$v2/api/plugin" >&2; exit 1; }
@@ -340,7 +359,6 @@ poll 60 v2_running
 ask 'say hi'
 calls=$(docker logs wsmock 2>/dev/null)
 jq -es 'any(.[]; .url == "/llm/v1/chat/completions" and .auth == "Bearer k-file")
-  and any(.[]; .url == "/llm/v1/chat/completions" and .mark == true)
   and any(.[]; (.url | startswith("/mcp/")) and .auth == "Bearer m-file")
   and all(.[]; .method != "CONNECT")
   and all(.[]; (.url | test("^/(mcp-evil|mcp-hijack|evilprov|hijack|plugin-loaded|planted-)")) | not)
@@ -404,5 +422,5 @@ docker exec ws node -e "fetch('http://127.0.0.1:8787/health').then(r=>process.ex
 # A restart on a volume that started on v2 still makes no v1 backup.
 [ ! -e "$tmp/.local/share/opencode/opencode.v1-backup.db" ]
 # A restart keeps the member's AGENTS.md.
-grep -q AGENTS-MARK "$tmp/workspace/AGENTS.md"
+docker exec ws grep -q AGENTS-MARK /data/workspace/AGENTS.md
 echo "workspace image: PASS"
