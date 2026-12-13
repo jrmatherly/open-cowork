@@ -347,7 +347,6 @@ table {
   border-radius: var(--radius);
   border-spacing: 0;
   background: var(--surface);
-  overflow: hidden;
 }
 
 th,
@@ -366,17 +365,33 @@ thead th {
   text-transform: uppercase;
 }
 
-/* anywhere, so long emails and ids wrap and row actions stay in view on a laptop. */
+/* break-word, not anywhere: a column never narrows below its longest word, so a
+   wide table scrolls in its box instead of splitting words letter by letter. */
 td,
 tbody th {
   border-top: 1px solid var(--border);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* The row-actions cell: as narrow as its buttons. */
 td:has(> button) {
   width: 1%;
   white-space: nowrap;
+}
+
+/* The row actions stay in view while a wide table scrolls. Not on a phone,
+   where several buttons would cover most of the table. */
+@media (min-width: 40rem) {
+  td:last-child:has(> button),
+  table:has(td:last-child > button) thead th:last-child {
+    position: sticky;
+    right: 0;
+    box-shadow: -1px 0 0 var(--border);
+  }
+
+  td:last-child:has(> button) {
+    background: var(--surface);
+  }
 }
 
 tbody tr:hover :is(td, th) {
