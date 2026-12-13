@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const PINNED = "cd51d8030da1aaa88590783ca33d1530ecbe39cb";
+const PINNED = "06b12b4e7d54f434e443ac61c998729b5784a846"; // v0.18.79
 const LIB = "apps/app/src/app/lib";
 const OURS = new URL("../src/openwork-client/", import.meta.url);
 
@@ -42,8 +42,8 @@ const COPIES = [
   [
     "den-parsers.ts",
     `${LIB}/den.ts`,
-    4062,
-    4063,
+    4068,
+    4069,
     "getDeploymentFeatures filter",
   ],
   ["device-login.ts", `${LIB}/den-device-login.ts`, 26, 28, "record"],
