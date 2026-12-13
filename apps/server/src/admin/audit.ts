@@ -17,6 +17,40 @@ const filter = z
   .string()
   .max(200)
   .refine((v) => !v.includes("\0"));
+/** A string field of a stored before/after blob, or null. */
+const strAt = (blob: unknown, key: string) => {
+  const v = (blob as Record<string, unknown> | null)?.[key];
+  return typeof v === "string" ? v : null;
+};
+
+type GrantRef = {
+  subjectType: string | null;
+  subject: string | null;
+  backend: string;
+  tool: string | null;
+};
+
+/** The grant an mcp_grant row names: `after` for mcp.grant.added (the request body), else `before` (mcp.grant.removed). */
+function grantOf(r: {
+  targetType: string | null;
+  after: unknown;
+  before: unknown;
+}): GrantRef | null {
+  if (r.targetType !== "mcp_grant") return null;
+  for (const side of [r.after, r.before]) {
+    const backend = strAt(side, "backend");
+    if (backend !== null) {
+      return {
+        subjectType: strAt(side, "subjectType"),
+        subject: strAt(side, "subject"),
+        backend,
+        tool: strAt(side, "tool"),
+      };
+    }
+  }
+  return null;
+}
+
 const QUERY = z.object({
   action: filter.optional(),
   actor: filter.optional(),
@@ -46,21 +80,44 @@ export function auditRoutes(deps: ServerDeps): Hono<AppEnv> {
       action: q.data.action,
       actorSub: q.data.actor,
     });
+    const grants = rows.map(grantOf);
     const ids = new Set<string>();
-    for (const r of rows) {
+    rows.forEach((r, i) => {
       if (r.actorSub !== null) ids.add(r.actorSub);
-      if (r.targetType === "user" && r.targetId !== null) ids.add(r.targetId);
-    }
+      // A workspace is keyed by its owner's user id.
+      if (
+        (r.targetType === "user" || r.targetType === "workspace") &&
+        r.targetId !== null
+      ) {
+        ids.add(r.targetId);
+      }
+      const g = grants[i];
+      if (g?.subjectType === "user" && g.subject !== null) ids.add(g.subject);
+    });
     const email = await emailsOf(deps.db, ids);
-    // adminWrite records a failure's code, and a created user's email before it has an id, in `after`.
-    const fromAfter = (after: unknown, key: string) => {
-      const v = (after as Record<string, unknown> | null)?.[key];
-      return typeof v === "string" ? v : null;
+    // A user subject is an email as typed (added) or an id (removed); an email matches no id.
+    const whoOf = (g: GrantRef) => {
+      switch (g.subjectType) {
+        case "all":
+          return "everyone";
+        case "group":
+          return g.subject === null ? null : `group ${g.subject}`;
+        case "user":
+          return g.subject === null ? null : (email(g.subject) ?? g.subject);
+        default:
+          return null;
+      }
+    };
+    // Worded as the MCP Grants page words a grant.
+    const labelOf = (g: GrantRef | null) => {
+      const who = g === null ? null : whoOf(g);
+      if (g === null || who === null) return null;
+      return `${who} on ${g.backend}${g.tool === null ? " (all tools)" : ` / ${g.tool}`}`;
     };
     const last = rows.at(-1);
     return c.json({
       // Named field by field, so the hashes, before/after (amounts, keys) and any new column stay on the server.
-      rows: rows.map((r) => ({
+      rows: rows.map((r, i) => ({
         seq: r.seq,
         ts: r.ts,
         actorSub: r.actorSub,
@@ -69,15 +126,21 @@ export function auditRoutes(deps: ServerDeps): Hono<AppEnv> {
         action: r.action,
         targetType: r.targetType,
         targetId: r.targetId,
+        // adminWrite records a created user's email, before it has an id, in `after`.
         targetEmail:
           r.targetType !== "user"
             ? null
             : r.targetId !== null
               ? email(r.targetId)
-              : fromAfter(r.after, "email"),
+              : strAt(r.after, "email"),
+        targetLabel:
+          r.targetType === "workspace" && r.targetId !== null
+            ? (email(r.targetId) ?? r.targetId)
+            : labelOf(grants[i] ?? null),
         ip: r.ip,
         result: r.result,
-        error: fromAfter(r.after, "error"),
+        // adminWrite records a failure's code in `after`.
+        error: strAt(r.after, "error"),
       })),
       next: rows.length === limit && last !== undefined ? last.seq : null,
     });

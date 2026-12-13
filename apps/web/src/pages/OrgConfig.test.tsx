@@ -23,6 +23,7 @@ const version = (v: number, published = false) => ({
   version: v,
   published,
   createdBy: "u1",
+  createdByEmail: null as string | null,
   createdAt: "2026-12-10T12:00:00.000Z",
   publishedAt: published ? "2026-12-10T12:01:00.000Z" : null,
 });
@@ -129,6 +130,7 @@ it("loads the published config into the editor and lists versions", async () => 
   expect(JSON.parse(area(c).value)).toEqual(V2);
   expect(row(c, "Published").textContent).toContain("2");
   expect(row(c, "Draft").textContent).toContain("1");
+  expect(row(c, "Published").textContent).toContain("by u1");
   expect(button(c, "Seed from the offered models")).toBeUndefined();
   expect(button(c, "Publish this version: version 2")).toBeUndefined();
   expect(button(c, "Publish this version: version 1")).toBeDefined();
@@ -136,6 +138,21 @@ it("loads the published config into the editor and lists versions", async () => 
   expect(hint).toContain("the tools MCP entry when MCP is enabled");
   expect(hint).toContain("checked against an allow-list");
   expect(hint).not.toContain("Use {env:TOKEN}");
+});
+
+it("names each version's creator by email when the server knows it", async () => {
+  page({
+    "GET /api/admin/org-config/versions": {
+      versions: [
+        { ...version(2, true), createdByEmail: "ada@x.test" },
+        { ...version(1), createdByEmail: null },
+      ],
+    },
+  });
+  const c = await at("/admin/org-config");
+  expect(row(c, "Published").textContent).toContain("by ada@x.test");
+  expect(row(c, "Published").textContent).not.toContain("u1");
+  expect(row(c, "Draft").textContent).toContain("by u1");
 });
 
 it("invalid JSON is refused before any request", async () => {

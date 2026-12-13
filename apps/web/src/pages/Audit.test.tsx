@@ -25,6 +25,7 @@ const auditRow = (seq: number, action: string, actorSub: string | null) => ({
   targetType: "user",
   targetId: "u2",
   targetEmail: "u2@x.test",
+  targetLabel: null,
   ip: null,
   result: "ok",
   error: null,

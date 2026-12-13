@@ -1,6 +1,7 @@
 import { sql } from "@open-cowork/core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { emailsOf } from "../../admin/emails.js";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import type { KeyRow } from "../../models/key-billing-client.js";
 import { keyPreview } from "../../models/key-material.js";
@@ -288,10 +289,15 @@ export function budgetAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
       .orderBy("user_id")
       .orderBy("model")
       .execute();
+    const email = await emailsOf(
+      d.db,
+      rows.map((r) => r.user_id),
+    );
     return c.json({
       rows: rows.map((r) => ({
         day: r.day_text,
         userId: r.user_id,
+        email: email(r.user_id),
         model: r.model,
         requests: r.requests,
         inTok: Number(r.in_tok),

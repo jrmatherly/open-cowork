@@ -457,6 +457,7 @@ forEachServerEngine(
         {
           day: "2026-12-05",
           userId: U2,
+          email: `${U2}@x.test`,
           model: "a",
           requests: 3,
           inTok: 10,
@@ -467,6 +468,7 @@ forEachServerEngine(
         {
           day: "2026-12-06",
           userId: U2,
+          email: `${U2}@x.test`,
           model: "mystery",
           requests: 2,
           inTok: 1,
@@ -475,13 +477,18 @@ forEachServerEngine(
           unpricedRequests: 2,
         },
       ]);
+      const all = (
+        await json(
+          await call("GET", "/api/admin/usage?from=2026-12-01&to=2026-12-07"),
+        )
+      ).rows;
       expect(
-        (
-          await json(
-            await call("GET", "/api/admin/usage?from=2026-12-01&to=2026-12-07"),
-          )
-        ).rows,
-      ).toHaveLength(3);
+        all.map((r: { userId: string; email: string }) => [r.userId, r.email]),
+      ).toEqual([
+        [U2, `${U2}@x.test`],
+        [U1, `${U1}@x.test`],
+        [U2, `${U2}@x.test`],
+      ]);
       expect(
         (await call("GET", "/api/admin/usage?from=2026-09-01&to=2026-12-01"))
           .status,

@@ -6,6 +6,7 @@ import { ScrollTable } from "./ScrollTable";
 type UsageRow = {
   day: string;
   userId: string;
+  email: string | null;
   model: string;
   requests: number;
   inTok: number;
@@ -124,8 +125,11 @@ export function Usage() {
     setRange({ from: String(f.get("from")), to: String(f.get("to")) });
   }
 
+  const rowEmail = new Map(
+    rows?.flatMap((r) => (r.email === null ? [] : [[r.userId, r.email]])),
+  );
   const label = (key: string) =>
-    groupBy === "user" ? (holders.get(key)?.email ?? key) : key;
+    groupBy === "user" ? (rowEmail.get(key) ?? key) : key;
   const groups = new Map<string, Sum>();
   const total = empty();
   for (const r of rows ?? []) {

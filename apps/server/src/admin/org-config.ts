@@ -16,6 +16,7 @@ import { type Principal, requireAdmin } from "../http/principal.js";
 import { versionParam } from "../http/version-param.js";
 import { listOfferedModels, OCW_PROVIDER_ID } from "../models/offered.js";
 import { adminWrite } from "./audit-write.js";
+import { emailsOf } from "./emails.js";
 
 /** A draft org config offering every model on offer. Each surface sets the provider's URL, npm and key itself. */
 export async function seedFromProviders(deps: ServerDeps): Promise<object> {
@@ -47,9 +48,19 @@ export function orgConfigRoutes(deps: ServerDeps): Hono<AppEnv> {
   const origin = deps.config.publicUrl;
   const actor = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
 
-  app.get("/api/admin/org-config/versions", admin, async (c) =>
-    c.json({ versions: await listVersions(deps.db, orgId) }),
-  );
+  app.get("/api/admin/org-config/versions", admin, async (c) => {
+    const versions = await listVersions(deps.db, orgId);
+    const email = await emailsOf(
+      deps.db,
+      versions.map((v) => v.createdBy),
+    );
+    return c.json({
+      versions: versions.map((v) => ({
+        ...v,
+        createdByEmail: email(v.createdBy),
+      })),
+    });
+  });
 
   app.get("/api/admin/org-config/versions/:v", admin, async (c) => {
     const row = await getVersion(deps.db, orgId, versionOf(c));

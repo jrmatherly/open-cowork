@@ -79,6 +79,7 @@ forEachServerEngine(
             version,
             published: false,
             createdBy: U1,
+            createdByEmail: `${U1}@x.test`,
             createdAt: expect.any(String),
             publishedAt: null,
           },

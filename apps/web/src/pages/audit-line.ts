@@ -16,6 +16,8 @@ export type AuditRow = {
   targetType: string | null;
   targetId: string | null;
   targetEmail: string | null;
+  // new code: an mcp_grant target's subject, backend and tool, or a workspace's owner, as the server words it.
+  targetLabel: string | null;
   ip: string | null;
   result: "ok" | "denied" | "error";
   error: string | null;
@@ -36,7 +38,7 @@ export function auditLine(r: AuditRow): string {
     // A created user has no id yet; the server names them by the email asked for.
     parts.push(r.targetEmail);
   } else if (r.targetType !== null) {
-    parts.push(`${r.targetType} ${r.targetId ?? ""}`.trim());
+    parts.push(`${r.targetType} ${r.targetLabel ?? r.targetId ?? ""}`.trim());
   }
   // new code: P5's budget and key rows and P4's policy rows carry no ip.
   parts.push(`ip ${r.ip ?? "—"}`);

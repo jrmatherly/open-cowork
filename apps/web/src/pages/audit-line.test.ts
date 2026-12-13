@@ -15,6 +15,7 @@ const row = (r: Partial<AuditRow>): AuditRow => ({
   targetType: null,
   targetId: null,
   targetEmail: null,
+  targetLabel: null,
   ip: "203.0.113.9",
   result: "ok",
   error: null,
@@ -46,6 +47,20 @@ describe("an audit line", () => {
     );
     expect(line).toMatch(
       /mcp\.grant\.added · by a@example\.com · mcp_grant 12 ·/,
+    );
+  });
+
+  it("names an MCP grant target by the label the server sends", () => {
+    const line = auditLine(
+      row({
+        action: "mcp.grant.removed",
+        targetType: "mcp_grant",
+        targetId: "12",
+        targetLabel: "b@example.com on github / create_issue",
+      }),
+    );
+    expect(line).toMatch(
+      /mcp\.grant\.removed · by a@example\.com · mcp_grant b@example\.com on github \/ create_issue ·/,
     );
   });
 

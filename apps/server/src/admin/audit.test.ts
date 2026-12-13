@@ -88,6 +88,7 @@ forEachServerEngine(
         "seq",
         "targetEmail",
         "targetId",
+        "targetLabel",
         "targetType",
         "ts",
       ]);
@@ -150,6 +151,75 @@ forEachServerEngine(
       expect(rows).toMatchObject([
         { targetEmail: `${U2}@x.test`, error: "upstream_unavailable" },
         { targetId: null, targetEmail: "new@x.test", error: null },
+      ]);
+    });
+
+    test("labels an mcp_grant target by its subject, backend and tool", async () => {
+      const grant = (g: Record<string, unknown>) => ({
+        subjectType: "user",
+        subject: null,
+        backend: "github",
+        tool: null,
+        effect: "permit",
+        actions: ["call"],
+        ...g,
+      });
+      const ev = (e: Partial<AuditEvent>): AuditEvent => ({
+        actorSub: U1,
+        actorKind: "user",
+        action: "audit_test.grant",
+        targetType: "mcp_grant",
+        targetId: "g-1",
+        result: "ok",
+        ...e,
+      });
+      // Appended oldest first; the route lists newest first.
+      await withTx(db, async (t) => {
+        for (const e of [
+          ev({ after: grant({ subject: "ada@x.test", tool: "create_issue" }) }),
+          ev({ before: grant({ subject: U2 }) }),
+          ev({ after: grant({ subject: "u-gone" }) }),
+          ev({ after: grant({ subjectType: "group", subject: "eng" }) }),
+          ev({ after: grant({ subjectType: "all" }) }),
+          ev({ before: grant({ subject: U2 }), after: { error: "not_found" } }),
+          ev({ after: { error: "invalid_grant" } }),
+          ev({ targetType: "user", targetId: U2, after: grant({}) }),
+        ]) {
+          await appendAudit(t, e);
+        }
+      });
+      const { rows } = await get("/api/admin/audit?action=audit_test.grant");
+      expect(rows.map((r: { targetLabel: unknown }) => r.targetLabel)).toEqual([
+        null,
+        null,
+        `${U2}@x.test on github (all tools)`,
+        "everyone on github (all tools)",
+        "group eng on github (all tools)",
+        "u-gone on github (all tools)",
+        `${U2}@x.test on github (all tools)`,
+        "ada@x.test on github / create_issue",
+      ]);
+    });
+
+    test("labels a workspace target by its owner's email", async () => {
+      await withTx(db, async (t) => {
+        for (const targetId of [U2, "u-gone"]) {
+          await appendAudit(t, {
+            actorSub: null,
+            actorKind: "system",
+            action: "audit_test.workspace",
+            targetType: "workspace",
+            targetId,
+            result: "ok",
+          });
+        }
+      });
+      const { rows } = await get(
+        "/api/admin/audit?action=audit_test.workspace",
+      );
+      expect(rows.map((r: { targetLabel: unknown }) => r.targetLabel)).toEqual([
+        "u-gone",
+        `${U2}@x.test`,
       ]);
     });
 

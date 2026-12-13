@@ -18,9 +18,11 @@ const row = (
   model: string,
   costUsd: number | null,
   unpricedRequests = 0,
+  email: string | null = null,
 ) => ({
   day,
   userId,
+  email,
   model,
   requests: 2,
   inTok: 100,
@@ -70,8 +72,8 @@ it("groups by user with weeklyPct", async () => {
     "GET /api/admin/me": ME,
     "GET /api/admin/usage": {
       rows: [
-        row("2026-12-01", "u2", "m1", 1.5),
-        row("2026-12-02", "u2", "m2", 0.25),
+        row("2026-12-01", "u2", "m1", 1.5, 0, "bea@x.test"),
+        row("2026-12-02", "u2", "m2", 0.25, 0, "bea@x.test"),
         row("2026-12-01", "u9", "m1", 2),
       ],
     },
@@ -86,6 +88,18 @@ it("groups by user with weeklyPct", async () => {
     ["u9", "2", "100", "10", "$2.00", "—"],
   ]);
   expect(totals(c)).toContain("$3.75");
+});
+
+it("a user with usage but no key is named by the email the usage rows carry", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": {
+      rows: [row("2026-12-01", "u3", "m1", 1, 0, "cy@x.test")],
+    },
+    "GET /api/admin/budgets": budgetsFor([]),
+  });
+  const c = await at("/admin/usage");
+  expect(cells(c, "Usage").map((r) => r[0])).toEqual(["cy@x.test"]);
 });
 
 it("range over 92 days shows the server's error", async () => {
@@ -169,7 +183,7 @@ it("a priced figure that misses a null-cost row says how many requests it misses
     "GET /api/admin/me": ME,
     "GET /api/admin/usage": {
       rows: [
-        row("2026-12-01", "u2", "m1", 1.5),
+        row("2026-12-01", "u2", "m1", 1.5, 0, "bea@x.test"),
         // One unpriced request nulls the whole day's total, priced ones included.
         { ...row("2026-12-02", "u2", "m1", null, 1), requests: 5 },
       ],

@@ -16,6 +16,7 @@ type Version = {
   version: number;
   published: boolean;
   createdBy: string;
+  createdByEmail: string | null;
   createdAt: string;
   publishedAt: string | null;
 };
@@ -410,7 +411,7 @@ export function OrgConfig() {
                       <td>{v.version}</td>
                       <td>{v.published ? "Published" : "Draft"}</td>
                       <td>
-                        {when(v.createdAt)} by {v.createdBy}
+                        {when(v.createdAt)} by {v.createdByEmail ?? v.createdBy}
                       </td>
                       <td>{when(v.publishedAt)}</td>
                       <td>
