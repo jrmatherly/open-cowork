@@ -156,6 +156,9 @@ const orgSkillsFetchOf = (
   command: ["sh", "-c", ORG_SKILLS_FETCH],
   env: [
     { name: "HOME", value: "/tmp" },
+    // /tmp is shared with the workspace container: git must not read a config planted there.
+    { name: "GIT_CONFIG_GLOBAL", value: "/dev/null" },
+    { name: "GIT_CONFIG_NOSYSTEM", value: "1" },
     { name: "REPO", value: skills.repo },
     { name: "SHA", value: skills.commit },
   ],

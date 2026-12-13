@@ -20,6 +20,7 @@ import {
 } from "./service.js";
 
 const HOUR = 3_600_000;
+type Skills = (typeof testWorkspacesConfig)["skills"];
 const SECRET_KEYS = [
   "COWORK_MCP_TOKEN",
   "OPENWORK_HOST_TOKEN",
@@ -29,7 +30,10 @@ const SECRET_KEYS = [
 ];
 
 forEachServerEngine("workspace service", ({ db, config, clock }) => {
-  const config_ = () => ({ ...config, workspaces: testWorkspacesConfig });
+  const config_ = (skills?: Skills) => ({
+    ...config,
+    workspaces: { ...testWorkspacesConfig, skills },
+  });
 
   function setup(
     o: {
@@ -37,6 +41,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       noModels?: boolean;
       /** The pod's /health answer; defaults to 200. */
       health?: () => Promise<Response>;
+      skills?: Skills;
     } = {},
   ) {
     const kube = fakeKube();
@@ -45,7 +50,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     const health: string[] = [];
     const admit = vi.fn(o.admit ?? (async () => "ok" as const));
     const deps = makeTestDeps(
-      { db, config: config_() },
+      { db, config: config_(o.skills) },
       {
         now: clock.now,
         log: (l) => log.push(l),
@@ -343,6 +348,27 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     // The previous token keeps its life: a pod may still hold it.
     expect(all[0]).toEqual(old);
     expect(fresh?.client_id).toBe(`workspace:${u}`);
+  });
+
+  test("the pod's opencode.json loads the org skill set from WORKSPACE_SKILLS_PATH", async () => {
+    const skillsOf = async (s: ReturnType<typeof setup>) => {
+      const u = await user();
+      await s.svc.ensure(u);
+      const secret = s.kube.secrets.get(`ws-${slugFor(u)}`) ?? {};
+      return JSON.parse(secret["opencode.json"] ?? "{}").skills;
+    };
+    expect(await skillsOf(setup())).toEqual([
+      "/data/workspace/.opencode/skills",
+    ]);
+    const skills = {
+      repo: "https://git.example.com/org/skills.git",
+      commit: "0123456789abcdef0123456789abcdef01234567",
+      path: "org/skills-v1",
+    };
+    expect(await skillsOf(setup({ skills }))).toEqual([
+      "/data/workspace/.opencode/skills",
+      "/opt/org-skills/repo/org/skills-v1",
+    ]);
   });
 
   test("resume sets Running and keeps the launcher route until ready", async () => {
