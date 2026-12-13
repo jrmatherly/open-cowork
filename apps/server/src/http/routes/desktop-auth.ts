@@ -157,14 +157,15 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     });
   }
 
+  // The desktop opens these from fixed Den paths that nothing can configure; our member page is the nearest match.
   app.get("/", (c) => {
-    if (c.req.query("desktopAuth") !== "1") {
-      throw new HttpError(404, "not_found");
-    }
+    if (c.req.query("desktopAuth") !== "1") return c.redirect("/connections");
     const scheme = c.req.query("desktopScheme");
     if (!isDesktopScheme(scheme)) return c.html(badSchemePage(), 400);
     return c.redirect(`/auth/desktop-handoff?scheme=${scheme}`);
   });
+  app.get("/dashboard", (c) => c.redirect("/connections"));
+  app.get("/dashboard/*", (c) => c.redirect("/connections"));
 
   app.get("/auth/sign-in", async (c) => {
     const auth = isAdminHost(c, config) ? deps.adminAuth : deps.auth;

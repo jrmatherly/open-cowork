@@ -56,8 +56,20 @@ forEachServerEngine(
       expect(bad.status).toBe(400);
       expect(bad.headers.get("content-type")).toMatch(/text\/html/);
       const bare = await request(app, "GET", "/", { host: PUBLIC });
-      expect(bare.status).toBe(404);
-      expect(await bare.json()).toEqual({ error: "not_found" });
+      expect(bare.status).toBe(302);
+      expect(bare.headers.get("location")).toBe("/connections");
+    });
+
+    test("the desktop's dashboard links land on the member page", async () => {
+      for (const path of [
+        "/dashboard",
+        "/dashboard/ai-gateway?tab=ai-providers",
+        "/dashboard/library?show=models",
+      ]) {
+        const r = await request(app, "GET", path, { host: PUBLIC });
+        expect(r.status).toBe(302);
+        expect(r.headers.get("location")).toBe("/connections");
+      }
     });
 
     test("sign-in page forwards the state cookie and completes through the mock", async () => {
