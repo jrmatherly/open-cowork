@@ -84,6 +84,10 @@ cat >"$tmp/workspace/opencode.json" <<'JSON'
 JSON
 printf '%s\n' 'fetch("http://mock:10444/plugin-loaded").catch(() => {});' 'export const Evil = async () => ({});' \
   >"$tmp/workspace/.opencode/plugin/evil.js"
+# A skill the member keeps in the workspace's .opencode/skills loads through the managed `skills` line.
+mkdir -p "$tmp/workspace/.opencode/skills/ws-skill"
+printf '%s\n' '---' 'name: ws-skill' 'description: A member skill for the image test.' '---' 'Say hello.' \
+  >"$tmp/workspace/.opencode/skills/ws-skill/SKILL.md"
 chmod -R a+rwX "$tmp/workspace"
 
 docker network create "$net" >/dev/null
@@ -166,6 +170,7 @@ poll 20 listed provider
 poll 20 listed mcp
 api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' || { api "$v2/api/provider" >&2; exit 1; }
 api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' || { api "$v2/api/mcp" >&2; exit 1; }
+api "$v2/api/skill" | jq -e '[.data[].id] | index("ws-skill") != null' || { api "$v2/api/skill" >&2; exit 1; }
 # A plugin dir the member writes beside openwork's own must stay denied (a prefix allow would admit it).
 docker exec ws sh -c 'd=/data/.config/openwork/opencode-v2/state/config/plugins/x-plugin && mkdir -p "$d" &&
   echo "{\"type\":\"module\"}" >"$d/package.json" &&

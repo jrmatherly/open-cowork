@@ -91,7 +91,7 @@ test("a public-origin instructions URL is dropped in a workspace", () => {
     published: { instructions: ["https://cowork.example.com/org/rules.md"] },
     toolsEnabled: false,
   });
-  expect(cfg.instructions ?? []).toEqual([]);
+  expect(cfg.instructions).toEqual(["/data/workspace/AGENTS.md"]);
   expect(lines).toContain("workspace: dropped 1 instructions url(s)");
 });
 
@@ -107,8 +107,22 @@ test("an off-origin instructions URL is kept and nothing is logged", () => {
     },
     (l) => seen.push(l),
   );
-  expect(cfg.instructions).toEqual(["https://docs.example.org/rules.md"]);
+  expect(cfg.instructions).toEqual([
+    "https://docs.example.org/rules.md",
+    "/data/workspace/AGENTS.md",
+  ]);
   expect(seen).toEqual([]);
+});
+
+test("the workspace root's AGENTS.md and skills load, whatever is published", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: { skills: ["https://example.org/skills"] },
+    toolsEnabled: true,
+  });
+  expect(cfg.instructions).toEqual(["/data/workspace/AGENTS.md"]);
+  expect(cfg.skills).toEqual(["/data/workspace/.opencode/skills"]);
 });
 
 test("no tools entry without config.mcp", () => {
@@ -147,7 +161,6 @@ test("a workspace config carries the managed policies, whatever is published", (
       resource: "/data/.config/openwork/opencode-v2/state/mcp-results-plugin",
       effect: "allow",
     },
-    { action: "skill.use", resource: "*", effect: "deny" },
     { action: "integration.connect", resource: "*", effect: "deny" },
   ]);
 });

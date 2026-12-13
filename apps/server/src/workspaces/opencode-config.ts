@@ -36,12 +36,15 @@ function withoutPublicInstructions(
 /** A `{file:}` reference to a mounted key: OpenCode v2 passes the engine only an env allowlist. */
 const fileRef = (name: string) => `{file:${OPENCODE_DIR}/${name}}`;
 
+/** The member's workspace folder: the engine's working directory in the pod. */
+const WORKSPACE_DIR = "/data/workspace";
+
 /** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.76; re-check on a bump). */
 const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
 
 /**
  * Managed policies (OpenCode 2.x; `/etc/opencode` outranks project config): only the org's
- * tools server and model provider, two of openwork's own plugins, no skills or integrations.
+ * tools server and model provider, two of openwork's own plugins, no integrations.
  * The last matching rule wins, so each allow follows its deny. A plugin allow is an exact
  * absolute directory: `*` crosses `/` and would admit a member-written plugin dir. The allowed dirs
  * are themselves member-writable, so this is hygiene against stray plugins, not a security boundary.
@@ -57,7 +60,6 @@ const WORKSPACE_POLICIES = [
     resource: `${OPENWORK_V2_PLUGINS}/${name}-plugin`,
     effect: "allow",
   })),
-  { action: "skill.use", resource: "*", effect: "deny" },
   { action: "integration.connect", resource: "*", effect: "deny" },
 ];
 
@@ -81,6 +83,19 @@ export function buildWorkspaceOpenCodeConfig(
       ? { url: MCP_TOOLS_URL(origin), token: fileRef(MCP_TOKEN_FILE) }
       : null,
   });
-  // Managed values outrank a member's project config on v2; v1 ignored project config entirely.
-  return { ...cfg, share: "disabled", policies: WORKSPACE_POLICIES };
+  // Project config stays off (a repo's config can send the key elsewhere), so the workspace root's
+  // AGENTS.md and skills folder are named here instead. `skill.use` matches skill ids only, so it
+  // cannot tell a member's skill from a repo's. A repo cloned into a subfolder supplies neither;
+  // one unpacked at the root reaches the prompt only, as a nested AGENTS.md already can.
+  const instructions =
+    "instructions" in cfg && Array.isArray(cfg.instructions)
+      ? cfg.instructions
+      : [];
+  return {
+    ...cfg,
+    instructions: [...instructions, `${WORKSPACE_DIR}/AGENTS.md`],
+    skills: [`${WORKSPACE_DIR}/.opencode/skills`],
+    share: "disabled",
+    policies: WORKSPACE_POLICIES,
+  };
 }

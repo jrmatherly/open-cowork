@@ -26,6 +26,12 @@
       "oauth": false
     }
   },
+  "instructions": [
+    "/data/workspace/AGENTS.md"
+  ],
+  "skills": [
+    "/data/workspace/.opencode/skills"
+  ],
   "share": "disabled",
   "policies": [
     {
@@ -62,11 +68,6 @@
       "action": "plugin.use",
       "resource": "/data/.config/openwork/opencode-v2/state/mcp-results-plugin",
       "effect": "allow"
-    },
-    {
-      "action": "skill.use",
-      "resource": "*",
-      "effect": "deny"
     },
     {
       "action": "integration.connect",
