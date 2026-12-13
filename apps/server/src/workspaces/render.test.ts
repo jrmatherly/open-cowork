@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import {
   hostFor,
+  ORG_SKILLS_FETCH,
+  ORG_SKILLS_MOUNT,
+  orgSkillsDir,
   renderClaim,
   renderRoute,
   renderWorkspace,
@@ -330,4 +333,78 @@ test("mounts the key files 0440 beside opencode.json", () => {
     { key: "TOKEN", path: "token" },
     { key: "COWORK_MCP_TOKEN", path: "mcp-token" },
   ]);
+});
+
+const skills = {
+  repo: "https://git.example.com/org/skills.git",
+  commit: "0123456789abcdef0123456789abcdef01234567",
+};
+const podOf = (i: WorkspaceInput) =>
+  j(renderWorkspace(i).sandbox).spec.podTemplate.spec;
+
+test("a workspace without org skills renders no init container", () => {
+  const pod = podOf(input);
+  expect(pod.initContainers).toBeUndefined();
+  // Strip the three skills additions from a skills render and today's template is what is left.
+  const withSkills = podOf({ ...input, skills });
+  const { initContainers: _, ...rest } = withSkills;
+  expect({
+    ...rest,
+    volumes: rest.volumes.filter(
+      (v: { name: string }) => v.name !== "org-skills",
+    ),
+    containers: rest.containers.map(
+      (c: { volumeMounts: { name: string }[] }) => ({
+        ...c,
+        volumeMounts: c.volumeMounts.filter((m) => m.name !== "org-skills"),
+      }),
+    ),
+  }).toEqual(pod);
+});
+
+test("org skills add an init container, an emptyDir and a read-only mount", () => {
+  const pod = podOf({ ...input, skills });
+  expect(pod.initContainers).toEqual([
+    {
+      name: "org-skills",
+      image: input.image,
+      command: ["sh", "-c", ORG_SKILLS_FETCH],
+      env: [
+        { name: "HOME", value: "/tmp" },
+        { name: "REPO", value: skills.repo },
+        { name: "SHA", value: skills.commit },
+      ],
+      resources: {
+        requests: { cpu: "50m", memory: "128Mi" },
+        limits: { memory: "512Mi" },
+      },
+      securityContext: pod.containers[0].securityContext,
+      volumeMounts: [
+        { name: "org-skills", mountPath: "/opt/org-skills" },
+        { name: "tmp", mountPath: "/tmp" },
+      ],
+    },
+  ]); // no opencode mount: the fetch never sees the keys
+  // The repo and commit reach the script only through env.
+  expect(ORG_SKILLS_FETCH).not.toContain(skills.repo);
+  expect(ORG_SKILLS_FETCH).not.toContain(skills.commit);
+  expect(pod.volumes).toContainEqual({
+    name: "org-skills",
+    emptyDir: { sizeLimit: "256Mi" },
+  });
+  expect(pod.containers[0].volumeMounts).toContainEqual({
+    name: "org-skills",
+    mountPath: "/opt/org-skills",
+    readOnly: true,
+  });
+  for (const k of [...pod.containers, ...pod.initContainers])
+    expect(k.resources.limits.memory).toBeDefined(); // R13
+  expect(ORG_SKILLS_MOUNT).toBe("/opt/org-skills");
+  expect(orgSkillsDir("skills")).toBe("/opt/org-skills/repo/skills");
+});
+
+test("the image test runs this exact fetch script", async () => {
+  await expect(ORG_SKILLS_FETCH).toMatchFileSnapshot(
+    "../../../../images/workspace/org-skills-fetch.test.sh",
+  );
 });

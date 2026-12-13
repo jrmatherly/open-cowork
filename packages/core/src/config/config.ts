@@ -58,6 +58,8 @@ export type Config = {
     storage: string;
     /** Our own PostHog for the workspace web UI; absent turns analytics off. */
     analytics?: { posthogKey: string; posthogHost: string };
+    /** One pinned commit of the org's skill repo, fetched at each workspace start; absent turns org skills off. */
+    skills?: { repo: string; commit: string; path: string };
   };
   /** Present only when OCW_AUTOMATION_IMAGE is set; absent turns automations off. */
   automations?: { image: string; namespace: string };
@@ -253,6 +255,21 @@ const schema = z
         return url.origin + url.pathname.replace(/\/+$/, "");
       })
       .optional(),
+    // https only, with no credentials, port, query or fragment; it cannot start with a dash.
+    WORKSPACE_SKILLS_REPO: z
+      .string()
+      .regex(/^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~-]+)+$/)
+      .optional(),
+    // A branch or tag would let the set change with no review.
+    WORKSPACE_SKILLS_COMMIT: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .optional(),
+    // Relative, and no segment starts with a dot, so no `..`.
+    WORKSPACE_SKILLS_PATH: z
+      .string()
+      .regex(/^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/)
+      .default("skills"),
     // A tag alone can move; the digest pins what every CronJob runs.
     OCW_AUTOMATION_IMAGE: z
       .string()
@@ -270,6 +287,17 @@ const schema = z
           key === undefined
             ? "WORKSPACE_ANALYTICS_POSTHOG_KEY"
             : "WORKSPACE_ANALYTICS_POSTHOG_HOST",
+        ],
+        message: "set both or neither",
+      });
+    const repo = v.WORKSPACE_SKILLS_REPO;
+    if ((repo === undefined) !== (v.WORKSPACE_SKILLS_COMMIT === undefined))
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          repo === undefined
+            ? "WORKSPACE_SKILLS_REPO"
+            : "WORKSPACE_SKILLS_COMMIT",
         ],
         message: "set both or neither",
       });
@@ -416,6 +444,15 @@ export function loadConfig(
                 ? {
                     posthogKey,
                     posthogHost: v.WORKSPACE_ANALYTICS_POSTHOG_HOST,
+                  }
+                : undefined,
+            skills:
+              v.WORKSPACE_SKILLS_REPO !== undefined &&
+              v.WORKSPACE_SKILLS_COMMIT !== undefined
+                ? {
+                    repo: v.WORKSPACE_SKILLS_REPO,
+                    commit: v.WORKSPACE_SKILLS_COMMIT,
+                    path: v.WORKSPACE_SKILLS_PATH,
                   }
                 : undefined,
           }

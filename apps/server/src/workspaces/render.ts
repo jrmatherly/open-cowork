@@ -12,6 +12,8 @@ export type WorkspaceInput = {
   storage: string;
   /** OPENCODE_MODELS_URL: points OpenCode v2's catalog fetch at the org gateway, never the internet; an error answer is fine. */
   modelsUrl: string;
+  /** config.workspaces.skills without its path; absent renders no fetch. */
+  skills?: { repo: string; commit: string };
 };
 
 export type WorkspaceObjects = {
@@ -35,6 +37,32 @@ const PORT = 8787;
 export const OPENCODE_DIR = "/etc/opencode";
 export const KEY_FILE = "token";
 export const MCP_TOKEN_FILE = "mcp-token";
+
+/** The init container's emptyDir, read-only in the workspace container. */
+export const ORG_SKILLS_MOUNT = "/opt/org-skills";
+export const orgSkillsDir = (path: string) =>
+  `${ORG_SKILLS_MOUNT}/repo/${path}`;
+
+/**
+ * The init container's script. It reads the repo and commit from env (REPO, SHA), never from its own text.
+ * images/workspace/test.sh runs a vitest snapshot of it (org-skills-fetch.test.sh).
+ */
+export const ORG_SKILLS_FETCH = `# shellcheck shell=sh
+# Fail open: a workspace without org skills beats a workspace that does not start.
+fetch() {
+  rm -rf ${ORG_SKILLS_MOUNT}/repo
+  # The volume root is root:1000 (fsGroup), which git refuses as "dubious ownership"; uid 1000 owns a subdirectory.
+  git init -q ${ORG_SKILLS_MOUNT}/repo && cd ${ORG_SKILLS_MOUNT}/repo &&
+    timeout 60 git -c protocol.version=2 fetch -q --depth 1 "$REPO" "$SHA" &&
+    git -c advice.detachedHead=false checkout -q FETCH_HEAD &&
+    [ "$(git rev-parse HEAD)" = "$SHA" ] && rm -rf .git
+}
+if ! fetch; then
+  cd / && rm -rf ${ORG_SKILLS_MOUNT}/repo
+  echo "org-skills: could not fetch $SHA; starting without org skills" >&2
+fi
+exit 0
+`;
 
 /** Task 7's server-side apply must name the same container, or the pod gets two. */
 export const WORKSPACE_CONTAINER = "workspace";
@@ -113,6 +141,36 @@ const metadataOf = (i: WorkspaceInput, name = nameOf(i)) => ({
 /** The env a pod start reads from the Secret `ws-<slug>`, keyed by env name; the model and tools keys are files. */
 const SECRET_ENV = ["OPENWORK_TOKEN", "OPENWORK_HOST_TOKEN"] as const;
 
+const CONTAINER_SECURITY = {
+  allowPrivilegeEscalation: false,
+  readOnlyRootFilesystem: true,
+  capabilities: { drop: ["ALL"] },
+};
+
+const orgSkillsFetchOf = (
+  skills: NonNullable<WorkspaceInput["skills"]>,
+  image: string,
+) => ({
+  name: "org-skills",
+  image,
+  command: ["sh", "-c", ORG_SKILLS_FETCH],
+  env: [
+    { name: "HOME", value: "/tmp" },
+    { name: "REPO", value: skills.repo },
+    { name: "SHA", value: skills.commit },
+  ],
+  resources: {
+    requests: { cpu: "50m", memory: "128Mi" },
+    limits: { memory: "512Mi" },
+  },
+  securityContext: CONTAINER_SECURITY,
+  // No Secret: the fetch never sees the keys.
+  volumeMounts: [
+    { name: "org-skills", mountPath: ORG_SKILLS_MOUNT },
+    { name: "tmp", mountPath: "/tmp" },
+  ],
+});
+
 function sandboxOf(i: WorkspaceInput): object {
   const name = nameOf(i);
   return {
@@ -141,6 +199,9 @@ function sandboxOf(i: WorkspaceInput): object {
             supplementalGroupsPolicy: "Strict",
             seccompProfile: { type: "RuntimeDefault" },
           },
+          ...(i.skills && {
+            initContainers: [orgSkillsFetchOf(i.skills, i.image)],
+          }),
           containers: [
             {
               name: WORKSPACE_CONTAINER,
@@ -167,11 +228,7 @@ function sandboxOf(i: WorkspaceInput): object {
                 requests: { cpu: "100m", memory: "896Mi" },
                 limits: { memory: "2Gi" },
               },
-              securityContext: {
-                allowPrivilegeEscalation: false,
-                readOnlyRootFilesystem: true,
-                capabilities: { drop: ["ALL"] },
-              },
+              securityContext: CONTAINER_SECURITY,
               volumeMounts: [
                 { name: "data", mountPath: "/data" },
                 { name: "tmp", mountPath: "/tmp" },
@@ -180,6 +237,15 @@ function sandboxOf(i: WorkspaceInput): object {
                   mountPath: OPENCODE_DIR,
                   readOnly: true,
                 },
+                ...(i.skills
+                  ? [
+                      {
+                        name: "org-skills",
+                        mountPath: ORG_SKILLS_MOUNT,
+                        readOnly: true,
+                      },
+                    ]
+                  : []),
               ],
             },
           ],
@@ -208,6 +274,9 @@ function sandboxOf(i: WorkspaceInput): object {
                 ],
               },
             },
+            ...(i.skills
+              ? [{ name: "org-skills", emptyDir: { sizeLimit: "256Mi" } }]
+              : []),
           ],
         },
       },

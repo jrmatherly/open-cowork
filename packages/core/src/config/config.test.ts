@@ -505,3 +505,65 @@ test("WORKSPACE_ANALYTICS_POSTHOG_KEY_FILE is read", () => {
     }).workspaces?.analytics,
   ).toEqual({ posthogKey: KEY, posthogHost: PH_HOST });
 });
+
+const SKILLS_REPO = "https://git.example.com/org/skills.git";
+const SKILLS_COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const skills = {
+  WORKSPACE_SKILLS_REPO: SKILLS_REPO,
+  WORKSPACE_SKILLS_COMMIT: SKILLS_COMMIT,
+};
+
+test("workspace skills are off unless repo and commit are set", () => {
+  expect(loadConfig({ ...base, ...ws }).workspaces?.skills).toBeUndefined();
+  expect(() =>
+    loadConfig({ ...base, ...ws, WORKSPACE_SKILLS_REPO: SKILLS_REPO }),
+  ).toThrow(/WORKSPACE_SKILLS_COMMIT/);
+  expect(() =>
+    loadConfig({ ...base, ...ws, WORKSPACE_SKILLS_COMMIT: SKILLS_COMMIT }),
+  ).toThrow(/WORKSPACE_SKILLS_REPO/);
+});
+
+test("workspace skills default the path to skills", () => {
+  expect(loadConfig({ ...base, ...ws, ...skills }).workspaces?.skills).toEqual({
+    repo: SKILLS_REPO,
+    commit: SKILLS_COMMIT,
+    path: "skills",
+  });
+  expect(
+    loadConfig({
+      ...base,
+      ...ws,
+      ...skills,
+      WORKSPACE_SKILLS_PATH: "org/skills-v1",
+    }).workspaces?.skills?.path,
+  ).toBe("org/skills-v1");
+});
+
+test("workspace skills refuse a branch name, a short commit, an http URL, a URL with credentials, a repo that starts with a dash and a path with ..", () => {
+  const cases = [
+    ["WORKSPACE_SKILLS_COMMIT", "main"],
+    ["WORKSPACE_SKILLS_COMMIT", SKILLS_COMMIT.slice(0, 12)],
+    ["WORKSPACE_SKILLS_COMMIT", SKILLS_COMMIT.toUpperCase()],
+    ["WORKSPACE_SKILLS_REPO", "http://git.example.com/org/skills.git"],
+    ["WORKSPACE_SKILLS_REPO", "https://u:pw@git.example.com/org/skills.git"],
+    ["WORKSPACE_SKILLS_REPO", "https://git.example.com/org/skills.git?x=1"],
+    ["WORKSPACE_SKILLS_REPO", "https://git.example.com/org/skills.git#f"],
+    ["WORKSPACE_SKILLS_REPO", "--upload-pack=touch /tmp/x"],
+    ["WORKSPACE_SKILLS_REPO", "-https://git.example.com/org/skills.git"],
+    ["WORKSPACE_SKILLS_PATH", "../etc"],
+    ["WORKSPACE_SKILLS_PATH", "skills/../../etc"],
+    ["WORKSPACE_SKILLS_PATH", "/skills"],
+  ] as const;
+  for (const [name, value] of cases) {
+    let err: unknown;
+    try {
+      loadConfig({ ...base, ...ws, ...skills, [name]: value });
+    } catch (e) {
+      err = e;
+    }
+    expect(err, value).toBeInstanceOf(ConfigError);
+    const message = (err as Error).message;
+    expect(message).toContain(name);
+    expect(message).not.toContain(value);
+  }
+});

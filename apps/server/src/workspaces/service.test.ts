@@ -635,3 +635,23 @@ test("a workspace reads its model catalog from the workload port", () => {
   origin.port = "10444";
   expect(modelsUrl).toBe(`${origin.origin}/llm/v1/catalog.json`);
 });
+
+test("workspaceInput carries the skills repo and commit", () => {
+  const skills = {
+    repo: "https://git.example.com/org/skills.git",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+  };
+  const ws = testWorkspacesConfig;
+  expect(
+    workspaceInput({ ...testConfig, workspaces: ws }, "u").skills,
+  ).toBeUndefined();
+  expect(
+    workspaceInput(
+      {
+        ...testConfig,
+        workspaces: { ...ws, skills: { ...skills, path: "skills" } },
+      },
+      "u",
+    ).skills,
+  ).toEqual(skills);
+});

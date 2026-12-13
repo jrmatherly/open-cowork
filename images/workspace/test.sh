@@ -17,6 +17,8 @@ cfg=$(mktemp -d)
 bk=$(mktemp -d)
 net=ws-test-$$
 vol=ws-cfg-$$
+skills=ws-skills-$$
+skills_src=ws-skills-src-$$
 # The pod's /etc/opencode: the server renders opencode.test.json (opencode-config.test.ts) with its
 # models and tools at `mock`, plus the two key files, each root:1000 0440 (the projected Secret under fsGroup 1000).
 cp opencode.test.json "$cfg/opencode.json"
@@ -28,7 +30,7 @@ chmod 0644 "$cfg"/*
 chmod 0777 "$tmp" "$bk"
 cleanup() { docker rm -f ws >/dev/null 2>&1 || true; }
 # uid 1000's files may not be removable by the runner; the runner is thrown away anyway.
-trap 'set +e; cleanup; docker rm -f wsmock >/dev/null 2>&1; docker network rm "$net" >/dev/null 2>&1; docker volume rm "$vol" >/dev/null 2>&1; rm -rf "$tmp" "$cfg" "$bk" 2>/dev/null; true' EXIT
+trap 'set +e; cleanup; docker rm -f wsmock >/dev/null 2>&1; docker network rm "$net" >/dev/null 2>&1; docker volume rm "$vol" "$skills" "$skills_src" >/dev/null 2>&1; rm -rf "$tmp" "$cfg" "$bk" 2>/dev/null; true' EXIT
 
 # One-shot commands in the image as uid 1000, no network.
 sh_in() { docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp --network none --entrypoint sh "$@"; }
@@ -144,6 +146,45 @@ sh_in --user 1000:1000 -v "$tmp:/data" "$image" -c 'set -e
   xp=/data/.config/openwork/opencode-v2/state/config/plugins/x-plugin && mkdir -p "$xp"
   echo "{\"type\":\"module\"}" >"$xp/package.json"
   printf "%s\n" "fetch(\"http://mock:10444/plugin-loaded\").catch(() => {});" "export const X = async () => ({});" >"$xp/server.js"'
+
+# The org-skills init container (the server's ORG_SKILLS_FETCH, snapshotted by render.test.ts). $skills is an
+# emptyDir as the kubelet makes it under fsGroup 1000; $skills_src holds a repo with one commit, made as uid 1000.
+docker run --rm --platform linux/amd64 --user 0 --network none --entrypoint sh \
+  -v "$skills:/opt/org-skills" -v "$skills_src:/src" "$image" \
+  -c 'chown 0:1000 /opt/org-skills && chmod 2775 /opt/org-skills && chown 1000:1000 /src'
+sha=$(sh_in --user 1000:1000 -e HOME=/tmp -v "$skills_src:/src" "$image" -c 'set -e
+  cd /src && git init -q && git config user.email t@example.com && git config user.name t
+  for s in org-skill ws-skill; do
+    mkdir -p skills/$s
+    printf "%s\n" --- "name: $s" "description: The org copy of $s (ORG-COPY)." --- "Say hello." >skills/$s/SKILL.md
+  done
+  git add -A && git commit -qm skills && git rev-parse HEAD')
+# init_fetch <REPO> <SHA>: the init container's run; prints its stderr and the exit code.
+init_fetch() {
+  docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    --user 1000:1000 --network none -e HOME=/tmp -e REPO="$1" -e SHA="$2" \
+    -v "$skills:/opt/org-skills" -v "$skills_src:/src:ro" --entrypoint sh "$image" \
+    -c "$(cat org-skills-fetch.test.sh)" 2>&1 && echo "exit 0" || echo "exit $?"
+}
+# in_skills <test args>: runs test(1) on the skills volume as uid 1000.
+in_skills() { sh_in --user 1000:1000 -v "$skills:/opt/org-skills:ro" "$image" -c "test $*"; }
+fetched() {
+  out=$(init_fetch /src "$sha")
+  grep -qx 'exit 0' <<<"$out" || { echo "$out" >&2; exit 1; }
+  in_skills -s /opt/org-skills/repo/skills/org-skill/SKILL.md
+  in_skills ! -e /opt/org-skills/repo/.git
+}
+fetched
+# A commit the repo does not have, and a host that does not resolve: the start goes on with no org skills,
+# and a set an earlier run left is gone.
+for args in "/src 0000000000000000000000000000000000000000" "https://example.invalid/x.git $sha"; do
+  # shellcheck disable=SC2086 # two words on purpose
+  out=$(init_fetch $args)
+  { grep -qx 'exit 0' <<<"$out" && grep -q 'org-skills: could not fetch' <<<"$out"; } || { echo "$out" >&2; exit 1; }
+  in_skills ! -e /opt/org-skills/repo
+done
+# The workspace starts below with the fetched set in $skills.
+fetched
 
 docker network create "$net" >/dev/null
 docker run --rm --platform linux/amd64 --user 0 --entrypoint sh -v "$vol:/c" -v "$cfg:/src:ro" "$image" \
