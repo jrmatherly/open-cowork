@@ -30,6 +30,7 @@ Check, in this order, and report only real findings:
    - `kysely` is imported only in `db/` and `testing/`.
    - Images are non-root, digest-pinned and amd64; Actions are pinned to SHAs.
    - Errors use `{error, message?}`, and a 500 hides its internals.
+   - In `images/workspace/patch-web-ui.mjs`, a `patched` hash never changes under an existing `PINS` version key: browsers cache that web UI chunk for a year under the same name, so new edits wait for a new openwork-server version.
 6. **Correctness and security** of the logic itself: auth checks on every route, constant-time token comparison where needed, input validated at the boundary, and no SQL built from strings.
 
 Run the cheap checks yourself where they exist:
