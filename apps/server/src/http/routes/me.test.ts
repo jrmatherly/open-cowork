@@ -285,6 +285,43 @@ forEachServerEngine(
       });
       expect(anon.status).toBe(401);
     });
+
+    const reads = [
+      ["/v1/inference-providers?scope=usable", accepts.gatewayProviders],
+      [
+        "/v1/resources/marketplace-capabilities",
+        accepts.marketplaceCapabilities,
+      ],
+      ["/v1/me/library", accepts.meLibrary],
+      [
+        "/v1/inference-providers/device-share-options?providerIds=anthropic",
+        accepts.deviceShareOptions,
+      ],
+    ] as const;
+
+    test.each(reads)(
+      "the desktop accepts %s, and it needs a session",
+      async (path, accepted) => {
+        const r = await request(app, "GET", path, {
+          host: PUBLIC,
+          bearer: token,
+        });
+        expect(r.status).toBe(200);
+        expect(accepted(await r.json())).toBe(true);
+        const anon = await request(app, "GET", path, { host: PUBLIC });
+        expect(anon.status).toBe(401);
+      },
+    );
+
+    test("device sharing is unavailable, so Open in Den stays hidden", async () => {
+      const body = await json(
+        request(app, "GET", "/v1/inference-providers/device-share-options", {
+          host: PUBLIC,
+          bearer: token,
+        }),
+      );
+      expect(body.canShare).toBe(false);
+    });
   },
   {
     idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],

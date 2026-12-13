@@ -99,5 +99,23 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   // The desktop onboarding page fails on a 404 here (no fallback, unlike its other lists); we offer no marketplaces.
   app.get("/v1/marketplaces", user, (c) => c.json({ items: [] }));
 
+  // The Activity bell loads these as one inventory, so a 404 on any shows "Couldn't refresh."; canShare false hides "Open in Den".
+  app.get("/v1/inference-providers", user, (c) =>
+    c.json({ inferenceProviders: [] }),
+  );
+  app.get("/v1/resources/marketplace-capabilities", user, (c) =>
+    c.json({ items: [] }),
+  );
+  app.get("/v1/me/library", user, (c) => c.json({ items: [] }));
+  app.get("/v1/inference-providers/device-share-options", user, (c) =>
+    c.json({
+      canShare: false,
+      blocker: "gateway_unavailable",
+      managerName: null,
+      verificationRequired: false,
+      providers: [],
+    }),
+  );
+
   return app;
 }
