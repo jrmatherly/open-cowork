@@ -27,6 +27,7 @@ export { sql, type Tx, withTx } from "./db/tx.js";
 export { renderRemoteConfig } from "./org-config/render.js";
 export {
   OCW_PROVIDER_ID,
+  OCW_TOOLS_MCP_ID,
   type OrgConfigCheck,
   type OrgConfigError,
   validateOrgConfig,

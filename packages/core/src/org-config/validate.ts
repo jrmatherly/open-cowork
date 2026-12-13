@@ -5,6 +5,8 @@ export type OrgConfigCheck =
 
 /** The provider key in config open-cowork writes itself (CLI org config, workspaces, automations). */
 export const OCW_PROVIDER_ID = "ocw-llms";
+/** The MCP entry name of the org's tools server in a rendered config. */
+export const OCW_TOOLS_MCP_ID = "tools";
 
 const MAX_BYTES = 256 * 1024;
 const MAX_DEPTH = 64;
@@ -307,7 +309,7 @@ const rootRules = (origin: string): Check =>
  * with no trust step, so this is an allow-list: only the paths in `rootRules`
  * pass, and no string or key may match `STRING_RULES`. `origin` is the server's
  * public origin, the only host `instructions` may load from. The server adds the
- * only `{env:TOKEN}` and the MCP tools entry after this check.
+ * model key reference and the MCP tools entry after this check.
  */
 export function validateOrgConfig(
   json: unknown,

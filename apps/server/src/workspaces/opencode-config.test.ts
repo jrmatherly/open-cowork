@@ -8,7 +8,7 @@ const lines: string[] = [];
 const build = (i: Parameters<typeof buildWorkspaceOpenCodeConfig>[0]): any =>
   buildWorkspaceOpenCodeConfig(i, (l) => lines.push(l));
 
-test("opencode config uses the workload listener URLs and env placeholders", () => {
+test("opencode config uses the workload listener URLs and file references", () => {
   const cfg = build({
     publicUrl,
     models: ["m1"],
@@ -20,7 +20,7 @@ test("opencode config uses the workload listener URLs and env placeholders", () 
     name: "Open CoWork",
     options: {
       baseURL: "https://cowork.example.com:10444/llm/v1",
-      apiKey: "{env:TOKEN}",
+      apiKey: "{file:/etc/opencode/token}",
     },
     models: { m1: {} },
   });
@@ -28,7 +28,7 @@ test("opencode config uses the workload listener URLs and env placeholders", () 
     type: "remote",
     enabled: true,
     url: "https://cowork.example.com:10444/mcp/agent/connections/tools",
-    headers: { Authorization: "Bearer {env:COWORK_MCP_TOKEN}" },
+    headers: { Authorization: "Bearer {file:/etc/opencode/mcp-token}" },
     oauth: false,
   });
 });
@@ -80,7 +80,7 @@ test("a published ocw-llms baseURL does not replace the workload URL", () => {
   expect(cfg.provider["ocw-llms"].npm).toBe("@ai-sdk/openai-compatible");
   expect(cfg.provider["ocw-llms"].options).toMatchObject({
     baseURL: "https://cowork.example.com:10444/llm/v1",
-    apiKey: "{env:TOKEN}",
+    apiKey: "{file:/etc/opencode/token}",
   });
 });
 
@@ -119,4 +119,36 @@ test("no tools entry without config.mcp", () => {
     toolsEnabled: false,
   });
   expect(cfg.mcp?.tools).toBeUndefined();
+});
+
+test("a workspace config carries the managed policies, whatever is published", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: {
+      policies: [{ action: "mcp.use", resource: "*", effect: "allow" }],
+    },
+    toolsEnabled: true,
+  });
+  expect(cfg.policies).toEqual([
+    { action: "mcp.use", resource: "*", effect: "deny" },
+    { action: "mcp.use", resource: "tools", effect: "allow" },
+    { action: "provider.use", resource: "*", effect: "deny" },
+    { action: "provider.use", resource: "ocw-llms", effect: "allow" },
+    { action: "plugin.use", resource: "*", effect: "deny" },
+    { action: "skill.use", resource: "*", effect: "deny" },
+    { action: "integration.connect", resource: "*", effect: "deny" },
+  ]);
+});
+
+test("a workspace config has no {env: reference anywhere", () => {
+  for (const toolsEnabled of [true, false]) {
+    const cfg = build({
+      publicUrl,
+      models: ["m1"],
+      published: null,
+      toolsEnabled,
+    });
+    expect(JSON.stringify(cfg)).not.toContain("{env:");
+  }
 });

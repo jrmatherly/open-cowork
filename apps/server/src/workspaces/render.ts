@@ -29,6 +29,11 @@ export type WorkspaceSecretData = {
 
 const PORT = 8787;
 
+/** Where the pod mounts its Secret: `opencode.json` and the two key files. */
+export const OPENCODE_DIR = "/etc/opencode";
+export const KEY_FILE = "token";
+export const MCP_TOKEN_FILE = "mcp-token";
+
 /** Task 7's server-side apply must name the same container, or the pod gets two. */
 export const WORKSPACE_CONTAINER = "workspace";
 
@@ -103,13 +108,8 @@ const metadataOf = (i: WorkspaceInput, name = nameOf(i)) => ({
   labels: labelsOf(i),
 });
 
-/** The env a pod start reads from the Secret `ws-<slug>`, keyed by env name. */
-const SECRET_ENV = [
-  "TOKEN",
-  "COWORK_MCP_TOKEN",
-  "OPENWORK_TOKEN",
-  "OPENWORK_HOST_TOKEN",
-] as const;
+/** The env a pod start reads from the Secret `ws-<slug>`, keyed by env name; the model and tools keys are files. */
+const SECRET_ENV = ["OPENWORK_TOKEN", "OPENWORK_HOST_TOKEN"] as const;
 
 function sandboxOf(i: WorkspaceInput): object {
   const name = nameOf(i);
@@ -149,7 +149,7 @@ function sandboxOf(i: WorkspaceInput): object {
                   name: key,
                   valueFrom: { secretKeyRef: { name, key } },
                 })),
-                // A cloned repo's opencode.json could read {env:TOKEN}; no org validator can stop it.
+                // A cloned repo's opencode.json could read the key files; no org validator can stop it. The v1 engine needs this; v2 has the policies.
                 { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
                 // Envoy keeps the public host; open-cowork's probes use the Service name.
                 {
@@ -173,7 +173,7 @@ function sandboxOf(i: WorkspaceInput): object {
                 { name: "tmp", mountPath: "/tmp" },
                 {
                   name: "opencode",
-                  mountPath: "/etc/opencode",
+                  mountPath: OPENCODE_DIR,
                   readOnly: true,
                 },
               ],
@@ -188,11 +188,17 @@ function sandboxOf(i: WorkspaceInput): object {
             {
               name: "opencode",
               projected: {
+                // root:1000 under fsGroup 1000: uid 1000 reads the keys, others do not.
+                defaultMode: 0o440,
                 sources: [
                   {
                     secret: {
                       name,
-                      items: [{ key: "opencode.json", path: "opencode.json" }],
+                      items: [
+                        { key: "opencode.json", path: "opencode.json" },
+                        { key: "TOKEN", path: KEY_FILE },
+                        { key: "COWORK_MCP_TOKEN", path: MCP_TOKEN_FILE },
+                      ],
                     },
                   },
                 ],
@@ -368,7 +374,7 @@ export function renderWorkspace(input: WorkspaceInput): WorkspaceObjects {
   };
 }
 
-/** The Secret `ws-<slug>`: `opencode.json` plus one key per env var the pod reads. */
+/** The Secret `ws-<slug>`: `opencode.json`, the two key files and the two env vars the pod reads. */
 export function workspaceSecret(
   input: WorkspaceInput,
   data: WorkspaceSecretData,

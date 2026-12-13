@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { renderRemoteConfig } from "./render.js";
 
 const baseURL = "https://cowork.test/llm/v1";
+const apiKey = "{env:TOKEN}";
 const tools = {
   url: "https://cowork.test/mcp/agent/connections/tools",
   token: "ocw_m_x",
@@ -11,6 +12,7 @@ test("published values never override the server-owned keys", () => {
   // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
   const cfg: any = renderRemoteConfig({
     baseURL,
+    apiKey,
     models: ["m1"],
     published: {
       provider: {
@@ -50,6 +52,7 @@ test("published options are replaced, not merged, so their headers do not surviv
   // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
   const cfg: any = renderRemoteConfig({
     baseURL,
+    apiKey,
     models: null,
     published: {
       provider: {
@@ -60,7 +63,7 @@ test("published options are replaced, not merged, so their headers do not surviv
   });
   expect(cfg.provider["ocw-llms"].options).toEqual({
     baseURL,
-    apiKey: "{env:TOKEN}",
+    apiKey,
   });
 });
 
@@ -68,6 +71,7 @@ test("a published model entry loses the keys that could reroute it", () => {
   // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
   const cfg: any = renderRemoteConfig({
     baseURL,
+    apiKey,
     models: ["m1"],
     published: {
       provider: {
@@ -95,6 +99,7 @@ test("a non-object published provider cannot drop the server-owned keys", () => 
   // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
   const cfg: any = renderRemoteConfig({
     baseURL,
+    apiKey,
     models: null,
     published: { provider: { "ocw-llms": "x" }, mcp: "x" },
     tools: null,
@@ -113,6 +118,7 @@ test("a __proto__ key stays data", () => {
   // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
   const cfg: any = renderRemoteConfig({
     baseURL,
+    apiKey,
     models: [],
     published,
     tools: null,
@@ -130,10 +136,28 @@ test("the served config offers only ocw-llms, whatever is published", () => {
   ]) {
     const cfg = renderRemoteConfig({
       baseURL,
+      apiKey,
       models: ["m1"],
       published,
       tools: null,
     });
     expect(cfg.enabled_providers).toEqual(["ocw-llms"]);
   }
+});
+
+test("renderRemoteConfig uses the given apiKey", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    apiKey: "{file:/etc/opencode/token}",
+    models: null,
+    published: {
+      provider: { "ocw-llms": { options: { apiKey: "{env:TOKEN}" } } },
+    },
+    tools: null,
+  });
+  expect(cfg.provider["ocw-llms"].options).toEqual({
+    baseURL,
+    apiKey: "{file:/etc/opencode/token}",
+  });
 });

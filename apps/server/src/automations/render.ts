@@ -51,6 +51,7 @@ export function renderOpencodeConfig(a: AutomationRow, config: Config): string {
     // The admin's published desktop config stays out of automations.
     ...renderRemoteConfig({
       baseURL: new URL(OCW_LLM_PUBLIC_PATH, origin).href,
+      apiKey: "{env:TOKEN}",
       models: [a.model],
       published: null,
       tools: { url: MCP_TOOLS_URL(origin), token: "{env:COWORK_MCP_TOKEN}" },

@@ -85,6 +85,7 @@ export function wellknownRoutes(
     return c.json(
       renderRemoteConfig({
         baseURL: new URL(OCW_LLM_PUBLIC_PATH, config.publicUrl).href,
+        apiKey: "{env:TOKEN}",
         models,
         published: row?.config ?? null,
         tools,

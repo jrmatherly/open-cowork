@@ -69,18 +69,16 @@ test("sandbox is gvisor, restricted, mode-free, on workspace storage", () => {
     expect(k.resources.limits.memory).toBeDefined(); // R13
   expect(c.readinessProbe.httpGet).toEqual({ path: "/health", port: 8787 });
   expect(c.env.map((e: { name: string }) => e.name).sort()).toEqual([
-    "COWORK_MCP_TOKEN",
     "OPENCODE_DISABLE_PROJECT_CONFIG",
     "OPENWORK_ALLOWED_HOSTS",
     "OPENWORK_HOST_TOKEN",
     "OPENWORK_TOKEN",
-    "TOKEN",
   ]);
   expect(
     c.env.find(
       (e: { name: string }) => e.name === "OPENCODE_DISABLE_PROJECT_CONFIG",
     ),
-  ).toEqual({ name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" }); // D23 residual risk: no project opencode.json reads {env:TOKEN}
+  ).toEqual({ name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" }); // D23 residual risk: no project opencode.json reads the key files on the v1 engine
   expect(
     c.env.find((e: { name: string }) => e.name === "OPENWORK_ALLOWED_HOSTS")
       .value,
@@ -236,7 +234,7 @@ test("the secret holds every key the pod reads", () => {
       (e: { valueFrom: { secretKeyRef: { name: string; key: string } } }) =>
         e.valueFrom.secretKeyRef,
     );
-  expect(refs).toHaveLength(4);
+  expect(refs).toHaveLength(2);
   for (const r of refs) {
     expect(r.name).toBe(secret.metadata.name);
     expect(decoded).toHaveProperty([r.key]);
@@ -245,6 +243,7 @@ test("the secret holds every key the pod reads", () => {
     (v: { name: string }) => v.name === "opencode",
   ).projected.sources[0].secret;
   expect(projected.name).toBe(secret.metadata.name);
+  expect(projected.items).toHaveLength(3);
   for (const item of projected.items)
     expect(decoded).toHaveProperty([item.key]);
 });
@@ -312,4 +311,17 @@ test("every object carries the managed-by and user labels", () => {
       "app.kubernetes.io/managed-by": "open-cowork",
       "cowork/user": "0123456789",
     });
+});
+
+test("mounts the key files 0440 beside opencode.json", () => {
+  const pod = j(renderWorkspace(input).sandbox).spec.podTemplate.spec;
+  const projected = pod.volumes.find(
+    (v: { name: string }) => v.name === "opencode",
+  ).projected;
+  expect(projected.defaultMode).toBe(0o440);
+  expect(projected.sources[0].secret.items).toEqual([
+    { key: "opencode.json", path: "opencode.json" },
+    { key: "TOKEN", path: "token" },
+    { key: "COWORK_MCP_TOKEN", path: "mcp-token" },
+  ]);
 });

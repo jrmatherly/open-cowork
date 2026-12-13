@@ -387,14 +387,16 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect(await audits(u)).toEqual(before);
   });
 
-  test("cycle mints, applies the Secret, deletes the pod, flips the route to the launcher, then watches for Ready", async () => {
+  test("cycle mints, applies the Secret and the Sandbox, deletes the pod, flips the route to the launcher, then watches for Ready", async () => {
     const s = setup();
     const u = await user();
     const slug = await readyWorkspace(s, u);
     s.kube.calls.length = 0;
     await s.svc.cycle(u, "token-age");
+    // The Sandbox before the delete: its pod template (key files) reaches only the next pod.
     expect(s.kube.calls).toEqual([
       "apply:Secret",
+      "apply:Sandbox",
       "deletePod",
       "apply:HTTPRoute:launcher",
     ]);

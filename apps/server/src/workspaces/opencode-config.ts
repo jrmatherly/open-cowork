@@ -1,6 +1,11 @@
-import { renderRemoteConfig } from "@open-cowork/core";
+import {
+  OCW_PROVIDER_ID,
+  OCW_TOOLS_MCP_ID,
+  renderRemoteConfig,
+} from "@open-cowork/core";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
 import { OCW_LLM_PUBLIC_PATH, workloadOrigin } from "../models/offered.js";
+import { KEY_FILE, MCP_TOKEN_FILE, OPENCODE_DIR } from "./render.js";
 
 /**
  * Drops `instructions` URLs on the public origin: a workspace reaches the org
@@ -28,7 +33,24 @@ function withoutPublicInstructions(
   return { ...published, instructions: kept };
 }
 
-/** The `opencode.json` a workspace pod mounts: models and tools on the workload port, keys read from the pod env. */
+/** A `{file:}` reference to a mounted key: OpenCode v2 passes the engine only an env allowlist. */
+const fileRef = (name: string) => `{file:${OPENCODE_DIR}/${name}}`;
+
+/**
+ * Managed policies (OpenCode 2.x; `/etc/opencode` outranks project config): only the org's
+ * tools server and model provider, no plugins, skills or integrations.
+ */
+const WORKSPACE_POLICIES = [
+  { action: "mcp.use", resource: "*", effect: "deny" },
+  { action: "mcp.use", resource: OCW_TOOLS_MCP_ID, effect: "allow" },
+  { action: "provider.use", resource: "*", effect: "deny" },
+  { action: "provider.use", resource: OCW_PROVIDER_ID, effect: "allow" },
+  { action: "plugin.use", resource: "*", effect: "deny" },
+  { action: "skill.use", resource: "*", effect: "deny" },
+  { action: "integration.connect", resource: "*", effect: "deny" },
+];
+
+/** The `opencode.json` a workspace pod mounts: models and tools on the workload port, keys read from mounted files. */
 export function buildWorkspaceOpenCodeConfig(
   input: {
     publicUrl: string;
@@ -39,12 +61,14 @@ export function buildWorkspaceOpenCodeConfig(
   log: (line: string) => void,
 ): object {
   const origin = workloadOrigin(input.publicUrl);
-  return renderRemoteConfig({
+  const cfg = renderRemoteConfig({
     baseURL: new URL(OCW_LLM_PUBLIC_PATH, origin).href,
+    apiKey: fileRef(KEY_FILE),
     models: input.models,
     published: withoutPublicInstructions(input.published, input.publicUrl, log),
     tools: input.toolsEnabled
-      ? { url: MCP_TOOLS_URL(origin), token: "{env:COWORK_MCP_TOKEN}" }
+      ? { url: MCP_TOOLS_URL(origin), token: fileRef(MCP_TOKEN_FILE) }
       : null,
   });
+  return { ...cfg, policies: WORKSPACE_POLICIES };
 }

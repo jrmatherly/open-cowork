@@ -1,4 +1,4 @@
-import { isObj, OCW_PROVIDER_ID } from "./validate.js";
+import { isObj, OCW_PROVIDER_ID, OCW_TOOLS_MCP_ID } from "./validate.js";
 
 type Obj = Record<string, unknown>;
 
@@ -34,7 +34,7 @@ const withoutOwned = (m: unknown) =>
 /**
  * The OpenCode config open-cowork serves: the `ocw-llms` provider with the
  * published org config deep-merged over it, then the server-owned values set
- * last. `npm` and `options` (`baseURL`, `apiKey`) replace whatever was
+ * last. `npm` and `options` (`baseURL`, the given `apiKey` reference) replace whatever was
  * published, each `ocw-llms` model loses the keys that could reroute it, and
  * the `tools` MCP entry replaces any published one, so no published value can
  * redirect model calls or MCP access, validated or not. `enabled_providers` is
@@ -44,6 +44,7 @@ const withoutOwned = (m: unknown) =>
  */
 export function renderRemoteConfig(input: {
   baseURL: string;
+  apiKey: string;
   models: string[] | null;
   published: object | null;
   tools: { url: string; token: string } | null;
@@ -72,14 +73,14 @@ export function renderRemoteConfig(input: {
         ),
       }),
       npm: "@ai-sdk/openai-compatible",
-      options: { baseURL: input.baseURL, apiKey: "{env:TOKEN}" },
+      options: { baseURL: input.baseURL, apiKey: input.apiKey },
     },
   };
   out.enabled_providers = [OCW_PROVIDER_ID];
   if (input.tools !== null) {
     out.mcp = {
       ...(isObj(out.mcp) ? out.mcp : {}),
-      tools: {
+      [OCW_TOOLS_MCP_ID]: {
         type: "remote",
         enabled: true,
         url: input.tools.url,
