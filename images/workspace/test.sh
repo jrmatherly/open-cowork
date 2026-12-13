@@ -22,7 +22,8 @@ vol=ws-cfg-$$
 cp opencode.test.json "$cfg/opencode.json"
 printf 'k-file' >"$cfg/token"
 printf 'm-file' >"$cfg/mcp-token"
-chmod 0755 "$cfg" && chmod 0644 "$cfg"/*
+chmod 0755 "$cfg"
+chmod 0644 "$cfg"/*
 # the image runs as uid 1000 and mktemp -d makes 0700 owned by the runner (uid 1001 on GitHub-hosted Ubuntu), so /data would not be writable; Docker Desktop hides this
 chmod 0777 "$tmp" "$bk"
 cleanup() { docker rm -f ws >/dev/null 2>&1 || true; }
@@ -56,7 +57,7 @@ sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server/web &&
 # A second run on the patched package stops at the stock pin: no silent double patch.
 out=$(sh_in -v "$PWD/patch-web-ui.mjs:/p.mjs:ro" "$image" -c '
   cp -r /usr/local/lib/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)
-grep -q 'stock sha256' <<<"$out" && grep -qx 'exit 1' <<<"$out"
+{ grep -q 'stock sha256' <<<"$out" && grep -qx 'exit 1' <<<"$out"; } || { echo "$out" >&2; exit 1; }
 
 # The v1 history backup, before any v2 start: made once, never overwritten.
 sh_in -v "$bk:/data" "$image" -c '
