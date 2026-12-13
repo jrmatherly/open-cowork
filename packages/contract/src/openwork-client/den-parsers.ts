@@ -1,6 +1,7 @@
 // Copied from different-ai/openwork apps/app/src/app/lib/den.ts @ cd51d80 (verbatim function bodies). Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Local stubs for the source's imports: DenUser (from ./den-types).
+// Local stubs for the source's imports: DenUser, DenPluginConfigObjectType, DenAssignedMarketplaceCapability,
+// DenMeLibraryPlugin (from ./den-types) and DenOrgGatewayProvider (den.ts:391, from @openwork/types).
 // new code: local stub for the type den.ts imports from ./den-types.
 type DenUser = {
   id: string;
@@ -192,6 +193,85 @@ export function parseDenMcpToken(payload: unknown): DenMcpToken | null {
   };
 }
 
+// new code: local stubs for the types the getters below use (den.ts:391 narrows @openwork/types' GatewayProviderSummary; the rest are from ./den-types).
+type DenOrgGatewayProvider = { id: string; providerId: string; name: string; source: "openwork_gateway" };
+type DenPluginConfigObjectType = "skill" | "agent" | "command" | "tool" | "mcp" | "hook" | "context" | "custom" | "workflow";
+type DenAssignedMarketplaceCapability = { configObjectId: string; marketplaceId: string | null; objectType: DenPluginConfigObjectType; pluginId: string };
+type DenMeLibraryPlugin = { id: string; name: string; description: string | null };
+
+function getDenOrgGatewayProviders(payload: unknown): DenOrgGatewayProvider[] {
+  const invalidPayload = () => new DenApiError(
+    500,
+    "invalid_gateway_providers_payload",
+    "AI Gateway provider response was invalid.",
+  );
+  if (!isRecord(payload) || !Array.isArray(payload.inferenceProviders)) {
+    throw invalidPayload();
+  }
+
+  return payload.inferenceProviders.map((provider: unknown) => {
+    if (
+      !isRecord(provider) ||
+      typeof provider.id !== "string" || !provider.id.trim() ||
+      typeof provider.providerId !== "string" || !provider.providerId.trim() ||
+      typeof provider.name !== "string" || !provider.name.trim() ||
+      provider.source !== "openwork_gateway"
+    ) {
+      throw invalidPayload();
+    }
+    return {
+      id: provider.id,
+      providerId: provider.providerId,
+      name: provider.name,
+      source: provider.source,
+    };
+  });
+}
+
+function parsePluginConfigObjectType(value: unknown): DenPluginConfigObjectType | null {
+  if (value === "script") return "workflow";
+  return value === "skill" || value === "agent" || value === "command" || value === "tool" ||
+    value === "mcp" || value === "hook" || value === "context" || value === "custom" || value === "workflow"
+    ? value
+    : null;
+}
+
+function getAssignedMarketplaceCapabilities(payload: unknown): DenAssignedMarketplaceCapability[] {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) return [];
+  return payload.items.flatMap((item) => {
+    if (
+      !isRecord(item)
+      || typeof item.configObjectId !== "string"
+      || (item.marketplaceId !== null && typeof item.marketplaceId !== "string")
+      || typeof item.objectType !== "string"
+      || typeof item.pluginId !== "string"
+    ) {
+      return [];
+    }
+    const objectType = parsePluginConfigObjectType(item.objectType);
+    return objectType ? [{
+      configObjectId: item.configObjectId,
+      marketplaceId: item.marketplaceId,
+      objectType,
+      pluginId: item.pluginId,
+    }] : [];
+  });
+}
+
+function getMeLibraryPlugins(payload: unknown): DenMeLibraryPlugin[] {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) return [];
+  return payload.items.flatMap((item) => {
+    if (!isRecord(item) || item.type !== "plugin" || typeof item.id !== "string" || typeof item.name !== "string") {
+      return [];
+    }
+    return [{
+      id: item.id,
+      name: item.name,
+      description: typeof item.description === "string" ? item.description : null,
+    }];
+  });
+}
+
 // new code: wraps the /v1/features filter from getDeploymentFeatures, minus its fetch.
 function deploymentFeatures(payload: unknown): Record<string, boolean> {
   const features = isRecord(payload) && isRecord(payload.features) ? payload.features : {};
@@ -209,8 +289,11 @@ export {
   DEN_SESSION_TERMINATION_CODES,
   deploymentFeatures,
   errorCode,
+  getAssignedMarketplaceCapabilities,
+  getDenOrgGatewayProviders,
   getExchangeConnectEnabled,
   getExchangeOrganization,
+  getMeLibraryPlugins,
   getOrgList,
   getToken,
   getUser,

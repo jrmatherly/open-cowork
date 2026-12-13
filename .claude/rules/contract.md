@@ -12,6 +12,7 @@ paths:
   - `meForDevice(me, orgs)` checks `/v1/me` and `/v1/me/orgs` together, matching `den-device-login.ts:115-123`.
   - `llmProviderConnect(connect, listed)` checks a connect body against the provider the list returned, matching `cloud-provider-sync.ts` `parseProviderConnection`.
 - **`desktopConfig`** checks `isRecord` only. `normalizeDesktopConfig` isn't self-contained, so it isn't copied.
+- **`remoteDevices`** checks `isRecord` and a `devices` array only, for the same reason: `remoteDeviceListResponseSchema` imports two other `@openwork/types` modules.
 - **Fixtures** use placeholder hosts (`*.example.test`) and never real tokens.
 - **Drift:**
   - `OPENWORK_SRC=<clone at cd51d80> pnpm --filter @open-cowork/contract test drift` must report 0 differences.

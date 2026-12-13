@@ -173,6 +173,65 @@ const COPIES = [
     1991,
     "parseJsonRecord .. getDenOrgLlmProviders",
   ],
+  // Desktop settings plan, Task 1: the Settings pages' reads. Each row names its full source path.
+  ["den-parsers.ts", `${LIB}/den.ts`, 1993, 2020, "getDenOrgGatewayProviders"],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    2236,
+    2242,
+    "parsePluginConfigObjectType",
+  ],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    2668,
+    2688,
+    "getAssignedMarketplaceCapabilities",
+  ],
+  ["den-parsers.ts", `${LIB}/den.ts`, 2690, 2702, "getMeLibraryPlugins"],
+  [
+    "device-provider-share.ts",
+    "packages/types/src/den/device-provider-share.ts",
+    1,
+    44,
+    "whole file",
+  ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    1,
+    1,
+    "zod import",
+  ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    3,
+    4,
+    "gatewayUsageTimeframeSchema",
+  ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    118,
+    200,
+    "GatewayUsageResetStatus .. GatewayUsageStatus",
+  ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    221,
+    221,
+    "moneySchema",
+  ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    260,
+    314,
+    "bucket, provider usage and status schemas",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

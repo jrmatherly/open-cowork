@@ -8,6 +8,9 @@ import {
   DenApiError,
   deploymentFeatures,
   errorCode,
+  getAssignedMarketplaceCapabilities,
+  getDenOrgGatewayProviders,
+  getMeLibraryPlugins,
   getOrgList,
   getToken,
   getUser,
@@ -22,6 +25,8 @@ import {
   deviceTokenApproved,
   enrollChecks,
 } from "./openwork-client/device-login.js";
+import { deviceShareOptionsSchema } from "./openwork-client/device-provider-share.js";
+import { gatewayUsageStatusSchema } from "./openwork-client/gateway-usage-limits.js";
 import {
   getDenExternalMcpConnections,
   getDenMcpConnectionConnectStart,
@@ -36,6 +41,14 @@ function passes(check: () => unknown): boolean {
     return false;
   }
 }
+
+// Stricter than the client's verifyInventory filters (den.ts:4267, :4279), which drop bad items; we require none dropped.
+const keepsEveryItem =
+  (read: (body: unknown) => unknown[]) =>
+  (body: unknown): boolean =>
+    isRecord(body) &&
+    Array.isArray(body.items) &&
+    read(body).length === body.items.length;
 
 /** Would the stock OpenWork desktop client accept this response body? One function per endpoint. */
 export const accepts = {
@@ -81,6 +94,18 @@ export const accepts = {
     }),
   // normalizeDesktopConfig isn't self-contained (zod plus ~15 schemas), so only the record check is copied.
   desktopConfig: (body: unknown) => isRecord(body),
+  // This reader throws on any bad provider, so it never drops one.
+  gatewayProviders: (body: unknown) =>
+    passes(() => getDenOrgGatewayProviders(body)),
+  marketplaceCapabilities: keepsEveryItem(getAssignedMarketplaceCapabilities),
+  meLibrary: keepsEveryItem(getMeLibraryPlugins),
+  deviceShareOptions: (body: unknown) =>
+    deviceShareOptionsSchema.safeParse(body).success,
+  gatewayUsageStatus: (body: unknown) =>
+    gatewayUsageStatusSchema.safeParse(body).success,
+  // remoteDeviceListResponseSchema imports two other @openwork/types modules, so like desktopConfig it isn't copied.
+  remoteDevices: (body: unknown) =>
+    isRecord(body) && Array.isArray(body.devices),
 };
 
 export const SESSION_ENDING_CODES: readonly string[] = [

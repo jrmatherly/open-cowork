@@ -120,6 +120,8 @@ packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/react-ap
 packages/contract/src/openwork-client/mcp-connections.ts | packages/types/src/den/connection-state.ts | verbatim function bodies
 packages/contract/src/openwork-client/cloud-provider-sync.ts | apps/server/src/cloud-provider-sync.ts | verbatim function bodies
 packages/contract/src/openwork-client/den-llm-providers.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
+packages/contract/src/openwork-client/device-provider-share.ts | packages/types/src/den/device-provider-share.ts | verbatim function bodies
+packages/contract/src/openwork-client/gateway-usage-limits.ts | packages/types/src/den/gateway-usage-limits.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

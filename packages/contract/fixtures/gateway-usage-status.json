@@ -1,0 +1,41 @@
+{
+  "serverTime": "2026-12-13T12:00:00.000Z",
+  "organizationId": "org_cowork",
+  "memberId": "usr_member",
+  "state": "within_limit",
+  "coverage": { "complete": true, "unpricedRequests": 0 },
+  "buckets": [
+    {
+      "id": "win_day",
+      "timeframe": "day",
+      "policyId": "plan_default",
+      "policyName": "Default",
+      "baseAllowanceMicroUsd": 5000000,
+      "extensionMicroUsd": 0,
+      "allowanceMicroUsd": 5000000,
+      "usedMicroUsd": 1250000,
+      "remainingMicroUsd": 3750000,
+      "resetAt": "2026-12-14T00:00:00.000Z",
+      "hardLimit": true,
+      "allowRequestReset": false,
+      "canRequestReset": false,
+      "resetRequestStatus": null
+    },
+    {
+      "id": "win_week",
+      "timeframe": "week",
+      "policyId": "plan_default",
+      "policyName": "Default",
+      "baseAllowanceMicroUsd": 20000000,
+      "extensionMicroUsd": 0,
+      "allowanceMicroUsd": 20000000,
+      "usedMicroUsd": 1250000,
+      "remainingMicroUsd": 18750000,
+      "resetAt": "2026-12-19T00:00:00.000Z",
+      "hardLimit": true,
+      "allowRequestReset": false,
+      "canRequestReset": false,
+      "resetRequestStatus": null
+    }
+  ]
+}

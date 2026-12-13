@@ -26,6 +26,12 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "llm-provider-connect": (body) =>
     accepts.llmProviderConnect(body, listedProvider()),
   "error-session": (body) => isSessionEnding(401, body),
+  "inference-providers": accepts.gatewayProviders,
+  "marketplace-capabilities": accepts.marketplaceCapabilities,
+  "me-library": accepts.meLibrary,
+  "device-share-options": accepts.deviceShareOptions,
+  "remote-devices": accepts.remoteDevices,
+  "gateway-usage-status": accepts.gatewayUsageStatus,
 };
 
 test("every fixture file has an expectation", () => {
@@ -150,6 +156,54 @@ test("llm providers refuse what the desktop's sync would", () => {
     accepts.llmProviderConnect(
       { llmProvider: { ...connect.llmProvider, id: "lpr_other" } },
       p,
+    ),
+  ).toBe(false);
+});
+
+test("desktop settings reads refuse what the client would drop or reject", () => {
+  for (const check of [
+    accepts.gatewayProviders,
+    accepts.marketplaceCapabilities,
+    accepts.meLibrary,
+    accepts.deviceShareOptions,
+    accepts.remoteDevices,
+    accepts.gatewayUsageStatus,
+  ])
+    expect(check({})).toBe(false);
+  expect(accepts.gatewayProviders({ inferenceProviders: [{}] })).toBe(false);
+  expect(accepts.marketplaceCapabilities({ items: [{}] })).toBe(false);
+  expect(accepts.meLibrary({ items: [{}] })).toBe(false);
+  expect(
+    accepts.marketplaceCapabilities({
+      items: [
+        {
+          configObjectId: "c",
+          marketplaceId: null,
+          objectType: "skill",
+          pluginId: "p",
+        },
+      ],
+    }),
+  ).toBe(true);
+  expect(
+    accepts.meLibrary({ items: [{ type: "plugin", id: "p", name: "P" }] }),
+  ).toBe(true);
+});
+
+test("usage status needs integer money and Z timestamps", () => {
+  const status = fixtures["gateway-usage-status"] as {
+    buckets: Record<string, unknown>[];
+  };
+  const withBucket = (patch: Record<string, unknown>) => ({
+    ...status,
+    buckets: [{ ...status.buckets[0], ...patch }],
+  });
+  expect(accepts.gatewayUsageStatus(withBucket({ usedMicroUsd: 1.5 }))).toBe(
+    false,
+  );
+  expect(
+    accepts.gatewayUsageStatus(
+      withBucket({ resetAt: "2026-12-14T00:00:00+00:00" }),
     ),
   ).toBe(false);
 });
