@@ -4,6 +4,9 @@ pnpm = "12.23.0"
 # pg_dump and psql for tests; the major version follows the postgres:18 image.
 "conda:postgresql" = "18"
 lefthook = "2.3.1"
+# Workflow linters; lefthook runs both on .github/workflows changes.
+actionlint = "1.7.12"
+zizmor = "1.33.1"
 # The CLI the server is checked against (the workspace image pins the same); run it
 # through scripts/opencode-clean.sh, never bare: see that script.
 opencode = "1.18.33"

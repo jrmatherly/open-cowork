@@ -1,4 +1,4 @@
-# Pre-commit guards. Install once: `lefthook install` (lefthook comes from mise once P0 adds mise.toml).
+# Pre-commit guards. Install once: `lefthook install` (mise pins lefthook).
 [pre-commit]
 parallel = true
 
@@ -20,3 +20,7 @@ run = 'if git diff --cached --name-only | grep -E "^(docs/superpowers/|research/
 [pre-commit.commands.shellcheck]
 glob = ["*.sh"]
 run = "shellcheck {staged_files}"
+
+[pre-commit.commands.workflow-lint]
+glob = [".github/workflows/*"]
+run = "actionlint && zizmor --offline .github/workflows"

@@ -16,6 +16,6 @@ paths:
   - `permissions` are least-privilege per job.
   - Publishing needs `packages: write`, `id-token: write` and `attestations: write`, plus a build-provenance attestation.
   - A tag publish checks that the tag equals `apps/server/package.json` `version` and that the commit is on `main`.
-  - Run `actionlint` and `zizmor` on workflow changes.
+  - `actionlint` and `zizmor --offline .github/workflows` must pass; lefthook runs both on workflow changes (mise pins them).
 - **The ghcr package is public**, because the repo is. Images never contain secrets or `.env` files. `deploy/check.env` is gitignored.
 - Pushing, tagging and publishing are outward-facing: the owner gives the go (`settings.json` ask rules).
