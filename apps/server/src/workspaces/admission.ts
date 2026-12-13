@@ -1,5 +1,5 @@
 import type { ServerDeps } from "../deps.js";
-import { workspaceActivity } from "./activity.js";
+import { tabOpen, workspaceActivity } from "./activity.js";
 import type { WorkspaceKube } from "./kube.js";
 import { admissionLock } from "./lock.js";
 import {
@@ -66,7 +66,7 @@ function createAdmit(
         const a = await workspaceActivity(deps, row);
         // An unknown answer may hide a busy pod.
         if (a.verdict !== "idle" || (a.lastWork ?? 0) > floor) continue;
-        if (a.tabs > 0) withTab.push(row);
+        if (tabOpen(a)) withTab.push(row);
         else yield row;
       }
       yield* withTab;

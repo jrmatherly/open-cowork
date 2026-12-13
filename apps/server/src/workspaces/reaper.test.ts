@@ -39,6 +39,8 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     lastWork: Map<string, number | "down">;
     /** Per slug, the UI tabs connected; 0 when unset. */
     tabs: Map<string, number>;
+    /** Slugs whose pod routes chat to OpenCode v2 (no tab count; the v1 runtime always says idle). */
+    v2: Set<string>;
   };
 
   /** The real service, admission and reaper on a fake cluster, with the first (grace) tick done. */
@@ -50,6 +52,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       probe: new Map(),
       lastWork: new Map(),
       tabs: new Map(),
+      v2: new Set(),
     };
     const s = {
       ...shared,
@@ -64,7 +67,18 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       if (u.pathname === "/health") {
         return new Response("{}", { status: s.health });
       }
-      if (u.pathname === "/opencode/session") {
+      const onV2 = s.v2.has(slug);
+      if (u.pathname === "/experimental/engine-v2-preview/status") {
+        return json({ chatRouting: onV2 });
+      }
+      if (u.pathname === "/workspaces") return json({ activeId: "w1" });
+      if (onV2 && u.pathname === "/runtime/activity") {
+        return json({ verdict: "idle", connectedClients: 0 });
+      }
+      if (
+        u.pathname ===
+        (onV2 ? "/workspace/w1/opencode2/api/session" : "/opencode/session")
+      ) {
         const w = s.lastWork.get(slug);
         if (w === "down") return new Response("", { status: 503 });
         return json(w === undefined ? [] : [{ time: { updated: w } }]);
@@ -72,6 +86,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       await s.onProbe(slug);
       const a = s.probe.get(slug) ?? "idle";
       if (a === "unknown") return new Response("", { status: 503 });
+      if (onV2) return json({ v2: { verdict: a } });
       return json({ verdict: a, connectedClients: s.tabs.get(slug) ?? 0 });
     }) as typeof fetch;
     const deps: ServerDeps = makeTestDeps(
@@ -238,6 +253,43 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     await s.reaper.tick();
     expect(await mode(u)).toBe("suspended");
     expect((await audits(u)).at(-1)).toBe("workspace.suspended:idle");
+  });
+
+  test("v2 without a tab count gets the tab-open factor", async () => {
+    const s = await setup();
+    const u = await user();
+    s.v2.add(await readyWorkspace(s, u));
+    clock.advance(119 * MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("running");
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("suspended");
+  });
+
+  test("an unreadable v2 pod waits as long as an idle one", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    s.v2.add(slug);
+    s.probe.set(slug, "unknown");
+    clock.advance(119 * MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("running");
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("suspended");
+  });
+
+  test("a busy v2 pod is never idle-suspended", async () => {
+    const s = await setup();
+    const u = await user();
+    const slug = await readyWorkspace(s, u);
+    s.v2.add(slug);
+    s.probe.set(slug, "busy");
+    clock.advance(5 * HOUR);
+    await s.reaper.tick();
+    expect(await mode(u)).toBe("running");
   });
 
   test("a busy verdict is never idle-suspended", async () => {

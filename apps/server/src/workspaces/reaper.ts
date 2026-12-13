@@ -1,6 +1,11 @@
 import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
-import { type Activity, UNKNOWN, workspaceActivity } from "./activity.js";
+import {
+  type Activity,
+  tabOpen,
+  UNKNOWN,
+  workspaceActivity,
+} from "./activity.js";
 import type { WorkspaceKube } from "./kube.js";
 import { withUserLock } from "./lock.js";
 import { renderRoute } from "./render.js";
@@ -148,8 +153,10 @@ export function createReaper(
         .execute();
     }
     if (busy) return;
-    const factor =
-      activity.verdict === "unknown" ? 3 : activity.tabs > 0 ? 4 : 1;
+    const factor = Math.max(
+      activity.verdict === "unknown" ? 3 : 1,
+      tabOpen(activity) ? 4 : 1,
+    );
     if (now - seen >= row.idle_minutes * MIN * factor) {
       await svc.suspend(userId, "idle", row);
     }
