@@ -19,7 +19,7 @@ Infrastructure lives in a separate GitOps repo, `home-cluster`. It is deployed b
 
 ## Hard rules
 
-Each rule names what enforces it. A rule that is only written down is a candidate for enforcement.
+Each rule names what enforces it. A rule that is only written down is a candidate for enforcement. `guard.sh` and `settings.json` bind Claude Code sessions only; other agents have no such hook and keep those rules by hand.
 
 1. **Clean room.** Never open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or clone of it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`) at commit `cd51d80`, its public docs, and the copied parsers in `packages/contract`. If you have seen `ee/` code, say so and don't write the matching server code. *Enforced by: `.claude/hooks/guard.sh`, plus the repo-rules test against `ee/` references in code.*
 2. **No licence workarounds.** We don't run, patch or reimplement OpenWork EE/Den, and we never bypass licence or plan checks.
@@ -69,7 +69,6 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 ## Commands
 
-These exist once plan P0 lands:
 
 - `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`.
 - PostgreSQL tests: `TEST_PG_URL=postgres://… pnpm test`.

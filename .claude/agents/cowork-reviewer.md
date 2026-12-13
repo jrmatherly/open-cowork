@@ -35,7 +35,7 @@ Check, in this order, and report only real findings:
 Run the cheap checks yourself where they exist:
 - `pnpm -s lint`
 - `pnpm -s typecheck`
-- `pnpm -s test --filter <touched package>`
+- `pnpm -s test --filter <touched package>`, with `TEST_PG_URL=postgres://postgres:test@localhost:55460/postgres` when `docker ps` lists `ocw-pg-p2` (without it the PostgreSQL half of every suite is skipped; say so if you could not run it)
 - `.claude/hooks/guard.test.sh`
 
 Report a failing command with its output tail.
