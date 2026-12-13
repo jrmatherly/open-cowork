@@ -83,9 +83,10 @@ export async function createDesktopSession(
 }
 
 /**
- * The live session `token` names, refused off its host (`onItsHost`). A live use slides `expires_at` to now + 30
- * days and stamps `last_used_at`, at most once per `SLIDE_AFTER_MS`; a
- * workspace session slides to now + 12 h hourly, capped at 7 days from creation.
+ * The live session `token` names, refused off its host (`onItsHost`). A live
+ * use slides `expires_at` to now + 30 days and stamps `last_used_at`, at most
+ * once per `SLIDE_AFTER_MS`; a workspace session slides to now + 12 h hourly,
+ * capped at 7 days from creation.
  */
 export async function resolveDesktopSession(
   deps: Pick<ServerDeps, "db" | "now">,

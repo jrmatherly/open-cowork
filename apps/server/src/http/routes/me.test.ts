@@ -151,6 +151,30 @@ forEachServerEngine(
       expect((await json(bad)).error).toBe("invalid_request");
     });
 
+    test("active-organization records the org on a workspace session", async () => {
+      const ws = (
+        await createDesktopSession(deps, {
+          userId: U1,
+          orgId: deps.config.org.id,
+          via: "workspace",
+        })
+      ).token;
+      const { id } = await sessionRow(db, ws);
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ org_id: null })
+        .where("id", "=", id)
+        .execute();
+      const r = await request(app, "POST", "/v1/me/active-organization", {
+        host: PUBLIC,
+        bearer: ws,
+        body: { organizationId: "org_cowork" },
+        env: { wsOwner: U1 },
+      });
+      expect(r.status).toBe(200);
+      expect((await sessionRow(db, ws)).org_id).toBe("org_cowork");
+    });
+
     test("browser cookie works for /v1/me; a cookie write needs a same-site Origin", async () => {
       const me = await request(app, "GET", "/v1/me", { host: PUBLIC, cookie });
       expect((await json(me)).user.id).toBe(U1);
