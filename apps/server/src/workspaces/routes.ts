@@ -1,12 +1,35 @@
 import type { Config } from "@open-cowork/core";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { getCookie } from "hono/cookie";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { issueGrant, WEB_SCHEME } from "../desktop/handoff.js";
+import { clientIp } from "../http/client-ip.js";
 import { HttpError } from "../http/errors.js";
-import { isWorkspaceHost } from "../http/host.js";
+import { hostOf, isWorkspaceHost } from "../http/host.js";
 import { memberAccess } from "../http/member-access.js";
 import { notMemberPage } from "../http/pages.js";
+import { SAFE_METHODS } from "../http/principal.js";
+import { slidingWindow } from "../http/rate-limit.js";
+import { accessOf } from "../identity/access.js";
 import { workspaceApi } from "./api-routes.js";
-import { REFUSALS, refusalPage, WAIT_JS, waitPage } from "./wait-page.js";
+import { workspaceIdTokens } from "./id-token.js";
+import type { WorkspaceState } from "./service.js";
+import {
+  ENTER_JS,
+  enterPage,
+  REFUSALS,
+  refusalPage,
+  WAIT_JS,
+  waitPage,
+} from "./wait-page.js";
+
+const GRANT_LIMIT = 10;
+const GRANT_WINDOW_MS = 60_000;
+
+const SCRIPTS: Record<string, string> = {
+  "/_cowork/wait.js": WAIT_JS,
+  "/_cowork/enter.js": ENTER_JS,
+};
 
 const NOT_CONFIGURED = "workspaces_not_configured";
 
@@ -56,7 +79,9 @@ export function workspaceLauncherRoutes(deps: ServerDeps): Hono<AppEnv> {
         throw new HttpError(503, NOT_CONFIGURED);
       const { host, state } = await deps.workspaces.ensure(access.user.id);
       if (state === "revoked") return notMember(c, config);
-      return c.redirect(`${new URL(config.publicUrl).protocol}//${host}/`);
+      return c.redirect(
+        `${new URL(config.publicUrl).protocol}//${host}/_cowork/enter`,
+      );
     } catch (e) {
       return refusal(c, e);
     }
@@ -74,6 +99,38 @@ export function workspaceHostRoutes(
 ): MiddlewareHandler<AppEnv> {
   const { config } = deps;
   const maxRunning = config.workspaces?.maxRunning ?? 0;
+  const isOwner = workspaceIdTokens(deps);
+  const grantWait = slidingWindow(deps.now, GRANT_LIMIT, GRANT_WINDOW_MS);
+
+  const scheme = new URL(config.publicUrl).protocol;
+
+  /**
+   * `POST /_cowork/grant`: a `web` grant for the owner, proven by Envoy's ID token
+   * (port 8080 is reachable without Envoy, so the Host alone proves nothing).
+   */
+  async function grant(c: Context<AppEnv>, userId: string, origin: string) {
+    if (!(await isOwner(getCookie(c, "ws-id-token"), userId))) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    if ((await accessOf(deps.db, config, userId))?.isMember !== true) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+    const wait = grantWait(userId);
+    if (wait > 0) {
+      return c.json({ error: "rate_limited" }, 429, {
+        "retry-after": String(wait),
+      });
+    }
+    const token = await issueGrant(deps, {
+      userId,
+      scheme: WEB_SCHEME,
+      ip: clientIp(c, config),
+    });
+    return c.json({
+      url: `/den-auth?grant=${token}&denBaseUrl=${encodeURIComponent(origin)}`,
+    });
+  }
+
   return async (c, next) => {
     if (c.env?.wsOwner !== undefined) return next();
     const slug = isWorkspaceHost(c, config);
@@ -82,8 +139,9 @@ export function workspaceHostRoutes(
     const svc = deps.workspaces;
     if (svc === undefined) return c.json({ error: NOT_CONFIGURED }, 503);
     const get = c.req.method === "GET";
-    if (get && c.req.path === "/_cowork/wait.js") {
-      return c.body(WAIT_JS, 200, {
+    const script = get ? SCRIPTS[c.req.path] : undefined;
+    if (script !== undefined) {
+      return c.body(script, 200, {
         "cache-control": "no-cache",
         "content-type": "text/javascript; charset=utf-8",
       });
@@ -96,8 +154,24 @@ export function workspaceHostRoutes(
     if (get && (path === "/dashboard" || path.startsWith("/dashboard/"))) {
       return c.redirect(`${config.publicUrl}/home`);
     }
-    if (path.startsWith("/api/den/") || path.startsWith("/api/auth/")) {
-      return workspaceApi(c, app, userId);
+    const api = path.startsWith("/api/den/") || path.startsWith("/api/auth/");
+    const minting = c.req.method === "POST" && path === "/_cowork/grant";
+    if (api || minting) {
+      // The app-wide Origin check runs after this middleware; these writes must come from this host's page.
+      const origin = `${scheme}//${hostOf(c)}`;
+      if (
+        !SAFE_METHODS.has(c.req.method) &&
+        c.req.header("origin") !== origin
+      ) {
+        return c.json({ error: "bad_origin" }, 403);
+      }
+      return api ? workspaceApi(c, app, userId) : grant(c, userId, origin);
+    }
+    // `webAuth` and `webAuthReturn` (the web UI's own sign-in link) are never read.
+    let known: WorkspaceState | undefined;
+    if (get && (path === "/" || path === "/_cowork/enter")) {
+      known = await svc.status(userId);
+      if (known === "ready") return c.html(enterPage());
     }
 
     if (get && isVisit(c) && path !== "/_cowork/status") {
@@ -114,7 +188,7 @@ export function workspaceHostRoutes(
       }
     }
 
-    const state = await svc.status(userId);
+    const state = known ?? (await svc.status(userId));
     if (state === "revoked") return notMember(c, config);
     if (get && c.req.path === "/_cowork/status") return c.json({ state });
     const suspended = get && state !== "starting";

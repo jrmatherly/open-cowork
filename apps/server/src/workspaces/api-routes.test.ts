@@ -98,6 +98,7 @@ forEachServerEngine(
       ] as const) {
         const r = await den(method, path, {
           bearer,
+          headers: { origin: `https://${host}` },
           ...(method !== "GET" && { body: {} }),
         });
         expect([method, path, r.status]).toEqual([method, path, 404]);
@@ -150,10 +151,34 @@ forEachServerEngine(
         host,
         bearer,
         body: {},
+        headers: { origin: `https://${host}` },
       });
       expect(r.status).toBe(200);
       expect(await r.json()).toEqual({ success: true });
       expect((await den("GET", "/v1/me", { bearer })).status).toBe(401);
+    });
+
+    test("writes need the ws host's own Origin", async () => {
+      const grant = await mintGrant(deps, {
+        userId: owner,
+        orgId: "org_cowork",
+        scheme: "web",
+      });
+      for (const origin of ["https://evil.example.test", `http://${host}`]) {
+        const r = await den("POST", "/v1/auth/desktop-handoff/exchange", {
+          body: { grant },
+          headers: { origin },
+        });
+        expect([origin, r.status]).toEqual([origin, 403]);
+      }
+      // A bearer request sends no Origin.
+      const out = await request(app, "POST", "/api/auth/sign-out", {
+        host,
+        bearer,
+        body: {},
+      });
+      expect(out.status).toBe(403);
+      expect((await den("GET", "/v1/me", { bearer })).status).toBe(200);
     });
 
     test("other /api/auth paths are 404", async () => {
@@ -165,6 +190,7 @@ forEachServerEngine(
         const r = await request(app, method, path, {
           host,
           bearer,
+          headers: { origin: `https://${host}` },
           ...(method !== "GET" && { body: {} }),
         });
         expect([method, path, r.status]).toEqual([method, path, 404]);

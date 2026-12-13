@@ -13,7 +13,7 @@ import {
 import {
   exchangeGrant,
   isDesktopScheme,
-  mintGrant,
+  issueGrant,
   safeNext,
 } from "../../desktop/handoff.js";
 import { revokeDesktopSession } from "../../desktop/sessions.js";
@@ -34,39 +34,12 @@ import {
   tooManyAttemptsPage,
 } from "../pages.js";
 import { type Principal, requireDesktop } from "../principal.js";
+import { SWEEP_AT, slidingWindow } from "../rate-limit.js";
 
 const EXCHANGE_LIMIT = 20;
 // The only anonymous write; one person starting sign-in never needs more.
 const DEVICE_START_LIMIT = 10;
 const WINDOW_MS = 60_000;
-// Past this many tracked clients, stale ones are swept so the map cannot grow without bound.
-const SWEEP_AT = 10_000;
-
-/**
- * A sliding window per key. In memory, which holds because the server runs
- * as one replica. Returns the seconds to wait, or 0 when the hit is allowed.
- */
-function slidingWindow(now: () => number, limit: number, windowMs: number) {
-  const hits = new Map<string, number[]>();
-  return (key: string): number => {
-    const t = now();
-    if (hits.size > SWEEP_AT) {
-      for (const [k, list] of hits) {
-        if ((list.at(-1) ?? 0) <= t - windowMs) hits.delete(k);
-      }
-    }
-    const recent = (hits.get(key) ?? []).filter((h) => h > t - windowMs);
-    if (recent.length >= limit) {
-      hits.set(key, recent);
-      const oldest = recent[0] as number;
-      return Math.max(1, Math.ceil((oldest + windowMs - t) / 1000));
-    }
-    recent.push(t);
-    hits.set(key, recent);
-    return 0;
-  };
-}
-
 const GUESS_LIMIT = 10;
 const GUESS_WINDOW_MS = 10 * 60_000;
 
@@ -232,21 +205,11 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (access === "not_member")
       return c.html(notMemberPage(config.pocketId.usersGroup), 403);
     const userId = access.user.id;
-    const grant = await mintGrant(deps, {
+    const grant = await issueGrant(deps, {
       userId,
-      orgId: config.org.id,
       scheme,
+      ip: clientIp(c, config),
     });
-    const line = await withTx(deps.db, (t) =>
-      appendAudit(t, {
-        actorSub: userId,
-        actorKind: "user",
-        action: "desktop.grant.issued",
-        ip: clientIp(c, config),
-        result: "ok",
-      }),
-    );
-    deps.log(line);
     const link = `${scheme}://den-auth?grant=${grant}&denBaseUrl=${encodeURIComponent(config.publicUrl)}`;
     // The page carries the grant; a link followed from it must not send it on.
     c.header("referrer-policy", "no-referrer");

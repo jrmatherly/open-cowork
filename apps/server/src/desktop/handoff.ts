@@ -1,4 +1,10 @@
-import { hashToken, mintToken, withTx } from "@open-cowork/core";
+import {
+  appendAudit,
+  hashToken,
+  mintToken,
+  type Tx,
+  withTx,
+} from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import { createDesktopSession, onItsHost } from "./sessions.js";
 
@@ -26,10 +32,11 @@ export async function mintGrant(
     orgId: string;
     scheme: DesktopScheme | typeof WEB_SCHEME;
   },
+  trx?: Tx,
 ): Promise<string> {
   const now = deps.now();
   const { token, sha256 } = mintToken("grant");
-  await deps.db.kysely
+  await (trx ?? deps.db.kysely)
     .insertInto("app.handoff_grants")
     .values({
       sha256,
@@ -40,6 +47,36 @@ export async function mintGrant(
       expires_at: new Date(now + GRANT_TTL_MS),
     })
     .execute();
+  return token;
+}
+
+/** Mints a grant for `userId` in the org and audits it in the same transaction. */
+export async function issueGrant(
+  deps: Pick<ServerDeps, "db" | "now" | "config" | "log">,
+  opts: {
+    userId: string;
+    scheme: DesktopScheme | typeof WEB_SCHEME;
+    ip: string | undefined;
+  },
+): Promise<string> {
+  const { userId, scheme, ip } = opts;
+  const { token, line } = await withTx(deps.db, async (t) => {
+    const token = await mintGrant(
+      deps,
+      { userId, orgId: deps.config.org.id, scheme },
+      t,
+    );
+    const line = await appendAudit(t, {
+      actorSub: userId,
+      actorKind: "user",
+      action: "desktop.grant.issued",
+      ip,
+      result: "ok",
+      after: { scheme },
+    });
+    return { token, line };
+  });
+  deps.log(line);
   return token;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { SLOW, WAIT_JS } from "./wait-page.js";
+import { ENTER_FAILED, ENTER_JS, SLOW, WAIT_JS } from "./wait-page.js";
 
 /** Runs WAIT_JS against fakes; `step()` fires the next pending timer and settles its promises. */
 function run(
@@ -14,7 +14,7 @@ function run(
   const store = new Map<string, string>();
   if (opts.lastReload !== undefined)
     store.set("cowork-wait-reload", String(opts.lastReload));
-  const out = { reloads: 0, fetches: 0, note, store };
+  const out = { reloads: 0, fetches: 0, note, store, replaced: [] as string[] };
   const now = opts.clock ?? (() => 1_000_000);
   new Function(
     "document",
@@ -27,7 +27,10 @@ function run(
   )(
     { getElementById: () => note },
     () => answers[out.fetches++]?.() ?? new Promise(() => {}),
-    { reload: () => out.reloads++ },
+    {
+      reload: () => out.reloads++,
+      replace: (u: string) => out.replaced.push(u),
+    },
     (fn: () => unknown) => timers.push(fn),
     {
       getItem: (k: string) => store.get(k) ?? null,
@@ -70,10 +73,11 @@ describe("wait.js", () => {
     expect(w.out.reloads).toBe(0);
   });
 
-  test("reloads on ready and on a failed fetch", async () => {
+  test("ready goes to enter; a failed fetch reloads", async () => {
     const ready = run([json({ state: "ready" })]);
     await ready.step();
-    expect(ready.out.reloads).toBe(1);
+    expect(ready.out.replaced).toEqual(["/_cowork/enter"]);
+    expect(ready.out.reloads).toBe(0);
     const failed = run([() => Promise.reject(new TypeError("blocked"))]);
     await failed.step();
     expect(failed.out.reloads).toBe(1);
@@ -110,5 +114,86 @@ describe("wait.js", () => {
     await w.step();
     expect(w.out.reloads).toBe(1);
     expect(w.out.fetches).toBe(0);
+  });
+});
+
+/** Runs ENTER_JS against fakes; resolves once the script has settled. */
+async function enter(answer: () => Promise<Response>, reloadedBefore = false) {
+  const note = { textContent: "" };
+  const store = new Map<string, string>();
+  if (reloadedBefore) store.set("cowork-enter-reload", "1");
+  const out = {
+    note,
+    store,
+    reloads: 0,
+    replaced: [] as string[],
+    calls: [] as [string, RequestInit][],
+  };
+  await new Function(
+    "document",
+    "fetch",
+    "location",
+    "sessionStorage",
+    `return ${ENTER_JS.replace('"use strict";', "").trim()}`,
+  )(
+    { getElementById: () => note },
+    (url: string, init: RequestInit) => {
+      out.calls.push([url, init]);
+      return answer();
+    },
+    {
+      reload: () => out.reloads++,
+      replace: (u: string) => out.replaced.push(u),
+    },
+    {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    },
+  );
+  return out;
+}
+
+const plain401 = () =>
+  Promise.resolve(
+    new Response("Unauthorized", {
+      status: 401,
+      headers: { "content-type": "text/plain" },
+    }),
+  );
+
+describe("enter.js", () => {
+  test("follows the grant url", async () => {
+    const url = "/den-auth?grant=ocw_g_x&denBaseUrl=https%3A%2F%2Fws-a.test";
+    const e = await enter(json({ url }), true);
+    expect(e.calls).toEqual([
+      ["/_cowork/grant", { method: "POST", credentials: "same-origin" }],
+    ]);
+    expect(e.replaced).toEqual([url]);
+    expect(e.store.has("cowork-enter-reload")).toBe(false);
+  });
+
+  test("shows the error on failure", async () => {
+    for (const answer of [
+      json({ error: "unauthorized" }, 401),
+      json({ error: "forbidden" }, 403),
+      json({ url: "https://evil.example.test/" }),
+      () => Promise.reject(new TypeError("blocked")),
+    ]) {
+      const e = await enter(answer);
+      expect(e.note.textContent).toBe(ENTER_FAILED);
+      expect(e.replaced).toEqual([]);
+      expect(e.reloads).toBe(0);
+    }
+  });
+
+  test("reloads once on a gateway 401", async () => {
+    const first = await enter(plain401);
+    expect(first.reloads).toBe(1);
+    expect(first.note.textContent).toBe("");
+    const second = await enter(plain401, true);
+    expect(second.reloads).toBe(0);
+    expect(second.note.textContent).toBe(ENTER_FAILED);
+    expect(second.store.has("cowork-enter-reload")).toBe(false);
   });
 });

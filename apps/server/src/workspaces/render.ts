@@ -65,6 +65,8 @@ const LAUNCHER_PATHS = [
   { type: "PathPrefix", value: "/api/den/" },
   { type: "PathPrefix", value: "/api/auth/" },
   { type: "PathPrefix", value: "/dashboard" },
+  // The enter page signs the web UI in; the client's own "Sign in" goes to `/?webAuth=1…`.
+  { type: "Exact", value: "/" },
 ] as const;
 
 const nameOf = (i: WorkspaceInput) => workspaceName(i.slug);

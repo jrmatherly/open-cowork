@@ -81,7 +81,7 @@ export const WAIT_JS = `"use strict";
     }
     const { state } = await res.json().catch(() => ({}));
     if (state === "ready") {
-      location.reload();
+      location.replace("/_cowork/enter");
       return;
     }
     // An error body (a cluster read failed) may pass; three in a row will not.
@@ -98,5 +98,51 @@ export const WAIT_JS = `"use strict";
   }
   if (note?.dataset.state === "full") setTimeout(() => location.reload(), 60_000);
   else setTimeout(poll, 2_000);
+})();
+`;
+
+/** Shown on a ready workspace's `/` and `/_cowork/enter`; enter.js signs the web UI in. */
+export const enterPage = () =>
+  layout(
+    "Opening your workspace",
+    html`<h1>Opening your workspace</h1>
+<p id="enter">Signing you in…</p>
+<p><a href="/_cowork/logout">Sign out</a></p>
+<script src="/_cowork/enter.js"></script>`,
+  );
+
+export const ENTER_FAILED = "Couldn't sign you in. Reload to try again.";
+
+// Served from /_cowork/enter.js. Mints a web grant and hands it to the web UI's own /den-auth link.
+export const ENTER_JS = `"use strict";
+(async () => {
+  const note = document.getElementById("enter");
+  const RELOADED = "cowork-enter-reload";
+  const reloadedBefore = sessionStorage.getItem(RELOADED) !== null;
+  sessionStorage.removeItem(RELOADED);
+  let res;
+  try {
+    res = await fetch("/_cowork/grant", { method: "POST", credentials: "same-origin" });
+  } catch {
+    note.textContent = ${JSON.stringify(ENTER_FAILED)};
+    return;
+  }
+  if (res.ok) {
+    const { url } = await res.json().catch(() => ({}));
+    if (typeof url === "string" && url.startsWith("/den-auth?")) {
+      location.replace(url);
+      return;
+    }
+  } else if (
+    res.status === 401 &&
+    !(res.headers.get("content-type") ?? "").startsWith("application/json") &&
+    !reloadedBefore
+  ) {
+    // The gateway's sign-in expired (its 401 is plain text): a top-level load signs in again. Twice in a row is something else.
+    sessionStorage.setItem(RELOADED, "1");
+    location.reload();
+    return;
+  }
+  note.textContent = ${JSON.stringify(ENTER_FAILED)};
 })();
 `;

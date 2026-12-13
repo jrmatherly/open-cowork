@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { parseDenAuthDeepLink } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
-import { expect, test, vi } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
 import { HttpError } from "../http/errors.js";
 import {
@@ -8,17 +9,30 @@ import {
   SeatLimitError,
   UpstreamUnavailable,
 } from "../models/errors.js";
-import { PUBLIC, seedUser, U1, U2, U3 } from "../testing/identity.js";
+import { testIdTokens } from "../testing/id-tokens.js";
+import {
+  lastAudit,
+  PUBLIC,
+  seedUser,
+  U1,
+  U2,
+  U3,
+} from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import { fakeKube, fakeModels } from "../testing/workspaces.js";
 import { slugFor } from "./render.js";
 import { createWorkspaceService, type WorkspaceService } from "./service.js";
-import { SLOW, WAIT_JS } from "./wait-page.js";
+import { ENTER_JS, SLOW, WAIT_JS } from "./wait-page.js";
 
 forEachServerEngine(
   "workspace routes",
   ({ db, deps: kitDeps, app: kitApp, clock, idp }) => {
+    let tokens: Awaited<ReturnType<typeof testIdTokens>>;
+    beforeAll(async () => {
+      tokens = await testIdTokens();
+    });
+
     function setup(
       o: {
         admit?: () => Promise<"ok" | "full">;
@@ -37,7 +51,10 @@ forEachServerEngine(
         {
           now: clock.now,
           models: o.noModels ? undefined : p5.models,
-          fetch: (async () => new Response("{}")) as typeof fetch,
+          fetch: (async (url: string | URL) =>
+            String(url).endsWith("/.well-known/jwks.json")
+              ? tokens.fetch(url)
+              : new Response("{}")) as typeof fetch,
         },
       );
       let svc: WorkspaceService | undefined;
@@ -97,7 +114,9 @@ forEachServerEngine(
       const cookie = await signIn(U1);
       const r = await request(s.app, "GET", "/workspace", { cookie });
       expect(r.status).toBe(302);
-      expect(r.headers.get("location")).toBe(`https://ws-${slugFor(U1)}.test/`);
+      expect(r.headers.get("location")).toBe(
+        `https://ws-${slugFor(U1)}.test/_cowork/enter`,
+      );
       expect((await wsRowOf(U1))?.mode).toBe("running");
     });
 
@@ -361,7 +380,9 @@ forEachServerEngine(
       expect(WAIT_JS).toMatch(/"full"[\s\S]*location\.reload\(\)[\s\S]*60_000/);
       expect(WAIT_JS).toMatch(/catch \{[\s\S]*?location\.reload\(\)/);
       expect(WAIT_JS).toMatch(/application\/json[\s\S]*?location\.reload\(\)/);
-      expect(WAIT_JS).toMatch(/"ready"[\s\S]*?location\.reload\(\)/);
+      expect(WAIT_JS).toMatch(
+        /"ready"[\s\S]*?location\.replace\("\/_cowork\/enter"\)/,
+      );
     });
 
     test("ws host never reaches /api/auth, /auth/sign-in, /device, /v1/me, /admin, /.well-known/opencode or /cli", async () => {
@@ -405,6 +426,177 @@ forEachServerEngine(
       });
       expect(r.status).toBe(503);
       expect(await r.json()).toEqual({ error: "workspace_starting" });
+    });
+
+    /** A member whose workspace is running and Ready; returns its ws host and origin. */
+    async function ready(s: ReturnType<typeof setup>) {
+      const id = randomUUID();
+      await seedUser(db, id);
+      await s.svc?.ensure(id);
+      s.kube.markReady(slugFor(id));
+      await vi.waitFor(() =>
+        expect(s.kube.routes.get(slugFor(id))).toBe("sandbox"),
+      );
+      vi.mocked(s.svc?.resume)?.mockClear();
+      const host = `ws-${slugFor(id)}.test`;
+      return { id, host, origin: `https://${host}` };
+    }
+
+    /** Envoy's `ws-id-token` cookie for `sub`, signed with the key the fake JWKS serves. */
+    const idToken = async (
+      sub: string,
+      aud = testWorkspacesConfig.oidcClientId,
+    ) =>
+      `ws-id-token=${await tokens.sign({
+        sub,
+        aud,
+        iss: kitDeps.config.pocketId.issuer,
+        now: clock.now(),
+      })}`;
+
+    test("root and enter serve the enter page when ready", async () => {
+      const s = setup();
+      const { host } = await ready(s);
+      for (const [path, headers] of [
+        ["/", nav],
+        ["/_cowork/enter", nav],
+        ["/", { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" }],
+      ] as const) {
+        const r = await request(s.app, "GET", path, { host, headers });
+        expect(r.status, path).toBe(200);
+        expect(r.headers.get("cache-control")).toBe("no-store");
+        const body = await r.text();
+        expect(body).toContain('<script src="/_cowork/enter.js">');
+        expect(body.match(/<script(?![^>]*\ssrc=)/g)).toBeNull();
+      }
+      expect(s.svc?.resume).not.toHaveBeenCalled();
+    });
+
+    test("root shows the wait page when suspended", async () => {
+      const s = setup();
+      const { host } = await suspended(s);
+      const r = await request(s.app, "GET", "/", { host, headers: nav });
+      expect(r.status).toBe(200);
+      expect(await r.text()).toContain('<script src="/_cowork/wait.js">');
+      expect(s.svc?.resume).toHaveBeenCalledTimes(1);
+    });
+
+    test("root ignores webAuthReturn", async () => {
+      const s = setup();
+      const { host } = await ready(s);
+      const r = await request(
+        s.app,
+        "GET",
+        "/?webAuth=1&webAuthReturn=https://evil.example.test",
+        { host, headers: nav },
+      );
+      expect(r.status).toBe(200);
+      expect(r.headers.get("location")).toBeNull();
+      expect(await r.text()).toContain('<script src="/_cowork/enter.js">');
+    });
+
+    test("enter.js is served as a script with no-cache", async () => {
+      const s = setup();
+      const { host } = await ready(s);
+      const r = await request(s.app, "GET", "/_cowork/enter.js", { host });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toMatch(/^text\/javascript/);
+      expect(r.headers.get("cache-control")).toBe("no-cache");
+      expect(await r.text()).toBe(ENTER_JS);
+    });
+
+    test("grant returns a link the client parses", async () => {
+      const s = setup();
+      const { id, host, origin } = await ready(s);
+      const r = await request(s.app, "POST", "/_cowork/grant", {
+        host,
+        cookie: await idToken(id),
+      });
+      expect(r.status).toBe(200);
+      const { url } = (await r.json()) as { url: string };
+      expect(url.startsWith("/den-auth?grant=ocw_g_")).toBe(true);
+      const link = parseDenAuthDeepLink(`${origin}${url}`);
+      expect(link?.grant).toMatch(/^ocw_g_/);
+      expect(link?.denBaseUrl).toBe(origin);
+      const row = await db.kysely
+        .selectFrom("app.handoff_grants")
+        .select(["user_id", "desktop_scheme"])
+        .where("user_id", "=", id)
+        .executeTakeFirst();
+      expect(row).toEqual({ user_id: id, desktop_scheme: "web" });
+      expect(await lastAudit(db)).toMatchObject({
+        action: "desktop.grant.issued",
+        actorSub: id,
+        after: { scheme: "web" },
+      });
+    });
+
+    test("grant without a valid id token is 401", async () => {
+      const s = setup();
+      const { id, host } = await ready(s);
+      for (const cookie of [
+        undefined,
+        await idToken(randomUUID()),
+        await idToken(id, "open-cowork"),
+      ]) {
+        const r = await request(s.app, "POST", "/_cowork/grant", {
+          host,
+          ...(cookie !== undefined && { cookie }),
+        });
+        expect(r.status).toBe(401);
+      }
+    });
+
+    test("grant without or with a foreign Origin is 403", async () => {
+      const s = setup();
+      const { id, host } = await ready(s);
+      const cookie = await idToken(id);
+      for (const origin of [
+        "https://evil.example.test",
+        "https://cowork.test",
+        `http://${host}`,
+        "null",
+      ]) {
+        const r = await request(s.app, "POST", "/_cowork/grant", {
+          host,
+          cookie,
+          headers: { origin },
+        });
+        expect([origin, r.status]).toEqual([origin, 403]);
+      }
+      // No Origin at all: a bearer request sends none.
+      const r = await request(s.app, "POST", "/_cowork/grant", {
+        host,
+        cookie,
+        bearer: "x",
+      });
+      expect(r.status).toBe(403);
+    });
+
+    test("grant is 403 for a revoked member", async () => {
+      const s = setup();
+      const { id, host } = await ready(s);
+      await db.kysely
+        .deleteFrom("app.user_groups")
+        .where("user_id", "=", id)
+        .execute();
+      const r = await request(s.app, "POST", "/_cowork/grant", {
+        host,
+        cookie: await idToken(id),
+      });
+      expect(r.status).toBe(403);
+    });
+
+    test("grant is rate-limited", async () => {
+      const s = setup();
+      const { id, host } = await ready(s);
+      const cookie = await idToken(id);
+      const post = () =>
+        request(s.app, "POST", "/_cowork/grant", { host, cookie });
+      for (let i = 0; i < 10; i++) expect((await post()).status).toBe(200);
+      expect((await post()).status).toBe(429);
+      clock.advance(60_001);
+      expect((await post()).status).toBe(200);
     });
 
     test("/_cowork/status is only served for ws-* hosts", async () => {

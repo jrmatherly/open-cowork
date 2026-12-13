@@ -272,6 +272,7 @@ test("route sends our paths to the launcher on both backends", () => {
         { type: "PathPrefix", value: "/api/den/" },
         { type: "PathPrefix", value: "/api/auth/" },
         { type: "PathPrefix", value: "/dashboard" },
+        { type: "Exact", value: "/" },
       ].map((path) => ({
         matches: [{ path }],
         backendRefs: [

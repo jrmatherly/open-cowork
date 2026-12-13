@@ -38,7 +38,7 @@ const MESSAGES: Record<SessionCode, string> = {
 const ended = (code: SessionCode) =>
   new HttpError(401, SESSION_CODES[code], MESSAGES[code]);
 
-const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+export const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export const BEARER = /^Bearer (.+)$/i;
 
