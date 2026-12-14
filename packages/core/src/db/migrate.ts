@@ -43,6 +43,7 @@ export const migrations: readonly Migration[] = [
   ["0012_provider_scope_override", providerScopeOverride.up],
   // new code: P4 follow-up, the scopes each connect requested (stale-scope check).
   ["0013_upstream_requested_scopes", upstreamRequestedScopes.up],
+  // new code: P7 workspace sessions, and the audit-fix cleanup.
   ["0014_workspace_sessions", workspaceSessions.up],
   ["0015_audit_cleanup", auditCleanup.up],
 ];

@@ -311,6 +311,7 @@ export async function run(): Promise<void> {
     stopKeepAlive();
     stopReconciler();
     stopAutomations();
+    // new code: the usage drain gets the same grace as the reaper.
     const usageStopped = Promise.race([
       stopUsage(),
       new Promise((r) => setTimeout(r, STOP_GRACE_MS).unref()),
