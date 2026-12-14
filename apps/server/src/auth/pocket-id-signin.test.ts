@@ -84,6 +84,71 @@ forEachServerEngine(
       expect(await (await get(PUBLIC)).json()).toBeNull();
     });
 
+    test("unused auth endpoints answer 404; get-session and sign-out still work", async () => {
+      const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      const signedIn = { host: PUBLIC, cookie: cookie ?? "" };
+      // Each with its own method: a wrong-method request 404s already.
+      const get = [
+        "/list-sessions",
+        "/list-accounts",
+        "/account-info",
+        "/verify-email",
+        "/error",
+        "/delete-user/callback",
+      ];
+      const post = [
+        "/sign-up/email",
+        "/sign-in/email",
+        "/reset-password",
+        "/verify-password",
+        "/send-verification-email",
+        "/change-email",
+        "/change-password",
+        "/update-session",
+        "/update-user",
+        "/delete-user",
+        "/request-password-reset",
+        "/revoke-session",
+        "/revoke-sessions",
+        "/revoke-other-sessions",
+        "/link-social",
+        "/unlink-account",
+        "/refresh-token",
+        "/get-access-token",
+      ];
+      const answered: string[] = [];
+      for (const [method, paths] of [
+        ["GET", get],
+        ["POST", post],
+      ] as const) {
+        for (const p of paths) {
+          const r = await request(app, method, `/api/auth${p}`, {
+            ...signedIn,
+            ...(method === "POST" && { body: {} }),
+          });
+          if (r.status !== 404) answered.push(`${method} ${p} ${r.status}`);
+        }
+      }
+      expect(answered).toEqual([]);
+
+      const session = await request(
+        app,
+        "GET",
+        "/api/auth/get-session",
+        signedIn,
+      );
+      expect(await session.json()).toMatchObject({
+        user: { email: "a@x.test" },
+      });
+      const before = await authSessions(db);
+      const out = await request(app, "POST", "/api/auth/sign-out", {
+        ...signedIn,
+        body: {},
+      });
+      expect(out.status).toBe(200);
+      expect(await authSessions(db)).toBe(before - 1);
+    });
+
     test("a returning member who lost cowork_users is not_member and gets no session", async () => {
       await runLogin(app, idp, { host: PUBLIC, sub: U1 });
       const u1 = idp.users.find((u) => u.sub === U1);

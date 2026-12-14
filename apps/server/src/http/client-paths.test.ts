@@ -31,6 +31,7 @@ const TOLERATED = new Set([
 const UNSERVED = new Set([
   "POST /api/auth/email-otp/send-verification-otp", // sign-in is Pocket ID OIDC; no email OTP
   "POST /api/auth/email-otp/verify-email",
+  "POST /api/auth/sign-in/email", // email sign-in is not offered; Pocket ID only
   "GET /v1/apps",
   "GET /v1/apps/:p",
   "POST /v1/apps/:p/dashboard",
