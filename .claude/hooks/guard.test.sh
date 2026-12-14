@@ -72,6 +72,9 @@ check 2 '{"tool_name":"Bash","tool_input":{"command":"git add -f docs/superpower
 check 2 '{"tool_name":"Bash","tool_input":{"command":"git -C . add --force research"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"git add -Af"}}'
 check 0 '{"tool_name":"Bash","tool_input":{"command":"git add -A && git commit -m \"feat: x\""}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"GIT add -f docs/superpowers/HANDOFF.md"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git add --forc research"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"git add -A\ngit commit -F msg.txt"}}'
 # AI-OS-MultiUser read-only
 check 2 '{"tool_name":"Edit","tool_input":{"file_path":"/Users/x/dev/AI-OS-MutliUser/package.json"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"cd ~/dev/AI-OS-MutliUser && pnpm install"}}'
@@ -81,12 +84,16 @@ check 0 '{"tool_name":"Bash","tool_input":{"command":"cp ~/dev/AI-OS-MutliUser/t
 check 2 '{"tool_name":"Bash","tool_input":{"command":"echo hi > ~/dev/AI-OS-MutliUser/x"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"cp ./x ~/dev/AI-OS-MutliUser/x"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"echo y | tee ~/dev/AI-OS-MutliUser/x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"cd ~/dev/ai-os-mutliuser && pnpm install"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"echo hi > ~/dev/AI-OS-MUTLIUSER/x"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"cat ~/dev/ai-os-mutliuser/LICENSE"}}'
 # Writes stay in this repo
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"/Users/x/dev/home-cluster/template/x.j2"}}'
 check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$P"'/apps/server/src/x.ts"}}'
 check 0 '{"tool_name":"Write","tool_input":{"file_path":"apps/server/src/x.ts"}}'
 check 0 '{"tool_name":"Write","scratchpad_dir":"/tmp/scratch","tool_input":{"file_path":"/tmp/scratch/a.md"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$P"'/../evil.ts"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"../evil.ts"}}'
 
 [[ $fail -eq 0 ]] && echo "guard.test.sh: all cases pass"
 exit $fail

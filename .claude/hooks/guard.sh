@@ -26,8 +26,8 @@ case "$tool" in
     if [[ "$tool" =~ ^(Edit|Write|NotebookEdit)$ ]]; then
       [[ "$path" == *AI-OS-MutliUser* || "$path" == *AI-OS-MultiUser* ]] \
         && block "AI-OS-MultiUser is read-only. Copy the file into this repo with a header and a NOTICE row (skill copy-from-aios)"
-      [[ "$path" == *"/../"* ]] && block "path traversal in $path"
       [[ "$path" != /* ]] && path="$project/$path"
+      [[ "$path" == *"/../"* ]] && block "path traversal in $path"
       [[ "$path" == "$project"/* || ( -n "$scratch" && "$path" == "$scratch"/* ) ]] \
         || block "this session writes only inside $project. Do home-cluster work in a session opened in ~/dev/home-cluster"
     fi
@@ -42,14 +42,16 @@ case "$tool" in
     re_op="(^|[;&|(\`[:space:]/\\\"'])[oO][pP][\"']?${flags}[[:space:]]+[\"']?(read|inject|run|(item|document)[\"']?${flags}[[:space:]]+[\"']?get)([^[:alnum:]_-]|\$)"
     [[ "$cmd" =~ $re_op ]] \
       && block "1Password secret reads are owner-only (Jason runs). Describe the step for the owner instead"
-    re_git_force='git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]]+[^;&|]*)?[[:space:]](-f|--force|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'
+    re_git_force='[gG][iI][tT]([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]]+[^;&|]*)?[[:space:]](-f|--f[orce]*|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'
     [[ "$cmd" =~ $re_git_force ]] \
       && block "git add -f bypasses .gitignore; docs/superpowers/ and research/ must stay local. Add the files without -f"
-    aios='AI-OS-Mu(lti|tli)User'
+    # Case-insensitive disk: match the folder and the commands in any case.
+    lc=$(tr '[:upper:]' '[:lower:]' <<<"$cmd")
+    aios='ai-os-mu(lti|tli)user'
     re_aios_after="$aios.*(>|tee|sed[[:space:]]+-i|rm[[:space:]]|pnpm|npm|npx|git[[:space:]]+(commit|checkout|reset|push|stash|clean))"
     re_aios_redirect="(>|tee[[:space:]])[^;&|]*$aios"
     re_aios_dest="(cp|mv|rsync|install|ln)[[:space:]][^;&|]*[[:space:]][^[:space:];&|]*${aios}[^[:space:];&|]*[[:space:]]*($|[;&|])"
-    [[ "$cmd" =~ $re_aios_after || "$cmd" =~ $re_aios_redirect || "$cmd" =~ $re_aios_dest ]] \
+    [[ "$lc" =~ $re_aios_after || "$lc" =~ $re_aios_redirect || "$lc" =~ $re_aios_dest ]] \
       && block "AI-OS-MultiUser is read-only: no writes, installs, scripts or git changes there"
     ;;
 esac
