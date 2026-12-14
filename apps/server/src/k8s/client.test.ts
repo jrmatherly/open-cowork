@@ -159,4 +159,7 @@ test("a response that stalls after its headers gives up", async () => {
   await bounded(() =>
     workspaceKubeFrom(kubeApis(kc, 100).objects, "ns").getSandbox("half"),
   );
+  expect(seen.map((r) => r.path)).toContain(
+    "/apis/agents.x-k8s.io/v1beta1/namespaces/ns/sandboxes/half",
+  );
 });

@@ -56,28 +56,29 @@ export async function auditedWrite<T>(
       return [value, await appendAudit(trx, { ...event, result: "ok" })];
     });
   } catch (e) {
+    const error = e instanceof HttpError ? e.code : "internal_error";
+    const intended = event.after;
+    const kept =
+      intended !== null &&
+      typeof intended === "object" &&
+      !Array.isArray(intended)
+        ? intended
+        : {};
+    const writeError = (after: Record<string, unknown>) =>
+      withTx(deps.db, (trx) =>
+        appendAudit(trx, { ...event, after, result: "error" }),
+      );
     let line: string;
     try {
-      const intended = event.after;
-      const kept =
-        intended !== null &&
-        typeof intended === "object" &&
-        !Array.isArray(intended)
-          ? intended
-          : {};
-      line = await withTx(deps.db, (trx) =>
-        appendAudit(trx, {
-          ...event,
-          after: {
-            ...kept,
-            error: e instanceof HttpError ? e.code : "internal_error",
-          },
-          result: "error",
-        }),
-      );
+      line = await writeError({ ...kept, error });
     } catch {
-      // The caller still gets fn's error (a 409 stays a 409); the log says the row is missing.
-      line = `audit_write_failed action=${event.action}`;
+      try {
+        // The intended after may not serialise (a BigInt); the error row matters more than it.
+        line = await writeError({ error });
+      } catch {
+        // The caller still gets fn's error (a 409 stays a 409); the log says the row is missing.
+        line = `audit_write_failed action=${event.action}`;
+      }
     }
     deps.log(line);
     throw e;

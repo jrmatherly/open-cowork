@@ -801,8 +801,10 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
   async function staleKey(s: ReturnType<typeof setup>, u: string) {
     vi.spyOn(s.kube, "deletePod").mockRejectedValueOnce(new Error("down"));
     onKeyChanged(s.svc, s.deps.log)({ userId: u, reason: "rotated" });
-    await vi.waitFor(() =>
-      expect(s.log).toContain("error: workspace key-changed rotated Error"),
+    await vi.waitFor(
+      () =>
+        expect(s.log).toContain("error: workspace key-changed rotated Error"),
+      { timeout: 5_000 },
     );
   }
 

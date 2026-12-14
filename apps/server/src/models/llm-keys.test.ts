@@ -393,15 +393,14 @@ forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {
     await seedDefaults(a);
     const { svc, cpa } = service(a);
     const hold = holdAdds(cpa);
-    const before = hold.count();
     const calls = users.map((u) => svc.ensureKey(u));
     try {
       await vi.waitFor(
-        () => expect(hold.count() - before).toBeGreaterThanOrEqual(PUSH_LIMIT),
+        () => expect(hold.count()).toBeGreaterThanOrEqual(PUSH_LIMIT),
         { timeout: 10_000 },
       );
       await new Promise((r) => setTimeout(r, 300));
-      expect(hold.count() - before).toBe(PUSH_LIMIT);
+      expect(hold.count()).toBe(PUSH_LIMIT);
     } finally {
       hold.release();
     }
@@ -413,6 +412,47 @@ forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {
       .execute();
     expect(rows).toHaveLength(PUSH_LIMIT + 1);
     expect(rows.every((r) => r.pushed_at !== null)).toBe(true);
+  }, 30_000);
+
+  test("cap: a push that fails frees its slot for a queued key", async () => {
+    const users = [U1, U2, U3, U4, U5].slice(0, PUSH_LIMIT + 1);
+    for (const u of users) await seedUser(a, u);
+    await seedDefaults(a);
+    const { svc, cpa } = service(a);
+    const hold = holdAdds(cpa);
+    const held = cpa.addKeys;
+    const failGate = Promise.withResolvers<void>();
+    let first = true;
+    cpa.addKeys = async (keys) => {
+      if (!first) return held(keys);
+      first = false;
+      await failGate.promise;
+      throw new UpstreamUnavailable();
+    };
+    const settled = Promise.allSettled(users.map((u) => svc.ensureKey(u)));
+    try {
+      // The failing push never reaches hold, so hold sees the other cap-1 pushes.
+      await vi.waitFor(() => expect(hold.count()).toBe(PUSH_LIMIT - 1), {
+        timeout: 10_000,
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(hold.count()).toBe(PUSH_LIMIT - 1);
+      failGate.resolve();
+      await vi.waitFor(() => expect(hold.count()).toBe(PUSH_LIMIT), {
+        timeout: 5_000,
+      });
+    } finally {
+      failGate.resolve();
+      hold.release();
+    }
+    const results = await settled;
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    const rows = await a.kysely
+      .selectFrom("app.llm_keys")
+      .select("pushed_at")
+      .where("status", "=", "active")
+      .execute();
+    expect(rows.filter((r) => r.pushed_at !== null)).toHaveLength(PUSH_LIMIT);
   }, 30_000);
 
   test("cap: rotate pushes even when the cap is full", async () => {

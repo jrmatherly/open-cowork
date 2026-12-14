@@ -118,8 +118,34 @@ forEachServerEngine("adminWrite", ({ deps, db }) => {
       code: "name_taken",
     });
     expect((await lastAudit(db))?.after).toEqual({ error: "name_taken" });
+    await expect(
+      auditedWrite(deps, { ...base, after: ["a"] }, fail),
+    ).rejects.toMatchObject({ code: "name_taken" });
+    expect((await lastAudit(db))?.after).toEqual({ error: "name_taken" });
     await expect(auditedWrite(deps, base, fail)).rejects.toMatchObject({
       code: "name_taken",
+    });
+    expect((await lastAudit(db))?.after).toEqual({ error: "name_taken" });
+  });
+
+  test("an unwritable intended after still leaves an error row", async () => {
+    await expect(
+      auditedWrite(
+        deps,
+        {
+          actorSub: U1,
+          actorKind: "user",
+          action: "admin.test.bigafter",
+          after: { n: 1n },
+        },
+        async () => {
+          throw new HttpError(409, "name_taken");
+        },
+      ),
+    ).rejects.toMatchObject({ code: "name_taken" });
+    expect(await lastAudit(db)).toMatchObject({
+      action: "admin.test.bigafter",
+      result: "error",
     });
     expect((await lastAudit(db))?.after).toEqual({ error: "name_taken" });
   });
