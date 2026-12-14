@@ -15,7 +15,12 @@ import { forEachServerEngine } from "../testing/kit.js";
 import { fakeBilling, fakeCpa } from "../testing/models.js";
 import { UpstreamUnavailable } from "./errors.js";
 import { callerScope } from "./key-material.js";
-import { LlmKeyService, lookupModelKey, SeatGate } from "./llm-keys.js";
+import {
+  keyLabel,
+  LlmKeyService,
+  lookupModelKey,
+  SeatGate,
+} from "./llm-keys.js";
 
 const U6 = "00000000-0000-4000-8000-000000000006";
 const ADMIN = { kind: "user" as const, userId: U2, isAdmin: true };
@@ -153,6 +158,31 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect(cpa.keys).not.toContain(oldKey);
     expect(billing.unbound).toContain(callerScope(oldKey));
     expect(changed).toEqual([]);
+  });
+
+  test("a minted key is labelled with its owner", async () => {
+    const { svc, cpa, billing } = await setup();
+    const owner = keyLabel({ id: U1, email: `${U1}@x.test` });
+    await svc.ensureKey(U1);
+    expect(billing.labels[callerScope(cpa.keys[0] ?? "")]).toBe(owner);
+    await svc.rotate(U1, ADMIN);
+    expect(billing.labels[callerScope(cpa.keys[0] ?? "")]).toBe(owner);
+  });
+
+  test("a failed label does not fail the push", async () => {
+    const { svc, cpa, billing, lines } = await setup();
+    billing.setLabel = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await svc.ensureKey(U1);
+    const row = (await liveRows())[0];
+    expect(row?.pushed_at).not.toBeNull();
+    expect(cpa.keys).toHaveLength(1);
+    expect(billing.bindings[row?.caller_scope ?? ""]?.planId).toBe(
+      "plan-default",
+    );
+    expect(lines).toContain("warn: key label failed");
+    expect(lines.some((l) => l.includes("@"))).toBe(false);
   });
 
   test("revoke removes the key from CPA and marks the row revoked", async () => {
@@ -303,6 +333,20 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     const audit = await lastAuditOf(db, "model_key.revoke");
     expect(audit).toMatchObject({ actorSub: null, actorKind: "system" });
   });
+});
+
+test("keyLabel is the email, or the user id when the email is over 64 characters", () => {
+  expect(keyLabel({ id: U1, email: "ann@example.test" })).toBe(
+    "ann@example.test",
+  );
+  const long = `${"a".repeat(52)}@example.test`;
+  expect(long).toHaveLength(65);
+  expect(keyLabel({ id: U1, email: long })).toBe(U1);
+  expect(keyLabel({ id: U1, email: long.slice(1) })).toBe(long.slice(1));
+  expect(keyLabel({ id: U1, email: " ann@example.test " })).toBe(
+    "ann@example.test",
+  );
+  expect(keyLabel({ id: U1, email: "  " })).toBe(U1);
 });
 
 forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {

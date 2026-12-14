@@ -64,9 +64,10 @@ export function fakeCpa(): CpaKeysPort & {
   });
 }
 
-/** cpa-key-billing in memory: bindings by caller scope, plans, key rows and prices. Set `fail` to make every call throw it. */
+/** cpa-key-billing in memory: bindings and labels by caller scope, plans, key rows and prices. Set `fail` to make every call throw it. */
 export function fakeBilling(): BillingClient & {
   bindings: Record<string, { planId: string; concurrency: number }>;
+  labels: Record<string, string>;
   plans: Record<string, PlanRow>;
   synced: string[][];
   unbound: string[];
@@ -81,6 +82,7 @@ export function fakeBilling(): BillingClient & {
   let n = 0;
   const state = {
     bindings: {} as Record<string, { planId: string; concurrency: number }>,
+    labels: {} as Record<string, string>,
     plans: {} as Record<string, PlanRow>,
     synced: [] as string[][],
     unbound: [] as string[],
@@ -141,11 +143,16 @@ export function fakeBilling(): BillingClient & {
       state.unbound.push(scope);
       delete state.bindings[scope];
     },
+    async setLabel(scope: string, label: string) {
+      call();
+      state.labels[scope] = label;
+    },
     async listKeys(): Promise<KeyRow[]> {
       call();
       if (state.keyRows !== null) return state.keyRows;
       return Object.entries(state.bindings).map(([scope, b]) => ({
         scope,
+        label: state.labels[scope],
         in_config: true,
         plan_id: b.planId,
         concurrency_limit: b.concurrency,

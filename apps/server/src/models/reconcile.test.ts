@@ -192,6 +192,34 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     expect(lines.some((l) => l.startsWith("error: reconcile row"))).toBe(true);
   });
 
+  test("the reconciler labels an unlabelled live key", async () => {
+    const { deps, billing, scopeOf } = await setupWithUsers([U1]);
+    const scope = await scopeOf(U1);
+    billing.labels = {};
+    const labelled: string[] = [];
+    const setLabel = billing.setLabel;
+    billing.setLabel = async (s, l) => {
+      labelled.push(s);
+      await setLabel(s, l);
+    };
+    expect((await reconcileOnce(deps)).rebound).toBe(0);
+    expect(billing.labels[scope]).toBe(`${U1}@x.test`);
+    expect(labelled).toEqual([scope]);
+    await reconcileOnce(deps);
+    expect(labelled).toEqual([scope]);
+  });
+
+  test("a failed label is a warning, not a row error", async () => {
+    const { deps, billing } = await setupWithUsers([U1]);
+    billing.labels = {};
+    billing.setLabel = async () => {
+      throw new UpstreamUnavailable();
+    };
+    const lines: string[] = [];
+    await reconcileOnce({ ...deps, log: (l) => lines.push(l) });
+    expect(lines).toEqual(["warn: key label failed"]);
+  });
+
   test("a plugin that lost its state gets a sync before the keys are bound again", async () => {
     const { deps, billing } = await setupWithUsers([U1, U2]);
     const syncs = billing.synced.length;

@@ -43,6 +43,14 @@ export type KeyBillingPort = {
   bindPlan(scope: string, planId: string): Promise<void>;
   setConcurrency(scope: string, limit: number): Promise<void>;
   unbind(scope: string): Promise<void>;
+  setLabel(scope: string, label: string): Promise<void>;
+};
+
+/** The owner as the billing plugin shows a key: the email, or the user id when the email is blank or too long. */
+export const keyLabel = (user: { id: string; email: string }): string => {
+  // Trimmed because the plugin stores labels trimmed and drops empty ones; the reconciler compares.
+  const email = user.email.trim();
+  return email !== "" && email.length <= 64 ? email : user.id;
 };
 
 /** The plugin client as the rest of the server uses it; `KeyBillingClient` is the real one, `fakeBilling` the test one. */
@@ -294,6 +302,11 @@ export class LlmKeyService {
         .executeTakeFirstOrThrow();
       if (row.pushed_at !== null || row.status === "revoked") return;
       const key = await openKey(row, row.user_id, this.options.keyring);
+      const { email } = await trx
+        .selectFrom("app.users")
+        .select("email")
+        .where("id", "=", row.user_id)
+        .executeTakeFirstOrThrow();
       try {
         const plan = await planRow(trx, row.user_id);
         if (plan?.kb_plan_id == null) throw new BudgetNotConfigured();
@@ -307,6 +320,10 @@ export class LlmKeyService {
           scope,
           plan.concurrency ?? CONCURRENCY_DEFAULT,
         );
+        // Best-effort: the reconciler retries a missing label.
+        await billing
+          .setLabel(scope, keyLabel({ id: row.user_id, email }))
+          .catch(() => log("warn: key label failed"));
       } catch (e) {
         // The plugin leaves an unbound key unlimited, so it must not stay in CPA.
         await cpa

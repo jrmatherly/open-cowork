@@ -120,6 +120,10 @@ export class KeyBillingClient implements KeyBillingPort {
     });
   }
 
+  async setLabel(scope: string, label: string): Promise<void> {
+    await this.send("POST", "/keys/label", { scope, label });
+  }
+
   async listKeys(): Promise<KeyRow[]> {
     return (
       (await cpaJson<{ keys?: KeyRow[] }>(await this.send("GET", "/keys")))

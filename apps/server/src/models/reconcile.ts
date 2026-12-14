@@ -2,7 +2,7 @@ import { hashToken, parseToken } from "@open-cowork/core";
 import { CpaAuthFailed, UpstreamUnavailable } from "./errors.js";
 import type { KeyRow } from "./key-billing-client.js";
 import { callerScope, openKey } from "./key-material.js";
-import { CONCURRENCY_DEFAULT } from "./llm-keys.js";
+import { CONCURRENCY_DEFAULT, keyLabel } from "./llm-keys.js";
 import { ensurePlans, type ModelsDeps } from "./plans.js";
 
 export type ReconcileResult = {
@@ -12,10 +12,12 @@ export type ReconcileResult = {
   plansRecreated: number;
 };
 
-/** The plan and concurrency each user's key should carry: their override, else the default. */
+type Desired = { planId: string; concurrency: number; label: string };
+
+/** The plan, concurrency and label each user's key should carry: their override, else the default. */
 async function desiredBindings(
   deps: ModelsDeps,
-): Promise<Map<string, { planId: string; concurrency: number }>> {
+): Promise<Map<string, Desired>> {
   const rows = await deps.db.kysely
     .selectFrom("app.budgets")
     .select(["scope", "subject", "kb_plan_id", "concurrency"])
@@ -25,19 +27,21 @@ async function desiredBindings(
   const def = rows.find(
     (r) => r.scope === "org" && r.subject === deps.config.org.id,
   );
-  const out = new Map<string, { planId: string; concurrency: number }>();
+  const out = new Map<string, Desired>();
   const users = await deps.db.kysely
     .selectFrom("app.llm_keys")
-    .select("user_id")
-    .where("status", "=", "active")
+    .innerJoin("app.users", "app.users.id", "app.llm_keys.user_id")
+    .select(["app.llm_keys.user_id", "app.users.email"])
+    .where("app.llm_keys.status", "=", "active")
     .execute();
-  for (const { user_id } of users) {
+  for (const { user_id, email } of users) {
     const own = rows.find((r) => r.scope === "user" && r.subject === user_id);
     const planId = own?.kb_plan_id ?? def?.kb_plan_id;
     if (planId == null) continue;
     out.set(user_id, {
       planId,
       concurrency: own?.concurrency ?? def?.concurrency ?? CONCURRENCY_DEFAULT,
+      label: keyLabel({ id: user_id, email }),
     });
   }
   return out;
@@ -145,17 +149,20 @@ export async function reconcileOnce(
         if (row.caller_scope === null || w === undefined) continue;
         const scope = row.caller_scope;
         const has = bound.get(scope);
-        if (
-          has?.plan_id === w.planId &&
-          has?.concurrency_limit === w.concurrency
-        )
-          continue;
+        const bind =
+          has?.plan_id !== w.planId || has?.concurrency_limit !== w.concurrency;
+        if (!bind && has?.label === w.label) continue;
         await perRow(row.id, async () => {
           if (has?.plan_id !== w.planId)
             await billing.bindPlan(scope, w.planId);
           if (has?.concurrency_limit !== w.concurrency)
             await billing.setConcurrency(scope, w.concurrency);
-          r.rebound += 1;
+          if (bind) r.rebound += 1;
+          if (has?.label !== w.label)
+            await billing.setLabel(scope, w.label).catch((e: unknown) => {
+              if (e instanceof CpaAuthFailed) throw e;
+              deps.log("warn: key label failed");
+            });
         });
       }
     } catch (e) {

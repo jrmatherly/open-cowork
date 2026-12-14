@@ -100,6 +100,18 @@ test("bind, unbind and concurrency bodies", async () => {
   expect(fake.lastBody("/keys/unbind")).toEqual({ scope: "s1" });
 });
 
+test("setLabel posts {scope, label} to /keys/label", async () => {
+  const fake = fakeCpaHttp();
+  await new KeyBillingClient({ ...opts, fetch: fake.fetch }).setLabel(
+    "s1",
+    "ann@example.test",
+  );
+  expect(fake.lastBody("/keys/label")).toEqual({
+    scope: "s1",
+    label: "ann@example.test",
+  });
+});
+
 test("listPrices asks for the named models in batches and reads a bare array", async () => {
   const fake = fakeCpaHttp();
   const ids = Array.from({ length: 120 }, (_, i) => `m${i}`);
