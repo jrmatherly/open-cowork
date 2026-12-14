@@ -47,7 +47,10 @@ const WEBSEARCH_KEY = "websearch-server.js";
 export const ORG_SKILLS_MOUNT = "/opt/org-skills";
 export const orgSkillsDir = (path: string) =>
   `${ORG_SKILLS_MOUNT}/repo/${path}`;
-/** openwork-server lists skills from `.claude/skills` in the workspace's ancestors (Settings > Library); the engine never reads it. */
+/**
+ * openwork-server lists skills from `.claude/skills` in the workspace's ancestors (Settings > Library); the engine never reads it.
+ * The workspace image's `skill-read-only` edit (images/workspace/patch-web-ui.mjs) and test.sh name the same path.
+ */
 export const ORG_SKILLS_LIBRARY_MOUNT = "/.claude/skills";
 
 /**
