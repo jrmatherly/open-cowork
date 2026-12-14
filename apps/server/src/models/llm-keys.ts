@@ -388,10 +388,11 @@ export class LlmKeyService {
       });
     });
     this.options.log(line);
-    await this.finishPush(fresh);
-    // The reconciler removes a revoked key still in CPA if this step fails.
-    await this.options.cpa.removeKeys([oldKey]);
-    await this.options.billing.unbind(old.caller_scope ?? callerScope(oldKey));
+    try {
+      await this.finishPush(fresh);
+    } finally {
+      await this.removeFromCpa(oldKey, old.caller_scope);
+    }
     this.emit({ userId, reason: "rotated" });
     return { llmKeyId: fresh };
   }
@@ -419,20 +420,24 @@ export class LlmKeyService {
       });
     });
     this.options.log(line);
-    // The row is revoked; the reconciler removes a key left in CPA on its next pass.
-    for (const step of [
-      () => this.options.cpa.removeKeys([key]),
-      () => this.options.billing.unbind(row.caller_scope ?? callerScope(key)),
-    ]) {
-      try {
-        await step();
-      } catch (e) {
-        this.options.log(
-          `warn: model key revoke left CPA behind (${e instanceof Error ? e.name : "error"})`,
-        );
-      }
-    }
+    await this.removeFromCpa(key, row.caller_scope);
     this.emit({ userId, reason: "revoked" });
+  }
+
+  /** For a revoked row; the reconciler removes a key left in CPA on its next pass. */
+  private async removeFromCpa(
+    key: string,
+    scope: string | null,
+  ): Promise<void> {
+    try {
+      await this.options.cpa.removeKeys([key]);
+      // An unbound key has no plan limits, so it stays bound while it is still in CPA.
+      await this.options.billing.unbind(scope ?? callerScope(key));
+    } catch (e) {
+      this.options.log(
+        `warn: model key removal left CPA behind (${e instanceof Error ? e.name : "error"})`,
+      );
+    }
   }
 
   private emit(payload: KeyChanged): void {

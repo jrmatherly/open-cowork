@@ -139,6 +139,22 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect((await lastAuditOf(db, "model_key.rotate"))?.actorSub).toBe(U2);
   });
 
+  test("a failed push during rotate still removes the old key from CPA", async () => {
+    const { svc, cpa, billing, events } = await setup();
+    await svc.ensureKey(U1);
+    const oldKey = cpa.keys[0] ?? "";
+    expect(oldKey).toMatch(/^ocw_k_/);
+    const changed: unknown[] = [];
+    events.on("key-changed", (p) => changed.push(p));
+    cpa.addKeys = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await expect(svc.rotate(U1, ADMIN)).rejects.toMatchObject({ status: 503 });
+    expect(cpa.keys).not.toContain(oldKey);
+    expect(billing.unbound).toContain(callerScope(oldKey));
+    expect(changed).toEqual([]);
+  });
+
   test("revoke removes the key from CPA and marks the row revoked", async () => {
     const { svc, cpa, billing, events } = await setup();
     await svc.ensureKey(U1);
@@ -156,13 +172,13 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect((await seen)[0]).toEqual({ userId: U1, reason: "revoked" });
   });
 
-  test("revoke still unbinds the plugin scope when CPA removal fails", async () => {
+  test("revoke keeps the plugin scope bound while CPA removal fails", async () => {
     const { svc, cpa, billing } = await setup();
     await svc.ensureKey(U1);
     const scope = callerScope(cpa.keys[0] ?? "");
     cpa.fail = new UpstreamUnavailable();
     await svc.revoke(U1, ADMIN);
-    expect(billing.unbound).toContain(scope);
+    expect(billing.unbound).not.toContain(scope);
   });
 
   test("a CPA failure leaves pushed_at null and the key row in place", async () => {
