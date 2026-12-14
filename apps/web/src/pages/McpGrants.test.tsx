@@ -65,6 +65,10 @@ const VERSIONS = {
   versions: [version(6, "applied"), version(5, "superseded")],
 };
 const USERS = { users: [{ id: "u2", email: "bea@x.test" }], next: null };
+const GROUPS = {
+  groups: [{ name: "cowork_eng", friendlyName: "Engineering", members: 1 }],
+};
+const AUTOMATIONS = { automations: [{ id: "a1", name: "Nightly digest" }] };
 
 const accepted = () =>
   Response.json({ versionId: 7, status: "pending" }, { status: 202 });
@@ -77,6 +81,8 @@ function page(more: Record<string, unknown> = {}) {
     "GET /api/admin/mcp/backends": BACKENDS,
     "GET /api/admin/mcp/policy/versions": VERSIONS,
     "GET /api/admin/users": USERS,
+    "GET /api/admin/groups": GROUPS,
+    "GET /api/admin/automations": AUTOMATIONS,
     ...more,
   });
 }
@@ -307,9 +313,13 @@ it("Grants page runs test-as-user (draft) and shows decision", async () => {
     annotations: {},
     version: "draft",
   });
-  const result = form(c, "Test as user")?.querySelector("output")?.textContent;
-  expect(result).toContain("allow");
-  expect(result).toContain("grant-g1");
+  const f = form(c, "Test as user") as HTMLFormElement;
+  expect(f.querySelector("output")?.textContent).toBe(
+    "Allowed for bea@x.test on context7 / resolve-library-id",
+  );
+  expect([...f.querySelectorAll(".hint")].at(-1)?.textContent).toBe(
+    "Decision allow; policies grant-g1",
+  );
 });
 
 it("a form's error shows inside that form", async () => {
@@ -653,7 +663,7 @@ it("Preview and Test as user do not reload the page", async () => {
   field(c, "Test as user", "tool").value = "resolve-library-id";
   await act(async () => button(c, "Test").click());
   expect(form(c, "Test as user")?.querySelector("output")?.textContent).toBe(
-    "deny",
+    "Denied for bea@x.test on context7 / resolve-library-id",
   );
   expect(loads()).toBe(before);
 });
@@ -679,4 +689,172 @@ it("the allow-list form adds an automation permit", async () => {
     actions: ["call"],
     conditions: { clientKind: "automation" },
   });
+});
+
+const GITHUB = {
+  "GET /api/admin/mcp/backends": {
+    backends: [{ ...backend("github"), title: "GitHub" }],
+  },
+  "GET /api/admin/users": {
+    users: [{ id: "u3", email: "a@example.com" }],
+    next: null,
+  },
+};
+const grantPost = (calls: Request[]) =>
+  calls.find(
+    (r) => r.method === "POST" && r.url.endsWith("/mcp/grants"),
+  ) as Request;
+const dryRunPost = (calls: Request[]) =>
+  calls.find((r) => r.url.endsWith("/dry-run")) as Request;
+const options = (el: Element | null | undefined) =>
+  [...(el?.querySelectorAll("option") ?? [])].map((o) => ({
+    value: o.value,
+    text: o.textContent,
+  }));
+async function test(c: HTMLElement, backendId: string, tool: string) {
+  field(c, "Test as user", "backend").value = backendId;
+  field(c, "Test as user", "tool").value = tool;
+  await act(async () => button(c, "Test").click());
+  return form(c, "Test as user") as HTMLFormElement;
+}
+
+it("the subject list offers users and groups", async () => {
+  page();
+  const c = await at("/admin/mcp");
+  const input = field(c, "Add a grant", "subject");
+  expect(options(input.list).map((o) => o.value)).toEqual([
+    "bea@x.test",
+    "cowork_eng",
+  ]);
+});
+
+it("a typed email outside the list is still sent", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g7" }, { status: 201 }),
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Add a grant", "subjectType").value = "user";
+  field(c, "Add a grant", "subject").value = "zed@x.test";
+  await act(async () => button(c, "Add grant").click());
+  expect((await grantPost(calls).json()).subject).toBe("zed@x.test");
+});
+
+it("backends are listed by title and sent by id", async () => {
+  const calls = page({
+    ...GITHUB,
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g7" }, { status: 201 }),
+  });
+  const c = await at("/admin/mcp");
+  expect(options(field(c, "Add a grant", "backend"))).toEqual([
+    { value: "github", text: "GitHub" },
+  ]);
+  field(c, "Add a grant", "subject").value = "cowork_eng";
+  await act(async () => button(c, "Add grant").click());
+  expect((await grantPost(calls).json()).backend).toBe("github");
+});
+
+it("the automation is chosen by name and sent by id", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/policy/dry-run": { decision: "deny", policyIds: [] },
+  });
+  const c = await at("/admin/mcp");
+  const select = field(c, "Test as user", "automationId");
+  expect(options(select)).toEqual([
+    { value: "", text: "None" },
+    { value: "a1", text: "Nightly digest" },
+  ]);
+  field(c, "Test as user", "clientKind").value = "automation";
+  select.value = "a1";
+  await test(c, "context7", "resolve-library-id");
+  expect((await dryRunPost(calls).json()).automationId).toBe("a1");
+});
+
+it("the grant body's shape is unchanged", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g7" }, { status: 201 }),
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Add a grant", "subject").value = "cowork_eng";
+  field(c, "Add a grant", "backend").value = "context7";
+  field(c, "Add a grant", "tool").value = "query-docs";
+  await act(async () => button(c, "Add grant").click());
+  expect(await grantPost(calls).json()).toEqual({
+    subjectType: "group",
+    subject: "cowork_eng",
+    backend: "context7",
+    tool: "query-docs",
+    effect: "permit",
+    actions: ["call"],
+    conditions: {},
+  });
+});
+
+it("an allow reads as a sentence", async () => {
+  page({
+    ...GITHUB,
+    "POST /api/admin/mcp/policy/dry-run": {
+      decision: "allow",
+      policyIds: ["grant-g1"],
+    },
+  });
+  const c = await at("/admin/mcp");
+  const f = await test(c, "github", "create_issue");
+  expect(f.querySelector("output")?.textContent).toBe(
+    "Allowed for a@example.com on GitHub / create_issue",
+  );
+  expect([...f.querySelectorAll(".hint")].at(-1)?.textContent).toContain(
+    "grant-g1",
+  );
+});
+
+it("a deny reads as a sentence", async () => {
+  page({
+    ...GITHUB,
+    "POST /api/admin/mcp/policy/dry-run": { decision: "deny", policyIds: [] },
+  });
+  const c = await at("/admin/mcp");
+  const f = await test(c, "github", "create_issue");
+  expect(f.querySelector("output")?.textContent).toBe(
+    "Denied for a@example.com on GitHub / create_issue",
+  );
+});
+
+it("a composite tool reads without a backend", async () => {
+  page({
+    ...GITHUB,
+    "POST /api/admin/mcp/policy/dry-run": {
+      decision: "allow",
+      policyIds: ["builtin-composite"],
+    },
+  });
+  const c = await at("/admin/mcp");
+  const f = await test(c, "", "search_capabilities");
+  expect(f.querySelector("output")?.textContent).toBe(
+    "Allowed for a@example.com on search_capabilities",
+  );
+});
+
+it("automations off leaves the form usable", async () => {
+  const calls = page({
+    "GET /api/admin/automations": () =>
+      refuse(503, "automations_not_configured"),
+    "GET /api/admin/groups": () => refuse(502, "pocket_id_unavailable"),
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g7" }, { status: 201 }),
+  });
+  const c = await at("/admin/mcp");
+  expect(alertText(c)).toEqual([]);
+  expect(options(field(c, "Test as user", "automationId"))).toEqual([
+    { value: "", text: "None" },
+  ]);
+  expect(
+    options(field(c, "Add a grant", "subject").list).map((o) => o.value),
+  ).toEqual(["bea@x.test"]);
+  field(c, "Add a grant", "subject").value = "cowork_eng";
+  await act(async () => button(c, "Add grant").click());
+  expect(grantPost(calls)).toBeDefined();
+  expect(statusText(c)).toContain("Grant added. Publish to apply it.");
 });

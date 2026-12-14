@@ -50,6 +50,7 @@ type Preview = {
   diff: { added: string[]; removed: string[] };
 };
 type DryRun = { decision: "allow" | "deny"; policyIds: string[] };
+type TestResult = DryRun & { sentence: string };
 type Outcome = { role: "status" | "alert"; text: string };
 type Where = "page" | "grant" | "allow" | "test";
 
@@ -119,6 +120,10 @@ export function McpGrants() {
   const [backends, setBackends] = useState<Backend[] | null>(null);
   const [versions, setVersions] = useState<PolicyVersionView[]>([]);
   const [users, setUsers] = useState<{ id: string; email: string }[]>([]);
+  const [groups, setGroups] = useState<{ name: string }[]>([]);
+  const [automations, setAutomations] = useState<
+    { id: string; name: string }[]
+  >([]);
   const [disconnected, setDisconnected] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [failure, setFailure] = useState<{
@@ -131,19 +136,24 @@ export function McpGrants() {
   const [running, setRunning] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [dryRun, setDryRun] = useState<DryRun | null>(null);
+  const [dryRun, setDryRun] = useState<TestResult | null>(null);
   const [everyone, setEveryone] = useState(false);
 
   // Only the newest load may write state; an older answer arriving late is dropped.
   const latest = useRef(0);
   const load = useCallback(async () => {
     const mine = ++latest.current;
-    const [g, b, v, u] = await Promise.allSettled([
+    const [g, b, v, u, gr, au] = await Promise.allSettled([
       api<{ grants: Grant[] }>("/api/admin/mcp/grants"),
       api<{ backends: Backend[] }>("/api/admin/mcp/backends"),
       api<{ versions: PolicyVersionView[] }>("/api/admin/mcp/policy/versions"),
       // shortcut: the first page (50) of the directory only; add search when orgs outgrow it.
       api<{ users: { id: string; email: string }[] }>("/api/admin/users"),
+      // Optional: automations answer 503 unless configured; either failing only shortens a list.
+      api<{ groups: { name: string }[] }>("/api/admin/groups"),
+      api<{ automations: { id: string; name: string }[] }>(
+        "/api/admin/automations",
+      ),
     ]);
     if (mine !== latest.current) return;
     const failed = [g, b, v, u].flatMap((r) =>
@@ -158,6 +168,8 @@ export function McpGrants() {
     if (g.status === "fulfilled") setGrants(g.value.grants);
     if (b.status === "fulfilled") setBackends(b.value.backends);
     if (u.status === "fulfilled") setUsers(u.value.users);
+    if (gr.status === "fulfilled") setGroups(gr.value.groups);
+    if (au.status === "fulfilled") setAutomations(au.value.automations);
     if (v.status === "fulfilled") {
       setVersions(v.value.versions);
       const pending = v.value.versions.find((x) => x.status === "pending");
@@ -364,22 +376,26 @@ export function McpGrants() {
       });
     }
     const automationId = text(f, "automationId");
+    const userId = text(f, "userId");
+    const subject = users.find((u) => u.id === userId)?.email ?? userId;
+    const title = backends?.find((b) => b.id === backend)?.title ?? backend;
+    const on = backend === null ? tool : `${title} / ${tool}`;
     setDryRun(null);
     void act(
       async () => {
-        setDryRun(
-          await post<DryRun>("/api/admin/mcp/policy/dry-run", {
-            userId: text(f, "userId"),
-            clientKind: text(f, "clientKind"),
-            ...(automationId !== "" && { automationId }),
-            backend,
-            tool,
-            action: text(f, "action"),
-            annotations:
-              f.get("readOnlyHint") !== null ? { readOnlyHint: true } : {},
-            version: "draft",
-          }),
-        );
+        const r = await post<DryRun>("/api/admin/mcp/policy/dry-run", {
+          userId,
+          clientKind: text(f, "clientKind"),
+          ...(automationId !== "" && { automationId }),
+          backend,
+          tool,
+          action: text(f, "action"),
+          annotations:
+            f.get("readOnlyHint") !== null ? { readOnlyHint: true } : {},
+          version: "draft",
+        });
+        const verdict = r.decision === "allow" ? "Allowed" : "Denied";
+        setDryRun({ ...r, sentence: `${verdict} for ${subject} on ${on}` });
         return null;
       },
       { reload: false, where: "test" },
@@ -400,7 +416,7 @@ export function McpGrants() {
   const locked = busy || running !== null;
   const backendOptions = (backends ?? []).map((b) => (
     <option key={b.id} value={b.id}>
-      {b.id}
+      {b.title}
     </option>
   ));
   const kindOptions = CLIENT_KINDS.map((k) => (
@@ -533,7 +549,15 @@ export function McpGrants() {
               </label>
               <label>
                 Group name or user email
-                <input name="subject" disabled={everyone} />
+                <input name="subject" list="mcp-subjects" disabled={everyone} />
+                <datalist id="mcp-subjects">
+                  {users.map((u) => (
+                    <option key={`u:${u.id}`} value={u.email} />
+                  ))}
+                  {groups.map((g) => (
+                    <option key={`g:${g.name}`} value={g.name} />
+                  ))}
+                </datalist>
               </label>
               <label>
                 Backend
@@ -737,8 +761,15 @@ export function McpGrants() {
                 </select>
               </label>
               <label>
-                Automation ID (automation only)
-                <input name="automationId" />
+                Automation (automation only)
+                <select name="automationId" defaultValue="">
+                  <option value="">None</option>
+                  {automations.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label>
                 Backend
@@ -767,11 +798,15 @@ export function McpGrants() {
                 Test
               </button>
               {dryRun !== null && (
-                <output>
-                  {dryRun.decision}
-                  {dryRun.policyIds.length > 0 &&
-                    ` (${dryRun.policyIds.join(", ")})`}
-                </output>
+                <>
+                  <p>
+                    <output>{dryRun.sentence}</output>
+                  </p>
+                  <p className="hint">
+                    Decision {dryRun.decision}; policies{" "}
+                    {dryRun.policyIds.join(", ") || "none"}
+                  </p>
+                </>
               )}
             </fieldset>
           </form>
