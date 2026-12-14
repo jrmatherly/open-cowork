@@ -309,6 +309,13 @@ api http://localhost:8787/experimental/engine-v2-preview/status |
   jq -e '.chatRouting == true and .version == "'"$v2ver"'" and .binSource == "env"'
 id=$(api http://localhost:8787/workspaces | jq -er .activeId)
 v2=http://localhost:8787/workspace/$id/opencode2
+# The idle v1 engine starts on the same rendered config, 2.x's plugins and websearch keys included: its /config
+# answers with the org's provider and without those keys.
+v1_config() { api "http://localhost:8787/workspace/$id/opencode/config" >/dev/null 2>&1; }
+poll 30 v1_config || { docker logs ws 2>&1 | tail -40 >&2; exit 1; }
+api "http://localhost:8787/workspace/$id/opencode/config" |
+  jq -e '.provider["ocw-llms"] != null and ((has("plugins") or has("websearch")) | not)' ||
+  { api "http://localhost:8787/workspace/$id/opencode/config" >&2; exit 1; }
 # Only the org's provider and tools server, whatever the project config adds. Wait for the lists to fill,
 # then assert once: polling the assertion itself would pass a provider that leaked briefly at start.
 # (One run in six once read the provider list early; the response was not captured.)

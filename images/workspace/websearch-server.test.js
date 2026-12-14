@@ -43,29 +43,46 @@ export default {
     // timeoutMs is for tests; each step gets its own, so a hung tool still leaves time for the next.
     const { mcpUrl, token, tools, timeoutMs = 20_000 } = ctx.options;
     let nextId = 0;
-    let connected = false;
-    let session;
+    // The session id (undefined for a stateless server), one promise shared by concurrent callers.
+    let connection;
     let listed;
 
     const bearer = async () =>
       token.file ? (await readFile(token.file, "utf8")).trim() : (process.env[token.env] ?? "");
 
-    const post = async (message, signal) => {
+    const post = async (message, session, signal) => {
       const headers = {
         authorization: "Bearer " + (await bearer()),
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
       };
       if (session) headers["mcp-session-id"] = session;
-      return fetch(mcpUrl, { method: "POST", headers, body: JSON.stringify(message), signal });
+      // redirect "error": the bearer token goes to mcpUrl and nowhere else.
+      return fetch(mcpUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(message),
+        signal,
+        redirect: "error",
+      });
     };
 
     // The answer to request id, from a JSON body or an SSE stream that may carry other messages first.
     const answer = async (res, id, label) => {
       if (!res.ok) throw new Error(label + ": HTTP " + res.status);
       const body = await res.text();
+      // SSE: events end at a blank line; an event's data lines join with "\n".
       const messages = (res.headers.get("content-type") ?? "").includes("text/event-stream")
-        ? body.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5))
+        ? body
+            .replace(/\r\n?/g, "\n")
+            .split("\n\n")
+            .map((event) =>
+              event
+                .split("\n")
+                .filter((l) => l.startsWith("data:"))
+                .map((l) => l.slice(l.startsWith("data: ") ? 6 : 5))
+                .join("\n"),
+            )
         : [body];
       for (const raw of messages) {
         let m;
@@ -81,8 +98,9 @@ export default {
       throw new Error(label + ": no answer");
     };
 
-    const initialize = async (signal) => {
-      session = undefined;
+    // Shared by every waiting caller, so it runs on its own timeout, not one caller's signal.
+    const initialize = async () => {
+      const signal = AbortSignal.timeout(timeoutMs);
       const id = ++nextId;
       const res = await post(
         {
@@ -95,22 +113,43 @@ export default {
             clientInfo: { name: "cowork-websearch", version: "1" },
           },
         },
+        undefined,
         signal,
       );
       await answer(res, id, "initialize");
-      session = res.headers.get("mcp-session-id") ?? undefined;
-      const sent = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
+      const session = res.headers.get("mcp-session-id") ?? undefined;
+      const sent = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, session, signal);
       if (!sent.ok) throw new Error("notifications/initialized: HTTP " + sent.status);
-      connected = true;
+      return session;
+    };
+
+    const connect = () => {
+      if (!connection) {
+        const started = initialize().catch((error) => {
+          if (connection === started) connection = undefined;
+          throw error;
+        });
+        connection = started;
+      }
+      return connection;
     };
 
     const rpc = async (method, params, signal, retried = false) => {
-      if (!connected) await initialize(signal);
+      const used = connect();
+      // The shared initialize ignores this caller's signal, so its wait honours it here.
+      const session = await Promise.race([
+        used,
+        new Promise((_, reject) => {
+          if (signal.aborted) reject(signal.reason);
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+      ]);
       const id = ++nextId;
-      const res = await post({ jsonrpc: "2.0", id, method, params }, signal);
-      // A server that dropped the session answers 404; start a new one, once.
-      if (res.status === 404 && session && !retried) {
-        connected = false;
+      const res = await post({ jsonrpc: "2.0", id, method, params }, session, signal);
+      // A server that lost the session (a restart answers 404 or 400) needs a new one; retry once.
+      if (!res.ok && session && !retried) {
+        await res.body?.cancel();
+        if (connection === used) connection = undefined;
         return rpc(method, params, signal, true);
       }
       return answer(res, id, method);

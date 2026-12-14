@@ -41,9 +41,13 @@ type Seen = {
 };
 
 /**
- * A streamable-HTTP MCP server like vMCP: a session from `initialize`, 404 for an unknown
- * session, and the tools it lists answered with the fixtures, or as failed when named in `fail`,
- * empty when named in `empty`, never when named in `hang`.
+ * A streamable-HTTP MCP server like vMCP: a session from `initialize`, `unknownSession` (404) for
+ * a session it does not hold, and the tools it lists answered with the fixtures, or as failed when
+ * named in `fail`, empty when named in `empty`, never when named in `hang`. `sseSplit` sends each
+ * answer as SSE with CRLF line ends, after a notification event, its JSON over two `data:` lines.
+ * `redirect` answers every request with a 307 to another path. `failInit` answers that many first
+ * initializes with a 500, `slowInit` delays every initialize by ms, and `callStatus` answers every
+ * tools/call with that status.
  */
 async function mcpStub(o: {
   tools: string[];
@@ -52,11 +56,27 @@ async function mcpStub(o: {
   empty?: string[];
   hang?: string[];
   firecrawl?: object;
+  unknownSession?: number;
+  sseSplit?: boolean;
+  redirect?: boolean;
+  failInit?: number;
+  slowInit?: number;
+  callStatus?: number;
 }) {
   const seen: Seen[] = [];
-  let session = "";
+  const live = new Set<string>();
   let sessions = 0;
+  let redirected = 0;
   const server = createServer(async (req, res) => {
+    if (req.url === "/elsewhere") {
+      redirected++;
+      res.writeHead(500);
+      return res.end();
+    }
+    if (o.redirect) {
+      res.writeHead(307, { location: "/elsewhere" });
+      return res.end();
+    }
     let body = "";
     for await (const c of req) body += c;
     const m = JSON.parse(body);
@@ -66,11 +86,23 @@ async function mcpStub(o: {
       args: m.params?.arguments,
       auth: req.headers.authorization ?? null,
     });
+    if (m.method === "initialize" && o.failInit && sessions < o.failInit) {
+      sessions++;
+      res.writeHead(500);
+      return res.end();
+    }
+    if (m.method === "initialize" && o.slowInit)
+      await new Promise((r) => setTimeout(r, o.slowInit));
+    if (m.method === "tools/call" && o.callStatus) {
+      res.writeHead(o.callStatus);
+      return res.end();
+    }
     if (m.method === "initialize") {
-      session = `s${++sessions}`;
+      const session = `s${++sessions}`;
+      live.add(session);
       res.setHeader("mcp-session-id", session);
-    } else if (req.headers["mcp-session-id"] !== session) {
-      res.writeHead(404);
+    } else if (!live.has(String(req.headers["mcp-session-id"]))) {
+      res.writeHead(o.unknownSession ?? 404);
       return res.end();
     }
     if (m.id === undefined) {
@@ -100,6 +132,14 @@ async function mcpStub(o: {
                 ? (o.firecrawl ?? firecrawlResult)
                 : exaResult;
     const msg = JSON.stringify({ jsonrpc: "2.0", id: m.id, result });
+    if (o.sseSplit) {
+      const cut = msg.indexOf(',"result"');
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      return res.end(
+        'event: message\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\n' +
+          `event: message\r\ndata: ${msg.slice(0, cut)}\r\ndata: ${msg.slice(cut)}\r\n\r\n`,
+      );
+    }
     if (o.sse) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       return res.end(`event: message\ndata: ${msg}\n\n`);
@@ -119,9 +159,8 @@ async function mcpStub(o: {
   return {
     url: `http://127.0.0.1:${port}/mcp/agent/connections/tools`,
     seen,
-    dropSession: () => {
-      session = "gone";
-    },
+    redirected: () => redirected,
+    dropSession: () => live.clear(),
   };
 }
 
@@ -302,6 +341,68 @@ test("a dropped session starts a new one and the search goes on", async () => {
     "notifications/initialized",
     "tools/call",
   ]);
+});
+
+test("after a server restart that answers 400 for the old session, searches recover", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], unknownSession: 400 });
+  const p = await provider(mcp.url);
+  await search(p);
+  mcp.dropSession();
+  expect(await search(p, "second")).toHaveLength(3);
+  expect(await search(p, "third")).toHaveLength(3);
+  expect(mcp.seen.map((s) => s.method).slice(4)).toEqual([
+    "tools/call",
+    "initialize",
+    "notifications/initialized",
+    "tools/call",
+    "tools/call",
+  ]);
+});
+
+test("three concurrent first searches share one session", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], unknownSession: 400 });
+  const p = await provider(mcp.url);
+  const all = await Promise.all([search(p), search(p, "b"), search(p, "c")]);
+  expect(all.map((r) => r.length)).toEqual([3, 3, 3]);
+  expect(mcp.seen.filter((s) => s.method === "initialize")).toHaveLength(1);
+});
+
+test("a failed initialize is not kept: the next search connects again", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], failInit: 1 });
+  const p = await provider(mcp.url);
+  await expect(search(p)).rejects.toThrow(/initialize: HTTP 500/);
+  expect(await search(p, "second")).toHaveLength(3);
+});
+
+test("a call that fails again on a fresh session throws after one retry", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], callStatus: 400 });
+  await expect(search(await provider(mcp.url))).rejects.toThrow(/HTTP 400/);
+  expect(mcp.seen.filter((s) => s.method === "initialize")).toHaveLength(2);
+});
+
+test("a search cancelled while the shared initialize runs stops at once", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], slowInit: 1000 });
+  const p = await provider(mcp.url);
+  const stop = new AbortController();
+  const started = Date.now();
+  const cancelled = p.execute({ query: "a" }, { signal: stop.signal });
+  const other = search(p, "b");
+  setTimeout(() => stop.abort(), 50);
+  await expect(cancelled).rejects.toThrow();
+  expect(Date.now() - started).toBeLessThan(500);
+  expect(await other).toHaveLength(3);
+});
+
+test("a redirect is refused, so the token never follows it", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], redirect: true });
+  await expect(search(await provider(mcp.url))).rejects.toThrow();
+  expect(mcp.redirected()).toBe(0);
+});
+
+test("an SSE event with several data lines and CRLF line ends parses", async () => {
+  const mcp = await mcpStub({ tools: [FIRECRAWL], sseSplit: true });
+  const results = await search(await provider(mcp.url));
+  expect(results).toHaveLength(3);
 });
 
 test("websearchConfig names the plugin dir, its options and the default provider", () => {
