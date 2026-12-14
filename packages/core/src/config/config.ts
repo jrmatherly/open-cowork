@@ -305,11 +305,15 @@ const schema = z
       host !== undefined &&
       !(URL.canParse(host) && FENCE_ORIGIN.test(new URL(host).origin))
     )
-      ctx.addIssue({
-        code: "custom",
-        path: ["WORKSPACE_ANALYTICS_POSTHOG_HOST"],
-        message: "not admitted by the connect fence",
-      });
+      for (const name of [
+        "WORKSPACE_ANALYTICS_POSTHOG_HOST",
+        "WORKSPACE_CONNECT_FENCE",
+      ])
+        ctx.addIssue({
+          code: "custom",
+          path: [name],
+          message: "not admitted by the connect fence",
+        });
     const repo = v.WORKSPACE_SKILLS_REPO;
     if ((repo === undefined) !== (v.WORKSPACE_SKILLS_COMMIT === undefined))
       ctx.addIssue({

@@ -606,7 +606,7 @@ test("the connect fence refuses an analytics host it cannot admit", () => {
     WORKSPACE_ANALYTICS_POSTHOG_HOST: "https://[2001:db8::1]",
   };
   expect(() => loadConfig({ ...env, WORKSPACE_CONNECT_FENCE: "1" })).toThrow(
-    /WORKSPACE_ANALYTICS_POSTHOG_HOST/,
+    /WORKSPACE_ANALYTICS_POSTHOG_HOST.*WORKSPACE_CONNECT_FENCE|WORKSPACE_CONNECT_FENCE.*WORKSPACE_ANALYTICS_POSTHOG_HOST/,
   );
   expect(loadConfig(env).workspaces?.analytics?.posthogHost).toBe(
     "https://[2001:db8::1]",
