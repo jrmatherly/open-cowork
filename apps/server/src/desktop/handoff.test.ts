@@ -23,6 +23,10 @@ import {
   safeNext,
 } from "./handoff.js";
 
+const NEUTRAL =
+  "Sign-in did not finish. Try again; if it keeps failing, tell an administrator.";
+const GROUP = "Ask an administrator to add you to cowork_users.";
+
 forEachServerEngine(
   "desktop handoff",
   ({ deps, db, app, idp, clock }) => {
@@ -189,9 +193,7 @@ forEachServerEngine(
         expect(r.status).toBe(200);
         expect(r.headers.get("content-type")).toMatch(/text\/html/);
         expect(r.headers.get("cache-control")).toBe("no-store");
-        expect(await r.text()).toContain(
-          "Sign-in failed. Ask an administrator to add you to cowork_users.",
-        );
+        expect(await r.text()).toContain(NEUTRAL);
       }
       const cb = await request(
         app,
@@ -201,6 +203,26 @@ forEachServerEngine(
       );
       expect(cb.status).toBe(302);
       expect(cb.headers.get("location")).toMatch(/^\/auth\/error\?error=/);
+    });
+
+    test("the error page names membership only for membership failures", async () => {
+      const page = async (q: string) =>
+        (await request(app, "GET", `/auth/error${q}`, { host: PUBLIC })).text();
+      for (const q of ["", "?error=x", "?error=state_mismatch"]) {
+        const body = await page(q);
+        expect(body).toContain(NEUTRAL);
+        expect(body).not.toContain(GROUP);
+      }
+      for (const code of ["not_member", "bad_claims"]) {
+        const body = await page(`?error=${code}`);
+        expect(body).toContain(GROUP);
+        expect(body).not.toContain(NEUTRAL);
+      }
+      const evil = await page(
+        `?error=${encodeURIComponent("<script>x</script>")}&error_description=${encodeURIComponent("<b>evil</b>")}`,
+      );
+      expect(evil).toContain(NEUTRAL);
+      expect(evil).not.toMatch(/script|evil/);
     });
 
     test("handoff page: no session redirects, non-member is 403 HTML", async () => {

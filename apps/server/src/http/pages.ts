@@ -21,11 +21,15 @@ ${body}
 </body>
 </html>`;
 
-export const signInFailedPage = (usersGroup: string) =>
+export const signInFailedPage = (usersGroup?: string) =>
   layout(
     "Sign-in failed",
     html`<h1>Sign-in failed</h1>
-<p>Sign-in failed. Ask an administrator to add you to ${usersGroup}.</p>`,
+<p>${
+      usersGroup === undefined
+        ? "Sign-in did not finish. Try again; if it keeps failing, tell an administrator."
+        : html`Sign-in failed. Ask an administrator to add you to ${usersGroup}.`
+    }</p>`,
   );
 
 export const badSchemePage = () =>

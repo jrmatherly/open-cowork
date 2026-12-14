@@ -190,9 +190,14 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.redirect(response.url);
   });
 
-  app.get("/auth/error", (c) =>
-    c.html(signInFailedPage(config.pocketId.usersGroup)),
-  );
+  // Fixed text only: `error` comes from the URL and is never echoed.
+  app.get("/auth/error", (c) => {
+    const error = c.req.query("error");
+    const membership = error === "not_member" || error === "bad_claims";
+    return c.html(
+      signInFailedPage(membership ? config.pocketId.usersGroup : undefined),
+    );
+  });
 
   app.get("/auth/desktop-handoff", async (c) => {
     const scheme = c.req.query("scheme");
