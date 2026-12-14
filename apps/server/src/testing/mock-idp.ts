@@ -241,6 +241,7 @@ export async function runLogin(
 ): Promise<{
   cookie: string | null;
   location: string;
+  startSetCookie: string[];
   setCookie: string[];
   authorizeRequest: Record<string, string>;
 }> {
@@ -292,6 +293,7 @@ export async function runLogin(
   return {
     cookie: session ? cookiesOf(done) : null,
     location: done.headers.get("location") ?? "",
+    startSetCookie: started.headers.getSetCookie(),
     setCookie,
     authorizeRequest,
   };

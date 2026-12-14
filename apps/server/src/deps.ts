@@ -15,10 +15,10 @@ import type { WorkspaceService } from "./workspaces/service.js";
 export type ServerDeps = {
   config: Config;
   db: Db;
-  /** The public host's instance: cookies `ocw.*`. */
+  /** The public host's instance: cookies `__Host-ocw.*` (`ocw.*` on localhost). */
   auth: Auth;
   // new code: the admin host has its own Better Auth instance.
-  /** The admin host's instance: cookies `ocw-admin.*`. */
+  /** The admin host's instance: cookies `__Host-ocw-admin.*` (`ocw-admin.*` on localhost). */
   adminAuth: Auth;
   log: (line: string) => void;
   now: () => number;

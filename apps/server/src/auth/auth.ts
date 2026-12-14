@@ -207,8 +207,15 @@ export function createAuth(deps: {
     rateLimit: { enabled: true, storage: "database" },
     advanced: {
       // new code: distinct cookie names per host, so one instance never reads the other's session.
-      cookiePrefix,
-      useSecureCookies: !isLocalhost(baseURL),
+      // Off localhost every name is __Host-, which a sibling host (a member's ws-<slug> page) cannot
+      // plant with Domain=. Better Auth 1.7.29 only knows __Secure-, which useSecureCookies would prepend.
+      useSecureCookies: false,
+      ...(isLocalhost(baseURL)
+        ? { cookiePrefix }
+        : {
+            cookiePrefix: `__Host-${cookiePrefix}`,
+            defaultCookieAttributes: { secure: true },
+          }),
       ipAddress: {
         ipAddressHeaders: [config.clientIpHeader],
         // Left out when empty, so a server with none behaves as before.

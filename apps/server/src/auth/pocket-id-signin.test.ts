@@ -112,6 +112,63 @@ forEachServerEngine(
       expect(await (await get(PUBLIC)).json()).toBeNull();
     });
 
+    test("sign-in sets __Host- cookies with no Domain on both hosts, and sign-out clears them", async () => {
+      for (const [host, prefix] of [
+        [PUBLIC, "ocw"],
+        [ADMIN, "ocw-admin"],
+      ] as const) {
+        const r = await runLogin(app, idp, { host, sub: U1 });
+        // The callback refuses a missing or unreadable state cookie, so a session proves its round trip.
+        expect(r.cookie, host).not.toBeNull();
+        const signedIn = { host, cookie: r.cookie ?? "" };
+        expect(
+          await (
+            await request(app, "GET", "/api/auth/get-session", signedIn)
+          ).json(),
+        ).toMatchObject({ user: { email: "a@x.test" } });
+        const out = await request(app, "POST", "/api/auth/sign-out", {
+          ...signedIn,
+          body: {},
+        });
+        expect(out.status).toBe(200);
+        for (const name of ["session_token", "session_data"]) {
+          expect(
+            out.headers
+              .getSetCookie()
+              .find((c) => c.startsWith(`__Host-${prefix}.${name}=`)),
+            name,
+          ).toMatch(/;\s*Max-Age=0(;|$)/i);
+        }
+        const set = [
+          ...r.startSetCookie,
+          ...r.setCookie,
+          ...out.headers.getSetCookie(),
+        ];
+        const names = new Set(set.map((c) => c.slice(0, c.indexOf("="))));
+        expect(names).toContain(`__Host-${prefix}.state`);
+        expect(names).toContain(`__Host-${prefix}.session_token`);
+        expect(names).toContain(`__Host-${prefix}.session_data`);
+        for (const c of set) {
+          expect(c, host).toMatch(new RegExp(`^__Host-${prefix}\\.`));
+          expect(c, host).toMatch(/;\s*Secure(;|$)/i);
+          expect(c, host).toMatch(/;\s*Path=\/(;|$)/i);
+          expect(c, host).not.toMatch(/;\s*Domain=/i);
+        }
+      }
+    });
+
+    test("a localhost instance keeps plain cookie names", async () => {
+      const local = createAuth({
+        config: deps.config,
+        db,
+        baseURL: "http://localhost:8787",
+      });
+      const ctx = await local.$context;
+      expect(ctx.authCookies.sessionToken.name).toBe("ocw.session_token");
+      expect(ctx.authCookies.sessionToken.attributes.secure).toBe(false);
+      expect(ctx.createAuthCookie("state").name).toBe("ocw.state");
+    });
+
     test("unused auth endpoints answer 404; get-session and sign-out still work", async () => {
       // A route a Better Auth upgrade or plugin adds must be kept here or turned off.
       const keep = new Set([
