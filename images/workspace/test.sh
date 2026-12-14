@@ -236,7 +236,9 @@ wait_health() {
     sleep 1
   done
   docker logs ws | tail -40
-  echo "health never reached 200 (ws running: $(docker inspect -f '{{.State.Running}}' ws 2>/dev/null || echo gone))" >&2
+  local running
+  running=$(docker inspect -f '{{.State.Running}}' ws 2>/dev/null) || running=gone
+  echo "health never reached 200 (ws running: $running)" >&2
   return 1
 }
 # start_ok [start] [probe]: about one cold start in ten loses a v1/v2 race on opencode.db, on any image; a pod
