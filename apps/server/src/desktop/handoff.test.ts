@@ -187,6 +187,23 @@ forEachServerEngine(
       expect(done.cookie).not.toBeNull();
     });
 
+    test("sign-in without next lands on the host's home", async () => {
+      for (const [host, home] of [
+        [PUBLIC, "/home"],
+        [ADMIN, "/admin/"],
+      ] as const) {
+        const done = await runLogin(app, idp, {
+          host,
+          sub: U1,
+          start: "/auth/sign-in",
+        });
+        expect(done.location).toBe("/");
+        expect(done.cookie).not.toBeNull();
+        const r = await request(app, "GET", done.location, { host });
+        expect(r.headers.get("location")).toBe(home);
+      }
+    });
+
     test("the error page is HTML on both hosts, and a mismatched state lands on it", async () => {
       for (const host of [PUBLIC, ADMIN]) {
         const r = await request(app, "GET", "/auth/error?error=x", { host });
@@ -496,7 +513,7 @@ test("safeNext blocks open redirects", () => {
     "javascript:alert(1)",
     undefined,
   ]) {
-    expect(safeNext(bad)).toBe("/auth/error");
+    expect(safeNext(bad)).toBe("/");
   }
   expect(safeNext("/device?user_code=BCDF2345")).toBe(
     "/device?user_code=BCDF2345",

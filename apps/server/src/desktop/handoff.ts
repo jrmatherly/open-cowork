@@ -144,8 +144,9 @@ const isControl = (ch: string) => {
 };
 
 /**
- * `next` when it is a path on this host, else `/auth/error`. A second `/` or
- * any backslash could make a browser read it as another host.
+ * `next` when it is a path on this host, else `/`, which each host redirects
+ * to its home. A second `/` or any backslash could make a browser read it as
+ * another host.
  */
 export function safeNext(next: string | undefined): string {
   if (
@@ -155,7 +156,7 @@ export function safeNext(next: string | undefined): string {
     next.includes("\\") ||
     [...next].some(isControl)
   ) {
-    return "/auth/error";
+    return "/";
   }
   return next;
 }
