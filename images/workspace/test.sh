@@ -226,14 +226,28 @@ run() {
     "$image" >/dev/null
 }
 
+healthy() { [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/health 2>/dev/null || true)" = 200 ]; }
+# wait_health [probe]: stops at once when ws has exited, instead of waiting out the 120 s.
 wait_health() {
+  local probe=${1:-healthy}
   for _ in $(seq 1 120); do
-    [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/health 2>/dev/null || true)" = 200 ] && return 0
+    "$probe" && return 0
+    [ "$(docker inspect -f '{{.State.Running}}' ws 2>/dev/null)" = true ] || break
     sleep 1
   done
   docker logs ws | tail -40
-  echo "health never reached 200" >&2
+  echo "health never reached 200 (ws running: $(docker inspect -f '{{.State.Running}}' ws 2>/dev/null || echo gone))" >&2
   return 1
+}
+# start_ok [start] [probe]: about one cold start in ten loses a v1/v2 race on opencode.db, on any image; a pod
+# restarts by itself, so retry once. wait_health prints the first failure's log. The retry keeps the volume and the mock's log.
+start_ok() {
+  local start=${1:-run} probe=${2:-healthy}
+  "$start"
+  wait_health "$probe" && return 0
+  echo "first start failed; retrying once" >&2
+  "$start"
+  wait_health "$probe"
 }
 
 api() { curl -fsS -H 'Authorization: Bearer t' "$@"; }
@@ -255,14 +269,7 @@ v2_pid() {
   done'
 }
 
-# About one cold start in ten loses a v1/v2 race on opencode.db, on any image; a pod restarts by itself, so
-# retry once. wait_health prints the first failure's log. The retry keeps the volume and the mock's log.
-run
-if ! wait_health; then
-  echo "first start failed; retrying once" >&2
-  run
-  wait_health
-fi
+start_ok
 [ "$(docker exec ws id -u)" = 1000 ]
 [ "$(docker exec ws stat -c '%u:%g %a' /etc/opencode/token /etc/opencode/mcp-token)" = "0:1000 440
 0:1000 440" ]
@@ -399,28 +406,24 @@ cleanup
 out=$(init_fetch /src 0000000000000000000000000000000000000000)
 grep -qx 'exit 0' <<<"$out" || { echo "$out" >&2; exit 1; }
 in_skills ! -e /opt/org-skills/repo
-run
-wait_health
+start_ok
 poll 60 v2_running
 member_skill() { api "$v2/api/skill" | jq -e '[.data[] | select(.id == "ws-skill") | tostring | contains("MEMBER-COPY")] == [true]' >/dev/null; }
 # The skill list fills after the start (one run read it empty of config skills), so poll.
 poll 30 member_skill || { api "$v2/api/skill" >&2; exit 1; }
 
 # Second start on the same volume with no network: plugin deps come from the image, not npm.
-docker rm -f ws >/dev/null
-docker run -d --name ws --platform linux/amd64 --read-only --tmpfs /tmp --network none \
-  --cap-drop ALL --security-opt no-new-privileges \
-  -v "$tmp:/data" \
-  -e OPENWORK_TOKEN=t -e OPENWORK_HOST_TOKEN=h -e OPENWORK_ALLOWED_HOSTS=localhost \
-  "$image" >/dev/null
-for _ in $(seq 1 120); do
-  docker exec ws node -e "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))" && break
-  sleep 1
-done
-docker exec ws node -e "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))" || {
-  docker logs ws | tail -40
-  exit 1
+run_offline() {
+  cleanup
+  docker run -d --name ws --platform linux/amd64 --read-only --tmpfs /tmp --network none \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -v "$tmp:/data" \
+    -e OPENWORK_TOKEN=t -e OPENWORK_HOST_TOKEN=h -e OPENWORK_ALLOWED_HOSTS=localhost \
+    "$image" >/dev/null
 }
+# No published port with --network none: probe from inside the container.
+healthy_inside() { docker exec ws node -e "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))" 2>/dev/null; }
+start_ok run_offline healthy_inside
 # The old v1 config dir is left as it was, for a rollback to 0.2.0.
 [ -e "$tmp/.config/opencode/node_modules/.keep" ]
 # A restart on a volume that started on v2 still makes no v1 backup.
