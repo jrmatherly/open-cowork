@@ -25,9 +25,11 @@ type Sum = {
   inTok: number;
   outTok: number;
   costUsd: number;
-  /** Requests in rows whose cost is null: the server drops a row's whole total once one request is unpriced. */
+  /** Requests in rows whose cost is null: an older server dropped a row's whole total once one request was unpriced. */
   uncosted: number;
   unpricedRequests: number;
+  /** Requests whose cost is in `costUsd`. */
+  priced: number;
 };
 type Range = { from: string; to: string };
 
@@ -55,6 +57,7 @@ const empty = (): Sum => ({
   costUsd: 0,
   uncosted: 0,
   unpricedRequests: 0,
+  priced: 0,
 });
 function add(s: Sum, r: UsageRow) {
   s.requests += r.requests;
@@ -62,18 +65,27 @@ function add(s: Sum, r: UsageRow) {
   s.outTok += r.outTok;
   s.unpricedRequests += r.unpricedRequests;
   if (r.costUsd === null) s.uncosted += r.requests;
-  else s.costUsd += r.costUsd;
+  else {
+    s.costUsd += r.costUsd;
+    s.priced += r.requests - r.unpricedRequests;
+  }
 }
 
 const n = (x: number) => x.toLocaleString();
-const plural = (x: number) => `${n(x)} request${x === 1 ? "" : "s"}`;
+const plural = (x: number, what = "request") =>
+  `${n(x)} ${what}${x === 1 ? "" : "s"}`;
 const usd = (x: number) =>
   x > 0 && x < 0.005 ? "< $0.01" : `$${x.toFixed(2)}`;
 /** A null cost is unpriced, never $0, and a dollar figure that misses requests says so. */
 function cost(s: Sum): string {
-  if (s.uncosted === 0) return usd(s.costUsd);
-  const missing = `unpriced (${plural(s.unpricedRequests)}; no total for ${plural(s.uncosted)})`;
-  return s.uncosted === s.requests ? missing : `${usd(s.costUsd)} + ${missing}`;
+  if (s.uncosted === 0 && s.unpricedRequests === 0) return usd(s.costUsd);
+  const missing =
+    s.uncosted === 0
+      ? s.priced === 0
+        ? `unpriced (${plural(s.unpricedRequests)})`
+        : plural(s.unpricedRequests, "unpriced request")
+      : `unpriced (${plural(s.unpricedRequests)}; no total for ${plural(s.uncosted)})`;
+  return s.priced === 0 ? missing : `${usd(s.costUsd)} + ${missing}`;
 }
 
 /** Usage: model spend and tokens over a date range, grouped by user, model or day. */

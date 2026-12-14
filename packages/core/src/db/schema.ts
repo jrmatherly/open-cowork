@@ -171,7 +171,7 @@ export type UsageDailyTable = {
   in_tok: DefaultedInt8;
   out_tok: DefaultedInt8;
   cache_tok: DefaultedInt8;
-  /** Null once any of the day's events had no price. */
+  /** Cost of the day's priced requests; `unpriced_requests` counts the rest. Null only on rows from before that rule. */
   cost_usd: NullableCost;
   unpriced_requests: Generated<number>;
 };

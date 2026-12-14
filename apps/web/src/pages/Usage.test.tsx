@@ -184,7 +184,7 @@ it("a priced figure that misses a null-cost row says how many requests it misses
     "GET /api/admin/usage": {
       rows: [
         row("2026-12-01", "u2", "m1", 1.5, 0, "bea@x.test"),
-        // One unpriced request nulls the whole day's total, priced ones included.
+        // A row stored by an older server nulled its whole total once one request was unpriced.
         { ...row("2026-12-02", "u2", "m1", null, 1), requests: 5 },
       ],
     },
@@ -193,6 +193,63 @@ it("a priced figure that misses a null-cost row says how many requests it misses
   const c = await at("/admin/usage");
   expect(cells(c, "Usage")[0]?.[4]).toBe(
     "$1.50 + unpriced (1 request; no total for 5 requests)",
+  );
+});
+
+it("a priced row with unpriced requests shows its cost plus the count", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": {
+      rows: [
+        { ...row("2026-12-01", "u2", "m1", 1.5, 1), requests: 5 },
+        { ...row("2026-12-01", "u3", "m2", 0, 2), requests: 2 },
+        row("2026-12-02", "u3", "m2", 0.25),
+      ],
+    },
+    "GET /api/admin/budgets": budgetsFor([]),
+  });
+  const c = await at("/admin/usage");
+  await act(async () => button(c, "Day").click());
+  expect(cells(c, "Usage").map((r) => r[4])).toEqual([
+    "$1.50 + 3 unpriced requests",
+    "$0.25",
+  ]);
+  await act(async () => button(c, "User").click());
+  expect(cells(c, "Usage").map((r) => r[4])).toEqual([
+    "$1.50 + 1 unpriced request",
+    "$0.25 + 2 unpriced requests",
+  ]);
+  await act(async () => button(c, "Model").click());
+  expect(cells(c, "Usage").map((r) => r[4])).toContain(
+    "$0.25 + 2 unpriced requests",
+  );
+  expect(totals(c)).toContain("$1.75 + 3 unpriced requests");
+});
+
+it("a row whose every request is unpriced shows unpriced, never $0", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": { rows: [row("2026-12-01", "u2", "m1", 0, 2)] },
+    "GET /api/admin/budgets": budgetsFor([]),
+  });
+  const c = await at("/admin/usage");
+  expect(cells(c, "Usage")[0]?.[4]).toBe("unpriced (2 requests)");
+});
+
+it("an old null-cost row beside an all-unpriced row shows no dollar figure", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": {
+      rows: [
+        { ...row("2026-12-01", "u2", "m1", null, 1), requests: 5 },
+        row("2026-12-02", "u2", "m1", 0, 2),
+      ],
+    },
+    "GET /api/admin/budgets": budgetsFor([]),
+  });
+  const c = await at("/admin/usage");
+  expect(cells(c, "Usage")[0]?.[4]).toBe(
+    "unpriced (3 requests; no total for 5 requests)",
   );
 });
 

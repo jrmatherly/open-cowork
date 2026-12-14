@@ -153,12 +153,13 @@ export async function ingestUsageRecord(
       .executeTakeFirst();
     if (inserted === undefined) return "duplicate";
     const unpriced = cost === null ? 1 : 0;
-    // A null cost makes the day's total null: no total rather than a wrong one.
+    // The day's cost sums its priced requests; unpriced_requests says how many it misses.
+    // A row stored null before this rule keeps null: its priced share is unknown.
     await sql`
       insert into app.usage_daily
         (day, user_id, model, requests, in_tok, out_tok, cache_tok, cost_usd, unpriced_requests)
       values ((${ts}::timestamptz at time zone 'UTC')::date, ${holder.userId}, ${r.model}, 1,
-        ${t.uncached}, ${out}, ${t.cacheRead + t.cacheWrite}, ${cost}::numeric, ${unpriced})
+        ${t.uncached}, ${out}, ${t.cacheRead + t.cacheWrite}, ${cost ?? 0}::numeric, ${unpriced})
       on conflict (day, user_id, model) do update set
         requests = app.usage_daily.requests + 1,
         in_tok = app.usage_daily.in_tok + excluded.in_tok,

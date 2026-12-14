@@ -175,7 +175,7 @@ forEachServerEngine("usage ingest", ({ db, config }) => {
     expect(await ingestUsageRecord(db, rec())).toBe("stored");
   });
 
-  test("an unpriced model stores cost_usd null and counts unpriced_requests", async () => {
+  test("an unpriced model stores a null event cost and counts unpriced_requests", async () => {
     await setup();
     await ingestUsageRecord(db, rec());
     expect(
@@ -191,12 +191,62 @@ forEachServerEngine("usage ingest", ({ db, config }) => {
       ),
     ).toBe("stored");
     const mystery = (await daily()).find((d) => d.model === "mystery");
-    expect(mystery?.cost_usd).toBeNull();
+    expect(mystery?.cost_usd).not.toBeNull();
+    expect(Number(mystery?.cost_usd)).toBe(0);
     expect(mystery?.unpriced_requests).toBe(2);
     expect(mystery?.requests).toBe(2);
     expect(
       (await events()).find((e) => e.model === "mystery")?.cost_usd,
     ).toBeNull();
+  });
+
+  test("an unpriced request keeps the day's priced cost and counts itself", async () => {
+    await setup();
+    await db.kysely
+      .insertInto("app.model_prices")
+      .values({
+        model: "late",
+        effective_from: new Date("2026-12-07T10:30:00Z"),
+        input_per_mtok: "3",
+        output_per_mtok: "15",
+        source: "reference",
+      })
+      .execute();
+    const at = (execution_id: string, timestamp: string) =>
+      ingestUsageRecord(db, rec({ model: "late", execution_id, timestamp }));
+    await at("p1", "2026-12-07T11:00:00Z");
+    await at("u1", "2026-12-07T10:00:00Z");
+    await at("p2", "2026-12-07T12:00:00Z");
+    const [d] = await daily();
+    expect(Number(d?.cost_usd)).toBeCloseTo(
+      (2 * (1000 * 3 + 600 * 15)) / 1e6,
+      8,
+    );
+    expect(d?.unpriced_requests).toBe(1);
+    expect(d?.requests).toBe(3);
+  });
+
+  test("a day already stored with no total keeps no total", async () => {
+    await setup();
+    await db.kysely
+      .insertInto("app.usage_daily")
+      .values({
+        day: "2026-12-07",
+        user_id: U1,
+        model: "claude-sonnet-5-5",
+        requests: 4,
+        in_tok: "0",
+        out_tok: "0",
+        cache_tok: "0",
+        cost_usd: null,
+        unpriced_requests: 1,
+      })
+      .execute();
+    await ingestUsageRecord(db, rec());
+    const [d] = await daily();
+    expect(d?.cost_usd).toBeNull();
+    expect(d?.requests).toBe(5);
+    expect(d?.unpriced_requests).toBe(1);
   });
 
   test("a price row with source none counts as unpriced", async () => {
