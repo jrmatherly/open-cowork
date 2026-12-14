@@ -48,6 +48,7 @@ async function openPglite(dir: string): Promise<Db> {
 async function openPostgres(url: string, poolMax?: number): Promise<Db> {
   const pool = new pg.Pool({
     connectionString: url,
+    // new code: pool size from DATABASE_POOL_MAX; other callers keep pg's default of 10.
     max: poolMax,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
