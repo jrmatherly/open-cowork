@@ -5,6 +5,7 @@ export const testConfig: Config = {
   publicUrl: "https://cowork.test",
   adminUrl: "https://admin.cowork.test",
   databaseUrl: "postgres://localhost/cowork_test",
+  databasePoolMax: 20,
   authSecrets: [
     { version: 1, value: "test-only-secret-not-for-deployment-0123456789" },
   ],

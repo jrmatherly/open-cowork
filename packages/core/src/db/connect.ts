@@ -16,9 +16,11 @@ const CONNECT_TIMEOUT_MS = 10_000;
 
 // new code: one handle per URL or PGlite folder, instead of AI-OS's config-driven app/owner/auth pools.
 export async function openDatabase(
-  opts: { url: string } | { pglite: string },
+  opts: { url: string; poolMax?: number } | { pglite: string },
 ): Promise<Db> {
-  return "url" in opts ? openPostgres(opts.url) : openPglite(opts.pglite);
+  return "url" in opts
+    ? openPostgres(opts.url, opts.poolMax)
+    : openPglite(opts.pglite);
 }
 
 async function openPglite(dir: string): Promise<Db> {
@@ -43,9 +45,10 @@ async function openPglite(dir: string): Promise<Db> {
   };
 }
 
-async function openPostgres(url: string): Promise<Db> {
+async function openPostgres(url: string, poolMax?: number): Promise<Db> {
   const pool = new pg.Pool({
     connectionString: url,
+    max: poolMax,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
   });
   // Without a listener, an idle client dropped by the server (restart, idle

@@ -271,7 +271,10 @@ export async function run(): Promise<void> {
   const log = (line: string) => console.log(line);
   const config = loadConfig();
   // new code: one role and one database URL, so the server migrates on every start under migrate's lock.
-  const db = await openDatabase({ url: config.databaseUrl });
+  const db = await openDatabase({
+    url: config.databaseUrl,
+    poolMax: config.databasePoolMax,
+  });
   await migrateAll(db, config);
   // new code: the one org exists before the first request.
   await ensureOrg(db, config.org);

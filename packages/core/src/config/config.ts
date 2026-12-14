@@ -16,6 +16,7 @@ export type Config = {
   publicUrl: string;
   adminUrl: string;
   databaseUrl: string;
+  databasePoolMax: number;
   authSecrets: AuthSecret[];
   keyring: Keyring;
   pocketId: {
@@ -168,6 +169,7 @@ const schema = z
     PUBLIC_URL: secureOrigin,
     ADMIN_URL: secureOrigin,
     DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//),
+    DATABASE_POOL_MAX: z.coerce.number().int().min(2).max(100).default(20),
     AUTH_SECRETS: z
       .string()
       .refine((s) => succeeds(() => parseAuthSecrets(s)))
@@ -410,6 +412,7 @@ export function loadConfig(
     publicUrl: v.PUBLIC_URL,
     adminUrl: v.ADMIN_URL,
     databaseUrl: v.DATABASE_URL,
+    databasePoolMax: v.DATABASE_POOL_MAX,
     authSecrets: v.AUTH_SECRETS,
     keyring: v.KEY_ENCRYPTION_KEYS,
     pocketId: {

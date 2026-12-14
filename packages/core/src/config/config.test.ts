@@ -155,6 +155,23 @@ test("sync seconds bounded 60-3600", () => {
   ).toBe(3600);
 });
 
+test("pool max defaults to 20", () => {
+  expect(loadConfig(base).databasePoolMax).toBe(20);
+});
+
+test("pool max bounded 2-100", () => {
+  for (const n of ["1", "101"]) {
+    expect(() => loadConfig({ ...base, DATABASE_POOL_MAX: n })).toThrow(
+      /DATABASE_POOL_MAX/,
+    );
+  }
+  for (const n of [2, 100]) {
+    expect(
+      loadConfig({ ...base, DATABASE_POOL_MAX: String(n) }).databasePoolMax,
+    ).toBe(n);
+  }
+});
+
 test("trusted proxies parse as a list", () => {
   expect(
     loadConfig({
