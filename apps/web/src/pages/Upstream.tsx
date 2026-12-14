@@ -358,12 +358,19 @@ export function Upstream() {
                       className="secondary"
                       aria-label={`${p.enabled ? "Turn off" : "Enable"} ${p.displayName}`}
                       disabled={busy}
-                      onClick={() =>
-                        act(async () => {
+                      onClick={() => {
+                        if (
+                          p.enabled &&
+                          !window.confirm(
+                            `Turn off ${p.displayName}? No one can connect to it or use its tools until it is turned on again; existing connections stay but are not refreshed.`,
+                          )
+                        )
+                          return;
+                        void act(async () => {
                           await patchProvider(p, { enabled: !p.enabled });
                           return `${p.displayName} turned ${p.enabled ? "off" : "on"}.`;
-                        })
-                      }
+                        });
+                      }}
                     >
                       {p.enabled ? "Turn off" : "Enable"}
                     </button>

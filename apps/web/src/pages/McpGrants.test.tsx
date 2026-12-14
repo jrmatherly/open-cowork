@@ -312,6 +312,37 @@ it("Grants page runs test-as-user (draft) and shows decision", async () => {
   expect(result).toContain("grant-g1");
 });
 
+it("a form's error shows inside that form", async () => {
+  page({
+    "POST /api/admin/mcp/grants": () =>
+      refuse(400, "invalid_grant", "Grant: unknown tool"),
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Add a grant", "subject").value = "cowork_eng";
+  await act(async () => form(c, "Add a grant")?.requestSubmit());
+  expect(alertText(form(c, "Add a grant") as HTMLFormElement)).toEqual([
+    "Grant: unknown tool",
+  ]);
+  expect(alertText(c)).toEqual(["Grant: unknown tool"]);
+
+  await act(async () =>
+    form(c, "Add to the automation allow-list")?.requestSubmit(),
+  );
+  expect(
+    alertText(form(c, "Add to the automation allow-list") as HTMLFormElement),
+  ).toEqual(["Grant: unknown tool"]);
+  expect(alertText(c)).toEqual(["Grant: unknown tool"]);
+
+  const check =
+    "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.";
+  field(c, "Test as user", "tool").value = "resolve-library-id";
+  await act(async () => form(c, "Test as user")?.requestSubmit());
+  expect(alertText(form(c, "Test as user") as HTMLFormElement)).toEqual([
+    check,
+  ]);
+  expect(alertText(c)).toEqual([check]);
+});
+
 it("503 cluster_unavailable shows not connected", async () => {
   page({
     "GET /api/admin/mcp/backends": () => refuse(503, "cluster_unavailable"),

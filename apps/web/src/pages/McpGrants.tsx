@@ -51,6 +51,7 @@ type Preview = {
 };
 type DryRun = { decision: "allow" | "deny"; policyIds: string[] };
 type Outcome = { role: "status" | "alert"; text: string };
+type Where = "page" | "grant" | "allow" | "test";
 
 const POLL_MS = 2000;
 // 150 s: an apply plus its restore can stay pending for about 240 s.
@@ -120,7 +121,10 @@ export function McpGrants() {
   const [users, setUsers] = useState<{ id: string; email: string }[]>([]);
   const [disconnected, setDisconnected] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{
+    where: Where;
+    text: string;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [gone, setGone] = useState<Grant[]>([]);
   const [busy, setBusy] = useState(false);
@@ -211,21 +215,27 @@ export function McpGrants() {
     };
   }, [running, load]);
 
-  // A refusal shows as the page error. A write reloads either way: a 409 means another admin's apply is now pending.
-  async function act(fn: () => Promise<string | null>, reload = true) {
+  // A refusal shows where the action was taken. A write reloads either way: a 409 means another admin's apply is now pending.
+  async function act(
+    fn: () => Promise<string | null>,
+    { reload = true, where = "page" as Where } = {},
+  ) {
     setBusy(true);
     setNotice(null);
-    setError(null);
+    setFailure(null);
     setGone([]);
     try {
       setNotice(await fn());
     } catch (e) {
-      setError(errorText(e, TEXT));
+      setFailure({ where, text: errorText(e, TEXT) });
     } finally {
       if (reload) await load();
       setBusy(false);
     }
   }
+
+  const failureAt = (where: Where) =>
+    failure?.where === where && <p role="alert">{failure.text}</p>;
 
   function ask(question: string, fn: () => Promise<string | null>) {
     if (window.confirm(question)) void act(fn);
@@ -288,7 +298,7 @@ export function McpGrants() {
     });
   }
 
-  function addGrant(e: FormEvent<HTMLFormElement>) {
+  function addGrant(e: FormEvent<HTMLFormElement>, where: Where) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const body = {
@@ -305,14 +315,19 @@ export function McpGrants() {
         ...(f.get("readOnlyOnly") !== null && { readOnlyOnly: true }),
       },
     };
-    if (body.subject === "") return setError("Name the user or group.");
-    if (body.actions.length === 0) return setError("Pick at least one action.");
+    if (body.subject === "")
+      return setFailure({ where, text: "Name the user or group." });
+    if (body.actions.length === 0)
+      return setFailure({ where, text: "Pick at least one action." });
     const form = e.currentTarget;
-    void act(async () => {
-      await post("/api/admin/mcp/grants", body);
-      form.reset();
-      return "Grant added. Publish to apply it.";
-    });
+    void act(
+      async () => {
+        await post("/api/admin/mcp/grants", body);
+        form.reset();
+        return "Grant added. Publish to apply it.";
+      },
+      { where },
+    );
   }
 
   function remove(g: Grant) {
@@ -328,10 +343,13 @@ export function McpGrants() {
   }
 
   function showPreview() {
-    void act(async () => {
-      setPreview(await post<Preview>("/api/admin/mcp/policy/preview", {}));
-      return null;
-    }, false);
+    void act(
+      async () => {
+        setPreview(await post<Preview>("/api/admin/mcp/policy/preview", {}));
+        return null;
+      },
+      { reload: false },
+    );
   }
 
   function testAsUser(e: FormEvent<HTMLFormElement>) {
@@ -340,28 +358,32 @@ export function McpGrants() {
     const backend = text(f, "backend") || null;
     const tool = text(f, "tool");
     if ((backend === null) !== COMPOSITES.includes(tool)) {
-      return setError(
-        "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.",
-      );
+      return setFailure({
+        where: "test",
+        text: "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.",
+      });
     }
     const automationId = text(f, "automationId");
     setDryRun(null);
-    void act(async () => {
-      setDryRun(
-        await post<DryRun>("/api/admin/mcp/policy/dry-run", {
-          userId: text(f, "userId"),
-          clientKind: text(f, "clientKind"),
-          ...(automationId !== "" && { automationId }),
-          backend,
-          tool,
-          action: text(f, "action"),
-          annotations:
-            f.get("readOnlyHint") !== null ? { readOnlyHint: true } : {},
-          version: "draft",
-        }),
-      );
-      return null;
-    }, false);
+    void act(
+      async () => {
+        setDryRun(
+          await post<DryRun>("/api/admin/mcp/policy/dry-run", {
+            userId: text(f, "userId"),
+            clientKind: text(f, "clientKind"),
+            ...(automationId !== "" && { automationId }),
+            backend,
+            tool,
+            action: text(f, "action"),
+            annotations:
+              f.get("readOnlyHint") !== null ? { readOnlyHint: true } : {},
+            version: "draft",
+          }),
+        );
+        return null;
+      },
+      { reload: false, where: "test" },
+    );
   }
 
   if (disconnected) {
@@ -409,7 +431,7 @@ export function McpGrants() {
           {m}
         </p>
       ))}
-      {error !== null && <p role="alert">{error}</p>}
+      {failureAt("page")}
       {gone.length > 0 && (
         <div role="alert">
           <p>
@@ -492,7 +514,7 @@ export function McpGrants() {
           )}
           <form
             aria-label="Add a grant"
-            onSubmit={addGrant}
+            onSubmit={(e) => addGrant(e, "grant")}
             onReset={() => setEveryone(false)}
           >
             <fieldset>
@@ -557,6 +579,7 @@ export function McpGrants() {
                 <input type="checkbox" name="readOnlyOnly" />
                 Only tools that are not read-only (a forbid on automations)
               </label>
+              {failureAt("grant")}
               <button type="submit" disabled={busy || noBackends}>
                 Add grant
               </button>
@@ -579,7 +602,7 @@ export function McpGrants() {
           )}
           <form
             aria-label="Add to the automation allow-list"
-            onSubmit={addGrant}
+            onSubmit={(e) => addGrant(e, "allow")}
           >
             <fieldset>
               <legend>Add to the automation allow-list</legend>
@@ -597,6 +620,7 @@ export function McpGrants() {
                 Tool (empty for every tool)
                 <input name="tool" />
               </label>
+              {failureAt("allow")}
               <button
                 type="submit"
                 className="secondary"
@@ -738,6 +762,7 @@ export function McpGrants() {
                 <input type="checkbox" name="readOnlyHint" />
                 The tool says it is read-only
               </label>
+              {failureAt("test")}
               <button type="submit" disabled={busy}>
                 Test
               </button>

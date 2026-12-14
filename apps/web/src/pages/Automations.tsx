@@ -359,7 +359,7 @@ export function Automations() {
         }
         return `Started ${r.jobName}.`;
       },
-      { reload: false },
+      { reload: false, where: panel?.a.id === a.id ? "runs" : "page" },
     );
   }
 
@@ -468,12 +468,13 @@ export function Automations() {
     label: string,
     text: string,
     onClick: (e: MouseEvent<HTMLButtonElement>) => void,
+    disabled = false,
   ) => (
     <button
       type="button"
       className="secondary"
       aria-label={label}
-      disabled={busy}
+      disabled={busy || disabled}
       onClick={onClick}
     >
       {text}
@@ -533,8 +534,11 @@ export function Automations() {
                         a.enabled ? "Disable" : "Enable",
                         () => toggle(a),
                       )}
-                      {rowButton(`Run now: ${a.name}`, "Run now", (e) =>
-                        runNow(e.currentTarget, a),
+                      {rowButton(
+                        `Run now: ${a.name}`,
+                        "Run now",
+                        (e) => runNow(e.currentTarget, a),
+                        a.status !== "ok",
                       )}
                       {rowButton(`Runs for ${a.name}`, "Runs", (e) => {
                         panelFocus.opener.current = e.currentTarget;

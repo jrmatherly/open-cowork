@@ -154,6 +154,39 @@ it("409 shows Already running", async () => {
   expect(alertText(c)).toContain("Already running");
 });
 
+it("a refused run shows in the open runs panel", async () => {
+  page({
+    [`GET /api/admin/automations/${ID}/runs`]: { runs: [RUN] },
+    [`GET /api/admin/automations/${ID}/upstream`]: { connections: [] },
+    [`POST /api/admin/automations/${ID}/run`]: () =>
+      Response.json(
+        { error: "automation_not_runnable", status: "invalid_model" },
+        { status: 409 },
+      ),
+  });
+  const c = await at("/admin/automations");
+  await act(async () => button(c, "Runs for daily-digest").click());
+  await act(async () => button(c, "Run now: daily-digest").click());
+  const panel = c.querySelector(
+    'section[aria-label="Runs and services for daily-digest"]',
+  ) as HTMLElement;
+  const message = "Cannot run while paused: the model is no longer offered";
+  expect(alertText(panel)).toEqual([message]);
+  expect(alertText(c)).toEqual([message]);
+});
+
+it("a suspended automation's Run now is disabled", async () => {
+  page({}, { automations: [auto({ status: "suspended_no_key" })] });
+  const c = await at("/admin/automations");
+  expect(button(c, "Run now: daily-digest").disabled).toBe(true);
+});
+
+it("a disabled but ok automation can still run", async () => {
+  page({}, { automations: [auto({ enabled: false })] });
+  const c = await at("/admin/automations");
+  expect(button(c, "Run now: daily-digest").disabled).toBe(false);
+});
+
 it("a run's log opens as text", async () => {
   page({
     [`GET /api/admin/automations/${ID}/runs`]: { runs: [RUN] },

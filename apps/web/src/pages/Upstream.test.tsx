@@ -159,6 +159,29 @@ it("a provider that is off shows Off and enables", async () => {
   expect(await bodies(calls)).toEqual([{ enabled: true }]);
 });
 
+it("turning a provider off asks first, and a decline sends nothing", async () => {
+  const calls = page([LINEAR], [], {
+    "PATCH /api/admin/upstream-providers/linear": LINEAR,
+  });
+  const confirm = confirmWith(false);
+  const c = await at("/admin/upstream");
+  await act(async () => button(c, "Turn off Linear").click());
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm.mock.calls[0]?.[0]).toContain("Turn off Linear?");
+  expect(writes(calls)).toEqual([]);
+});
+
+it("turning a provider on does not ask", async () => {
+  const calls = page([{ ...LINEAR, enabled: false }], [], {
+    "PATCH /api/admin/upstream-providers/linear": LINEAR,
+  });
+  const confirm = confirmWith(true);
+  const c = await at("/admin/upstream");
+  await act(async () => button(c, "Enable Linear").click());
+  expect(confirm).not.toHaveBeenCalled();
+  expect(writes(calls)).toHaveLength(1);
+});
+
 it("scope override saves, resets with null and shows the drift badge", async () => {
   const overridden = {
     ...GOOGLE,
