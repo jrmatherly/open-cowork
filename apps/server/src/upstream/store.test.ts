@@ -1,4 +1,4 @@
-import { type Db, DecryptError, open } from "@open-cowork/core";
+import { type Db, DecryptError, open, sql } from "@open-cowork/core";
 import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
@@ -9,6 +9,7 @@ import { seedProviders } from "./providers.js";
 import {
   disconnect,
   listConnectionsForUser,
+  refreshConnection,
   type StoreDeps,
   saveConnection,
   setAutomationOptIn,
@@ -443,5 +444,76 @@ forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
     expect(as.count()).toBe(1);
     expect(x).toMatchObject({ ok: true, accessToken: "access-r1" });
     expect(y).toMatchObject({ ok: true, accessToken: "access-r1" });
+  }, 30_000);
+
+  test("admin_revoke_during_refresh_revokes_the_refreshed_tokens", async () => {
+    await seedProviders(a, testConfig);
+    await seedUser(a, U1);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const as = fakeAs((app) => {
+      app.post("/token", async (c) => {
+        entered.resolve();
+        await gate.promise;
+        return c.json({
+          access_token: "access-r1",
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: "refresh-r1",
+        });
+      });
+      app.post("/revoke", (c) => c.body(null, 200));
+    });
+    const linear = providerRow("linear", {
+      revokeUrl: "https://as.example.test/revoke",
+    });
+    const over = { fetch: as.fetch, providers: async () => linear };
+    const depsA = storeDeps(a, over);
+    const depsB = storeDeps(b, over);
+    await saveConnection(depsA, U1, "linear", tokens());
+
+    const refreshing = refreshConnection(depsA, U1, "linear");
+    await entered.promise;
+    const revoking = disconnect(depsB, U1, "linear", {
+      sub: U2,
+      kind: "user",
+      via: "admin",
+    });
+    // Old code revokes without waiting; fixed code queues on the refresh's lock.
+    const waitingOnLock = async () =>
+      (
+        await sql<{ n: number }>`select count(*)::int as n from pg_locks
+          where locktype = 'advisory' and not granted
+            and database = (select oid from pg_database where datname = current_database())
+            and classid::int = hashtext('linear') and objid::int = hashtext(${U1})`.execute(
+          a.kysely,
+        )
+      ).rows[0]?.n === 1;
+    const deadline = Date.now() + 5_000;
+    while (
+      Date.now() < deadline &&
+      !as.seen.some((s) => s.url.pathname === "/revoke") &&
+      !(await waitingOnLock())
+    )
+      await new Promise((r) => setTimeout(r, 10));
+    gate.resolve();
+    await Promise.all([refreshing, revoking]);
+
+    const r = await a.kysely
+      .selectFrom("app.upstream_connections")
+      .selectAll()
+      .where("user_id", "=", U1)
+      .executeTakeFirst();
+    expect(r).toMatchObject({
+      status: "revoked",
+      access_token_enc: null,
+      access_token_nonce: null,
+      refresh_token_enc: null,
+      refresh_token_nonce: null,
+    });
+    const revoked = as.seen
+      .filter((s) => s.url.pathname === "/revoke")
+      .map((s) => s.form.get("token"));
+    expect(revoked).toContain("refresh-r1");
   }, 30_000);
 });

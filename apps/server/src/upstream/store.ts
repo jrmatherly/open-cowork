@@ -188,6 +188,17 @@ export async function saveConnection(
   });
 }
 
+/** Serializes refresh and disconnect for one user's connection to one provider. */
+async function lockConnection(
+  trx: Parameters<Parameters<typeof withTx>[1]>[0],
+  userId: string,
+  p: ProviderId,
+): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtext(${p}), hashtext(${userId}))`.execute(
+    trx,
+  );
+}
+
 async function readRow(
   db: Db | Parameters<Parameters<typeof withTx>[1]>[0],
   userId: string,
@@ -310,9 +321,7 @@ async function refreshLocked(
   const out = await withTx(
     deps.db,
     async (trx): Promise<TokenForUse | ConnectionRow> => {
-      await sql`select pg_advisory_xact_lock(hashtext(${p}), hashtext(${userId}))`.execute(
-        trx,
-      );
+      await lockConnection(trx, userId, p);
       const again = await readRow(trx, userId, p);
       if (again === undefined) return { ok: false, reason: "not_connected" };
       if (again.status !== "connected")
@@ -443,8 +452,10 @@ async function use(
 }
 
 /**
- * Revokes at the provider (best effort), then: `self` deletes the row; `admin`
- * keeps it as `revoked` with both token pairs cleared. False when there was none.
+ * Under the refresh's advisory lock, so it waits for an in-flight refresh and
+ * sees the tokens that refresh wrote: `self` deletes the row; `admin` keeps it
+ * as `revoked` with both token pairs cleared. Then revokes those tokens at the
+ * provider (best effort). False when there was none.
  */
 export async function disconnect(
   deps: StoreDeps,
@@ -453,30 +464,11 @@ export async function disconnect(
   actor: { sub: string; kind: "user"; via: "self" | "admin" },
 ): Promise<boolean> {
   const now = deps.now?.() ?? new Date();
-  const row = await readRow(deps.db, userId, p);
-  if (row === undefined) return false;
-  const access = await unseal(
-    deps.keyring,
-    row.access_token_enc,
-    row.access_token_nonce,
-    row.key_id,
-    aad(userId, p, "access"),
-  ).catch(() => null);
-  const refreshToken = await unseal(
-    deps.keyring,
-    row.refresh_token_enc,
-    row.refresh_token_nonce,
-    row.key_id,
-    aad(userId, p, "refresh"),
-  ).catch(() => null);
-  if (access !== null) {
-    await revokeAtProvider(
-      await deps.providers(p),
-      { access, refresh: refreshToken, accessExpiresAt: row.access_expires_at },
-      deps.fetch ?? fetch,
-    );
-  }
-  const line = await withTx(deps.db, async (trx) => {
+  const out = await withTx(deps.db, async (trx) => {
+    await lockConnection(trx, userId, p);
+    // FOR UPDATE also waits for a concurrent saveConnection and reads its tokens.
+    const row = await readRow(trx, userId, p, true);
+    if (row === undefined) return null;
     if (actor.via === "self") {
       await trx
         .deleteFrom("app.upstream_connections")
@@ -492,11 +484,12 @@ export async function disconnect(
           refresh_token_enc: null,
           refresh_token_nonce: null,
           updated_at: now,
+          version: row.version + 1,
         })
         .where("id", "=", row.id)
         .execute();
     }
-    return appendAudit(trx, {
+    const line = await appendAudit(trx, {
       actorSub: actor.sub,
       actorKind: "user",
       action:
@@ -506,8 +499,42 @@ export async function disconnect(
       after: { userId, provider: p },
       result: "ok",
     });
+    return { line, row };
   });
-  deps.log(line);
+  if (out === null) return false;
+  deps.log(out.line);
+  const { row } = out;
+  const access = await unseal(
+    deps.keyring,
+    row.access_token_enc,
+    row.access_token_nonce,
+    row.key_id,
+    aad(userId, p, "access"),
+  ).catch(() => null);
+  const refreshToken = await unseal(
+    deps.keyring,
+    row.refresh_token_enc,
+    row.refresh_token_nonce,
+    row.key_id,
+    aad(userId, p, "refresh"),
+  ).catch(() => null);
+  // Already committed: a provider that fails to load only skips the best-effort revoke.
+  const provider =
+    access === null
+      ? null
+      : await deps.providers(p).catch((e: unknown) => {
+          deps.log(
+            `upstream: ${p} provider revoke skipped (${e instanceof Error ? e.name : "error"})`,
+          );
+          return null;
+        });
+  if (access !== null && provider !== null) {
+    await revokeAtProvider(
+      provider,
+      { access, refresh: refreshToken, accessExpiresAt: row.access_expires_at },
+      deps.fetch ?? fetch,
+    );
+  }
   return true;
 }
 
