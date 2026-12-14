@@ -346,7 +346,9 @@ forEachServerEngine(
         deviceCode: s.device_code,
         clientId: DEVICE_CLIENT_ID,
       };
-      await expect(pollDevice(deps, input, "ua", "not-an-ip")).rejects.toThrow(/inet/);
+      await expect(pollDevice(deps, input, "ua", "not-an-ip")).rejects.toThrow(
+        /inet/,
+      );
       expect(await sessions()).toBe(before);
       clock.advance(5_000);
       expect((await pollDevice(deps, input, "ua", "5.5.5.5")).status).toBe(200);
