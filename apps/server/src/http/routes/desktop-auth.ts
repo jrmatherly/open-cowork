@@ -233,6 +233,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
       grant,
       c.req.header("user-agent"),
       wsOwner,
+      clientIp(c, config),
     );
     if (body === null) {
       throw new HttpError(
@@ -241,18 +242,6 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
         "This sign-in link has expired. Sign in again.",
       );
     }
-    const line = await withTx(deps.db, (t) =>
-      appendAudit(t, {
-        actorSub: body.user.id,
-        actorKind: "user",
-        action: "desktop.session.created",
-        // exchangeGrant succeeds with wsOwner set only for a web grant (onItsHost).
-        after: { via: wsOwner === undefined ? "handoff" : "workspace" },
-        ip: clientIp(c, config),
-        result: "ok",
-      }),
-    );
-    deps.log(line);
     return c.json(body);
   });
 
@@ -314,6 +303,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
         clientId: field(raw, "client_id") ?? "",
       },
       c.req.header("user-agent"),
+      clientIp(c, config),
     );
     return c.json(r.body, r.status);
   });

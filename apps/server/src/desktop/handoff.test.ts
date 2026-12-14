@@ -7,6 +7,7 @@ import {
   ADMIN,
   exchange,
   lastAudit,
+  lastAuditOf,
   PUBLIC,
   sessionRow,
   U1,
@@ -281,6 +282,35 @@ forEachServerEngine(
         host: PUBLIC,
       });
       expect(me.status).toBe(200);
+    });
+
+    test("the exchange audit row carries the client address and commits with the session", async () => {
+      const lines: string[] = [];
+      const body = await exchangeGrant(
+        { ...deps, log: (l) => lines.push(l) },
+        grant,
+        "ua",
+        undefined,
+        "5.5.5.5",
+      );
+      expect(body).not.toBeNull();
+      expect(await lastAuditOf(db, "desktop.session.created")).toMatchObject({
+        actorSub: U1,
+        after: { via: "handoff" },
+        ip: "5.5.5.5",
+      });
+      expect(lines).toHaveLength(1);
+
+      const g = await mintGrant(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        scheme: "openwork",
+      });
+      const r = await exchange(app, g, { "x-forwarded-for": "6.6.6.6" });
+      expect(r.status).toBe(200);
+      expect(await lastAuditOf(db, "desktop.session.created")).toMatchObject({
+        ip: "6.6.6.6",
+      });
     });
 
     test("concurrent exchange yields one token", async () => {

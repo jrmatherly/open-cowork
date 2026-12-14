@@ -88,13 +88,14 @@ export async function issueGrant(
  * off any ws- host. A mismatch still spends the grant.
  */
 export async function exchangeGrant(
-  deps: Pick<ServerDeps, "db" | "now">,
+  deps: Pick<ServerDeps, "db" | "now" | "log">,
   grant: string,
   userAgent?: string,
   wsOwner?: string,
+  ip?: string,
 ): Promise<ExchangeBody | null> {
   const now = new Date(deps.now());
-  return withTx(deps.db, async (t) => {
+  const done = await withTx(deps.db, async (t) => {
     const claimed = await t
       .updateTable("app.handoff_grants")
       .set({ used_at: now })
@@ -116,18 +117,25 @@ export async function exchangeGrant(
       .select(["id", "slug", "name"])
       .where("id", "=", claimed.org_id)
       .executeTakeFirstOrThrow();
+    const via = web ? "workspace" : "handoff";
     const { token } = await createDesktopSession(
       deps,
-      {
-        userId: user.id,
-        orgId: organization.id,
-        via: web ? "workspace" : "handoff",
-        userAgent,
-      },
+      { userId: user.id, orgId: organization.id, via, userAgent },
       t,
     );
-    return { token, user, organization };
+    const line = await appendAudit(t, {
+      actorSub: user.id,
+      actorKind: "user",
+      action: "desktop.session.created",
+      after: { via },
+      ip,
+      result: "ok",
+    });
+    return { body: { token, user, organization }, line };
   });
+  if (done === null) return null;
+  deps.log(done.line);
+  return done.body;
 }
 
 const isControl = (ch: string) => {

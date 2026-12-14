@@ -106,6 +106,7 @@ export async function pollDevice(
   deps: Deps,
   input: { grantType: string; deviceCode: string; clientId: string },
   userAgent?: string,
+  ip?: string,
 ): Promise<PollResult> {
   if (input.grantType !== DEVICE_GRANT_TYPE) {
     return fail("unsupported_grant_type");
@@ -178,6 +179,7 @@ export async function pollDevice(
       actorKind: "user",
       action: "desktop.session.created",
       after: { via: "device" },
+      ip,
       result: "ok",
     });
     return { token, line };

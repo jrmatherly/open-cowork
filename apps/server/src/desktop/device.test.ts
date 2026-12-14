@@ -327,6 +327,19 @@ forEachServerEngine(
       }
     });
 
+    test("a device sign-in audit row carries the client address", async () => {
+      clock.advance(10 * 60_000 + 1);
+      const s = await startBody(app);
+      expect((await approveAs(app, idp, U1, s.user_code)).status).toBe(200);
+      const r = await poll(app, s, {}, { "x-forwarded-for": "6.6.6.6" });
+      expect(r.status).toBe(200);
+      expect(await lastAuditOf(db, "desktop.session.created")).toMatchObject({
+        actorSub: U1,
+        after: { via: "device" },
+        ip: "6.6.6.6",
+      });
+    });
+
     test("signed_out_device_post_answers_a_sign_in_page_not_a_redirect", async () => {
       const s = await startBody(app);
       const approvedBefore = await lastAuditOf(db, "desktop.device.approved");

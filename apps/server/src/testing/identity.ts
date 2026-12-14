@@ -296,10 +296,15 @@ export async function insertGrant(db: Db, userId: string): Promise<string> {
 }
 
 /** Posts the handoff exchange for `grant` on the public host. */
-export function exchange(app: Hono<AppEnv>, grant: string): Promise<Response> {
+export function exchange(
+  app: Hono<AppEnv>,
+  grant: string,
+  headers?: Record<string, string>,
+): Promise<Response> {
   return request(app, "POST", "/v1/auth/desktop-handoff/exchange", {
     body: { grant },
     host: PUBLIC,
+    headers,
   });
 }
 
@@ -351,6 +356,7 @@ export async function poll(
   app: Hono<AppEnv>,
   s: Pick<DeviceStart, "device_code">,
   override: Record<string, string> = {},
+  headers?: Record<string, string>,
 ): Promise<{
   status: number;
   // biome-ignore lint/suspicious/noExplicitAny: tests read either body shape.
@@ -364,6 +370,7 @@ export async function poll(
       ...override,
     },
     host: PUBLIC,
+    headers,
   });
   return { status: r.status, body: await r.json() };
 }
