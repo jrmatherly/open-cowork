@@ -154,8 +154,6 @@ export type WorkloadSubject =
   | { kind: "workspace"; userId: string }
   | { kind: "automation"; userId: string; automationId: string };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** The longest automation run. Older automation tokens stay valid this long after a newer one's first use. */
 export const MAX_ACTIVE_DEADLINE_SECONDS = 7200;
 
@@ -210,35 +208,6 @@ export async function revokeCliTokens(
     .where("revoked_at", "is", null)
     .executeTakeFirst();
   return Number(r.numUpdatedRows);
-}
-
-/** Workloads whose newest live token ends within `marginMs` of `now`. */
-export async function workloadTokensDueForRotation(
-  db: Db,
-  now: Date,
-  marginMs: number = DAY_MS,
-): Promise<WorkloadSubject[]> {
-  const rows = await db.kysely
-    .selectFrom("app.mcp_tokens")
-    .select(["client_kind", "user_id", "subject_ref"])
-    .select((eb) => eb.fn.max("expires_at").as("newest"))
-    .where("client_kind", "in", ["workspace", "automation"])
-    .where("revoked_at", "is", null)
-    .where("expires_at", ">", now)
-    .groupBy(["client_kind", "user_id", "subject_ref"])
-    .execute();
-  const cutoff = now.getTime() + marginMs;
-  return rows
-    .filter((r) => new Date(r.newest).getTime() <= cutoff)
-    .map((r) =>
-      r.client_kind === "workspace"
-        ? { kind: "workspace" as const, userId: r.user_id }
-        : {
-            kind: "automation" as const,
-            userId: r.user_id,
-            automationId: r.subject_ref ?? "",
-          },
-    );
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;

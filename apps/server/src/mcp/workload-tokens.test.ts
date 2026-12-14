@@ -7,7 +7,6 @@ import {
   MCP_TOOLS_URL,
   mintWorkloadToken,
   revokeWorkloadTokens,
-  workloadTokensDueForRotation,
 } from "./tokens.js";
 
 const T0 = new Date("2026-12-08T12:00:00Z");
@@ -205,44 +204,6 @@ forEachServerEngine("workload tokens", ({ db, config }) => {
       ),
     ).toBe(1);
     expect(await active(ws.token, at(4000))).toBe(false);
-  });
-
-  test("due_for_rotation_lists_only_subjects_within_margin", async () => {
-    await mintWorkloadToken(db, { kind: "workspace", userId: U1 }, T0);
-    await mintWorkloadToken(db, { kind: "workspace", userId: U2 }, at(40 * H));
-    await mintWorkloadToken(
-      db,
-      { kind: "automation", userId: U1, automationId: "a1" },
-      T0,
-    );
-    await mintWorkloadToken(
-      db,
-      { kind: "automation", userId: U1, automationId: "a1" },
-      at(30 * H),
-    );
-    await mintWorkloadToken(
-      db,
-      { kind: "automation", userId: U2, automationId: "a2" },
-      T0,
-    );
-    await revokeWorkloadTokens(
-      db,
-      { kind: "automation", subjectRef: "a2" },
-      at(1000),
-    );
-    // At T0+50 h: U1's workspace token ends at 72 h (within 24 h), U2's at 112 h, a1's newest at 102 h; a2 has none live.
-    expect(await workloadTokensDueForRotation(db, at(50 * H))).toEqual([
-      { kind: "workspace", userId: U1 },
-    ]);
-    const wide = await workloadTokensDueForRotation(db, at(50 * H), 70 * H);
-    expect(wide).toEqual(
-      expect.arrayContaining([
-        { kind: "workspace", userId: U1 },
-        { kind: "workspace", userId: U2 },
-        { kind: "automation", userId: U1, automationId: "a1" },
-      ]),
-    );
-    expect(wide).toHaveLength(3);
   });
 
   test("mcp_tools_url_has_no_double_slash", () => {

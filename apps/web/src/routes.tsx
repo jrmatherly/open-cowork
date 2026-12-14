@@ -24,7 +24,7 @@ const PAGES = [
   ["/admin/audit", "Audit"],
 ] as const;
 
-const REAL: Partial<Record<(typeof PAGES)[number][0], ReactElement>> = {
+const REAL: Record<(typeof PAGES)[number][0], ReactElement> = {
   "/admin/users": <Users />,
   "/admin/keys": <Keys />,
   "/admin/usage": <Usage />,
@@ -42,15 +42,6 @@ export const ADMIN_NAV = PAGES.map(([path, label]) => (
   </li>
 ));
 
-// shortcut: each page is a heading until its own P6 task replaces it.
-function Stub({ title }: { title: string }) {
-  return (
-    <main className="wide">
-      <h1>{title}</h1>
-    </main>
-  );
-}
-
 /** Every page sits inside the shell, so an unknown address keeps the navigation. */
 export const routes: RouteObject[] = [
   {
@@ -59,10 +50,7 @@ export const routes: RouteObject[] = [
     errorElement: <Crashed />,
     children: [
       { path: "/admin", element: <Navigate to="/admin/users" replace /> },
-      ...PAGES.map(([path, label]) => ({
-        path,
-        element: REAL[path] ?? <Stub title={label} />,
-      })),
+      ...PAGES.map(([path]) => ({ path, element: REAL[path] })),
       { path: "*", element: <NotFound /> },
     ],
   },

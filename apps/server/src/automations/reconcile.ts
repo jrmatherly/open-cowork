@@ -133,9 +133,8 @@ export function reconcileOne(
 }
 
 /**
- * Re-mints every token not good for another 24 h: null, revoked or expiring. Not P4's
- * due-for-rotation list, which skips a token that expired while the server was down.
- * Returns how many rows it re-minted.
+ * Re-mints every token not good for another 24 h: null, revoked or expiring, including one
+ * that expired while the server was down. Returns how many rows it re-minted.
  */
 export async function rotateDueTokens(
   deps: ReconcileDeps,
