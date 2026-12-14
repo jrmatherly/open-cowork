@@ -96,7 +96,7 @@ export async function reconcileOnce(
 
     for (const row of rows)
       if (row.status === "active" && row.pushed_at === null)
-        await perRow(row.id, () => keys.finishPush(row.id));
+        await perRow(row.id, () => keys.finishPush(row.id, "rotated"));
 
     const inCpa = new Map<string, string>();
     for (const k of await cpa.listKeys()) {

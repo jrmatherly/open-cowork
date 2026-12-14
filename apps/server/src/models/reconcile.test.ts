@@ -220,6 +220,25 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     expect(lines).toEqual(["warn: key label failed"]);
   });
 
+  test("a key landed after a failed rotate emits key-changed rotated", async () => {
+    const { deps, cpa, models } = await setupWithUsers([U1]);
+    const add = cpa.addKeys.bind(cpa);
+    cpa.addKeys = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await expect(
+      models.keys.rotate(U1, { kind: "user", userId: U2, isAdmin: true }),
+    ).rejects.toMatchObject({ status: 503 });
+    cpa.addKeys = add;
+    const changed: unknown[] = [];
+    models.events.on("key-changed", (p) => changed.push(p));
+    await reconcileOnce(deps);
+    expect(cpa.keys).toContain(await models.keys.getActiveKeyPlaintext(U1));
+    expect(changed).toEqual([{ userId: U1, reason: "rotated" }]);
+    await reconcileOnce(deps);
+    expect(changed).toHaveLength(1);
+  });
+
   test("a plugin that lost its state gets a sync before the keys are bound again", async () => {
     const { deps, billing } = await setupWithUsers([U1, U2]);
     const syncs = billing.synced.length;

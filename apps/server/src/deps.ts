@@ -35,7 +35,7 @@ export type ServerDeps = {
   models?: {
     keys: LlmKeyService;
     billing: BillingClient;
-    /** `key-changed` with `{userId, reason}` after a key is created, rotated or revoked. */
+    /** `key-changed` with `{userId, reason}` once a key lands in CPA (`created` by its creator, else `rotated`, including a key landed late) or is revoked. */
     events: EventEmitter;
     /** Model ids on offer as `key` sees them (any live key when omitted); see `makeOfferedModels`. */
     offeredModels: (key?: string) => Promise<string[]>;

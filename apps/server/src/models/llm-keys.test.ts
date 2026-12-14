@@ -84,9 +84,12 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
   });
 
   test("ensureKey creates once, stores no plaintext, binds plan and concurrency 3", async () => {
-    const { svc, cpa, billing } = await setup();
+    const { svc, cpa, billing, events } = await setup();
+    const changed: unknown[] = [];
+    events.on("key-changed", (p) => changed.push(p));
     const a = await svc.ensureKey(U1);
     const b = await svc.ensureKey(U1);
+    expect(changed).toEqual([{ userId: U1, reason: "created" }]);
     expect(a.created).toBe(true);
     expect(b.created).toBe(false);
     expect(b.llmKeyId).toBe(a.llmKeyId);
@@ -158,6 +161,23 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect(cpa.keys).not.toContain(oldKey);
     expect(billing.unbound).toContain(callerScope(oldKey));
     expect(changed).toEqual([]);
+  });
+
+  test("ensureKey that lands a late rotated key emits rotated", async () => {
+    const { svc, cpa, events } = await setup();
+    await svc.ensureKey(U1);
+    const add = cpa.addKeys.bind(cpa);
+    cpa.addKeys = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await expect(svc.rotate(U1, ADMIN)).rejects.toMatchObject({ status: 503 });
+    cpa.addKeys = add;
+    const changed: unknown[] = [];
+    events.on("key-changed", (p) => changed.push(p));
+    expect((await svc.ensureKey(U1)).created).toBe(false);
+    expect(changed).toEqual([{ userId: U1, reason: "rotated" }]);
+    await svc.ensureKey(U1);
+    expect(changed).toHaveLength(1);
   });
 
   test("a minted key is labelled with its owner", async () => {
@@ -251,7 +271,10 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
       if (binds > 1) throw new UpstreamUnavailable();
       return bind(scope, planId);
     };
-    await Promise.allSettled([svc.finishPush(id), svc.finishPush(id)]);
+    await Promise.allSettled([
+      svc.finishPush(id, "created"),
+      svc.finishPush(id, "created"),
+    ]);
     expect(cpa.keys).toContain(await svc.getActiveKeyPlaintext(U1));
     expect((await liveRows())[0]?.pushed_at).not.toBeNull();
   });
@@ -379,5 +402,70 @@ forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {
     );
     expect(refused).toHaveLength(1);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  }, 30_000);
+
+  test("rotate whose key another push holds does not emit", async () => {
+    await seedUser(a, U1);
+    await seedDefaults(a);
+    const first = service(a);
+    await first.svc.ensureKey(U1);
+    // Holds rotate between its commit and its own push, so the other push can take the new key's lock first.
+    let armed = false;
+    const atPush = Promise.withResolvers<void>();
+    const pushOpen = Promise.withResolvers<void>();
+    const gated: Db = {
+      ...a,
+      kysely: new Proxy(a.kysely, {
+        get(target, k) {
+          if (k === "transaction" && armed)
+            return () => ({
+              execute: async (fn: never) => {
+                atPush.resolve();
+                await pushOpen.promise;
+                return target.transaction().execute(fn);
+              },
+            });
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }),
+    };
+    const rotated: unknown[] = [];
+    first.events.on("key-changed", (p) => rotated.push(p));
+    const rotator = new LlmKeyService({
+      ...first.svc.options,
+      db: gated,
+      log: (l) => {
+        if (l.includes("model_key.rotate")) armed = true;
+      },
+    });
+    const other = service(b);
+    const landed: unknown[] = [];
+    other.events.on("key-changed", (p) => landed.push(p));
+    const adding = Promise.withResolvers<void>();
+    const addReleased = Promise.withResolvers<void>();
+    const add = other.cpa.addKeys.bind(other.cpa);
+    other.cpa.addKeys = async (keys) => {
+      adding.resolve();
+      await addReleased.promise;
+      return add(keys);
+    };
+
+    const rotation = rotator.rotate(U1, ADMIN);
+    await atPush.promise;
+    const ensure = other.svc.ensureKey(U1);
+    await adding.promise;
+    pushOpen.resolve();
+    await rotation;
+    addReleased.resolve();
+    expect((await ensure).created).toBe(false);
+    expect(rotated).toEqual([]);
+    expect(landed).toEqual([{ userId: U1, reason: "rotated" }]);
+    const live = await a.kysely
+      .selectFrom("app.llm_keys")
+      .select("pushed_at")
+      .where("status", "=", "active")
+      .executeTakeFirstOrThrow();
+    expect(live.pushed_at).not.toBeNull();
   }, 30_000);
 });

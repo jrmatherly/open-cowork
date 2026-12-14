@@ -233,7 +233,8 @@ export class LlmKeyService {
   ): Promise<{ llmKeyId: string; created: boolean }> {
     const existing = await liveRow(this.db, userId);
     if (existing !== undefined) {
-      if (existing.pushed_at === null) await this.finishPush(existing.id);
+      if (existing.pushed_at === null)
+        await this.finishPush(existing.id, "rotated");
       return { llmKeyId: existing.id, created: false };
     }
     const now = new Date(this.options.now());
@@ -280,8 +281,8 @@ export class LlmKeyService {
       return { row, created: true };
     });
     if (line !== null) this.options.log(line);
-    if (out.row.pushed_at === null) await this.finishPush(out.row.id);
-    if (out.created) this.emit({ userId, reason: "created" });
+    if (out.row.pushed_at === null)
+      await this.finishPush(out.row.id, out.created ? "created" : "rotated");
     return { llmKeyId: out.row.id, created: out.created };
   }
 
@@ -289,18 +290,23 @@ export class LlmKeyService {
    * CPA write, plugin sync and plan bind, then `pushed_at`, under the row's
    * push lock. Idempotent; any failure leaves `pushed_at` null and the key out
    * of CPA. Returns at once, with nothing done, while another push holds the lock.
+   * Only the call that lands the key emits `key-changed`: a key landed late (after
+   * a failed rotate) is `rotated`, so a running workspace drops the removed one.
    */
-  async finishPush(llmKeyId: string): Promise<void> {
+  async finishPush(
+    llmKeyId: string,
+    reason: "created" | "rotated",
+  ): Promise<void> {
     const { cpa, billing, log } = this.options;
-    await withTx(this.db, async (trx) => {
+    const userId = await withTx(this.db, async (trx) => {
       // Another push of this key is in flight; it or the reconciler finishes the job.
-      if (!(await lockPush(trx, llmKeyId, false))) return;
+      if (!(await lockPush(trx, llmKeyId, false))) return null;
       const row = await trx
         .selectFrom("app.llm_keys")
         .select([...KEY_COLUMNS])
         .where("id", "=", llmKeyId)
         .executeTakeFirstOrThrow();
-      if (row.pushed_at !== null || row.status === "revoked") return;
+      if (row.pushed_at !== null || row.status === "revoked") return null;
       const key = await openKey(row, row.user_id, this.options.keyring);
       const { email } = await trx
         .selectFrom("app.users")
@@ -336,7 +342,9 @@ export class LlmKeyService {
         .set({ pushed_at: new Date(this.options.now()) })
         .where("id", "=", llmKeyId)
         .execute();
+      return row.user_id;
     });
+    if (userId !== null) this.emit({ userId, reason });
   }
 
   async getActiveKeyPlaintext(userId: string): Promise<string | null> {
@@ -406,11 +414,10 @@ export class LlmKeyService {
     });
     this.options.log(line);
     try {
-      await this.finishPush(fresh);
+      await this.finishPush(fresh, "rotated");
     } finally {
       await this.removeFromCpa(oldKey, old.caller_scope);
     }
-    this.emit({ userId, reason: "rotated" });
     return { llmKeyId: fresh };
   }
 
