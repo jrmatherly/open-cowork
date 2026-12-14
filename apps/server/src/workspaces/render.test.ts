@@ -4,6 +4,7 @@ import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 import {
   hostFor,
   ORG_SKILLS_FETCH,
+  ORG_SKILLS_LIBRARY_MOUNT,
   ORG_SKILLS_MOUNT,
   orgSkillsDir,
   renderClaim,
@@ -343,6 +344,7 @@ test("mounts the key files 0440 beside opencode.json", () => {
 const skills = {
   repo: "https://git.example.com/org/skills.git",
   commit: "0123456789abcdef0123456789abcdef01234567",
+  path: "org/skills",
 };
 const podOf = (i: WorkspaceInput) =>
   j(renderWorkspace(i).sandbox).spec.podTemplate.spec;
@@ -412,6 +414,14 @@ test("org skills add an init container, an emptyDir and a read-only mount", () =
     mountPath: "/opt/org-skills",
     readOnly: true,
   });
+  // The same set again where openwork-server's skill list (Settings > Library) looks.
+  expect(pod.containers[0].volumeMounts).toContainEqual({
+    name: "org-skills",
+    mountPath: "/.claude/skills",
+    subPath: "repo/org/skills",
+    readOnly: true,
+  });
+  expect(ORG_SKILLS_LIBRARY_MOUNT).toBe("/.claude/skills");
   for (const k of [...pod.containers, ...pod.initContainers])
     expect(k.resources.limits.memory).toBeDefined(); // R13
   expect(ORG_SKILLS_MOUNT).toBe("/opt/org-skills");

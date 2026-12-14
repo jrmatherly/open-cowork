@@ -13,8 +13,8 @@ export type WorkspaceInput = {
   storage: string;
   /** OPENCODE_MODELS_URL: points OpenCode v2's catalog fetch at the org gateway, never the internet; an error answer is fine. */
   modelsUrl: string;
-  /** config.workspaces.skills without its path; absent renders no fetch. */
-  skills?: { repo: string; commit: string };
+  /** config.workspaces.skills; absent renders no fetch. */
+  skills?: { repo: string; commit: string; path: string };
   /** WORKSPACE_CONNECT_FENCE on; absent renders the route without a policy. */
   connectFence?: { analyticsOrigin?: string };
 };
@@ -47,6 +47,8 @@ const WEBSEARCH_KEY = "websearch-server.js";
 export const ORG_SKILLS_MOUNT = "/opt/org-skills";
 export const orgSkillsDir = (path: string) =>
   `${ORG_SKILLS_MOUNT}/repo/${path}`;
+/** openwork-server lists skills from `.claude/skills` in the workspace's ancestors (Settings > Library); the engine never reads it. */
+export const ORG_SKILLS_LIBRARY_MOUNT = "/.claude/skills";
 
 /**
  * The init container's script. It reads the repo and commit from env (REPO, SHA), never from its own text.
@@ -250,6 +252,12 @@ function sandboxOf(i: WorkspaceInput): object {
                       {
                         name: "org-skills",
                         mountPath: ORG_SKILLS_MOUNT,
+                        readOnly: true,
+                      },
+                      {
+                        name: "org-skills",
+                        mountPath: ORG_SKILLS_LIBRARY_MOUNT,
+                        subPath: `repo/${i.skills.path}`,
                         readOnly: true,
                       },
                     ]

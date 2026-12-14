@@ -152,7 +152,7 @@ export function workspaceInput(config: Config, userId: string): WorkspaceInput {
       `${OCW_LLM_PUBLIC_PATH}/catalog.json`,
       workloadOrigin(config.publicUrl),
     ).href,
-    skills: ws.skills && { repo: ws.skills.repo, commit: ws.skills.commit },
+    skills: ws.skills,
     connectFence: ws.connectFence
       ? {
           analyticsOrigin:
