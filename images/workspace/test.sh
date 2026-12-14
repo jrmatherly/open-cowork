@@ -44,14 +44,14 @@ sh_in() { docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp --netw
 # No upstream analytics target ships (the client's own DSN shape); the failure names the file, never the key.
 # grep exits 1 for "none found". Anything else fails: 0 is a hit, 2 is a missing dir, 125 and up is docker.
 rc=0
-out=$(sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server &&
+out=$(sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server &&
   grep -rliE "phc_[A-Za-z0-9]{20,}|posthog\.com|https://[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+(:[0-9]+)?/[0-9]+" web dist' 2>&1) || rc=$?
 case $rc in
   1) ;;
   0) echo "an upstream telemetry target is in the image: $out" >&2; exit 1 ;;
   *) echo "the telemetry scan did not run (exit $rc): $out" >&2; exit 1 ;;
 esac
-sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server/web &&
+sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web &&
   [ "$(ls assets/app-*.js | wc -l)" = 1 ] &&
   grep -q "__OCW_ANALYTICS__?.key??\"\"" assets/app-*.js && grep -q "__OCW_ANALYTICS__?.host??\"\"" assets/app-*.js &&
   [ "$(grep -c "<script src=\"/_cowork/analytics.js\"></script>" index.html)" = 1 ] &&
@@ -68,7 +68,7 @@ sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server/web &&
   grep -qF "openwork.openworkModelsPromo.hidden" assets/app-*.js'
 # A second run on the patched package stops at the stock pin: no silent double patch.
 out=$(sh_in -v "$PWD/patch-web-ui.mjs:/p.mjs:ro" "$image" -c '
-  cp -r /usr/local/lib/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)
+  cp -r /opt/openwork-server/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)
 { grep -q 'stock sha256' <<<"$out" && grep -qx 'exit 1' <<<"$out"; } || { echo "$out" >&2; exit 1; }
 
 # The v1 history backup, before any v2 start: made once, never overwritten.

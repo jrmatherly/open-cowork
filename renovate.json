@@ -6,7 +6,7 @@
     "helpers:pinGitHubActionDigests",
     ":semanticCommits"
   ],
-  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself. Security alerts come from Dependabot alerts, a repository setting.",
+  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself and the workspace image's openwork-server. Security alerts come from Dependabot alerts, a repository setting.",
   "enabledManagers": ["dockerfile", "github-actions", "mise", "npm", "custom.regex"],
   "timezone": "America/New_York",
   "schedule": ["before 7am on monday"],
@@ -46,14 +46,6 @@
       ],
       "datasourceTemplate": "github-release-attachments",
       "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "description": "openwork-server, the workspace image's server",
-      "managerFilePatterns": ["/^images/workspace/Dockerfile$/"],
-      "matchStrings": ["ARG OPENWORK_SERVER_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
-      "depNameTemplate": "openwork-server",
-      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [
@@ -64,9 +56,10 @@
       "enabled": false
     },
     {
-      "description": "npm is enabled only for pnpm itself (package.json packageManager), so it moves with mise.toml",
+      "description": "npm is off except for pnpm itself (package.json packageManager), which moves with mise.toml, and the workspace image's openwork-server",
       "matchManagers": ["npm"],
       "matchDepTypes": ["!packageManager"],
+      "matchFileNames": ["!images/workspace/openwork-server/**"],
       "enabled": false
     },
     {

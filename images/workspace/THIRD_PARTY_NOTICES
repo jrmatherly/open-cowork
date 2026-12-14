@@ -24,6 +24,11 @@ repository.
    that it can't be removed here, instead of a server error.
 Nothing else in openwork-server is changed.
 
+jsonc-parser 3.3.1 (npm), openwork-server's one dependency, is installed
+unmodified.
+MIT License.
+Copyright (c) Microsoft
+
 OpenCode 1.18.33 and the OpenCode 2.x engine (anomalyco/opencode release
 binaries, linux-x64-baseline) are installed unmodified.
 MIT License.

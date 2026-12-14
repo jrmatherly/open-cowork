@@ -16,7 +16,6 @@ ADD --checksum=sha256:44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64
 RUN tar -xzf /tmp/opencode2.tar.gz -C /tmp opencode
 
 FROM base
-ARG OPENWORK_SERVER_VERSION=0.18.79
 
 # git: OpenCode snapshots and members' own repos; ca-certificates: TLS to the org gateway;
 # tini: PID 1 that reaps the agent's orphaned background processes in a long-lived workspace.
@@ -24,21 +23,25 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git tini \
  && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g "openwork-server@${OPENWORK_SERVER_VERSION}" \
- && npm cache clean --force
+# The version and its dependency tree come from the lockfile; the package has no install scripts.
+COPY openwork-server/package.json openwork-server/package-lock.json /opt/openwork-server/
+RUN cd /opt/openwork-server \
+ && npm ci --omit=dev --ignore-scripts \
+ && npm cache clean --force \
+ && ln -s /opt/openwork-server/node_modules/.bin/openwork-server /usr/local/bin/openwork-server
 
-# The entry chunk is cached immutable under a name that changes only with the openwork-server version, so
-# these edits change only together with OPENWORK_SERVER_VERSION. A drifted anchor or hash fails the build.
+# The entry chunk is cached immutable under a name that changes only with the openwork-server version, so these
+# edits change only together with openwork-server/package.json. A drifted anchor or hash fails the build.
 RUN --mount=type=bind,source=patch-web-ui.mjs,target=/tmp/patch-web-ui.mjs \
-    node /tmp/patch-web-ui.mjs /usr/local/lib/node_modules/openwork-server \
- && node --check /usr/local/lib/node_modules/openwork-server/web/assets/app-*.js
+    node /tmp/patch-web-ui.mjs /opt/openwork-server/node_modules/openwork-server \
+ && node --check /opt/openwork-server/node_modules/openwork-server/web/assets/app-*.js
 
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
 COPY --from=opencode2 --chmod=0755 /tmp/opencode /usr/local/lib/opencode2/opencode
 COPY --chmod=0755 opencode2.sh /usr/local/bin/opencode2
 # v1 writes .gitignore into its config dir and answers 500 when it cannot (measured), so it ships with it.
 RUN mkdir -p /usr/local/share/opencode2/config /usr/local/share/opencode1/opencode \
- && tar -xzf /usr/local/lib/node_modules/openwork-server/dist/opencode-plugin-deps-*.tgz \
+ && tar -xzf /opt/openwork-server/node_modules/openwork-server/dist/opencode-plugin-deps-*.tgz \
       -C /usr/local/share/opencode1/opencode \
  && printf 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n' \
       >/usr/local/share/opencode1/opencode/.gitignore
