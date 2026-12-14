@@ -10,6 +10,7 @@ import {
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
 import { ScrollTable } from "./ScrollTable";
+import { scheduleWords } from "./schedule-words";
 
 // The JSON of P8's AutomationView, AutomationDetail and RunView (P8 Tasks 5 and 7), and P4's UserConnectionView.
 type Status = "ok" | "suspended_no_key" | "suspended_access" | "invalid_model";
@@ -43,6 +44,7 @@ type Connection = {
   allowAutomations: boolean;
 };
 type User = { id: string; email: string };
+type Provider = { id: string; displayName: string };
 /** A panel list, or why it failed to load. */
 type Part<T> = T[] | { error: string };
 type Panel = {
@@ -155,6 +157,7 @@ export function Automations() {
   const [list, setList] = useState<View[] | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
   const [off, setOff] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [loadErrors, setLoadErrors] = useState<string[]>([]);
@@ -196,9 +199,12 @@ export function Automations() {
       api<{ models: string[] }>("/api/admin/automations/models"),
       // shortcut: the first page (50) of the directory only; add search when orgs outgrow it.
       api<{ users: User[] }>("/api/admin/users"),
-    ]).then(([m, u]) => {
+      api<{ providers: Provider[] }>("/api/admin/upstream-providers"),
+    ]).then(([m, u, p]) => {
       if (m.status === "fulfilled") setModels(m.value.models);
       if (u.status === "fulfilled") setUsers(u.value.users);
+      // Without the providers each service shows its id, which still works, so no alert.
+      if (p.status === "fulfilled") setProviders(p.value.providers);
       setLoadErrors(
         (
           [
@@ -235,6 +241,8 @@ export function Automations() {
     if (mine === latestPanel.current)
       setPanel({ a, runs, connections, log: null });
   }
+  const serviceName = (id: string) =>
+    providers.find((p) => p.id === id)?.displayName ?? id;
   /** Updates the open panel, if it is still the one for `a`. */
   const patchPanel = (a: View, part: Partial<Panel>) =>
     setPanel((p) => (p?.a.id === a.id ? { ...p, ...part } : p));
@@ -407,7 +415,7 @@ export function Automations() {
           throw e;
         }
         patchPanel(a, { connections: await connectionsOf(a) });
-        return `${c.provider} ${c.allowAutomations ? "no longer" : "now"} usable by automations of ${a.ownerEmail}.`;
+        return `${serviceName(c.provider)} ${c.allowAutomations ? "no longer" : "now"} usable by automations of ${a.ownerEmail}.`;
       },
       { reload: false, where: "panel" },
     );
@@ -521,8 +529,14 @@ export function Automations() {
                   <tr key={a.id}>
                     <td>{a.name}</td>
                     <td>{a.ownerEmail}</td>
-                    <td>
-                      {a.schedule} ({a.timeZone})
+                    <td
+                      title={
+                        scheduleWords(a.schedule) === a.schedule
+                          ? undefined
+                          : a.schedule
+                      }
+                    >
+                      {scheduleWords(a.schedule)} ({a.timeZone})
                     </td>
                     <td>{a.model}</td>
                     <td>{a.enabled ? "Yes" : "No"}</td>
@@ -662,7 +676,7 @@ export function Automations() {
                     <tbody>
                       {panel.connections.map((c) => (
                         <tr key={c.provider}>
-                          <td>{c.provider}</td>
+                          <td>{serviceName(c.provider)}</td>
                           <td>{c.externalAccountLabel ?? "—"}</td>
                           <td>{c.status ?? "Not connected"}</td>
                           <td>{c.allowAutomations ? "Yes" : "No"}</td>
@@ -670,7 +684,7 @@ export function Automations() {
                             {/* P8: the route changes nothing without a connection. */}
                             {c.status !== null &&
                               rowButton(
-                                `${c.allowAutomations ? "Stop allowing" : "Allow"} automations to use ${c.provider}`,
+                                `${c.allowAutomations ? "Stop allowing" : "Allow"} automations to use ${serviceName(c.provider)}`,
                                 c.allowAutomations ? "Stop allowing" : "Allow",
                                 () => optIn(panel.a, c),
                               )}

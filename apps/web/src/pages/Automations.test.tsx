@@ -99,8 +99,64 @@ it("lists automations with the owner's email and the next run", async () => {
   const c = await at("/admin/automations");
   const r = row(c, "daily-digest");
   expect(r.textContent).toContain("bea@x.test");
-  expect(r.textContent).toContain("0 9 * * 1-5 (America/New_York)");
+  expect(r.textContent).toContain("Weekdays at 09:00 (America/New_York)");
   expect(r.textContent).toContain("OK");
+});
+
+it("the schedule reads in words", async () => {
+  page(
+    {},
+    {
+      automations: [
+        auto({ schedule: "0 18 * * 1-5", timeZone: "Europe/London" }),
+        auto({ id: "2", name: "odd-one", schedule: "*/5 * * * *" }),
+      ],
+    },
+  );
+  const c = await at("/admin/automations");
+  const words = [...row(c, "daily-digest").cells].find((td) =>
+    td.textContent?.startsWith("Weekdays"),
+  );
+  expect(words?.textContent).toBe("Weekdays at 18:00 (Europe/London)");
+  expect(words?.title).toBe("0 18 * * 1-5");
+  const raw = [...row(c, "odd-one").cells].find((td) =>
+    td.textContent?.startsWith("*/5"),
+  );
+  expect(raw?.textContent).toBe("*/5 * * * * (America/New_York)");
+  expect(raw?.title).toBe("");
+});
+
+const SERVICES = {
+  [`GET /api/admin/automations/${ID}/runs`]: { runs: [] },
+  [`GET /api/admin/automations/${ID}/upstream`]: {
+    connections: [
+      { ...LINEAR, provider: "github", externalAccountLabel: "Octo" },
+      LINEAR,
+    ],
+  },
+  "GET /api/admin/upstream-providers": {
+    providers: [{ id: "github", displayName: "GitHub" }],
+  },
+};
+
+it("a connected service shows its display name", async () => {
+  page(SERVICES);
+  const c = await at("/admin/automations");
+  await act(async () => button(c, "Runs for daily-digest").click());
+  const table = c.querySelector(
+    'table[aria-label="Services of daily-digest"]',
+  ) as HTMLTableElement;
+  const cells = [...table.querySelectorAll("td")].map((td) => td.textContent);
+  expect(cells).toContain("GitHub");
+  expect(cells).not.toContain("github");
+  expect(button(c, "Allow automations to use GitHub")).toBeDefined();
+});
+
+it("an unknown provider falls back to its id", async () => {
+  page(SERVICES);
+  const c = await at("/admin/automations");
+  await act(async () => button(c, "Runs for daily-digest").click());
+  expect(row(c, "Acme").cells[0]?.textContent).toBe("linear");
 });
 
 it("enable toggle sends PATCH {enabled}", async () => {
@@ -116,6 +172,7 @@ it("enable toggle sends PATCH {enabled}", async () => {
   expect(gets(calls, "/api/admin/automations")).toBe(2);
   expect(gets(calls, "/api/admin/automations/models")).toBe(1);
   expect(gets(calls, "/api/admin/users")).toBe(1);
+  expect(gets(calls, "/api/admin/upstream-providers")).toBe(1);
 });
 
 it("run now posts and refreshes runs", async () => {
