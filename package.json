@@ -2,7 +2,7 @@
   "name": "open-cowork",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.27.0",
   "engines": {
     "node": ">=24"
   },
