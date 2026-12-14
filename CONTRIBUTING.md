@@ -6,7 +6,7 @@
 
 ## Development
 
-Requires Node 24 and pnpm 12.23 (`mise install` sets both up).
+Requires Node 24 and pnpm 12 (`mise install` sets up the exact versions `mise.toml` pins).
 
 ```sh
 pnpm install --frozen-lockfile

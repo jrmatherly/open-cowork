@@ -54,7 +54,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 ## Conventions
 
-- **Stack** (pinned to match AI-OS-MultiUser `ff1417a8`): Node 24, pnpm 12.23, turbo, TypeScript 7, Biome, Vitest, Hono 4.13, Better Auth 1.7.29, Kysely + pg (PGlite in tests), zod 4, React 19 + Vite.
+- **Stack** (pinned to match AI-OS-MultiUser `ff1417a8`): Node 24, pnpm 12 (exact version in `mise.toml`), turbo, TypeScript 7, Biome, Vitest, Hono 4.13, Better Auth 1.7.29, Kysely + pg (PGlite in tests), zod 4, React 19 + Vite.
 - **Errors:** bodies are `{error: "<snake_code>", message?}`. Unknown routes return 404 `{"error":"not_found"}`. A 500 never echoes internal text.
 - **Tokens:** opaque, a prefix plus 43 base64url characters: `ocw_s_` desktop session, `ocw_g_` handoff grant, `ocw_m_` MCP, `ocw_k_` model key. Store only SHA-256, except sealed secrets.
 - **Encryption:**
