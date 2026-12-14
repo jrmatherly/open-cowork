@@ -326,7 +326,11 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     clock.advance(HOUR);
     expect(await s.svc.resume(u)).toBe("starting");
     expect(s.log.some((l) => l.includes("refused"))).toBe(false);
-    expect(s.kube.calls.slice(-2)).toEqual(["apply:Secret", "setMode:Running"]);
+    expect(s.kube.calls.slice(-3)).toEqual([
+      "apply:Secret",
+      "deletePod",
+      "setMode:Running",
+    ]);
     expect(s.kube.calls).not.toContain("createSandbox");
     const all = await tokens(u);
     expect(all).toHaveLength(2);
@@ -427,6 +431,16 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect(all[0]?.revoked_at).toBeNull();
   });
 
+  const activeAt = async (token: string | null | undefined, ms: number) =>
+    (
+      await introspectionResponse(
+        db,
+        config,
+        token ?? "",
+        new Date(clock.now() + ms),
+      )
+    ).active;
+
   test("a cycle whose deletePod fails bounds nothing", async () => {
     const s = setup();
     const u = await user();
@@ -441,13 +455,65 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     // The running pod's websearch plugin re-reads the mounted Secret, so it reaches vMCP with the new token.
     const fresh = s.kube.secrets.get(name)?.COWORK_MCP_TOKEN ?? "";
     expect(fresh).not.toBe(first);
-    const at = (ms: number) => new Date(clock.now() + ms);
-    expect((await introspectionResponse(db, config, fresh, at(0))).active).toBe(
-      true,
-    );
-    expect(
-      (await introspectionResponse(db, config, first, at(16 * 60_000))).active,
-    ).toBe(true);
+    expect(await activeAt(fresh, 0)).toBe(true);
+    expect(await activeAt(first, 16 * 60_000)).toBe(true);
+  });
+
+  /**
+   * The token OpenCode loaded at the pod's start: it reads it once, while the websearch plugin re-reads the
+   * Secret on every call. Only deletePod replaces a pod: a patch to Running starts one only where none runs,
+   * and a pod outlives a patch to Suspended until the controller acts.
+   */
+  function podOf(s: ReturnType<typeof setup>, userId: string) {
+    const name = `ws-${slugFor(userId)}`;
+    const pod = { token: null as string | null };
+    const load = () => {
+      pod.token =
+        s.kube.sandboxes.get(name)?.mode === "Running"
+          ? (s.kube.secrets.get(name)?.COWORK_MCP_TOKEN ?? null)
+          : null;
+    };
+    const { setMode, deletePod } = s.kube;
+    s.kube.setMode = async (n, m) => {
+      await setMode(n, m);
+      if (m === "Running" && pod.token === null) load();
+    };
+    s.kube.deletePod = async (n) => {
+      await deletePod(n);
+      load();
+    };
+    return pod;
+  }
+
+  test("a resume over a pod a failed start left running restarts it", async () => {
+    const s = setup();
+    const u = await user();
+    const pod = podOf(s, u);
+    const { setMode } = s.kube;
+    // The patch to Running lands, the call errors: the row stays suspended.
+    s.kube.setMode = async (n, m) => {
+      await setMode(n, m);
+      throw new Error("lost");
+    };
+    await expect(s.svc.ensure(u)).rejects.toThrow("lost");
+    expect((await row(u))?.mode).toBe("suspended");
+    expect(pod.token).not.toBeNull();
+    s.kube.setMode = setMode;
+    clock.advance(1000);
+    expect((await s.svc.ensure(u)).state).toBe("starting");
+    const plugin = s.kube.secrets.get(`ws-${slugFor(u)}`)?.COWORK_MCP_TOKEN;
+    expect(await activeAt(plugin, 0)).toBe(true);
+    expect(await activeAt(pod.token, 16 * 60_000)).toBe(true);
+  });
+
+  test("a resume restarts a pod the controller has not yet stopped", async () => {
+    const s = setup();
+    const u = await user();
+    const pod = podOf(s, u);
+    await readyWorkspace(s, u);
+    await s.svc.suspend(u, "idle");
+    expect(await s.svc.resume(u)).toBe("starting");
+    expect(await activeAt(pod.token, 0)).toBe(true);
   });
 
   test("suspend on an already suspended workspace applies nothing and writes no audit row", async () => {

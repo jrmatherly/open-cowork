@@ -1,5 +1,6 @@
 import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
+import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import {
   type Activity,
   tabOpen,
@@ -82,6 +83,12 @@ export function createReaper(
       const now = await rowOf(row.user_id);
       const sb = await kube.getSandbox(row.sandbox_name);
       if (now?.mode !== "suspended" || sb?.mode !== "Running") return;
+      // Before the stop, so a failure of either is retried next tick; the row already disowns this pod.
+      await revokeWorkloadTokens(
+        db,
+        { kind: "workspace", subjectRef: row.user_id },
+        new Date(deps.now()),
+      );
       await kube.setMode(row.sandbox_name, "Suspended");
       log(`workspace ${row.slug} stopped: its row was suspended`);
     });

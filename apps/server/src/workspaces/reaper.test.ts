@@ -672,6 +672,9 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       .execute();
     await s.reaper.tick();
     expect(s.kube.sandboxes.get(`ws-${slugFor(u)}`)?.mode).toBe("Suspended");
+    const all = await tokens(u);
+    expect(all).not.toHaveLength(0);
+    expect(all.every((t) => t.revoked_at !== null)).toBe(true);
     s.kube.calls.length = 0;
     await s.reaper.tick();
     expect(s.kube.calls).toEqual([]);
@@ -707,6 +710,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const s = await setup();
     const u = await user();
     s.probe.set(await readyWorkspace(s, u), "busy");
+    s.kube.calls.length = 0;
     clock.advance(61 * HOUR);
     await s.reaper.tick();
     expect(count(s, "deletePod")).toBe(0);
@@ -717,6 +721,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     const s = await setup();
     const u = await user();
     s.probe.set(await readyWorkspace(s, u), "busy");
+    s.kube.calls.length = 0;
     clock.advance(71.5 * HOUR);
     await s.reaper.tick();
     expect(count(s, "deletePod")).toBe(1);

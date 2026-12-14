@@ -375,9 +375,13 @@ export function createWorkspaceService(
   }
 
   /**
-   * Mints a workload token and applies the Secret with all five keys.
-   * The caller stores the returned columns only once the pod is on the new Secret, so a failed
-   * start or cycle leaves the reaper's token-age check pointing at the token the pod still holds.
+   * Mints a workload token, applies the Secret with all five keys, then deletes the pod.
+   * The caller stores the returned columns only after this returns, so a failed start or cycle
+   * leaves the reaper's token-age check pointing at the token the pod still holds.
+   * The delete is why the row may then record the new token: a pod left up (a start whose row
+   * write failed, a suspend not yet acted on) would keep its old token, which a use of the new one
+   * bounds (introspect-route). The old pod can still run for its termination grace period (30 s
+   * default) after the delete is accepted; the 15 min bound covers that.
    */
   async function freshSecret(
     userId: string,
@@ -388,9 +392,11 @@ export function createWorkspaceService(
       { kind: "workspace", userId },
       now(),
     );
+    const input = inputOf(userId);
     await kube.apply(
-      workspaceSecret(inputOf(userId), { ...inputs, mcpToken: minted.token }),
+      workspaceSecret(input, { ...inputs, mcpToken: minted.token }),
     );
+    await kube.deletePod(workspaceName(input.slug));
     return { mcp_token_id: minted.tokenId, token_expires_at: minted.expiresAt };
   }
 
@@ -547,9 +553,8 @@ export function createWorkspaceService(
         // A template change reaches only the next pod: apply it before the Secret, so a pod still on the old
         // template never runs with a Secret its mounts do not match, and before the delete.
         await kube.apply(renderWorkspace(inputOf(userId)).sandbox);
+        // Its pod delete before the route: a failed one leaves the route on the pod that still runs.
         const token = await freshSecret(userId, inputs);
-        // The delete before the route: a failed one leaves the route on the pod that still runs.
-        await kube.deletePod(row.sandbox_name);
         await kube.apply(renderRoute(inputOf(userId), "launcher"));
         await record(userId, "workspace.cycled", reason, setRow(userId, token));
         watchReady(userId);

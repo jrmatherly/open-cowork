@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { type Config, type Db, sql, withTx } from "@open-cowork/core";
+import { type Config, type Db, withTx } from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
@@ -40,53 +40,54 @@ const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
  * Records use at most once a minute. The first use of a desktop, workspace or
  * automation token also bounds the older live tokens of its own subject: it
  * proves the newer holder runs, so the older ones are dead weight once their
- * holder has had time to finish. A workspace token bounds only once the
+ * holder has had time to finish. A workspace token bounds only while the
  * workspace row records it: before that, the old pod's websearch plugin can
  * already read the new token from the mounted Secret while OpenCode still uses
- * the old one.
+ * the old one. The row may record it only after its first use, so a workspace
+ * token bounds at every recorded use, not only the first.
  */
 async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
   const last = row.last_used_at;
   if (last !== null && now.getTime() - last.getTime() < TOUCH_EVERY_MS) return;
+  const kind = row.client_kind;
   await withTx(db, async (t) => {
-    if (last !== null) {
-      await t
-        .updateTable("app.mcp_tokens")
-        .set({ last_used_at: now })
-        .where("id", "=", row.id)
-        .execute();
-      return;
-    }
-    // Only the introspection that sets last_used_at first runs the bound.
-    const first = await t
+    const touched = await t
       .updateTable("app.mcp_tokens")
       .set({ last_used_at: now })
       .where("id", "=", row.id)
-      .where("last_used_at", "is", null)
+      // Of two first uses, one runs the bound.
+      .$if(last === null, (q) => q.where("last_used_at", "is", null))
       .returning("id")
       .executeTakeFirst();
-    const kind = row.client_kind;
-    if (first === undefined || kind === "cli" || row.subject_ref === null) {
+    if (
+      touched === undefined ||
+      kind === "cli" ||
+      row.subject_ref === null ||
+      (last !== null && kind !== "workspace")
+    ) {
       return;
-    }
-    if (kind === "workspace") {
-      const ws = await t
-        .selectFrom("app.workspaces")
-        .select("mcp_token_id")
-        .where("user_id", "=", row.user_id)
-        .executeTakeFirst();
-      if (ws?.mcp_token_id !== row.id) return;
     }
     const bound = new Date(now.getTime() + BOUND_MS[kind]);
     await t
       .updateTable("app.mcp_tokens")
-      .set({ expires_at: sql<Date>`least(expires_at, ${bound})` })
+      .set({ expires_at: bound })
       .where("client_kind", "=", kind)
       .where("user_id", "=", row.user_id)
       .where("subject_ref", "=", row.subject_ref)
       .where("created_at", "<", row.created_at)
       .where("revoked_at", "is", null)
-      .where("expires_at", ">", now)
+      // Already bounded rows are not rewritten at each use.
+      .where("expires_at", ">", bound)
+      .$if(kind === "workspace", (q) =>
+        q.where(({ exists, selectFrom }) =>
+          exists(
+            selectFrom("app.workspaces")
+              .select("user_id")
+              .where("user_id", "=", row.user_id)
+              .where("mcp_token_id", "=", row.id),
+          ),
+        ),
+      )
       .execute();
   });
 }

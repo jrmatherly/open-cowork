@@ -127,6 +127,25 @@ forEachServerEngine("workload tokens", ({ db, config }) => {
     expect(await active(second.token, at(71 * H))).toBe(true);
   });
 
+  test("a workspace token used before the row records it bounds the older ones at a later use", async () => {
+    const ws = { kind: "workspace", userId: U1 } as const;
+    const first = await mintWorkloadToken(db, ws, T0);
+    const second = await mintWorkloadToken(db, ws, at(1000));
+    await podRunsOn(U1, first.tokenId);
+    expect(await active(second.token, at(2000))).toBe(true);
+    await db.kysely
+      .updateTable("app.workspaces")
+      .set({ mcp_token_id: second.tokenId })
+      .where("user_id", "=", U1)
+      .execute();
+    const later = 2000 + 60_000;
+    expect(await active(second.token, at(later))).toBe(true);
+    // A later use never pushes the bound out.
+    expect(await active(second.token, at(later + 2 * 60_000))).toBe(true);
+    expect(await active(first.token, at(later + 14 * 60_000))).toBe(true);
+    expect(await active(first.token, at(later + 16 * 60_000))).toBe(false);
+  });
+
   test("first_use_of_a_newer_automation_token_bounds_older_ones_to_two_hours", async () => {
     const a1 = { kind: "automation", userId: U1, automationId: "a1" } as const;
     const t1 = await mintWorkloadToken(db, a1, T0);
