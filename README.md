@@ -6,6 +6,12 @@ Open CoWork is built only from MIT/Apache software and its own clean-room code. 
 
 Status: early development.
 
+## Documentation
+
+- `docs/setup.md`: the pieces of a deployment, every environment variable, and which settings turn each feature on.
+- `docs/decisions/`: records of measured decisions.
+- `scripts/install-macos.sh`: sets up a Mac to use an organization's server.
+
 ## License
 
 MIT. See `LICENSE` and `NOTICE`.

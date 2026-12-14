@@ -1,0 +1,159 @@
+# Setting up Open CoWork
+
+This page covers what an Open CoWork deployment is made of, every environment variable the server reads, and which settings switch each feature on. It does not cover the cluster manifests: those live in a separate GitOps repository.
+
+## The pieces
+
+| Piece | Role | Required |
+|---|---|---|
+| Org server (`apps/server`) | The server the OpenWork desktop app connects to. It handles sign-in, pushes models and MCP tools, and keeps each user's upstream connections. | Yes |
+| Admin portal (`apps/web`) | Served by the org server under `/admin/` on its own host (`ADMIN_URL`). Keep that host internal. | Yes, built into the server image |
+| PostgreSQL | All server state, in schema `app`. The server runs its migrations at startup. | Yes |
+| Pocket ID | The OIDC provider. Users sign in through it, its groups decide who has access, and the server syncs its directory. | Yes |
+| ToolHive vMCP | Serves the MCP tools, with per-user and per-group Cedar policies the server writes. | For MCP tools |
+| CLIProxyAPI with the `cpa-key-billing` plugin | Serves the models. The server gives each user a model key there, and the plugin enforces budgets. | For models |
+| gVisor workspaces | A per-user sandbox in Kubernetes running `openwork-server web`, built from `images/workspace`. The cluster needs the agent-sandbox controller and its `Sandbox` CRD, a `gvisor` RuntimeClass, Gateway API, and Envoy Gateway. Each workspace's `HTTPRoute` attaches to the Gateways `envoy-internal` and `envoy-external` in namespace `network`, and an Envoy Gateway `SecurityPolicy` guards it. | Optional |
+| Automations | Kubernetes CronJobs that run `opencode run` on a schedule. | Optional |
+
+The server image is built from `deploy/Dockerfile` and listens on port 8080. With MCP on, it also listens on 8081 for vMCP. That second port is never routed from outside the cluster; protect it with a NetworkPolicy.
+
+The server reaches Kubernetes (ToolHive policies, workspaces, automations) only when it runs inside a cluster. Each Kubernetes call is aborted after 30 seconds. vMCP calls the server's introspection endpoint through the Service host `open-cowork.open-cowork.svc`, so name the Service and its namespace `open-cowork`.
+
+## Hosts
+
+- `PUBLIC_URL` is the host the desktop app and browsers use, for example `https://cowork.${SECRET_DOMAIN}`.
+- `ADMIN_URL` is the admin portal's host, for example `https://cowork-admin.${SECRET_DOMAIN}`. It must differ from the public host.
+- Workspaces are served at `ws-<slug>.<parent domain>`, where the parent domain is the public host minus its first label (`${SECRET_DOMAIN}` in the example above). Turning workspaces on refuses a public host with no parent domain.
+
+Both URLs, and `POCKET_ID_ISSUER`, must be `https`, except on `localhost`.
+
+## Pocket ID
+
+Create one OIDC client for the server, with these callback URLs:
+
+- `${PUBLIC_URL}/api/auth/callback/pocket-id`
+- `${ADMIN_URL}/api/auth/callback/pocket-id`
+
+Make the client confidential. The server sends its secret with basic client authentication. The server asks for the scopes `openid`, `profile`, `email` and `groups`, and uses PKCE. It also needs a Pocket ID API key, for the directory sync and for the groups the admin portal edits.
+
+Members of `POCKET_ID_USERS_GROUP` can sign in. Members of `POCKET_ID_ADMINS_GROUP` can use the admin portal. The portal edits only the groups whose names start with `POCKET_ID_GROUP_PREFIX`, plus those two.
+
+### A second client for workspaces
+
+Workspaces need their own confidential OIDC client; its id goes in `WORKSPACE_OIDC_CLIENT_ID`. Envoy Gateway signs users in at each workspace host and asks for the scopes `openid`, `profile`, `email`, `groups` and `offline_access`. Without `offline_access`, Pocket ID revokes the grant when the user's Pocket ID session ends, and the gateway's token refresh fails.
+
+The server sets no redirect URL, so Envoy Gateway uses its default, `/oauth2/callback` on the workspace host. Register `https://ws-<slug>.${SECRET_DOMAIN}/oauth2/callback` for the workspace hosts.
+
+The server does not hold this client's secret. The policy reads it from a Secret named `ws-oidc` in `WORKSPACE_NAMESPACE`, under the key `client-secret`. Create that Secret on the GitOps side.
+
+## Environment
+
+Every variable can also be given as a file: set `NAME_FILE` to a path, and the server reads the value from that file (trailing whitespace removed). Setting both `NAME` and `NAME_FILE` is an error. An empty value counts as unset. On a bad value the server refuses to start and names the variable, never the value.
+
+### Core (always read)
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `PUBLIC_URL` | Yes | | Public origin, e.g. `https://cowork.${SECRET_DOMAIN}`. |
+| `ADMIN_URL` | Yes | | Admin portal origin, on a different host. |
+| `DATABASE_URL` | Yes | | `postgres://` or `postgresql://` connection URL. |
+| `DATABASE_POOL_MAX` | No | `20` | Postgres connections in the pool, 2 to 100. |
+| `AUTH_SECRETS` | Yes | | Session signing secrets, `<version>:<secret>[,…]`, newest first. The version is a number. Each secret is at least 32 characters; `openssl rand -base64 32` makes one. |
+| `KEY_ENCRYPTION_KEYS` | Yes | | Keyring for sealed secrets, `k<n>:<base64 of 32 bytes>[,…]`. Each id is `k` and 1 to 4 digits, and ids are unique. `openssl rand -base64 32` makes one key. The first entry seals new rows. To rotate, put a new id first and keep every id a row still uses. |
+| `POCKET_ID_ISSUER` | Yes | | Pocket ID's issuer URL. |
+| `POCKET_ID_CLIENT_ID` | No | `open-cowork` | The server's OIDC client id. |
+| `POCKET_ID_CLIENT_SECRET` | Yes | | The server's OIDC client secret. |
+| `POCKET_ID_API_KEY` | Yes | | Pocket ID API key. |
+| `POCKET_ID_USERS_GROUP` | No | `cowork_users` | Group whose members can sign in. |
+| `POCKET_ID_ADMINS_GROUP` | No | `cowork_admins` | Group whose members are admins. |
+| `POCKET_ID_GROUP_PREFIX` | No | `cowork_` | Prefix of the groups the admin portal may edit. |
+| `POCKET_ID_SYNC_SECONDS` | No | `300` | Directory sync interval, 60 to 3600. |
+| `COWORK_ORG_ID` | No | `org_cowork` | Organization id, `[a-z0-9_-]{1,64}`. Keep it fixed once users exist. |
+| `COWORK_ORG_SLUG` | No | `cowork` | Organization slug, `[a-z0-9-]{1,64}`. |
+| `COWORK_ORG_NAME` | No | `CoWork` | Display name, 1 to 100 characters. |
+| `PORT` | No | `8080` | Main listener. |
+| `CLIENT_IP_HEADER` | No | `x-forwarded-for` | Header that carries the client address. |
+| `CLIENT_IP_TRUSTED_PROXIES` | No | empty | Comma-separated addresses or CIDRs of the proxies allowed to set that header. |
+
+### MCP tools (ToolHive vMCP)
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `MCP_INTROSPECTION_CLIENT_SECRET` | Turns MCP on | | Secret vMCP uses to call the server's token introspection. |
+| `MCP_INTROSPECTION_CLIENT_ID` | No | `vmcp-tools` | Client id vMCP uses for introspection. |
+| `MCP_NAMESPACE` | No | `mcp` | Namespace of the ToolHive resources. |
+| `MCP_POLICY_NAME` | No | `mcp-policy` | Name of the policy resource the server writes. |
+| `MCP_VMCP_NAME` | No | `tools` | Name of the `VirtualMCPServer`. |
+| `MCP_EXCHANGE_CLIENT_SECRET` | No | | Turns on the token exchange endpoint on the internal port, which vMCP uses to reach upstream services as the user. |
+| `INTERNAL_PORT` | No | `8081` | The internal listener for vMCP. |
+
+### Upstream connections
+
+Turning on a GitHub, Google, Microsoft or Slack provider takes two steps.
+
+1. Set its client id and secret, listed below. The provider is then available, but still off.
+2. An admin enables it in the admin portal.
+
+Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft` or `slack`.
+
+Atlassian, Notion and Linear need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
+
+| Variable | Meaning |
+|---|---|
+| `UPSTREAM_GITHUB_CLIENT_ID`, `UPSTREAM_GITHUB_CLIENT_SECRET` | GitHub OAuth app. |
+| `UPSTREAM_GOOGLE_CLIENT_ID`, `UPSTREAM_GOOGLE_CLIENT_SECRET` | Google OAuth client. |
+| `UPSTREAM_MICROSOFT_TENANT_ID`, `UPSTREAM_MICROSOFT_CLIENT_ID`, `UPSTREAM_MICROSOFT_CLIENT_SECRET` | Microsoft Entra app. The tenant id is a UUID, and all three are needed. |
+| `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
+
+### Models (CLIProxyAPI)
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `CPA_MANAGEMENT_KEY` | Turns models on | | CLIProxyAPI management key. |
+| `CPA_BASE_URL` | No | CLIProxyAPI's in-cluster Service URL | CLIProxyAPI's base URL. Plain `http` is allowed. |
+| `OCW_D7_DECISION` | No | | While unset, at most five users can hold an active model key. Any value that is not blank lifts the cap. |
+
+The server labels each model key in the billing plugin with its owner's email, or with the user id when the email is blank or longer than 64 characters. The plugin's key list then shows whose key each one is. Those emails are stored by the plugin.
+
+### Workspaces
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `WORKSPACES_ENABLED` | Turns workspaces on | | Only the exact value `true` turns workspaces on. Any other value leaves them off, with no error. |
+| `WORKSPACE_IMAGE` | With workspaces | | The workspace image. |
+| `WORKSPACE_OIDC_CLIENT_ID` | With workspaces | | The second Pocket ID client, which guards workspace hosts. |
+| `WORKSPACE_NAMESPACE` | No | `workspaces` | Namespace of the workspace pods. |
+| `WORKSPACE_IDLE_MINUTES` | No | `30` | Default idle time before a workspace is suspended, 5 to 1440. |
+| `WORKSPACE_MAX_RUNNING` | No | `3` | Workspaces running at once, at least 1. |
+| `WORKSPACE_STORAGE` | No | `10Gi` | Size of a new workspace's volume (`Mi`, `Gi` or `Ti`). |
+| `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
+| `WORKSPACE_CONNECT_FENCE` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds a `connect-src` policy to workspace pages. With PostHog set, its host must then be an `https` URL whose host is a plain DNS name, with an optional port. |
+| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. |
+| `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
+
+### Automations
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `OCW_AUTOMATION_IMAGE` | Turns automations on | | The image each CronJob runs, pinned by digest (`…@sha256:<64 hex>`). |
+| `OCW_AUTOMATION_NAMESPACE` | No | `automations` | Namespace of the CronJobs. |
+
+## Which features are on
+
+| Feature | Switched on by | Also needs |
+|---|---|---|
+| MCP tools | `MCP_INTROSPECTION_CLIENT_SECRET` | The server running in the cluster. Without it the policy routes answer 503. |
+| Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
+| Models and budgets | `CPA_MANAGEMENT_KEY` | |
+| Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
+| Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
+
+The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
+
+## Health checks
+
+`/healthz`, `/readyz` and `/startupz` answer on every host. `/readyz` answers 503 until the database records the latest migration the server holds.
+
+## Desktop users
+
+People in the organization install the OpenWork desktop app and point it at `PUBLIC_URL`. On a Mac, `scripts/install-macos.sh` does both; its header lists the variables for an unattended run.
