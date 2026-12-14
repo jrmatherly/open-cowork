@@ -681,3 +681,35 @@ test("workspaceInput carries the skills repo and commit", () => {
     ).skills,
   ).toEqual(skills);
 });
+
+test("workspaceInput carries no fence when the switch is off", () => {
+  expect(
+    workspaceInput({ ...testConfig, workspaces: testWorkspacesConfig }, "u")
+      .connectFence,
+  ).toBeUndefined();
+});
+
+test("workspaceInput carries the analytics origin without its path, lower-cased", () => {
+  const ws = {
+    ...testWorkspacesConfig,
+    connectFence: true,
+    analytics: {
+      posthogKey: `phc_${"a".repeat(20)}`,
+      posthogHost: "https://PH.example.com/ingest",
+    },
+  };
+  expect(
+    workspaceInput({ ...testConfig, workspaces: ws }, "u").connectFence,
+  ).toEqual({ analyticsOrigin: "https://ph.example.com" });
+});
+
+test("the fence without analytics has no origin", () => {
+  const ws = { ...testWorkspacesConfig, connectFence: true };
+  expect(
+    workspaceInput({ ...testConfig, workspaces: ws }, "u").connectFence
+      ?.analyticsOrigin,
+  ).toBeUndefined();
+  expect(
+    workspaceInput({ ...testConfig, workspaces: ws }, "u").connectFence,
+  ).toBeDefined();
+});

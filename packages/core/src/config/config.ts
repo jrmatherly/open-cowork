@@ -58,6 +58,8 @@ export type Config = {
     storage: string;
     /** Our own PostHog for the workspace web UI; absent turns analytics off. */
     analytics?: { posthogKey: string; posthogHost: string };
+    /** WORKSPACE_CONNECT_FENCE: the workspace page's route adds a connect-src policy. */
+    connectFence: boolean;
     /** One pinned commit of the org's skill repo, fetched at each workspace start; absent turns org skills off. */
     skills?: { repo: string; commit: string; path: string };
   };
@@ -136,6 +138,9 @@ const isPosthogHost = (u: string) => {
     url.protocol === "https:" && url.username === "" && url.password === ""
   );
 };
+
+// home-cluster's route admission admits only these origins in the fence's connect-src.
+const FENCE_ORIGIN = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/;
 
 const succeeds = (f: () => unknown) => {
   try {
@@ -255,6 +260,10 @@ const schema = z
         return url.origin + url.pathname.replace(/\/+$/, "");
       })
       .optional(),
+    WORKSPACE_CONNECT_FENCE: z
+      .enum(["1", "true", "0", "false"])
+      .optional()
+      .transform((f) => f === "1" || f === "true"),
     // https only, with no credentials, port, query or fragment; it cannot start with a dash.
     WORKSPACE_SKILLS_REPO: z
       .string()
@@ -289,6 +298,17 @@ const schema = z
             : "WORKSPACE_ANALYTICS_POSTHOG_HOST",
         ],
         message: "set both or neither",
+      });
+    // Refuse to start rather than have every fenced route refused at admission.
+    if (
+      v.WORKSPACE_CONNECT_FENCE &&
+      host !== undefined &&
+      !(URL.canParse(host) && FENCE_ORIGIN.test(new URL(host).origin))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["WORKSPACE_ANALYTICS_POSTHOG_HOST"],
+        message: "not admitted by the connect fence",
       });
     const repo = v.WORKSPACE_SKILLS_REPO;
     if ((repo === undefined) !== (v.WORKSPACE_SKILLS_COMMIT === undefined))
@@ -446,6 +466,7 @@ export function loadConfig(
                     posthogHost: v.WORKSPACE_ANALYTICS_POSTHOG_HOST,
                   }
                 : undefined,
+            connectFence: v.WORKSPACE_CONNECT_FENCE,
             skills:
               v.WORKSPACE_SKILLS_REPO !== undefined &&
               v.WORKSPACE_SKILLS_COMMIT !== undefined

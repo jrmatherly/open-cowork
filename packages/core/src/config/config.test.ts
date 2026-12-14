@@ -322,6 +322,7 @@ test("workspaces reads _FILE variants and defaults idleMinutes 30, maxRunning 3,
     idleMinutes: 30,
     maxRunning: 3,
     storage: "10Gi",
+    connectFence: false,
   });
 });
 
@@ -342,6 +343,7 @@ test("workspaces ignores PROMETHEUS_URL", () => {
     idleMinutes: 10,
     maxRunning: 5,
     storage: "20Gi",
+    connectFence: false,
   });
 });
 
@@ -566,4 +568,47 @@ test("workspace skills refuse a branch name, a short commit, an http URL, a URL 
     expect(message).toContain(name);
     expect(message).not.toContain(value);
   }
+});
+
+const fenceOf = (value: string | undefined) =>
+  loadConfig({ ...base, ...ws, WORKSPACE_CONNECT_FENCE: value }).workspaces
+    ?.connectFence;
+
+test("the connect fence is off by default and for 0, false and empty", () => {
+  for (const value of [undefined, "0", "false", ""])
+    expect(fenceOf(value), String(value)).toBe(false);
+});
+
+test("the connect fence is on for 1 and true", () => {
+  expect(fenceOf("1")).toBe(true);
+  expect(fenceOf("true")).toBe(true);
+});
+
+test("the connect fence refuses any other value", () => {
+  for (const value of ["yes", "on", "TRUE"]) {
+    let err: unknown;
+    try {
+      fenceOf(value);
+    } catch (e) {
+      err = e;
+    }
+    expect(err, value).toBeInstanceOf(ConfigError);
+    expect((err as Error).message).toMatch(/WORKSPACE_CONNECT_FENCE/);
+    expect((err as Error).message).not.toContain(value);
+  }
+});
+
+test("the connect fence refuses an analytics host it cannot admit", () => {
+  const env = {
+    ...base,
+    ...ws,
+    WORKSPACE_ANALYTICS_POSTHOG_KEY: KEY,
+    WORKSPACE_ANALYTICS_POSTHOG_HOST: "https://[2001:db8::1]",
+  };
+  expect(() => loadConfig({ ...env, WORKSPACE_CONNECT_FENCE: "1" })).toThrow(
+    /WORKSPACE_ANALYTICS_POSTHOG_HOST/,
+  );
+  expect(loadConfig(env).workspaces?.analytics?.posthogHost).toBe(
+    "https://[2001:db8::1]",
+  );
 });

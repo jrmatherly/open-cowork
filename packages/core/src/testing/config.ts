@@ -40,6 +40,7 @@ export const testWorkspacesConfig: NonNullable<Config["workspaces"]> = {
   idleMinutes: 30,
   maxRunning: 3,
   storage: "10Gi",
+  connectFence: false,
 };
 
 /** An `automations` block for tests that turn automations on; `testConfig` keeps it absent. */

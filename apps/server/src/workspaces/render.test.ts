@@ -419,3 +419,68 @@ test("the image test runs this exact fetch script", async () => {
     "../../../../images/workspace/org-skills-fetch.test.sh",
   );
 });
+
+test("a route without the fence equals today's route", () => {
+  // The route as render.ts made it before the fence (8f3d5ca), for this input. Edit the file by hand, never by -u.
+  expect({
+    launcher: renderRoute(input, "launcher"),
+    sandbox: renderRoute(input, "sandbox"),
+  }).toEqual(
+    JSON.parse(
+      readFileSync(
+        new URL("./route-without-fence.json", import.meta.url),
+        "utf8",
+      ),
+    ),
+  );
+});
+
+const fenced = (analyticsOrigin?: string) =>
+  j(renderRoute({ ...input, connectFence: { analyticsOrigin } }, "sandbox"))
+    .spec.rules;
+
+test("the fence adds, and never sets, the policy", () => {
+  const [rule0, ...rest] = fenced();
+  expect(rule0.filters).toHaveLength(1);
+  expect(rule0.filters[0].type).toBe("ResponseHeaderModifier");
+  expect(Object.keys(rule0.filters[0].responseHeaderModifier)).toEqual(["add"]);
+  expect(rule0.filters[0].responseHeaderModifier.add).toEqual([
+    {
+      name: "content-security-policy",
+      value: "connect-src 'self' blob: data:",
+    },
+  ]);
+  for (const rule of rest) expect(rule.filters).toBeUndefined();
+});
+
+test("the fence admits the configured analytics origin", () => {
+  expect(
+    fenced("https://ph.example.com")[0].filters[0].responseHeaderModifier.add[0]
+      .value,
+  ).toBe("connect-src 'self' blob: data: https://ph.example.com");
+});
+
+test("every fence value fits the admission pattern", () => {
+  for (const origin of [
+    undefined,
+    "https://ph.example.com",
+    "https://ph.example.com:8443",
+  ])
+    expect(
+      fenced(origin)[0].filters[0].responseHeaderModifier.add[0].value,
+    ).toMatch(
+      /^connect-src 'self' blob: data:( https:\/\/[a-z0-9.-]+(:[0-9]+)?)?$/,
+    );
+});
+
+test("the launcher route carries no filter", () => {
+  const route = j(renderRoute({ ...input, connectFence: {} }, "launcher"));
+  for (const rule of route.spec.rules) expect(rule.filters).toBeUndefined();
+});
+
+test("routeBackend reads fenced routes", () => {
+  for (const backend of ["launcher", "sandbox"] as const)
+    expect(
+      routeBackend(renderRoute({ ...input, connectFence: {} }, backend)),
+    ).toBe(backend);
+});

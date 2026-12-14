@@ -153,6 +153,12 @@ export function workspaceInput(config: Config, userId: string): WorkspaceInput {
       workloadOrigin(config.publicUrl),
     ).href,
     skills: ws.skills && { repo: ws.skills.repo, commit: ws.skills.commit },
+    connectFence: ws.connectFence
+      ? {
+          analyticsOrigin:
+            ws.analytics && new URL(ws.analytics.posthogHost).origin,
+        }
+      : undefined,
   };
 }
 

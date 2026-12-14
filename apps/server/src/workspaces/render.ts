@@ -14,6 +14,8 @@ export type WorkspaceInput = {
   modelsUrl: string;
   /** config.workspaces.skills without its path; absent renders no fetch. */
   skills?: { repo: string; commit: string };
+  /** WORKSPACE_CONNECT_FENCE on; absent renders the route without a policy. */
+  connectFence?: { analyticsOrigin?: string };
 };
 
 export type WorkspaceObjects = {
@@ -372,6 +374,23 @@ function securityPolicyOf(i: WorkspaceInput): object {
   };
 }
 
+// `add`, never `set`: a policy the page sends stays, and the browser enforces both.
+const connectFenceFilter = ({
+  analyticsOrigin,
+}: NonNullable<WorkspaceInput["connectFence"]>) => ({
+  type: "ResponseHeaderModifier",
+  responseHeaderModifier: {
+    add: [
+      {
+        name: "content-security-policy",
+        value: ["connect-src 'self' blob: data:", analyticsOrigin]
+          .filter(Boolean)
+          .join(" "),
+      },
+    ],
+  },
+});
+
 /** The user's HTTPRoute: open-cowork's wait page until the Sandbox is Ready, then the Sandbox. */
 export function renderRoute(
   input: WorkspaceInput,
@@ -394,6 +413,9 @@ export function renderRoute(
             backend === "launcher"
               ? [LAUNCHER]
               : [{ name: nameOf(input), port: PORT }],
+          ...(backend === "sandbox" && input.connectFence
+            ? { filters: [connectFenceFilter(input.connectFence)] }
+            : {}),
         },
         ...LAUNCHER_PATHS.map((path) => ({
           matches: [{ path }],
