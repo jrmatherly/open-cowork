@@ -70,6 +70,16 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
+      "description": "Deferred by Jason (2026-12-14): stay on Node 24 until a Node 26 move is planned. A regex because Docker tags carry suffixes; it also keeps out Node 25, which has reached end of life",
+      "matchDepNames": ["node", "docker.io/library/node"],
+      "allowedVersions": "/^(?:[0-9]|1[0-9]|2[0-4])(?:[.-]|$)/"
+    },
+    {
+      "description": "Deferred by Jason (2026-12-14): stay on PostgreSQL 18 (CI service, image-check.sh) until a 19 move is planned",
+      "matchDepNames": ["postgres", "docker.io/library/postgres"],
+      "allowedVersions": "/^(?:[0-9]|1[0-8])(?:[.-]|$)/"
+    },
+    {
       "description": "Majors wait for approval on the Dependency Dashboard",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true

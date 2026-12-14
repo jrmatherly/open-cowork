@@ -5,7 +5,7 @@
 # The build stage runs on the builder's own platform, and its output is JavaScript, so building for another
 # architecture needs no emulator: the final stage has no RUN.
 ARG BUILDPLATFORM
-FROM --platform=$BUILDPLATFORM docker.io/library/node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
@@ -30,7 +30,7 @@ RUN pnpm --filter @open-cowork/server deploy --prod /out/apps/server \
  && mkdir -p /out/apps/web \
  && cp -r /src/apps/web/dist /out/apps/web/dist
 
-FROM docker.io/library/node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+FROM docker.io/library/node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 ENV NODE_ENV=production
 # The server finds the web build at ../../web/dist from its own dist.
 COPY --from=build /out /app
