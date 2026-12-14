@@ -241,7 +241,7 @@ main() {
       printf '\n# Open CoWork: the OpenCode CLI keeps its own database and lives in ~/.opencode/bin.\n%s\n' "$lines" >>"$rc"
     fi
     export OPENCODE_DB="$db"
-    # OpenCode's own installer, which installs only 1.x releases (1.19.6 is tested; 2.x ships separately).
+    # OpenCode's own installer, which installs the newest 1.x release (2.x ships as @opencode/cli; this server is tested with 1.19.6 and 2.5.1).
     get https://opencode.ai/install -o "$tmp/opencode-install"
     bash "$tmp/opencode-install" --no-modify-path
     say "OpenCode CLI installed. Open a new terminal window to use it."
