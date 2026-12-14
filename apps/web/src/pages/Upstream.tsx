@@ -367,7 +367,7 @@ export function Upstream() {
                           return;
                         void act(async () => {
                           await patchProvider(p, { enabled: !p.enabled });
-                          return `${p.displayName} turned ${p.enabled ? "off" : "on"}.`;
+                          return `${p.displayName} ${p.enabled ? "turned off" : "enabled"}.`;
                         });
                       }}
                     >

@@ -286,6 +286,22 @@ it("a failed sign-out says so", async () => {
   expect(statusText(container)).not.toContain("Loading");
 });
 
+it("after a failed sign-out, Sign out works again", async () => {
+  let fail = true;
+  serve({
+    "GET /api/admin/me": ME,
+    "POST /api/auth/sign-out": () =>
+      fail ? refuse(500, "internal_error") : { success: true },
+  });
+  const { container } = await at("/admin/nope");
+  await act(async () => button(container, "Sign out").click());
+  expect(button(container, "Sign out").disabled).toBe(false);
+  fail = false;
+  await act(async () => button(container, "Sign out").click());
+  expect(alertText(container)).toEqual([]);
+  expect(container.querySelector("main h1")?.textContent).toBe("Signed out");
+});
+
 it("a check still running when sign-out finishes cannot sign the admin back in", async () => {
   const go = vi.spyOn(nav, "signIn").mockImplementation(() => {});
   let answer = (_: unknown) => {};

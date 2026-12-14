@@ -157,6 +157,7 @@ it("a provider that is off shows Off and enables", async () => {
   expect(row(c, "Linear").textContent).toContain("Off");
   await act(async () => button(c, "Enable Linear").click());
   expect(await bodies(calls)).toEqual([{ enabled: true }]);
+  expect(statusText(c)).toContain("Linear enabled.");
 });
 
 it("turning a provider off asks first, and a decline sends nothing", async () => {
@@ -180,6 +181,7 @@ it("confirming Turn off sends enabled false", async () => {
   await act(async () => button(c, "Turn off Linear").click());
   expect(confirm.mock.calls[0]?.[0]).toContain("until it is enabled again");
   expect(await bodies(calls)).toEqual([{ enabled: false }]);
+  expect(statusText(c)).toContain("Linear turned off.");
 });
 
 it("turning a provider on does not ask", async () => {
