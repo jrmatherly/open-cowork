@@ -15,6 +15,8 @@ set -euo pipefail
 # Different AI's Developer ID team, which signs and notarizes OpenWork.
 OPENWORK_TEAM=F5DJWB4CCV
 OPENWORK_RELEASES=https://github.com/different-ai/openwork/releases
+# The release this server is tested with. The server's /v1/app-version may name a newer one.
+OPENWORK_VERSION=0.18.79
 # An https origin and nothing else: no path, quote or control byte reaches the JSON or the terminal.
 ORIGIN_RE='^https://[A-Za-z0-9.-]+(:[0-9]+)?$'
 
@@ -31,6 +33,14 @@ ask() { # <question> <default>
   printf '%s' "${answer:-$2}"
 }
 yes_to() { [[ $1 =~ ^[Yy] ]]; }
+# The server's latestAppVersion if it is N.N.N, else the pin: nothing else reaches a URL.
+tested_version() { # <app-version.json>
+  local v
+  v=$(plutil -extract latestAppVersion raw -o - "$1" 2>/dev/null || true)
+  [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v=$OPENWORK_VERSION
+  printf '%s' "$v"
+}
+newer_than() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
 get() { curl -fsSL --proto '=https' --tlsv1.2 "$@"; }
 
 running() { pgrep -f "$1/Contents/MacOS/" >/dev/null; }
@@ -141,7 +151,7 @@ main() {
   fi
   say "Organization server: $origin"
 
-  # 2. OpenWork: the latest release, checked against its manifest and its signature.
+  # 2. OpenWork: the tested release, checked against its manifest and its signature.
   local apps=${OCW_APPS_DIR:-/Applications}
   [[ -w $apps ]] || apps="$HOME/Applications"
   mkdir -p "$apps"
@@ -149,18 +159,23 @@ main() {
   if [[ $apps != /Applications && -d /Applications/OpenWork.app ]]; then
     say "Note: /Applications/OpenWork.app also exists; this script sets up $target. Remove the other one to avoid confusion."
   fi
-  get "$OPENWORK_RELEASES/latest/download/latest-mac.yml" -o "$tmp/latest-mac.yml" ||
-    die "could not read OpenWork's latest release"
+  get --max-time 5 "$api/v1/app-version" -o "$tmp/app-version.json" 2>/dev/null || true
   local version zip sha installed=""
-  version=$(awk '/^version:/ {print $2; exit}' "$tmp/latest-mac.yml")
-  zip="openwork-mac-$arch-$version.zip"
-  sha=$(awk -v f="$zip" '$1 == "-" && $2 == "url:" && $3 == f {getline; print $2; exit}' "$tmp/latest-mac.yml")
-  [[ -n $version && -n $sha ]] || die "OpenWork's release manifest has no $arch build"
+  version=$(tested_version "$tmp/app-version.json")
   [[ -d $target ]] && installed=$(defaults read "$target/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)
 
   if [[ $installed == "$version" ]]; then
     say "OpenWork $version is already in $apps."
+  elif newer_than "$installed" "$version"; then
+    say "OpenWork $installed is newer than the tested $version; leaving it."
   else
+    get "$OPENWORK_RELEASES/download/v$version/latest-mac.yml" -o "$tmp/latest-mac.yml" ||
+      die "could not read OpenWork $version's release manifest"
+    [[ $(awk '/^version:/ {print $2; exit}' "$tmp/latest-mac.yml") == "$version" ]] ||
+      die "OpenWork's release manifest is not for $version"
+    zip="openwork-mac-$arch-$version.zip"
+    sha=$(awk -v f="$zip" '$1 == "-" && $2 == "url:" && $3 == f {getline; print $2; exit}' "$tmp/latest-mac.yml")
+    [[ -n $sha ]] || die "OpenWork's release manifest has no $arch build"
     say "Downloading OpenWork $version ($arch)..."
     get --progress-bar "$OPENWORK_RELEASES/download/v$version/$zip" -o "$tmp/$zip"
     [[ $(shasum -a 512 "$tmp/$zip" | cut -d' ' -f1 | xxd -r -p | base64) == "$sha" ]] ||

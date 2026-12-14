@@ -21,6 +21,7 @@ import {
 import { HttpError, toErrorBody } from "./errors.js";
 import { allowedOrigins, hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
+import { appVersionRoutes } from "./routes/app-version.js";
 import { budgetAdminRoutes, meBudgetRoute } from "./routes/budgets.js";
 import { desktopAuthRoutes } from "./routes/desktop-auth.js";
 import { healthRoutes } from "./routes/health.js";
@@ -159,6 +160,7 @@ export function createApp(
   );
   // new code: P2's /v1/me routes, not the source's.
   app.route("/", meRoutes(deps));
+  app.route("/", appVersionRoutes());
   // P4, P5: the rest of v1.
   app.route("/", tokenRoute(deps));
   app.route("/", introspectRoutes(deps));

@@ -36,6 +36,8 @@ import { createApp } from "./app.js";
 const PUBLIC_V1 = new Set([
   // The desktop app's capability probe, read before sign-in.
   "GET /v1/features",
+  // The desktop's update check, which names only the tested desktop version.
+  "GET /v1/app-version",
   // The handoff grant in the body is the credential.
   "POST /v1/auth/desktop-handoff/exchange",
 ]);

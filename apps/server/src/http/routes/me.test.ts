@@ -309,7 +309,6 @@ forEachServerEngine(
 
     test("unimplemented client routes are 404 not_found, not 401", async () => {
       for (const p of [
-        "/v1/app-version",
         "/v1/org",
         "/v1/me/activation",
         "/v1/notifications?limit=20",
