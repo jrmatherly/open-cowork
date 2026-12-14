@@ -21,4 +21,6 @@ test.each([
   ["0 9 * * 1-3", "0 9 * * 1-3"],
   ["not cron", "not cron"],
   ["toString", "toString"],
+  ["0 9 * * 1,1", "0 9 * * 1,1"],
+  ["0 9 * * 0,7", "0 9 * * 0,7"],
 ])("%s reads %s", (cron, words) => expect(scheduleWords(cron)).toBe(words));

@@ -27,7 +27,6 @@ type KeyHolder = {
   userId: string;
   email: string;
   keyPreview: string;
-  override: boolean;
   status: BudgetStatus;
 };
 type Override = {

@@ -428,3 +428,16 @@ it("an unedited editor is replaced without asking", async () => {
   expect(confirm).not.toHaveBeenCalled();
   expect(area(c).value).toBe(pretty(V1));
 });
+
+it("opening a version clears the editor's earlier alert", async () => {
+  page();
+  const c = await at("/admin/org-config");
+  await typeConfig(c, "{ not json");
+  await click(button(c, "Validate"));
+  expect(editorAlerts(c)[0]).toMatch(/^Not valid JSON/);
+  await click(button(c, "View: version 1"));
+  confirmWith(true);
+  await click(button(c, "Open in editor"));
+  expect(area(c).value).toBe(pretty(V1));
+  expect(editorAlerts(c)).toEqual([]);
+});

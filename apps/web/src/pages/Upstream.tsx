@@ -57,7 +57,6 @@ const KEPT =
 
 const TEXT: Record<string, string> = {
   registration_failed: "Registration with the provider failed",
-  not_found: "Not found; it may have been removed",
 };
 
 const minus = (a: string[], b: string[]) => a.filter((s) => !b.includes(s));
@@ -362,7 +361,7 @@ export function Upstream() {
                         if (
                           p.enabled &&
                           !window.confirm(
-                            `Turn off ${p.displayName}? No one can connect to it or use its tools until it is turned on again; existing connections stay but are not refreshed.`,
+                            `Turn off ${p.displayName}? No one can connect to it or use its tools until it is enabled again; existing connections stay but are not refreshed.`,
                           )
                         )
                           return;

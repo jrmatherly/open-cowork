@@ -10,7 +10,7 @@ import {
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
 import { ScrollTable } from "./ScrollTable";
-import { scheduleWords } from "./schedule-words";
+import { MACROS, scheduleWords } from "./schedule-words";
 
 // The JSON of P8's AutomationView, AutomationDetail and RunView (P8 Tasks 5 and 7), and P4's UserConnectionView.
 type Status = "ok" | "suspended_no_key" | "suspended_access" | "invalid_model";
@@ -87,15 +87,6 @@ const TEXT: Record<string, string> = {
 
 // P8's AutomationInput rules, checked here so a bad form never reaches the server.
 const NAME = /^[a-z0-9]([a-z0-9-]{0,36}[a-z0-9])?$/;
-const MACROS = [
-  "@yearly",
-  "@annually",
-  "@monthly",
-  "@weekly",
-  "@daily",
-  "@midnight",
-  "@hourly",
-];
 const PROMPT_MAX = 16000;
 const DEADLINE_MIN = 60;
 const DEADLINE_MAX = 7200;
@@ -525,47 +516,46 @@ export function Automations() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((a) => (
-                  <tr key={a.id}>
-                    <td>{a.name}</td>
-                    <td>{a.ownerEmail}</td>
-                    <td
-                      title={
-                        scheduleWords(a.schedule) === a.schedule
-                          ? undefined
-                          : a.schedule
-                      }
-                    >
-                      {scheduleWords(a.schedule)} ({a.timeZone})
-                    </td>
-                    <td>{a.model}</td>
-                    <td>{a.enabled ? "Yes" : "No"}</td>
-                    <td>{statusOf(a.status, a.statusReason)}</td>
-                    <td>{when(a.nextRunAt)}</td>
-                    <td>
-                      {rowButton(
-                        `${a.enabled ? "Disable" : "Enable"} ${a.name}`,
-                        a.enabled ? "Disable" : "Enable",
-                        () => toggle(a),
-                      )}
-                      {rowButton(
-                        `Run now: ${a.name}`,
-                        "Run now",
-                        (e) => runNow(e.currentTarget, a),
-                        a.status !== "ok",
-                      )}
-                      {rowButton(`Runs for ${a.name}`, "Runs", (e) => {
-                        panelFocus.opener.current = e.currentTarget;
-                        setFailure(null);
-                        void showPanel(a);
-                      })}
-                      {rowButton(`Edit ${a.name}`, "Edit", (e) => {
-                        void openEditor(e.currentTarget, a);
-                      })}
-                      {rowButton(`Delete ${a.name}`, "Delete", () => remove(a))}
-                    </td>
-                  </tr>
-                ))}
+                {list.map((a) => {
+                  const words = scheduleWords(a.schedule);
+                  return (
+                    <tr key={a.id}>
+                      <td>{a.name}</td>
+                      <td>{a.ownerEmail}</td>
+                      <td title={words === a.schedule ? undefined : a.schedule}>
+                        {words} ({a.timeZone})
+                      </td>
+                      <td>{a.model}</td>
+                      <td>{a.enabled ? "Yes" : "No"}</td>
+                      <td>{statusOf(a.status, a.statusReason)}</td>
+                      <td>{when(a.nextRunAt)}</td>
+                      <td>
+                        {rowButton(
+                          `${a.enabled ? "Disable" : "Enable"} ${a.name}`,
+                          a.enabled ? "Disable" : "Enable",
+                          () => toggle(a),
+                        )}
+                        {rowButton(
+                          `Run now: ${a.name}`,
+                          "Run now",
+                          (e) => runNow(e.currentTarget, a),
+                          a.status !== "ok",
+                        )}
+                        {rowButton(`Runs for ${a.name}`, "Runs", (e) => {
+                          panelFocus.opener.current = e.currentTarget;
+                          setFailure(null);
+                          void showPanel(a);
+                        })}
+                        {rowButton(`Edit ${a.name}`, "Edit", (e) => {
+                          void openEditor(e.currentTarget, a);
+                        })}
+                        {rowButton(`Delete ${a.name}`, "Delete", () =>
+                          remove(a),
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </ScrollTable>
           )}

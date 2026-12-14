@@ -32,11 +32,9 @@ type View = { version: number } & (
 
 const TEXT: Record<string, string> = {
   invalid_config: "The org config breaks these rules:",
-  models_not_configured: "Models are not configured on this server",
   upstream_unavailable: "The model service did not answer; try again",
   no_model_keys:
     "No model list yet: no one holds a model key. Set a default budget on Model keys & Budgets, then connect once from the desktop app or /cli to get a key.",
-  not_found: "Not found",
 };
 
 const pretty = (config: object) => JSON.stringify(config, null, 2);
@@ -307,10 +305,13 @@ export function OrgConfig() {
     }
   }
 
-  // The editor key whose remount should take focus.
-  const focusKey = useRef(-1);
+  // Only Open in editor moves focus; load and seed leave it where the admin is.
+  const focusNext = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: initial.key is the trigger; the remounted editor is read through the ref.
   useEffect(() => {
-    if (focusKey.current === initial.key) area.current?.focus();
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    area.current?.focus();
   }, [initial.key]);
 
   function openInEditor(v: number, config: object) {
@@ -320,8 +321,10 @@ export function OrgConfig() {
     ) {
       return;
     }
-    focusKey.current = initial.key + 1;
-    setInitial({ key: initial.key + 1, text: pretty(config) });
+    focusNext.current = true;
+    setProblem(null);
+    setNotice(null);
+    setInitial((i) => ({ key: i.key + 1, text: pretty(config) }));
   }
 
   function close() {

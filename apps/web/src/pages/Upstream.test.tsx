@@ -171,6 +171,17 @@ it("turning a provider off asks first, and a decline sends nothing", async () =>
   expect(writes(calls)).toEqual([]);
 });
 
+it("confirming Turn off sends enabled false", async () => {
+  const calls = page([LINEAR], [], {
+    "PATCH /api/admin/upstream-providers/linear": { ...LINEAR, enabled: false },
+  });
+  const confirm = confirmWith(true);
+  const c = await at("/admin/upstream");
+  await act(async () => button(c, "Turn off Linear").click());
+  expect(confirm.mock.calls[0]?.[0]).toContain("until it is enabled again");
+  expect(await bodies(calls)).toEqual([{ enabled: false }]);
+});
+
 it("turning a provider on does not ask", async () => {
   const calls = page([{ ...LINEAR, enabled: false }], [], {
     "PATCH /api/admin/upstream-providers/linear": LINEAR,

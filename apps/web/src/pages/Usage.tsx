@@ -32,7 +32,6 @@ type Sum = {
 type Range = { from: string; to: string };
 
 const TEXT: Record<string, string> = {
-  models_not_configured: "Models are not configured on this server",
   upstream_unavailable: "The budget service is not answering",
 };
 const GROUPS: Record<GroupBy, { name: string; key: (r: UsageRow) => string }> =
