@@ -11,6 +11,7 @@ import {
   form,
   ME,
   refuse,
+  row,
   serve,
   statusText,
 } from "../test-admin";
@@ -711,7 +712,7 @@ const options = (el: Element | null | undefined) =>
     value: o.value,
     text: o.textContent,
   }));
-async function test(c: HTMLElement, backendId: string, tool: string) {
+async function runTest(c: HTMLElement, backendId: string, tool: string) {
   field(c, "Test as user", "backend").value = backendId;
   field(c, "Test as user", "tool").value = tool;
   await act(async () => button(c, "Test").click());
@@ -767,7 +768,7 @@ it("the automation is chosen by name and sent by id", async () => {
   ]);
   field(c, "Test as user", "clientKind").value = "automation";
   select.value = "a1";
-  await test(c, "context7", "resolve-library-id");
+  await runTest(c, "context7", "resolve-library-id");
   expect((await dryRunPost(calls).json()).automationId).toBe("a1");
 });
 
@@ -801,7 +802,7 @@ it("an allow reads as a sentence", async () => {
     },
   });
   const c = await at("/admin/mcp");
-  const f = await test(c, "github", "create_issue");
+  const f = await runTest(c, "github", "create_issue");
   expect(f.querySelector("output")?.textContent).toBe(
     "Allowed for a@example.com on GitHub / create_issue",
   );
@@ -816,9 +817,12 @@ it("a deny reads as a sentence", async () => {
     "POST /api/admin/mcp/policy/dry-run": { decision: "deny", policyIds: [] },
   });
   const c = await at("/admin/mcp");
-  const f = await test(c, "github", "create_issue");
+  const f = await runTest(c, "github", "create_issue");
   expect(f.querySelector("output")?.textContent).toBe(
     "Denied for a@example.com on GitHub / create_issue",
+  );
+  expect([...f.querySelectorAll(".hint")].at(-1)?.textContent).toBe(
+    "Decision deny; policies none",
   );
 });
 
@@ -831,7 +835,7 @@ it("a composite tool reads without a backend", async () => {
     },
   });
   const c = await at("/admin/mcp");
-  const f = await test(c, "", "search_capabilities");
+  const f = await runTest(c, "", "search_capabilities");
   expect(f.querySelector("output")?.textContent).toBe(
     "Allowed for a@example.com on search_capabilities",
   );
@@ -857,4 +861,44 @@ it("automations off leaves the form usable", async () => {
   await act(async () => button(c, "Add grant").click());
   expect(grantPost(calls)).toBeDefined();
   expect(statusText(c)).toContain("Grant added. Publish to apply it.");
+});
+
+it("the grants table shows a backend's title", async () => {
+  page({
+    ...GITHUB,
+    "GET /api/admin/mcp/grants": { grants: [{ ...ENG, backend: "github" }] },
+  });
+  const c = await at("/admin/mcp");
+  const cells = [...row(c, "cowork_eng").querySelectorAll("td")];
+  expect(cells[1]?.textContent).toBe("GitHub");
+  expect(
+    button(c, "Delete cowork_eng on GitHub (all tools)"),
+  ).not.toBeUndefined();
+});
+
+it("a form check failure clears the earlier notice", async () => {
+  page({
+    "POST /api/admin/mcp/grants": () =>
+      Response.json({ ...ENG, id: "g7" }, { status: 201 }),
+  });
+  const c = await at("/admin/mcp");
+  field(c, "Add a grant", "subject").value = "cowork_eng";
+  await act(async () => button(c, "Add grant").click());
+  expect(statusText(c)).toContain("Grant added. Publish to apply it.");
+  await act(async () => button(c, "Add grant").click());
+  expect(alertText(c)).toEqual(["Name the user or group."]);
+  expect(statusText(c)).not.toContain("Grant added. Publish to apply it.");
+});
+
+it("a test check failure clears the earlier result", async () => {
+  page({
+    ...GITHUB,
+    "POST /api/admin/mcp/policy/dry-run": { decision: "allow", policyIds: [] },
+  });
+  const c = await at("/admin/mcp");
+  const f = await runTest(c, "github", "create_issue");
+  expect(f.querySelector("output")).not.toBeNull();
+  await runTest(c, "", "create_issue");
+  expect(alertText(f)).toHaveLength(1);
+  expect(f.querySelector("output")).toBeNull();
 });

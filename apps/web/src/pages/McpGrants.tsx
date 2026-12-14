@@ -81,11 +81,6 @@ const UNKNOWN: Record<string, string> = {
   apply_failed: "the apply failed on the server",
 };
 
-const target = (g: Pick<Grant, "backend" | "tool">) =>
-  `${g.backend}${g.tool === null ? " (all tools)" : ` / ${g.tool}`}`;
-const rowName = (
-  g: Pick<Grant, "subject" | "subjectEmail" | "backend" | "tool">,
-) => `${g.subjectEmail ?? g.subject ?? "everyone"} on ${target(g)}`;
 const isAllowListEntry = (g: Grant) =>
   g.effect === "permit" && g.conditions.clientKind === "automation";
 const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
@@ -246,6 +241,21 @@ export function McpGrants() {
     }
   }
 
+  // A backend's title where it is synced, else its id.
+  const titleOf = (id: string) =>
+    backends?.find((b) => b.id === id)?.title ?? id;
+  const target = (g: Pick<Grant, "backend" | "tool">) =>
+    `${titleOf(g.backend)}${g.tool === null ? " (all tools)" : ` / ${g.tool}`}`;
+  const rowName = (
+    g: Pick<Grant, "subject" | "subjectEmail" | "backend" | "tool">,
+  ) => `${g.subjectEmail ?? g.subject ?? "everyone"} on ${target(g)}`;
+
+  // A client-side check failure replaces any earlier notice.
+  const refuseAt = (where: Where, text: string) => {
+    setNotice(null);
+    setFailure({ where, text });
+  };
+
   const failureAt = (where: Where) =>
     failure?.where === where && <p role="alert">{failure.text}</p>;
 
@@ -327,10 +337,9 @@ export function McpGrants() {
         ...(f.get("readOnlyOnly") !== null && { readOnlyOnly: true }),
       },
     };
-    if (body.subject === "")
-      return setFailure({ where, text: "Name the user or group." });
+    if (body.subject === "") return refuseAt(where, "Name the user or group.");
     if (body.actions.length === 0)
-      return setFailure({ where, text: "Pick at least one action." });
+      return refuseAt(where, "Pick at least one action.");
     const form = e.currentTarget;
     void act(
       async () => {
@@ -369,18 +378,17 @@ export function McpGrants() {
     const f = new FormData(e.currentTarget);
     const backend = text(f, "backend") || null;
     const tool = text(f, "tool");
+    setDryRun(null);
     if ((backend === null) !== COMPOSITES.includes(tool)) {
-      return setFailure({
-        where: "test",
-        text: "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.",
-      });
+      return refuseAt(
+        "test",
+        "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.",
+      );
     }
     const automationId = text(f, "automationId");
     const userId = text(f, "userId");
     const subject = users.find((u) => u.id === userId)?.email ?? userId;
-    const title = backends?.find((b) => b.id === backend)?.title ?? backend;
-    const on = backend === null ? tool : `${title} / ${tool}`;
-    setDryRun(null);
+    const on = backend === null ? tool : `${titleOf(backend)} / ${tool}`;
     void act(
       async () => {
         const r = await post<DryRun>("/api/admin/mcp/policy/dry-run", {
@@ -507,7 +515,7 @@ export function McpGrants() {
                         ? "everyone"
                         : `${g.subjectType} ${g.subjectEmail ?? g.subject}`}
                     </td>
-                    <td>{g.backend}</td>
+                    <td>{titleOf(g.backend)}</td>
                     <td>{g.tool ?? "all tools"}</td>
                     <td>{g.effect}</td>
                     <td>{g.actions.join(", ")}</td>
