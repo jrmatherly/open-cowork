@@ -126,9 +126,17 @@ export function fakeFetch(calls: Request[], pages: unknown[]): typeof fetch {
   };
 }
 
-/** A Pocket ID that lists `users`; its writes time out. */
+/** A Pocket ID that lists and reads `users` (404 for any other id); its writes time out. */
 export function fakePocket(users: PocketUser[]): PocketIdAdmin {
-  return { ...unreachablePocket(), listUsers: async () => users };
+  return {
+    ...unreachablePocket(),
+    listUsers: async () => users,
+    getUser: async (id) => {
+      const u = users.find((x) => x.id === id);
+      if (u === undefined) throw new PocketIdError(404);
+      return u;
+    },
+  };
 }
 
 /** A Pocket user in the groups named `groups` (id `g-<name>`) plus `extra`. */

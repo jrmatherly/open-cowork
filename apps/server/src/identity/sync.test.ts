@@ -116,6 +116,67 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     });
   });
 
+  test("a user missing from the listing but found by getUser keeps their status", async () => {
+    await recordLogin(deps, member(U1));
+    await recordLogin(deps, member(U2));
+    await createDesktopSessionRow(db, U1);
+    deps.pocketId = {
+      ...fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]),
+      getUser: async () =>
+        pocketUser(U1, { groups: ["cowork_users", "cowork_eng"] }),
+    };
+    expect(await syncDirectory(deps)).toMatchObject({ ok: true, ended: [] });
+    expect((await rowOf(db, "users", U1))?.status).toBe("active");
+    expect(await liveDesktopSessions(db, U1)).toBe(1);
+    // Synced from getUser, so a group only U1 holds is not dropped.
+    expect(await groupsOf(db, U1)).toEqual(["cowork_eng", "cowork_users"]);
+  });
+
+  test("a getUser timeout keeps the user", async () => {
+    await recordLogin(deps, member(U1));
+    await recordLogin(deps, member(U2));
+    const lines: string[] = [];
+    const d = {
+      ...deps,
+      log: (l: string) => lines.push(l),
+      pocketId: {
+        ...fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]),
+        getUser: async () => {
+          throw new PocketIdError("timeout");
+        },
+      },
+    };
+    expect(await syncDirectory(d)).toMatchObject({ ok: true, ended: [] });
+    expect((await rowOf(db, "users", U1))?.status).toBe("active");
+    expect(lines).toContain(
+      "warn: identity.sync kept 1 absent users: 0 still in Pocket ID, 1 lookups failed",
+    );
+  });
+
+  test("a getUser timeout keeps groups only that user holds", async () => {
+    const admins = config.pocketId.adminsGroup;
+    await recordLogin(deps, member(U1, ["cowork_users", "cowork_eng", admins]));
+    await recordLogin(deps, member(U2, ["cowork_users", "cowork_old"]));
+    deps.pocketId = {
+      ...fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]),
+      getUser: async () => {
+        throw new PocketIdError("timeout");
+      },
+    };
+    expect(await syncDirectory(deps)).toMatchObject({ ok: true, ended: [] });
+    expect((await rowOf(db, "users", U1))?.status).toBe("active");
+    const groupNames = await db.kysely
+      .selectFrom("app.groups")
+      .select("name")
+      .execute();
+    // A group no unconfirmed user holds is still pruned.
+    expect(groupNames.map((g) => g.name)).not.toContain("cowork_old");
+    expect(await groupsOf(db, U1)).toEqual(
+      ["cowork_users", "cowork_eng", admins].sort(),
+    );
+    expect((await accessOf(db, config, U1))?.isAdmin).toBe(true);
+  });
+
   test("group renamed in Pocket ID syncs cleanly", async () => {
     await recordLogin(deps, member(U1));
     const g = (name: string) => ({ id: "g-eng", name, friendlyName: name });

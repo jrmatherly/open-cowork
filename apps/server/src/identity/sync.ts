@@ -127,28 +127,63 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
     return failed(deps, "implausible", { error: "implausible" });
   }
 
+  // Offset paging can skip a user when another is deleted mid-listing, so a
+  // user is removed only once Pocket ID answers 404 for them.
+  let missing = db.kysely
+    .selectFrom("app.users")
+    .select("id")
+    .where("status", "!=", "removed");
+  if (pocket.length > 0)
+    missing = missing.where(
+      "id",
+      "not in",
+      pocket.map((u) => u.id),
+    );
+  const confirmed: string[] = [];
+  const unconfirmed: string[] = [];
+  let found = 0;
+  // One at a time: a burst after a bulk delete could trip Pocket ID's limits.
+  for (const { id } of await missing.execute()) {
+    try {
+      pocket.push(await deps.pocketId.getUser(id));
+      found++;
+    } catch (e) {
+      if (e instanceof PocketIdError && e.status === 404) confirmed.push(id);
+      else unconfirmed.push(id);
+    }
+  }
+  if (found + unconfirmed.length > 0) {
+    deps.log(
+      `warn: identity.sync kept ${found + unconfirmed.length} absent users: ${found} still in Pocket ID, ${unconfirmed.length} lookups failed`,
+    );
+  }
+
   const groups = new Map<string, PocketUser["groups"][number]>();
   for (const u of pocket) for (const g of u.groups) groups.set(g.name, g);
-  const pocketIds = pocket.map((u) => u.id);
 
   const { line, ended, synced } = await withTx(db, async (t) => {
     const before = await activeMembers(t, usersGroup);
 
-    // A group renamed in Pocket ID keeps its id: drop the old row to free it.
-    await t
-      .deleteFrom("app.groups")
-      .where("pocket_id", "is not", null)
-      .where((eb) =>
-        eb.not(
-          eb.or(
-            [...groups.values()].map((g) =>
-              eb.and([eb("pocket_id", "=", g.id), eb("name", "=", g.name)]),
+    if (groups.size > 0) {
+      // A group renamed in Pocket ID keeps its id: drop the old row to free it,
+      // even for a holder whose lookup failed (they regain it next sync).
+      await t
+        .deleteFrom("app.groups")
+        .where(
+          "pocket_id",
+          "in",
+          [...groups.values()].map((g) => g.id),
+        )
+        .where((eb) =>
+          eb.not(
+            eb.or(
+              [...groups.values()].map((g) =>
+                eb.and([eb("pocket_id", "=", g.id), eb("name", "=", g.name)]),
+              ),
             ),
           ),
-        ),
-      )
-      .execute();
-    if (groups.size > 0) {
+        )
+        .execute();
       await t
         .insertInto("app.groups")
         .values(
@@ -171,6 +206,16 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
     let stale = t.deleteFrom("app.groups");
     if (groups.size > 0)
       stale = stale.where("name", "not in", [...groups.keys()]);
+    // Keep the groups of users whose lookup failed: the listing may just have missed them.
+    if (unconfirmed.length > 0)
+      stale = stale.where(
+        "name",
+        "not in",
+        t
+          .selectFrom("app.user_groups")
+          .select("group_name")
+          .where("user_id", "in", unconfirmed),
+      );
     await stale.execute();
 
     const known = new Set(
@@ -234,11 +279,13 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
       synced++;
     }
 
-    let absent = t
-      .updateTable("app.users")
-      .set({ status: "removed", synced_at: now });
-    if (pocketIds.length > 0) absent = absent.where("id", "not in", pocketIds);
-    await absent.execute();
+    if (confirmed.length > 0) {
+      await t
+        .updateTable("app.users")
+        .set({ status: "removed", synced_at: now })
+        .where("id", "in", confirmed)
+        .execute();
+    }
 
     const after = new Set(await activeMembers(t, usersGroup));
     const lost = before.filter((id) => !after.has(id));

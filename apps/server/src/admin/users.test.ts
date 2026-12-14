@@ -189,10 +189,14 @@ forEachServerEngine(
       });
       expect(r.status).toBe(200);
       expect(await r.json()).toEqual({ synced: true });
-      expect(dir.calls.map((c) => c[0]).sort()).toEqual(
+      const kinds = dir.calls.map((c) => c[0]);
+      expect([...new Set(kinds)].sort()).toEqual(
         ["getUser", "listGroups", "listUsers", "setUserGroups"].sort(),
       );
-      expect(dir.calls.at(-1)?.[0]).toBe("listUsers");
+      // Sync may confirm absent users with getUser after its listing.
+      expect(kinds.lastIndexOf("listUsers")).toBeGreaterThan(
+        kinds.indexOf("setUserGroups"),
+      );
       expect(dir.calls.find((c) => c[0] === "setUserGroups")).toEqual([
         "setUserGroups",
         U2,
