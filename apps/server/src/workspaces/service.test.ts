@@ -796,6 +796,67 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       expect(s.log).toContain("error: workspace key-changed rotated HttpError"),
     );
   });
+
+  /** A key-rotated cycle whose pod delete fails: the pod keeps the revoked key. */
+  async function staleKey(s: ReturnType<typeof setup>, u: string) {
+    vi.spyOn(s.kube, "deletePod").mockRejectedValueOnce(new Error("down"));
+    onKeyChanged(s.svc, s.deps.log)({ userId: u, reason: "rotated" });
+    await vi.waitFor(() =>
+      expect(s.log).toContain("error: workspace key-changed rotated Error"),
+    );
+  }
+
+  test("a key-rotated cycle that fails marks the key stale; the next good cycle clears it", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    await staleKey(s, u);
+    expect(s.svc.keyStale(u)).toBe(true);
+    await s.svc.cycle(u, "token-age");
+    expect(s.svc.keyStale(u)).toBe(false);
+  });
+
+  test("a key-rotated cycle that fails after the new Secret is not marked stale", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    const apply = s.kube.apply.bind(s.kube);
+    s.kube.apply = async (obj) => {
+      if ((obj as { kind: string }).kind === "HTTPRoute")
+        throw new Error("down");
+      await apply(obj);
+    };
+    await expect(s.svc.cycle(u, "key-rotated")).rejects.toThrow("down");
+    expect(s.kube.calls).toContain("deletePod");
+    expect(s.svc.keyStale(u)).toBe(false);
+  });
+
+  test("resuming a running pod keeps the stale mark; a resume that writes a Secret clears it", async () => {
+    const s = setup();
+    const u = await user();
+    const name = `ws-${slugFor(u)}`;
+    await readyWorkspace(s, u);
+    await staleKey(s, u);
+    // The sandbox spec is Running: resume returns early, no new Secret.
+    s.kube.calls.length = 0;
+    expect(await s.svc.resume(u)).toBe("ready");
+    expect(s.kube.calls).not.toContain("apply:Secret");
+    expect(s.svc.keyStale(u)).toBe(true);
+    const { setMode } = s.kube;
+    s.kube.setMode = async () => {
+      throw new Error("down");
+    };
+    await expect(s.svc.suspend(u, "idle")).rejects.toThrow("down");
+    expect(s.svc.keyStale(u)).toBe(true);
+    s.kube.setMode = setMode;
+    // A running row whose spec is not Running: the resume writes a fresh Secret and deletes the pod.
+    const sb = s.kube.sandboxes.get(name);
+    if (sb !== undefined) sb.mode = "Suspended";
+    s.kube.calls.length = 0;
+    expect(await s.svc.resume(u)).toBe("starting");
+    expect(s.kube.calls).toContain("apply:Secret");
+    expect(s.svc.keyStale(u)).toBe(false);
+  });
 });
 
 test("a workspace reads its model catalog from the workload port", () => {

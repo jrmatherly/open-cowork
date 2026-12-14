@@ -934,6 +934,63 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(await tokens(u)).toHaveLength(5);
   });
 
+  /** A key-rotated cycle whose pod delete fails: the pod keeps the revoked key. */
+  async function staleKey(s: Setup, u: string) {
+    vi.spyOn(s.kube, "deletePod").mockRejectedValueOnce(new Error("down"));
+    await expect(s.svc.cycle(u, "key-rotated")).rejects.toThrow("down");
+    expect(s.svc.keyStale(u)).toBe(true);
+  }
+
+  test("a stale key is cycled at the next tick even when the pod is busy", async () => {
+    const s = await setup();
+    const u = await user();
+    s.probe.set(await readyWorkspace(s, u), "busy");
+    await staleKey(s, u);
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect((await audits(u)).at(-1)).toBe("workspace.cycled:key-rotated");
+    expect(s.svc.keyStale(u)).toBe(false);
+  });
+
+  test("a stale mark clears on suspend and costs a suspended row nothing", async () => {
+    const s = await setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    await staleKey(s, u);
+    await s.svc.suspend(u, "admin");
+    expect(s.svc.keyStale(u)).toBe(false);
+    const minted = (await tokens(u)).length;
+    s.kube.calls.length = 0;
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(s.kube.calls).toEqual([]);
+    expect(await tokens(u)).toHaveLength(minted);
+    expect(await mode(u)).toBe("suspended");
+  });
+
+  test("a failed stale retry waits 15 minutes", async () => {
+    const s = await setup();
+    const u = await user();
+    s.probe.set(await readyWorkspace(s, u), "busy");
+    await staleKey(s, u);
+    s.kube.deletePod = async () => {
+      throw new Error("kube down");
+    };
+    const minted = (await tokens(u)).length;
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await tokens(u)).toHaveLength(minted + 1);
+    for (let i = 0; i < 14; i++) {
+      clock.advance(MIN);
+      await s.reaper.tick();
+    }
+    expect(await tokens(u)).toHaveLength(minted + 1);
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await tokens(u)).toHaveLength(minted + 2);
+    expect(s.svc.keyStale(u)).toBe(true);
+  });
+
   test("tick stops a pod left Running under a departed member's suspended row", async () => {
     const s = await setup();
     const u = await user();

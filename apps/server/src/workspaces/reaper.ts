@@ -137,22 +137,25 @@ export function createReaper(
     let activity: Activity = UNKNOWN;
     if (grace) activity = { ...UNKNOWN, verdict: "busy" };
     else if (ready) activity = await workspaceActivity(deps, row);
-    if (row.token_expires_at !== null) {
-      const left = row.token_expires_at.getTime() - now;
-      if (
-        (cycleRetryAt.get(userId) ?? 0) <= now &&
-        (left < CYCLE_ALWAYS_MS ||
-          (left < CYCLE_IF_IDLE_MS && activity.verdict !== "busy"))
-      ) {
-        try {
-          await svc.cycle(userId, "token-age");
-          cycleRetryAt.delete(userId);
-          return;
-        } catch (e) {
-          cycleRetryAt.set(userId, now + CYCLE_RETRY_MS);
-          // Still judged for idle below, so a cycle that keeps failing cannot hold the pod up.
-          log(`error: workspace cycle ${row.slug} ${errName(e)}`);
-        }
+    const left =
+      (row.token_expires_at?.getTime() ?? Number.POSITIVE_INFINITY) - now;
+    // A stale key is cycled even while busy: its key is revoked, so the pod fails its model calls anyway.
+    const reason =
+      left < CYCLE_ALWAYS_MS ||
+      (left < CYCLE_IF_IDLE_MS && activity.verdict !== "busy")
+        ? "token-age"
+        : svc.keyStale(userId)
+          ? "key-rotated"
+          : null;
+    if (reason !== null && (cycleRetryAt.get(userId) ?? 0) <= now) {
+      try {
+        await svc.cycle(userId, reason);
+        cycleRetryAt.delete(userId);
+        return;
+      } catch (e) {
+        cycleRetryAt.set(userId, now + CYCLE_RETRY_MS);
+        // Still judged for idle below, so a cycle that keeps failing cannot hold the pod up.
+        log(`error: workspace cycle ${row.slug} ${errName(e)}`);
       }
     }
     const busy = activity.verdict === "busy";

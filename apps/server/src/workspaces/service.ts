@@ -92,6 +92,8 @@ export interface WorkspaceService {
   status(userId: string): Promise<WorkspaceState>;
   bySlug(slug: string): Promise<{ userId: string } | null>;
   list(): Promise<WorkspaceView[]>;
+  /** A key-rotated cycle failed before the pod restarted, so the pod still holds the revoked model key. */
+  keyStale(userId: string): boolean;
 }
 
 export type AdmissionSeams = {
@@ -235,6 +237,9 @@ export function createWorkspaceService(
     starts.set(userId, n);
     return n;
   };
+
+  // shortcut: in memory, for one replica; a restart loses the mark and the pod waits for the token-age cycle. Move it to the row before running more than one.
+  const stale = new Set<string>();
 
   const inputOf = (userId: string) => workspaceInput(config, userId);
 
@@ -397,6 +402,7 @@ export function createWorkspaceService(
       workspaceSecret(input, { ...inputs, mcpToken: minted.token }),
     );
     await kube.deletePod(workspaceName(input.slug));
+    stale.delete(userId);
     return { mcp_token_id: minted.tokenId, token_expires_at: minted.expiresAt };
   }
 
@@ -516,9 +522,12 @@ export function createWorkspaceService(
       );
       await setRow(userId, { mode: "suspended" })(trx);
     });
+    stale.delete(userId);
   }
 
   const svc: WorkspaceService = {
+    keyStale: (userId) => stale.has(userId),
+
     async ensure(userId) {
       const slug = slugFor(userId);
       const state = await withUserLock(userId, async () => {
@@ -545,16 +554,23 @@ export function createWorkspaceService(
 
     cycle: (userId, reason) =>
       withUserLock(userId, async () => {
-        const row = await rowOf(userId);
-        // A suspended workspace picks up the new key at its next resume.
-        if (row?.mode !== "running") return;
-        nextStart(userId);
-        const inputs = await secretInputs(row);
-        // A template change reaches only the next pod: apply it before the Secret, so a pod still on the old
-        // template never runs with a Secret its mounts do not match, and before the delete.
-        await kube.apply(renderWorkspace(inputOf(userId)).sandbox);
-        // Its pod delete before the route: a failed one leaves the route on the pod that still runs.
-        const token = await freshSecret(userId, inputs);
+        let token: Awaited<ReturnType<typeof freshSecret>>;
+        try {
+          const row = await rowOf(userId);
+          // A suspended workspace picks up the new key at its next resume.
+          if (row?.mode !== "running") return;
+          nextStart(userId);
+          const inputs = await secretInputs(row);
+          // A template change reaches only the next pod: apply it before the Secret, so a pod still on the old
+          // template never runs with a Secret its mounts do not match, and before the delete.
+          await kube.apply(renderWorkspace(inputOf(userId)).sandbox);
+          // Its pod delete before the route: a failed one leaves the route on the pod that still runs.
+          token = await freshSecret(userId, inputs);
+        } catch (e) {
+          // Not after this point: a later failure comes after the pod restarted on the new key.
+          if (reason === "key-rotated") stale.add(userId);
+          throw e;
+        }
         await kube.apply(renderRoute(inputOf(userId), "launcher"));
         await record(userId, "workspace.cycled", reason, setRow(userId, token));
         watchReady(userId);
