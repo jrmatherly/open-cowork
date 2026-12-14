@@ -1,9 +1,9 @@
-import { type Db, DecryptError, open, sql } from "@open-cowork/core";
+import { type Db, DecryptError, open } from "@open-cowork/core";
 import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
-import { fakeAs, providerRow } from "../testing/upstream.js";
+import { fakeAs, providerRow, untilQueuedOrDone } from "../testing/upstream.js";
 import type { TokenSet } from "./adapters.js";
 import { seedProviders } from "./providers.js";
 import {
@@ -398,6 +398,44 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect((await row(U2))?.allow_automations).toBe(false);
   });
 
+  test("a_reconnect_saved_during_an_expired_use_stays_connected", async () => {
+    await saveConnection(
+      storeDeps(db),
+      U1,
+      "linear",
+      tokens({
+        accessExpiresAt: new Date(T0.getTime() - 1000),
+        refreshToken: null,
+      }),
+    );
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const using = tokenForUse(
+      storeDeps(db, {
+        providers: async (id) => {
+          entered.resolve();
+          await gate.promise;
+          return providerRow(id);
+        },
+      }),
+      U1,
+      "linear",
+    );
+    await entered.promise;
+    await saveConnection(
+      storeDeps(db),
+      U1,
+      "linear",
+      tokens({ accessToken: "access-2" }),
+    );
+    gate.resolve();
+    expect(await using).toEqual({ ok: false, reason: "reconnect_required" });
+    expect(await tokenForUse(storeDeps(db), U1, "linear")).toMatchObject({
+      ok: true,
+      accessToken: "access-2",
+    });
+  });
+
   test("audit_rows_never_contain_tokens", async () => {
     const as = fakeAs((app) =>
       app.post("/token", (c) => c.json({ error: "invalid_grant" }, 400)),
@@ -479,23 +517,9 @@ forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
       kind: "user",
       via: "admin",
     });
-    // Old code revokes without waiting; fixed code queues on the refresh's lock.
-    const waitingOnLock = async () =>
-      (
-        await sql<{ n: number }>`select count(*)::int as n from pg_locks
-          where locktype = 'advisory' and not granted
-            and database = (select oid from pg_database where datname = current_database())
-            and classid::int = hashtext('linear') and objid::int = hashtext(${U1})`.execute(
-          a.kysely,
-        )
-      ).rows[0]?.n === 1;
-    const deadline = Date.now() + 5_000;
-    while (
-      Date.now() < deadline &&
-      !as.seen.some((s) => s.url.pathname === "/revoke") &&
-      !(await waitingOnLock())
-    )
-      await new Promise((r) => setTimeout(r, 10));
+    await untilQueuedOrDone(a, "linear", U1, () =>
+      as.seen.some((s) => s.url.pathname === "/revoke"),
+    );
     gate.resolve();
     await Promise.all([refreshing, revoking]);
 
@@ -515,5 +539,42 @@ forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
       .filter((s) => s.url.pathname === "/revoke")
       .map((s) => s.form.get("token"));
     expect(revoked).toContain("refresh-r1");
+  }, 30_000);
+
+  test("reconnect_during_a_dead_refresh_keeps_the_new_connection", async () => {
+    await seedProviders(a, testConfig);
+    await seedUser(a, U1);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const as = fakeAs((app) =>
+      app.post("/token", async (c) => {
+        entered.resolve();
+        await gate.promise;
+        return c.json({ error: "invalid_grant" }, 400);
+      }),
+    );
+    const depsA = storeDeps(a, { fetch: as.fetch });
+    const depsB = storeDeps(b, { fetch: as.fetch });
+    await saveConnection(depsA, U1, "linear", tokens());
+
+    const refreshing = refreshConnection(depsA, U1, "linear");
+    await entered.promise;
+    let saved = false;
+    const reconnecting = saveConnection(
+      depsB,
+      U1,
+      "linear",
+      tokens({ accessToken: "access-2", refreshToken: "refresh-2" }),
+    ).then(() => {
+      saved = true;
+    });
+    await untilQueuedOrDone(a, "linear", U1, () => saved);
+    gate.resolve();
+    await Promise.all([refreshing, reconnecting]);
+
+    expect(await tokenForUse(depsA, U1, "linear")).toMatchObject({
+      ok: true,
+      accessToken: "access-2",
+    });
   }, 30_000);
 });

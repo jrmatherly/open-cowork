@@ -1,3 +1,4 @@
+import { type Db, sql } from "@open-cowork/core";
 import { Hono } from "hono";
 import {
   PROVIDER_CATALOGUE,
@@ -72,6 +73,32 @@ export function providerRow(
     client: { id: `${id}-client`, secret: `${id}-secret` },
     ...over,
   };
+}
+
+/**
+ * Waits (5 s cap) until `done()` or until a session is queued on the
+ * connection advisory lock for `(p, userId)` (the key `lockConnection` in
+ * `upstream/store.ts` takes): a race test's proof that the second caller
+ * reached the lock before the first one is let go.
+ */
+export async function untilQueuedOrDone(
+  db: Db,
+  p: ProviderId,
+  userId: string,
+  done: () => boolean,
+): Promise<void> {
+  const queued = async () =>
+    (
+      await sql<{ n: number }>`select count(*)::int as n from pg_locks
+        where locktype = 'advisory' and not granted
+          and database = (select oid from pg_database where datname = current_database())
+          and classid::int = hashtext(${p}) and objid::int = hashtext(${userId})`.execute(
+        db.kysely,
+      )
+    ).rows[0]?.n === 1;
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline && !done() && !(await queued()))
+    await new Promise((r) => setTimeout(r, 10));
 }
 
 /** An unsigned JWT; the token endpoint is trusted over TLS, so only its claims are read. */

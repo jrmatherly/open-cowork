@@ -1,9 +1,13 @@
-import { appendAudit, type Db, open, sql, withTx } from "@open-cowork/core";
+import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import { purgeDeadMcpTokens } from "../mcp/tokens.js";
-import { revokeAtProvider } from "./oauth-client.js";
 import { isProviderId } from "./providers.js";
-import { refreshConnection, type StoreDeps, storeDepsOf } from "./store.js";
+import {
+  disconnect,
+  refreshConnection,
+  type StoreDeps,
+  storeDepsOf,
+} from "./store.js";
 
 /** Session advisory lock: one keep-alive at a time across replicas (roadmap ledger). */
 export const KEEPALIVE_LOCK = 7_301_004;
@@ -19,78 +23,21 @@ export type KeepAliveResult = {
   statesPurged: number;
 };
 
-/** Best-effort provider revoke of one row's tokens, then the row is deleted. */
-async function revokeAndDelete(
+/** Under the connection lock, as a system disconnect; a row of an unknown provider is just deleted. */
+async function purge(
   deps: StoreDeps,
-  row: {
-    id: string;
-    user_id: string;
-    provider: string;
-    key_id: string;
-    access_token_enc: Uint8Array | null;
-    access_token_nonce: Uint8Array | null;
-    refresh_token_enc: Uint8Array | null;
-    refresh_token_nonce: Uint8Array | null;
-    access_expires_at: Date | null;
-  },
+  row: { user_id: string; provider: string },
 ): Promise<void> {
   if (isProviderId(row.provider)) {
-    const unseal = async (
-      enc: Uint8Array | null,
-      nonce: Uint8Array | null,
-      which: string,
-    ) =>
-      enc === null || nonce === null
-        ? null
-        : ((
-            await open(
-              deps.keyring,
-              {
-                ciphertext: Buffer.from(enc),
-                nonce: Buffer.from(nonce),
-                keyId: row.key_id,
-              },
-              Buffer.from(`upstream:${row.user_id}:${row.provider}:${which}`),
-            ).catch(() => null)
-          )?.toString("utf8") ?? null);
-    const access = await unseal(
-      row.access_token_enc,
-      row.access_token_nonce,
-      "access",
-    );
-    if (access !== null) {
-      await revokeAtProvider(
-        await deps.providers(row.provider),
-        {
-          access,
-          refresh: await unseal(
-            row.refresh_token_enc,
-            row.refresh_token_nonce,
-            "refresh",
-          ),
-          accessExpiresAt: row.access_expires_at,
-        },
-        deps.fetch ?? fetch,
-      );
-    }
+    await disconnect(deps, row.user_id, row.provider, { kind: "system" });
+    return;
   }
   await deps.db.kysely
     .deleteFrom("app.upstream_connections")
-    .where("id", "=", row.id)
+    .where("user_id", "=", row.user_id)
+    .where("provider", "=", row.provider)
     .execute();
 }
-
-const ROW_COLUMNS = [
-  "id",
-  "user_id",
-  "provider",
-  "key_id",
-  "access_token_enc",
-  "access_token_nonce",
-  "refresh_token_enc",
-  "refresh_token_nonce",
-  "access_expires_at",
-] as const;
 
 /**
  * The nightly pass: purge week-old dead MCP tokens; refresh connections whose
@@ -116,7 +63,7 @@ export async function runKeepAlive(
   const gone = await deps.db.kysely
     .selectFrom("app.upstream_connections as c")
     .innerJoin("app.users as u", "u.id", "c.user_id")
-    .select(ROW_COLUMNS.map((k) => `c.${k}` as const))
+    .select(["c.user_id", "c.provider"])
     .where((eb) =>
       eb.or([
         eb("u.status", "<>", "active"),
@@ -132,7 +79,7 @@ export async function runKeepAlive(
       ]),
     )
     .execute();
-  for (const row of gone) await revokeAndDelete(store, row);
+  for (const row of gone) await purge(store, row);
 
   const due = await deps.db.kysely
     .selectFrom("app.upstream_connections as c")
@@ -236,9 +183,9 @@ export function revokeUpstreamOnAccessEnd(
     const store = storeDepsOf(deps);
     const rows = await deps.db.kysely
       .selectFrom("app.upstream_connections")
-      .select([...ROW_COLUMNS])
+      .select(["user_id", "provider"])
       .where("user_id", "=", userId)
       .execute();
-    for (const row of rows) await revokeAndDelete(store, row);
+    for (const row of rows) await purge(store, row);
   };
 }

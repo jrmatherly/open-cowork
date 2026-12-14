@@ -12,7 +12,7 @@ import {
   U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
-import { fakeAs, providerRow } from "../testing/upstream.js";
+import { fakeAs, providerRow, untilQueuedOrDone } from "../testing/upstream.js";
 import { createStartTicket } from "./connections-route.js";
 import {
   keepAliveOnce,
@@ -21,7 +21,7 @@ import {
 } from "./keepalive.js";
 import type { ProviderId } from "./providers.js";
 import { seedProviders } from "./providers.js";
-import { saveConnection } from "./store.js";
+import { refreshConnection, saveConnection, storeDepsOf } from "./store.js";
 
 const DAY = 86_400_000;
 
@@ -190,6 +190,11 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     expect(await conn(U1, "linear")).toBeUndefined();
     expect(await conn(U2, "linear")).toBeDefined();
     expect(as.seen.some((s) => s.url.pathname === "/revoke")).toBe(true);
+    expect(await lastAuditOf(db, "upstream.disconnected")).toMatchObject({
+      actorKind: "system",
+      actorSub: null,
+      after: { userId: U1, provider: "linear" },
+    });
   });
 
   test("keepalive_purges_dead_tokens_without_upstream", async () => {
@@ -303,5 +308,60 @@ forEachPostgresPair("upstream keep-alive on PostgreSQL", ({ a, b }) => {
     ]);
     expect([x, y].filter((r) => r === null)).toHaveLength(1);
     expect(as.count()).toBe(1);
+  }, 30_000);
+
+  test("access_end_during_refresh_revokes_the_refreshed_tokens", async () => {
+    await seedProviders(a, testConfig);
+    await registerClients(a);
+    await seedUser(a, U1);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const as = fakeAs((app) => {
+      app.post("/token", async (c) => {
+        entered.resolve();
+        await gate.promise;
+        return c.json({
+          access_token: "a1",
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: "r1",
+        });
+      });
+      app.post("/revoke", (c) => c.body(null, 200));
+    });
+    const depsOf = (db: Db) =>
+      makeTestDeps({ db, config: testConfig }, { fetch: as.fetch });
+    const store = storeDepsOf(depsOf(a));
+    const now = new Date();
+    await saveConnection(store, U1, "linear", {
+      accessToken: "a0",
+      accessExpiresAt: new Date(now.getTime() + 3_600_000),
+      refreshToken: "r0",
+      refreshExpiresAt: new Date(now.getTime() + DAY),
+      scopes: [],
+      account: { id: null, label: null },
+    });
+
+    const refreshing = refreshConnection(store, U1, "linear");
+    await entered.promise;
+    const purging = revokeUpstreamOnAccessEnd(depsOf(b))(U1);
+    await untilQueuedOrDone(a, "linear", U1, () =>
+      as.seen.some((s) => s.url.pathname === "/revoke"),
+    );
+    gate.resolve();
+    await Promise.all([refreshing, purging]);
+
+    expect(
+      await a.kysely
+        .selectFrom("app.upstream_connections")
+        .selectAll()
+        .where("user_id", "=", U1)
+        .executeTakeFirst(),
+    ).toBeUndefined();
+    expect(
+      as.seen
+        .filter((s) => s.url.pathname === "/revoke")
+        .map((s) => s.form.get("token")),
+    ).toContain("r1");
   }, 30_000);
 });

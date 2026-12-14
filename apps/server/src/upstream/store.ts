@@ -143,12 +143,12 @@ export async function saveConnection(
     t.refreshToken,
   );
   return withTx(deps.db, async (trx) => {
+    await lockConnection(trx, userId, p);
     const prev = await trx
       .selectFrom("app.upstream_connections")
       .select(["connected_at", "version"])
       .where("user_id", "=", userId)
       .where("provider", "=", p)
-      .forUpdate()
       .executeTakeFirst();
     const connectedAt =
       prev !== undefined && prev.connected_at.getTime() >= now.getTime()
@@ -188,7 +188,7 @@ export async function saveConnection(
   });
 }
 
-/** Serializes refresh and disconnect for one user's connection to one provider. */
+/** Serializes save, refresh and disconnect for one user's connection to one provider. */
 async function lockConnection(
   trx: Parameters<Parameters<typeof withTx>[1]>[0],
   userId: string,
@@ -203,10 +203,9 @@ async function readRow(
   db: Db | Parameters<Parameters<typeof withTx>[1]>[0],
   userId: string,
   p: ProviderId,
-  lock = false,
 ): Promise<ConnectionRow | undefined> {
   const kysely = "kysely" in db ? db.kysely : db;
-  let q = kysely
+  return kysely
     .selectFrom("app.upstream_connections")
     .select([
       "id",
@@ -223,25 +222,26 @@ async function readRow(
       "version",
     ])
     .where("user_id", "=", userId)
-    .where("provider", "=", p);
-  if (lock) q = q.forUpdate();
-  return q.executeTakeFirst();
+    .where("provider", "=", p)
+    .executeTakeFirst();
 }
 
 const fresh = (r: ConnectionRow, now: Date) =>
   r.access_expires_at === null ||
   r.access_expires_at.getTime() >= now.getTime() + REFRESH_EARLY_MS;
 
+/** Matches the version read, so a reconnect saved since is not marked. */
 async function markReconnect(
   db: Db,
-  id: string,
+  row: ConnectionRow,
   error: string,
   now: Date,
 ): Promise<void> {
   await db.kysely
     .updateTable("app.upstream_connections")
     .set({ status: "reconnect_required", last_error: error, updated_at: now })
-    .where("id", "=", id)
+    .where("id", "=", row.id)
+    .where("version", "=", row.version)
     .execute();
 }
 
@@ -268,7 +268,7 @@ export async function tokenForUse(
     row.refresh_expires_at !== null &&
     row.refresh_expires_at.getTime() <= now.getTime()
   ) {
-    await markReconnect(deps.db, row.id, "refresh_window_ended", now);
+    await markReconnect(deps.db, row, "refresh_window_ended", now);
     return { ok: false, reason: "reconnect_required" };
   }
   if (fresh(row, now)) return use(deps, userId, p, row, now);
@@ -276,7 +276,7 @@ export async function tokenForUse(
     if (row.access_expires_at !== null && row.access_expires_at > now) {
       return use(deps, userId, p, row, now);
     }
-    await markReconnect(deps.db, row.id, "access_expired", now);
+    await markReconnect(deps.db, row, "access_expired", now);
     return { ok: false, reason: "reconnect_required" };
   }
 
@@ -342,7 +342,7 @@ async function refreshLocked(
       });
       if (!r.ok && !r.dead) return { ok: false, reason: "transient" };
       if (!r.ok) {
-        await trx
+        const marked = await trx
           .updateTable("app.upstream_connections")
           .set({
             status: "reconnect_required",
@@ -350,7 +350,10 @@ async function refreshLocked(
             updated_at: now,
           })
           .where("id", "=", again.id)
-          .execute();
+          .where("version", "=", again.version)
+          .executeTakeFirst();
+        if (Number(marked.numUpdatedRows) !== 1)
+          return { ok: false, reason: "transient" };
         line = await appendAudit(trx, {
           actorSub: null,
           actorKind: "system",
@@ -453,23 +456,25 @@ async function use(
 
 /**
  * Under the refresh's advisory lock, so it waits for an in-flight refresh and
- * sees the tokens that refresh wrote: `self` deletes the row; `admin` keeps it
- * as `revoked` with both token pairs cleared. Then revokes those tokens at the
- * provider (best effort). False when there was none.
+ * sees the tokens that refresh wrote: `self` and a `system` purge delete the
+ * row; `admin` keeps it as `revoked` with both token pairs cleared. Then
+ * revokes those tokens at the provider (best effort). False when there was none.
  */
 export async function disconnect(
   deps: StoreDeps,
   userId: string,
   p: ProviderId,
-  actor: { sub: string; kind: "user"; via: "self" | "admin" },
+  actor:
+    | { sub: string; kind: "user"; via: "self" | "admin" }
+    | { kind: "system" },
 ): Promise<boolean> {
   const now = deps.now?.() ?? new Date();
+  const keep = actor.kind === "user" && actor.via === "admin";
   const out = await withTx(deps.db, async (trx) => {
     await lockConnection(trx, userId, p);
-    // FOR UPDATE also waits for a concurrent saveConnection and reads its tokens.
-    const row = await readRow(trx, userId, p, true);
+    const row = await readRow(trx, userId, p);
     if (row === undefined) return null;
-    if (actor.via === "self") {
+    if (!keep) {
       await trx
         .deleteFrom("app.upstream_connections")
         .where("id", "=", row.id)
@@ -490,10 +495,9 @@ export async function disconnect(
         .execute();
     }
     const line = await appendAudit(trx, {
-      actorSub: actor.sub,
-      actorKind: "user",
-      action:
-        actor.via === "self" ? "upstream.disconnected" : "upstream.revoked",
+      actorSub: actor.kind === "user" ? actor.sub : null,
+      actorKind: actor.kind,
+      action: keep ? "upstream.revoked" : "upstream.disconnected",
       targetType: "upstream_connection",
       targetId: row.id,
       after: { userId, provider: p },
