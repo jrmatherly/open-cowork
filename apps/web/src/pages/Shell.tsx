@@ -100,6 +100,7 @@ export function Shell({
   if (state.kind === "signedOut") {
     return (
       <main className="narrow">
+        <h1>Signed out</h1>
         <p role="status" tabIndex={-1} ref={signedOutMessage}>
           You are signed out of {PRODUCT}. Your organization sign-in may still
           be active, so signing in again can be immediate.

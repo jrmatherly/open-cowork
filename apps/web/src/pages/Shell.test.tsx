@@ -221,6 +221,7 @@ it("Sign out posts once and shows the signed-out page", async () => {
   expect(container.querySelector("main")?.textContent).toContain(
     "You are signed out of Open CoWork admin. Your organization sign-in may still be active, so signing in again can be immediate.",
   );
+  expect(container.querySelector("main h1")?.textContent).toBe("Signed out");
   const signIn = container.querySelector("main a");
   expect(signIn?.textContent).toBe("Sign in");
   expect(signIn?.getAttribute("href")).toBe(

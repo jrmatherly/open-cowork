@@ -126,6 +126,17 @@ test("admin signs in, sees nine nav items, every page passes axe", async ({
   await page.getByRole("button", { name: "Show" }).click();
   await expect(page.getByText("No entries match.")).toBeVisible();
   await expectAccessible(page);
+
+  // On a fresh load the first Tab reaches the skip link; then sign out and scan the signed-out page.
+  await open(page, "/admin/audit", "org_config.saved");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to content" }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText(/^You are signed out/)).toBeFocused();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await expectAccessible(page);
 });
 
 test("non-admin sees the not-admin notice", async ({ page }) => {
