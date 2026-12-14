@@ -85,6 +85,26 @@ forEachServerEngine(
     });
 
     test("unused auth endpoints answer 404; get-session and sign-out still work", async () => {
+      // A route a Better Auth upgrade or plugin adds must be kept here or turned off.
+      const keep = new Set([
+        "/sign-in/social",
+        "/callback/:id",
+        "/get-session",
+        "/sign-out",
+        "/ok",
+        // GET only redirects with the token; no password provider can redeem it.
+        "/reset-password/:token",
+      ]);
+      // setPassword is server-only and has an empty path, so nothing routes to it.
+      const unlisted = [deps.auth, deps.adminAuth].flatMap((auth) =>
+        Object.values(auth.api)
+          .map((e) => e.path)
+          .filter(
+            (p) =>
+              p && !keep.has(p) && !auth.options.disabledPaths?.includes(p),
+          ),
+      );
+      expect(unlisted).toEqual([]);
       const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
       const signedIn = { host: PUBLIC, cookie: cookie ?? "" };
       // Each with its own method: a wrong-method request 404s already.
@@ -130,6 +150,14 @@ forEachServerEngine(
         }
       }
       expect(answered).toEqual([]);
+
+      const adminToken = await request(
+        app,
+        "POST",
+        "/api/auth/get-access-token",
+        { host: ADMIN, body: {} },
+      );
+      expect(adminToken.status).toBe(404);
 
       const session = await request(
         app,
