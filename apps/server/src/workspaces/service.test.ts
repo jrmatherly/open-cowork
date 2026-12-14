@@ -117,7 +117,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     return slug;
   }
 
-  test("ensure creates the claim, service, policy, launcher route and a Suspended Sandbox, in that order", async () => {
+  test("ensure creates the claim, policy and launcher route before a Suspended Sandbox", async () => {
     const s = setup();
     const u = await user();
     const slug = slugFor(u);
@@ -126,15 +126,22 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       host: `ws-${slug}.test`,
       state: "starting",
     });
-    expect(s.kube.calls.slice(0, 6)).toEqual([
+    expect([...s.kube.claims]).toEqual([`data-ws-${slug}`]);
+    expect(new Set(s.kube.applied.map((o) => o.kind))).toEqual(
+      new Set(["Service", "SecurityPolicy", "HTTPRoute", "Sandbox", "Secret"]),
+    );
+    expect(s.kube.routes.get(slug)).toBe("launcher");
+    expect(s.kube.sandboxes.has(`ws-${slug}`)).toBe(true);
+    // The pod mounts the claim, and no request may reach it before the policy and the launcher route exist.
+    const at = (call: string) => s.kube.calls.indexOf(call);
+    for (const before of [
       "createClaim",
-      "apply:Service",
       "apply:SecurityPolicy",
       "apply:HTTPRoute:launcher",
-      "createSandbox",
-      "apply:Sandbox",
-    ]);
-    expect([...s.kube.claims]).toEqual([`data-ws-${slug}`]);
+    ]) {
+      expect(at(before)).toBeGreaterThanOrEqual(0);
+      expect(at(before)).toBeLessThan(at("createSandbox"));
+    }
     expect(s.kube.created).toEqual([
       {
         apiVersion: "agents.x-k8s.io/v1beta1",
@@ -457,6 +464,30 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect(fresh).not.toBe(first);
     expect(await activeAt(fresh, 0)).toBe(true);
     expect(await activeAt(first, 16 * 60_000)).toBe(true);
+  });
+
+  test("a cycle whose route apply fails after the delete records nothing", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    const before = await row(u);
+    const auditsBefore = await audits(u);
+    clock.advance(1000);
+    const apply = s.kube.apply.bind(s.kube);
+    s.kube.apply = async (obj) => {
+      if ((obj as { kind: string }).kind === "HTTPRoute")
+        throw new Error("down");
+      await apply(obj);
+    };
+    const minted = (await tokens(u)).length;
+    s.kube.calls.length = 0;
+    await expect(s.svc.cycle(u, "token-age")).rejects.toThrow("down");
+    expect(s.kube.calls).toContain("deletePod");
+    expect(await tokens(u)).toHaveLength(minted + 1);
+    const after = await row(u);
+    expect(after?.mcp_token_id).toBe(before?.mcp_token_id);
+    expect(after?.token_expires_at).toEqual(before?.token_expires_at);
+    expect(await audits(u)).toEqual(auditsBefore);
   });
 
   /**

@@ -1,3 +1,4 @@
+import { Script } from "node:vm";
 import {
   type Config,
   type Db,
@@ -591,16 +592,52 @@ forEachServerEngine(
       expect(res.status).toBe(401);
     });
 
-    test("cli reveal.js writes text only and handles a 401", async () => {
+    test("cli reveal.js shows the key or a message, as text only", async () => {
       const js = await request(app, "GET", "/cli/reveal.js");
       expect(js.status).toBe(200);
       expect(js.headers.get("content-type")).toMatch(/^text\/javascript/);
       expect(js.headers.get("cache-control")).toBe("no-cache");
-      const text = await js.text();
-      expect(text).toContain("Sign in again");
-      expect(text).toContain("textContent");
-      expect(text).not.toContain("innerHTML");
-      expect(text).toContain('typeof body.key === "string"');
+      const script = new Script(await js.text());
+      /** Runs the served script against `answer`, clicks Reveal, and returns what `#key` shows. */
+      const shown = async (answer: () => Promise<Response>) => {
+        let onClick: (() => Promise<void>) | undefined;
+        const key = {
+          textContent: "",
+          set innerHTML(_: string) {
+            throw new Error("innerHTML set");
+          },
+        };
+        const reveal = {
+          addEventListener: (type: string, fn: () => Promise<void>) => {
+            if (type === "click") onClick = fn;
+          },
+        };
+        const document = {
+          getElementById: (id: string) =>
+            ({ key, reveal })[id as "key" | "reveal"],
+        };
+        script.runInNewContext({ document, fetch: answer });
+        await onClick?.();
+        return key.textContent;
+      };
+      const reply = (status: number, body: unknown) => async () =>
+        new Response(JSON.stringify(body), { status });
+      const FAILED = "The key could not be shown. Try again.";
+      expect(await shown(reply(200, { key: "ocw_k_abc" }))).toBe("ocw_k_abc");
+      expect(await shown(reply(200, { key: 7 }))).toBe(FAILED);
+      expect(await shown(reply(401, {}))).toContain("Sign in again");
+      expect(
+        await shown(reply(409, { error: "budget_not_configured" })),
+      ).toContain("Models are not turned on yet");
+      expect(
+        await shown(reply(409, { error: "models_not_configured" })),
+      ).toContain("Models are not turned on yet");
+      expect(await shown(reply(500, { error: "internal" }))).toBe(FAILED);
+      expect(
+        await shown(async () => {
+          throw new TypeError("network");
+        }),
+      ).toBe(FAILED);
     });
   },
   {

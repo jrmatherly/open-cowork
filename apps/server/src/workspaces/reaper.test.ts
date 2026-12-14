@@ -354,6 +354,23 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect((await audits(b)).at(-1)).toBe("workspace.suspended:evict");
   });
 
+  test("a resume whose deletePod fails leaves the row suspended and frees admission", async () => {
+    const s = await setup({ maxRunning: 1 });
+    const [a, b] = [await user(), await user()];
+    const failing = `ws-${slugFor(a)}`;
+    const deletePod = s.kube.deletePod.bind(s.kube);
+    s.kube.deletePod = async (name) => {
+      if (name === failing) throw new Error("down");
+      await deletePod(name);
+    };
+    await expect(s.svc.ensure(a)).rejects.toThrow("down");
+    expect(await mode(a)).toBe("suspended");
+    expect((await row(a))?.mcp_token_id).toBeNull();
+    expect(s.kube.sandboxes.get(failing)?.mode).toBe("Suspended");
+    expect((await s.svc.ensure(b)).state).toBe("starting");
+    expect(await mode(b)).toBe("running");
+  });
+
   test("admit waits for the evicted pod before resuming", async () => {
     const s = await setup({ maxRunning: 1 });
     const [a, b] = [await user(), await user()];
