@@ -4,6 +4,9 @@
 set -Eeuo pipefail
 trap 'echo "test.sh: line $LINENO failed: $BASH_COMMAND" >&2' ERR
 cd "$(dirname "$0")"
+# The v2 engine's version comes from the Dockerfile, so a Renovate bump needs no edit here.
+v2ver=$(sed -n 's/^ARG OPENCODE2_VERSION=v//p' Dockerfile)
+[ -n "$v2ver" ] || { echo "no ARG OPENCODE2_VERSION=v<version> in the Dockerfile" >&2; exit 1; }
 # CI passes IMAGE, already built by the workflow; locally the script builds it.
 if [ -z "${IMAGE:-}" ]; then
   image=open-cowork-workspace:test
@@ -278,11 +281,11 @@ start_ok
 # A volume that starts on v2 never gets a v1 backup.
 [ -e "$tmp/.local/share/opencode/.v2-started" ]
 [ ! -e "$tmp/.local/share/opencode/opencode.v1-backup.db" ]
-# /health reports the v1 engine, which still runs beside v2; opencodeInstalledVersion stays null when
-# OPENWORK_OPENCODE_BIN supplies it.
+# /health.opencodeVersion is openwork-server's constant, not read from the v1 binary; opencodeInstalledVersion
+# stays null when OPENWORK_OPENCODE_BIN supplies it.
 curl -fsS http://localhost:8787/health | jq -e '.opencodeVersion == "1.18.33"'
 [ "$(docker exec ws opencode --version)" = 1.18.33 ]
-[ "$(docker exec ws opencode2 --version)" = "opencode v2.4.3" ]
+[ "$(docker exec ws opencode2 --version)" = "opencode v$v2ver" ]
 [ "$(docker exec ws opencode1 --version)" = 1.18.33 ]
 docker exec ws test -e /usr/local/share/opencode1/opencode/.gitignore
 # Chat goes to the bundled v2 engine.
@@ -299,7 +302,7 @@ grep -qx 'OPENCODE_CONFIG_PROJECT_DISABLE=1' <<<"$envs"
 grep -qx 'OPENCODE_CONFIG_DIR=/usr/local/share/opencode2/config' <<<"$envs"
 grep -qx 'OPENCODE_CONFIG=/data/.config/openwork/opencode-v2/state/config/opencode.json' <<<"$envs"
 api http://localhost:8787/experimental/engine-v2-preview/status |
-  jq -e '.chatRouting == true and .version == "2.4.3" and .binSource == "env"'
+  jq -e '.chatRouting == true and .version == "'"$v2ver"'" and .binSource == "env"'
 id=$(api http://localhost:8787/workspaces | jq -er .activeId)
 v2=http://localhost:8787/workspace/$id/opencode2
 # Only the org's provider and tools server, whatever the project config adds. Wait for the lists to fill,

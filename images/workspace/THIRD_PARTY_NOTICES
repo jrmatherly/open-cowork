@@ -22,7 +22,8 @@ the open-cowork repository.
 Nothing else in openwork-server is changed.
 
 OpenCode 1.18.33 (anomalyco/opencode release binary, linux-x64-baseline) and
-OpenCode 2.4.3 (npm @opencode/cli-linux-x64-baseline) are installed unmodified.
+OpenCode 2.5.1 (anomalyco/opencode release binary, linux-x64-baseline) are
+installed unmodified.
 MIT License.
 Copyright (c) 2025 opencode
 

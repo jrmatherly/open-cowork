@@ -7,12 +7,13 @@ ADD --checksum=sha256:440ca65423e99505cf285f8660684503cc54f6f9e6b64cfcd11bf41236
     "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode.tar.gz
 RUN tar -xzf /tmp/opencode.tar.gz -C /tmp opencode
 
-# The v2 engine: the artifact openwork-server 0.18.79 pins (opencode-v2-artifacts.json, linux-x64-baseline;
-# this sha256 is of the tarball whose sha512 the manifest lists).
+# The v2 engine. openwork-server 0.18.79 pins 2.4.3 only on its download path; with OPENWORK_OPENCODE2_BIN set
+# (engine-v2-preview.ts:305-306 at v0.18.79) it runs this binary unchecked.
 FROM base AS opencode2
-ADD --checksum=sha256:802cd5f4e1a974380b3cb2fa6c2f087374fd1f0ec971891ab694d45389ba7ae0 \
-    "https://registry.npmjs.org/@opencode/cli-linux-x64-baseline/-/cli-linux-x64-baseline-2.4.3.tgz" /tmp/opencode2.tgz
-RUN tar -xzf /tmp/opencode2.tgz -C /tmp package/bin/opencode
+ARG OPENCODE2_VERSION=v2.5.1
+ADD --checksum=sha256:44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def \
+    "https://github.com/anomalyco/opencode/releases/download/${OPENCODE2_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode2.tar.gz
+RUN tar -xzf /tmp/opencode2.tar.gz -C /tmp opencode
 
 FROM base
 ARG OPENWORK_SERVER_VERSION=0.18.79
@@ -33,7 +34,7 @@ RUN --mount=type=bind,source=patch-web-ui.mjs,target=/tmp/patch-web-ui.mjs \
  && node --check /usr/local/lib/node_modules/openwork-server/web/assets/app-*.js
 
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
-COPY --from=opencode2 --chmod=0755 /tmp/package/bin/opencode /usr/local/lib/opencode2/opencode
+COPY --from=opencode2 --chmod=0755 /tmp/opencode /usr/local/lib/opencode2/opencode
 COPY --chmod=0755 opencode2.sh /usr/local/bin/opencode2
 # v1 writes .gitignore into its config dir and answers 500 when it cannot (measured), so it ships with it.
 RUN mkdir -p /usr/local/share/opencode2/config /usr/local/share/opencode1/opencode \
