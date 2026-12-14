@@ -462,7 +462,8 @@ p[role="alert"],
   background: color-mix(in srgb, var(--error) 8%, var(--surface));
 }
 
-.error {
+.error,
+td.over {
   color: var(--error);
 }
 

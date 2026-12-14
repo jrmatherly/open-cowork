@@ -31,7 +31,7 @@ const row = (
   unpricedRequests,
 });
 const budgetsFor = (
-  users: { userId: string; email: string; pct: number }[],
+  users: { userId: string; email: string; pct: number; blocked?: boolean }[],
 ) => ({
   defaults: null,
   users: users.map((u) => ({
@@ -43,7 +43,7 @@ const budgetsFor = (
       weekly: { usedPercent: u.pct, resetsAt: null },
       daily: { usedPercent: 0, resetsAt: null },
       concurrency: { limit: 3, inUse: 0 },
-      blocked: false,
+      blocked: u.blocked ?? false,
     },
   })),
 });
@@ -252,4 +252,37 @@ it("spend under half a cent is not shown as $0.00", async () => {
   });
   const c = await at("/admin/usage");
   expect(cells(c, "Usage")[0]?.[4]).toBe("< $0.01");
+});
+
+/** The "Used this week" cell of the one row. */
+async function weeklyCell(pct: number, blocked = false) {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/usage": { rows: [row("2026-12-01", "u2", "m1", 1)] },
+    "GET /api/admin/budgets": budgetsFor([
+      { userId: "u2", email: "bea@x.test", pct, blocked },
+    ]),
+  });
+  const c = await at("/admin/usage");
+  return c.querySelector(
+    'table[aria-label="Usage"] tbody tr td:last-child',
+  ) as HTMLElement;
+}
+
+it("a blocked user's weekly share says over budget", async () => {
+  const td = await weeklyCell(40, true);
+  expect(td.textContent).toBe("40.0%, over budget");
+  expect(td.className).toBe("over");
+});
+
+it("100 percent says over budget", async () => {
+  const td = await weeklyCell(100);
+  expect(td.textContent).toBe("100.0%, over budget");
+  expect(td.className).toBe("over");
+});
+
+it("99.9 percent does not", async () => {
+  const td = await weeklyCell(99.9);
+  expect(td.textContent).toBe("99.9%");
+  expect(td.className).toBe("");
 });

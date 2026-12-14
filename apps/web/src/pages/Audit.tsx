@@ -106,8 +106,18 @@ export function Audit() {
       <form aria-label="Filter" onSubmit={submit}>
         <label>
           Action (exact)
-          <input name="action" placeholder="admin.user.created" />
+          <input
+            name="action"
+            placeholder="admin.user.created"
+            list="audit-actions"
+          />
         </label>
+        {/* new code: suggest the actions already on the page. */}
+        <datalist id="audit-actions">
+          {[...new Set(rows?.map((r) => r.action))].sort().map((a) => (
+            <option key={a} value={a} />
+          ))}
+        </datalist>
         <label>
           Actor
           <select name="actor" defaultValue="">

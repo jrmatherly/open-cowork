@@ -133,3 +133,26 @@ it("a failed load clears old rows and keeps the verify error", async () => {
   expect(lines(c)).toEqual([]);
   expect(alertText(c)).toEqual(["verify down", "list down"]);
 });
+
+it("the action field offers the actions on the page", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/users": USERS,
+    "GET /api/admin/audit/verify": { ok: true, brokenAt: null },
+    "GET /api/admin/audit": {
+      rows: [
+        auditRow(3, "b", "u1"),
+        auditRow(2, "a", "u1"),
+        auditRow(1, "b", "u1"),
+      ],
+      next: null,
+    },
+  });
+  const c = await at("/admin/audit");
+  const input = c.querySelector('input[name="action"]') as HTMLInputElement;
+  expect(input.list).not.toBeNull();
+  expect([...(input.list?.options ?? [])].map((o) => o.value)).toEqual([
+    "a",
+    "b",
+  ]);
+});

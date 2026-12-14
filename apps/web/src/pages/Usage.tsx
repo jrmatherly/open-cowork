@@ -17,7 +17,7 @@ type UsageRow = {
 type KeyHolder = {
   userId: string;
   email: string;
-  status: { weekly: { usedPercent: number } };
+  status: { weekly: { usedPercent: number }; blocked: boolean };
 };
 type GroupBy = "user" | "model" | "day";
 type Sum = {
@@ -199,7 +199,10 @@ export function Usage() {
             </thead>
             <tbody>
               {sorted.map(([k, s]) => {
-                const pct = holders.get(k)?.status.weekly.usedPercent;
+                const status = holders.get(k)?.status;
+                const over =
+                  status !== undefined &&
+                  (status.blocked || status.weekly.usedPercent >= 100);
                 return (
                   <tr key={k}>
                     <th scope="row">{label(k)}</th>
@@ -209,7 +212,11 @@ export function Usage() {
                     <td>{cost(s)}</td>
                     {groupBy === "user" && (
                       // No budgets entry: the key was revoked or rotated since.
-                      <td>{pct === undefined ? "—" : `${pct.toFixed(1)}%`}</td>
+                      <td className={over ? "over" : undefined}>
+                        {status === undefined
+                          ? "—"
+                          : `${status.weekly.usedPercent.toFixed(1)}%${over ? ", over budget" : ""}`}
+                      </td>
                     )}
                   </tr>
                 );
