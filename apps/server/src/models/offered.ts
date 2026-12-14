@@ -43,8 +43,10 @@ async function anyActiveKey(db: Db): Promise<boolean> {
 /**
  * The models on offer: CPA's catalog as `key` sees it, kept to those the
  * plugin prices above zero. Without `key` it uses any live key. One 60 s cache
- * for every caller. When CPA or the plugin fails, or nothing is priced, it
- * serves the last good list, then the price mirror, and with neither throws
+ * for every caller, on purpose: today every key sees the same catalog. Key
+ * the cache per caller if CPA ever restricts models per key. When CPA or the
+ * plugin fails, or nothing is priced, it serves the last good list, then the
+ * price mirror, and with neither throws
  * `UpstreamUnavailable` (`no_model_keys` when no one holds a key yet): an
  * empty list would erase the desktop's models.
  */

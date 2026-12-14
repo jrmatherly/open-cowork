@@ -12,7 +12,7 @@ A self-hosted, multi-user platform for OpenWork-style AI work, with no user cap.
 | `apps/web` | The admin portal, served under `/admin/` on an internal-only host. |
 | ToolHive vMCP | Per-user and per-group MCP tool control with Cedar policies. |
 | CLIProxyAPI with the `cpa-key-billing` plugin | Per-user model keys and budgets. |
-| gVisor workspaces | Per-user agent-sandbox workspaces running `openwork-server web`. |
+| gVisor workspaces | Per-user agent-sandbox workspaces running `openwork-server web`, from the image built in `images/workspace`. |
 | Automations | CronJobs that run `opencode run`. |
 
 Infrastructure lives in a separate GitOps repo, `home-cluster`. It is deployed by Flux from `.j2` templates.
@@ -74,6 +74,9 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 - Contract drift against the MIT client: `OPENWORK_SRC=<openwork export at v0.18.79> pnpm --filter @open-cowork/contract test drift`.
 - Image: `docker build --platform linux/amd64 -f deploy/Dockerfile -t open-cowork:dev . && deploy/image-check.sh open-cowork:dev`.
 - Guard self-test: `.claude/hooks/guard.test.sh`.
+- Admin portal end-to-end: `pnpm -C apps/web e2e` (Playwright).
+- Workspace image smoke test: `images/workspace/test.sh` (builds the image unless `IMAGE` is set).
+- Mac setup for an organization's users: `scripts/install-macos.sh`.
 
 ## Area rules
 
@@ -85,4 +88,4 @@ Path-scoped details live in `.claude/rules/`. Claude Code loads each rule when a
 | `contract.md` | `packages/contract` |
 | `database.md` | migrations and schema |
 | `public-docs.md` | `docs/` outside `superpowers/` |
-| `deploy-ci.md` | `deploy/` and `.github/` |
+| `deploy-ci.md` | `deploy/`, `.github/`, `images/` and `renovate.json` |
