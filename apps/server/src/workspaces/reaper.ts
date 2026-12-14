@@ -26,6 +26,8 @@ const START_TIMEOUT_MS = 10 * MIN;
 const FLIP_AFTER_MS = 180_000;
 const CYCLE_IF_IDLE_MS = 12 * 60 * MIN;
 const CYCLE_ALWAYS_MS = 60 * MIN;
+// Each failed cycle mints a token it cannot take back (the pod may already read it).
+const CYCLE_RETRY_MS = 15 * MIN;
 
 const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 
@@ -48,6 +50,8 @@ export function createReaper(
   const revoke = revokeOnAccessEnd(svc);
   let booted = false;
   let ticking: Promise<void> | undefined;
+  // shortcut: in memory, per replica; a restart or a second replica retries sooner. Move to the row before running more than one.
+  const cycleRetryAt = new Map<string, number>();
 
   const rowOf = (userId: string) => workspaceRow(db, userId);
 
@@ -99,6 +103,8 @@ export function createReaper(
     // Earlier rows of this tick took time; this one may have changed since the list.
     const row = await rowOf(userId);
     if (row === undefined) return;
+    // The next run starts on a fresh token.
+    if (row.mode !== "running") cycleRetryAt.delete(userId);
     if ((await accessOf(db, config, userId))?.isMember !== true) {
       if (
         row.mcp_token_id !== null ||
@@ -134,13 +140,16 @@ export function createReaper(
     if (row.token_expires_at !== null) {
       const left = row.token_expires_at.getTime() - now;
       if (
-        left < CYCLE_ALWAYS_MS ||
-        (left < CYCLE_IF_IDLE_MS && activity.verdict !== "busy")
+        (cycleRetryAt.get(userId) ?? 0) <= now &&
+        (left < CYCLE_ALWAYS_MS ||
+          (left < CYCLE_IF_IDLE_MS && activity.verdict !== "busy"))
       ) {
         try {
           await svc.cycle(userId, "token-age");
+          cycleRetryAt.delete(userId);
           return;
         } catch (e) {
+          cycleRetryAt.set(userId, now + CYCLE_RETRY_MS);
           // Still judged for idle below, so a cycle that keeps failing cannot hold the pod up.
           log(`error: workspace cycle ${row.slug} ${errName(e)}`);
         }

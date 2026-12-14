@@ -890,6 +890,33 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect((await audits(u)).at(-1)).toBe("workspace.suspended:idle");
   });
 
+  test("a cycle that keeps failing is retried at most once per 15 minutes", async () => {
+    const s = await setup();
+    const u = await user();
+    s.probe.set(await readyWorkspace(s, u), "busy");
+    const deletePod = s.kube.deletePod.bind(s.kube);
+    s.kube.deletePod = async () => {
+      throw new Error("kube down");
+    };
+    clock.advance(71.5 * HOUR);
+    await s.reaper.tick();
+    expect(await tokens(u)).toHaveLength(2);
+    for (let i = 0; i < 29; i++) {
+      clock.advance(MIN);
+      await s.reaper.tick();
+    }
+    // One retry at 15 minutes; the ticks in between mint nothing.
+    expect(await tokens(u)).toHaveLength(3);
+    clock.advance(MIN);
+    await s.reaper.tick();
+    expect(await tokens(u)).toHaveLength(4);
+    s.kube.deletePod = deletePod;
+    clock.advance(15 * MIN);
+    await s.reaper.tick();
+    expect((await audits(u)).at(-1)).toBe("workspace.cycled:token-age");
+    expect(await tokens(u)).toHaveLength(5);
+  });
+
   test("tick stops a pod left Running under a departed member's suspended row", async () => {
     const s = await setup();
     const u = await user();
