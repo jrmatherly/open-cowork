@@ -45,7 +45,9 @@ case "$tool" in
     # Global options (with an optional value) may precede the verb; a newline ends the clause.
     q="[\"']?"
     re_git_force="[gG][iI][tT]([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(add|stage)([[:space:]]+[^;&|"$'\n'"]*)?[[:space:]]${q}(-f|--f[orce]*|-[a-zA-Z]*f[a-zA-Z]*)${q}([[:space:];&|)]|\$)"
-    [[ "$cmd" =~ $re_git_force ]] \
+    # A backslash-newline continues the line, so only a bare newline ends the add clause.
+    cont=$'\\\n'
+    [[ "${cmd//"$cont"/ }" =~ $re_git_force ]] \
       && block "git add -f bypasses .gitignore; docs/superpowers/ and research/ must stay local. Add the files without -f"
     # Case-insensitive disk: match the folder and the commands in any case.
     lc=$(tr '[:upper:]' '[:lower:]' <<<"$cmd")
