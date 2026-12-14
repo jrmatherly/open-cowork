@@ -9,7 +9,7 @@ actionlint = "1.7.12"
 zizmor = "1.33.1"
 # The CLI the server is checked against (the workspace image pins the same); run it
 # through scripts/opencode-clean.sh, never bare: see that script.
-opencode = "1.18.33"
+opencode = "1.19.6"
 
 [env]
 # Guard for a bare `opencode` run here: OpenCode 1.x would migrate the OpenWork
