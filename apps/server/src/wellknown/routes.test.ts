@@ -254,7 +254,7 @@ forEachServerEngine(
       ).mcp.tools.headers.Authorization.slice("Bearer ".length);
       await db.kysely
         .updateTable("app.llm_keys")
-        .set({ status: "disabled" })
+        .set({ status: "revoked", revoked_at: new Date(clock.now()) })
         .where("user_id", "=", U3)
         .execute();
       expect(

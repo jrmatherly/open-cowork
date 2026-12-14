@@ -94,7 +94,7 @@ type LlmKeyRow = {
   ciphertext: Uint8Array;
   nonce: Uint8Array;
   key_id: string;
-  status: "active" | "disabled" | "revoked";
+  status: "active" | "revoked";
   caller_scope: string | null;
   pushed_at: Date | null;
 };

@@ -127,7 +127,7 @@ export type LlmKeysTable = {
   ciphertext: Buffer;
   nonce: Buffer;
   key_id: string;
-  status: Generated<"active" | "disabled" | "revoked">;
+  status: Generated<"active" | "revoked">;
   created_at: CreatedAt;
   pushed_at: NullableTimestamp;
   revoked_at: NullableTimestamp;
@@ -351,12 +351,9 @@ export type AutomationsTable = {
   tz: Generated<string>;
   prompt: string;
   model: string;
-  mcp_scope: Generated<string[]>;
   enabled: Generated<boolean>;
   cronjob_name: string;
   active_deadline_seconds: Generated<number>;
-  last_run_at: NullableTimestamp;
-  last_status: string | null;
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
   org_id: string;
