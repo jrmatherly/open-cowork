@@ -392,3 +392,39 @@ it("seed asks before replacing typed text", async () => {
   expect(writes(calls)).toEqual([]);
   expect(area(c).value).toBe('{"mine": true}');
 });
+
+const pretty = (config: object) => JSON.stringify(config, null, 2);
+
+it("Open in editor loads the version's JSON", async () => {
+  page();
+  const c = await at("/admin/org-config");
+  await typeConfig(c, '{"mine": true}');
+  await click(button(c, "View: version 2"));
+  const confirm = confirmWith(true);
+  await click(button(c, "Open in editor"));
+  expect(confirm.mock.calls[0]?.[0]).toBe(
+    "Replace the editor text with version 2?",
+  );
+  expect(area(c).value).toBe(pretty(V2));
+  expect(document.activeElement).toBe(area(c));
+});
+
+it("declining keeps the editor text", async () => {
+  page();
+  const c = await at("/admin/org-config");
+  await typeConfig(c, '{"mine": true}');
+  await click(button(c, "View: version 1"));
+  confirmWith(false);
+  await click(button(c, "Open in editor"));
+  expect(area(c).value).toBe('{"mine": true}');
+});
+
+it("an unedited editor is replaced without asking", async () => {
+  page();
+  const c = await at("/admin/org-config");
+  await click(button(c, "View: version 1"));
+  const confirm = confirmWith(true);
+  await click(button(c, "Open in editor"));
+  expect(confirm).not.toHaveBeenCalled();
+  expect(area(c).value).toBe(pretty(V1));
+});

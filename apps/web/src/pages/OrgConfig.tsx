@@ -307,6 +307,23 @@ export function OrgConfig() {
     }
   }
 
+  // The editor key whose remount should take focus.
+  const focusKey = useRef(-1);
+  useEffect(() => {
+    if (focusKey.current === initial.key) area.current?.focus();
+  }, [initial.key]);
+
+  function openInEditor(v: number, config: object) {
+    if (
+      (area.current?.value ?? "") !== initial.text &&
+      !window.confirm(`Replace the editor text with version ${v}?`)
+    ) {
+      return;
+    }
+    focusKey.current = initial.key + 1;
+    setInitial({ key: initial.key + 1, text: pretty(config) });
+  }
+
   function close() {
     latestView.current += 1;
     setView(null);
@@ -490,6 +507,17 @@ export function OrgConfig() {
                     </pre>
                   </>
                 ))}
+              {"config" in view && (
+                <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => openInEditor(view.version, view.config)}
+                  >
+                    Open in editor
+                  </button>{" "}
+                </>
+              )}
               <button type="button" className="secondary" onClick={close}>
                 Close
               </button>
