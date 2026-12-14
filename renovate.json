@@ -109,7 +109,7 @@
     },
     {
       "description": "OpenCode 2.x: the workspace v2 engine and the mise CLI move together. The automation image moves in home-cluster",
-      "matchPackageNames": ["opencode", "anomalyco/opencode"],
+      "matchDepNames": ["opencode", "anomalyco/opencode"],
       "groupName": "OpenCode 2.x",
       "semanticCommitType": "build"
     },
