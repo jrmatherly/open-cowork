@@ -1,5 +1,6 @@
 import { act } from "react";
 import { afterEach, expect, it } from "vitest";
+import { when } from "../api/admin";
 import {
   alertText,
   at,
@@ -110,6 +111,15 @@ it("an automation not applied yet says it is retrying", async () => {
   expect(row(c, "daily-digest").textContent).toContain(
     "Not applied yet; retrying within 10 minutes",
   );
+});
+
+it("an older server that omits applied shows the next run", async () => {
+  const { applied: _, ...old } = auto();
+  page({}, { automations: [old] });
+  const c = await at("/admin/automations");
+  const text = row(c, "daily-digest").textContent;
+  expect(text).toContain(when("2026-12-11T14:00:00.000Z"));
+  expect(text).not.toContain("Not applied yet");
 });
 
 it("the schedule reads in words", async () => {
