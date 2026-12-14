@@ -81,6 +81,16 @@ export async function planRowsOf(
   );
 }
 
+/** One scope's amounts: a missing day row means the weekly limit, a missing concurrency the default. */
+export const amountsOf = (
+  week: { limit: number; concurrency: number | null },
+  dayLimit: number | undefined,
+) => ({
+  weeklyUsd: week.limit,
+  dailyUsd: dayLimit ?? week.limit,
+  concurrency: week.concurrency ?? CONCURRENCY_DEFAULT,
+});
+
 export async function getDefaultBudget(
   db: Db,
   orgId: string,
@@ -88,9 +98,7 @@ export async function getDefaultBudget(
   const r = await rowsOf(db, { scope: "org", subject: orgId });
   if (r === null) return null;
   return {
-    weeklyUsd: r.week.limit,
-    dailyUsd: r.day?.limit ?? r.week.limit,
-    concurrency: r.week.concurrency ?? CONCURRENCY_DEFAULT,
+    ...amountsOf(r.week, r.day?.limit),
     weeklyReset: r.week.reset ?? WEEKLY_RESET_DEFAULT,
   };
 }

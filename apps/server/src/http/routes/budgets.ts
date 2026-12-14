@@ -15,6 +15,7 @@ import {
   WEEKLY_RESET_PATTERN,
 } from "../../models/plan-schedule.js";
 import {
+  amountsOf,
   getDefaultBudget,
   type ModelsDeps,
   planRowsOf,
@@ -311,20 +312,21 @@ export function budgetAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
       .where("scope", "=", "user")
       .orderBy("subject")
       .execute();
-    // As getDefaultBudget: the day row may be missing, and the week row carries concurrency.
+    // The week row carries concurrency; the day row may be missing.
+    const dayLimit = new Map(
+      userRows
+        .filter((r) => r.period === "day")
+        .map((r) => [r.subject, Number(r.limit_usd)]),
+    );
     const overrides = userRows
       .filter((w) => w.period === "week")
-      .map((w) => {
-        const day = userRows.find(
-          (r) => r.subject === w.subject && r.period === "day",
-        );
-        return {
-          userId: w.subject,
-          weeklyUsd: Number(w.limit_usd),
-          dailyUsd: Number(day?.limit_usd ?? w.limit_usd),
-          concurrency: w.concurrency ?? CONCURRENCY_DEFAULT,
-        };
-      });
+      .map((w) => ({
+        userId: w.subject,
+        ...amountsOf(
+          { limit: Number(w.limit_usd), concurrency: w.concurrency },
+          dayLimit.get(w.subject),
+        ),
+      }));
     const overridden = new Set(overrides.map((o) => o.userId));
     const rows =
       keys.length === 0 ? new Map<string, KeyRow>() : await pluginRows(d);
