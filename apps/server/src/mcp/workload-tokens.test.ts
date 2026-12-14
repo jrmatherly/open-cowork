@@ -30,7 +30,21 @@ forEachServerEngine("workload tokens", ({ db, config }) => {
   const active = async (token: string, when: Date) =>
     (await introspectionResponse(db, cfg(), token, when)).active;
 
+  /** The workspace row records `tokenId` as the token its pod runs on. */
+  const podRunsOn = (userId: string, tokenId: string) =>
+    db.kysely
+      .insertInto("app.workspaces")
+      .values({
+        user_id: userId,
+        slug: `s-${userId}`,
+        sandbox_name: `ws-${userId}`,
+        mode: "running",
+        mcp_token_id: tokenId,
+      })
+      .execute();
+
   beforeEach(async () => {
+    await db.kysely.deleteFrom("app.workspaces").execute();
     await db.kysely.deleteFrom("app.mcp_tokens").execute();
     await db.kysely.deleteFrom("app.users").execute();
     await seedUser(db, U1);
@@ -81,6 +95,55 @@ forEachServerEngine("workload tokens", ({ db, config }) => {
       .select("revoked_at")
       .execute();
     expect(rows.every((r) => r.revoked_at === null)).toBe(true);
+  });
+
+  test("first_use_of_a_newer_workspace_token_bounds_the_older_ones", async () => {
+    const ws = { kind: "workspace", userId: U1 } as const;
+    const t1 = await mintWorkloadToken(db, ws, T0);
+    const t2 = await mintWorkloadToken(db, ws, at(1000));
+    const t3 = await mintWorkloadToken(db, ws, at(2000));
+    const other = await mintWorkloadToken(
+      db,
+      { kind: "workspace", userId: U2 },
+      T0,
+    );
+    await podRunsOn(U1, t3.tokenId);
+    expect(await active(t3.token, at(3000))).toBe(true);
+    expect(await active(t1.token, at(3000 + 14 * 60_000))).toBe(true);
+    expect(await active(t2.token, at(3000 + 14 * 60_000))).toBe(true);
+    expect(await active(t1.token, at(3000 + 16 * 60_000))).toBe(false);
+    expect(await active(t2.token, at(3000 + 16 * 60_000))).toBe(false);
+    expect(await active(other.token, at(3000 + 16 * 60_000))).toBe(true);
+    expect(await active(t3.token, at(71 * H))).toBe(true);
+  });
+
+  test("a newer token that is never used bounds nothing", async () => {
+    const ws = { kind: "workspace", userId: U1 } as const;
+    const first = await mintWorkloadToken(db, ws, T0);
+    const second = await mintWorkloadToken(db, ws, at(1000));
+    await podRunsOn(U1, first.tokenId);
+    expect(await active(first.token, at(2000))).toBe(true);
+    expect(await active(first.token, at(71 * H))).toBe(true);
+    expect(await active(second.token, at(71 * H))).toBe(true);
+  });
+
+  test("first_use_of_a_newer_automation_token_bounds_older_ones_to_two_hours", async () => {
+    const a1 = { kind: "automation", userId: U1, automationId: "a1" } as const;
+    const t1 = await mintWorkloadToken(db, a1, T0);
+    const t2 = await mintWorkloadToken(db, a1, at(1000));
+    const t3 = await mintWorkloadToken(db, a1, at(2000));
+    const other = await mintWorkloadToken(
+      db,
+      { kind: "automation", userId: U1, automationId: "a2" },
+      T0,
+    );
+    expect(await active(t3.token, at(3000))).toBe(true);
+    expect(await active(t1.token, at(3000 + 119 * 60_000))).toBe(true);
+    expect(await active(t2.token, at(3000 + 119 * 60_000))).toBe(true);
+    expect(await active(t1.token, at(3000 + 121 * 60_000))).toBe(false);
+    expect(await active(t2.token, at(3000 + 121 * 60_000))).toBe(false);
+    expect(await active(other.token, at(3000 + 121 * 60_000))).toBe(true);
+    expect(await active(t3.token, at(71 * H))).toBe(true);
   });
 
   test("revoke_by_subject_makes_all_inactive_now", async () => {

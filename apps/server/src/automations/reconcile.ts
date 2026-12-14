@@ -115,6 +115,13 @@ export function reconcileOne(
       .executeTakeFirst();
     if (cur === undefined) return "unchanged";
     const d = await decide(deps, cur, offered, ensure);
+    // Before the apply: a cluster outage must not keep the tokens live, and with no key the Job has nothing to lose.
+    if (d.status === "suspended_no_key")
+      await revokeWorkloadTokens(
+        deps.db,
+        { kind: "automation", subjectRef: cur.id },
+        new Date(deps.now()),
+      );
     const wrote =
       d.status === cur.status && d.reason === cur.status_reason
         ? await deps.automations.service.applyLocked(cur, d.key, force)

@@ -1,6 +1,7 @@
 import type { AutomationStatus } from "@open-cowork/core";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
+import { MAX_ACTIVE_DEADLINE_SECONDS } from "../mcp/tokens.js";
 import { OCW_DESKTOP_PROVIDER_ID, OCW_PROVIDER_ID } from "../models/offered.js";
 
 const MIN_INTERVAL_MINUTES = 15;
@@ -136,7 +137,7 @@ export const AutomationInput = z.strictObject({
   prompt: z.string().min(1).max(16_000),
   model: z.string().min(1),
   enabled: z.boolean(),
-  activeDeadlineSeconds: z.int().min(60).max(7200),
+  activeDeadlineSeconds: z.int().min(60).max(MAX_ACTIVE_DEADLINE_SECONDS),
   ownerUserId: z.string().min(1),
 });
 export type AutomationInput = z.infer<typeof AutomationInput>;

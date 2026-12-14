@@ -3,6 +3,7 @@ import { hashToken } from "@open-cowork/core";
 import { testConfig, testWorkspacesConfig } from "@open-cowork/core/testing";
 import { expect, test, vi } from "vitest";
 import { HttpError } from "../http/errors.js";
+import { introspectionResponse } from "../mcp/introspect-route.js";
 import {
   BudgetNotConfigured,
   SeatLimitError,
@@ -346,7 +347,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect(r?.mcp_token_id).toBe(fresh?.id);
     expect(r?.token_expires_at?.getTime()).toBe(clock.now() + 72 * HOUR);
     expect(r?.mode).toBe("running");
-    // The previous token keeps its life: a pod may still hold it.
+    expect(old?.revoked_at).not.toBeNull();
     expect(all[0]).toEqual(old);
     expect(fresh?.client_id).toBe(`workspace:${u}`);
   });
@@ -401,6 +402,52 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     expect((await row(u))?.mode).toBe("suspended");
     expect(await s.svc.status(u)).toBe("suspended");
     expect((await audits(u)).at(-1)).toBe("workspace.suspended:idle");
+  });
+
+  test("suspend revokes the workspace's tokens", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    await s.svc.suspend(u, "idle");
+    const all = await tokens(u);
+    expect(all).not.toHaveLength(0);
+    expect(all.every((t) => t.revoked_at !== null)).toBe(true);
+  });
+
+  test("a failed suspend revokes nothing", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    s.kube.setMode = async () => {
+      throw new Error("down");
+    };
+    await expect(s.svc.suspend(u, "idle")).rejects.toThrow("down");
+    const all = await tokens(u);
+    expect(all).toHaveLength(1);
+    expect(all[0]?.revoked_at).toBeNull();
+  });
+
+  test("a cycle whose deletePod fails bounds nothing", async () => {
+    const s = setup();
+    const u = await user();
+    await readyWorkspace(s, u);
+    const name = `ws-${slugFor(u)}`;
+    const first = s.kube.secrets.get(name)?.COWORK_MCP_TOKEN ?? "";
+    clock.advance(1000);
+    s.kube.deletePod = async () => {
+      throw new Error("down");
+    };
+    await expect(s.svc.cycle(u, "token-age")).rejects.toThrow("down");
+    // The running pod's websearch plugin re-reads the mounted Secret, so it reaches vMCP with the new token.
+    const fresh = s.kube.secrets.get(name)?.COWORK_MCP_TOKEN ?? "";
+    expect(fresh).not.toBe(first);
+    const at = (ms: number) => new Date(clock.now() + ms);
+    expect((await introspectionResponse(db, config, fresh, at(0))).active).toBe(
+      true,
+    );
+    expect(
+      (await introspectionResponse(db, config, first, at(16 * 60_000))).active,
+    ).toBe(true);
   });
 
   test("suspend on an already suspended workspace applies nothing and writes no audit row", async () => {
@@ -624,6 +671,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       expect((await row(u))?.mode).toBe("suspended"),
     );
     expect((await audits(u)).at(-1)).toBe("workspace.suspended:revoke");
+    expect((await tokens(u)).filter((t) => t.revoked_at === null)).toEqual([]);
   });
 
   test("key-changed created does nothing", async () => {

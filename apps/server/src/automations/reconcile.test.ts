@@ -265,6 +265,34 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     expect(cluster.ops).toEqual([`applyCronJob ${name}`]); // Secret left alone
   });
 
+  const liveTokens = async () =>
+    (
+      await db.kysely
+        .selectFrom("app.mcp_tokens")
+        .select("id")
+        .where("client_kind", "=", "automation")
+        .where("subject_ref", "=", id)
+        .where("revoked_at", "is", null)
+        .execute()
+    ).length;
+
+  test("suspended_no_key revokes the automation's tokens", async () => {
+    expect(await liveTokens()).toBe(1);
+    keys.revoke(U1);
+    keys.refuse = new SeatLimitError();
+    await reconcileAutomations(deps);
+    expect((await getRow()).status).toBe("suspended_no_key");
+    expect(await liveTokens()).toBe(0);
+  });
+
+  test("suspended_no_key revokes the tokens even when the CronJob write fails", async () => {
+    keys.revoke(U1);
+    keys.refuse = new SeatLimitError();
+    vi.spyOn(cluster, "applyCronJob").mockRejectedValue(new TypeError("down"));
+    await reconcileAutomations(deps);
+    expect(await liveTokens()).toBe(0);
+  });
+
   test("suspends automations of a user removed from cowork_users", async () => {
     await removeMember();
     expect((await getRow()).status).toBe("suspended_access");

@@ -156,12 +156,15 @@ export type WorkloadSubject =
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The longest automation run. Older automation tokens stay valid this long after a newer one's first use. */
+export const MAX_ACTIVE_DEADLINE_SECONDS = 7200;
+
 /** `<origin>/mcp/agent/connections/tools`: the `tools` MCP entry and the token audience. */
 export function MCP_TOOLS_URL(baseUrl: string): string {
   return `${new URL(baseUrl).origin}/mcp/agent/connections/tools`;
 }
 
-/** A token for a workspace or automation pod. Earlier tokens keep their 72 h: a running pod still holds one. */
+/** A token for a workspace or automation pod. Earlier tokens are never shortened here: they are bounded when this one is first used (introspection). */
 export function mintWorkloadToken(
   db: Db,
   subject: WorkloadSubject,
@@ -179,11 +182,11 @@ export function mintWorkloadToken(
 
 /** Revokes every live token of one workspace or automation now; returns how many. */
 export async function revokeWorkloadTokens(
-  db: Db,
+  db: Db | Tx,
   subject: { kind: "workspace" | "automation"; subjectRef: string },
   now: Date = new Date(),
 ): Promise<number> {
-  const r = await db.kysely
+  const r = await ("kysely" in db ? db.kysely : db)
     .updateTable("app.mcp_tokens")
     .set({ revoked_at: now })
     .where("client_kind", "=", subject.kind)

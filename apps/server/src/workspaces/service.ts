@@ -501,12 +501,15 @@ export function createWorkspaceService(
     if ((await kube.getSandbox(row.sandbox_name)) !== null) {
       await kube.setMode(row.sandbox_name, "Suspended");
     }
-    await record(
-      userId,
-      "workspace.suspended",
-      reason,
-      setRow(userId, { mode: "suspended" }),
-    );
+    // Only now: a failed apply or setMode leaves the pod running on its token.
+    await record(userId, "workspace.suspended", reason, async (trx) => {
+      await revokeWorkloadTokens(
+        trx,
+        { kind: "workspace", subjectRef: userId },
+        now(),
+      );
+      await setRow(userId, { mode: "suspended" })(trx);
+    });
   }
 
   const svc: WorkspaceService = {

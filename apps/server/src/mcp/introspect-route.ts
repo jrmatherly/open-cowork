@@ -5,6 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import {
   findActiveMcpToken,
+  MAX_ACTIVE_DEADLINE_SECONDS,
   MCP_TOOLS_URL,
   type McpTokenRow,
 } from "./tokens.js";
@@ -25,14 +26,24 @@ export type IntrospectionActive = {
 
 const INACTIVE = { active: false } as const;
 const TOUCH_EVERY_MS = 60_000;
-const SESSION_BOUND_MS = 15 * 60_000;
+const BOUND_MS = {
+  desktop: 15 * 60_000,
+  // One pod per workspace.
+  workspace: 15 * 60_000,
+  // A run-now Job can overlap a scheduled one on the newer token, and runs at most this long.
+  automation: MAX_ACTIVE_DEADLINE_SECONDS * 1000,
+} as const;
 
 const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
 
 /**
- * Records use at most once a minute. A desktop token's first use also bounds
- * the older live desktop tokens of its own session: the stock desktop keeps
- * only its newest token, so once that one reaches vMCP the rest are dead weight.
+ * Records use at most once a minute. The first use of a desktop, workspace or
+ * automation token also bounds the older live tokens of its own subject: it
+ * proves the newer holder runs, so the older ones are dead weight once their
+ * holder has had time to finish. A workspace token bounds only once the
+ * workspace row records it: before that, the old pod's websearch plugin can
+ * already read the new token from the mounted Secret while OpenCode still uses
+ * the old one.
  */
 async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
   const last = row.last_used_at;
@@ -54,18 +65,23 @@ async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
       .where("last_used_at", "is", null)
       .returning("id")
       .executeTakeFirst();
-    if (
-      first === undefined ||
-      row.client_kind !== "desktop" ||
-      row.subject_ref === null
-    ) {
+    const kind = row.client_kind;
+    if (first === undefined || kind === "cli" || row.subject_ref === null) {
       return;
     }
-    const bound = new Date(now.getTime() + SESSION_BOUND_MS);
+    if (kind === "workspace") {
+      const ws = await t
+        .selectFrom("app.workspaces")
+        .select("mcp_token_id")
+        .where("user_id", "=", row.user_id)
+        .executeTakeFirst();
+      if (ws?.mcp_token_id !== row.id) return;
+    }
+    const bound = new Date(now.getTime() + BOUND_MS[kind]);
     await t
       .updateTable("app.mcp_tokens")
       .set({ expires_at: sql<Date>`least(expires_at, ${bound})` })
-      .where("client_kind", "=", "desktop")
+      .where("client_kind", "=", kind)
       .where("user_id", "=", row.user_id)
       .where("subject_ref", "=", row.subject_ref)
       .where("created_at", "<", row.created_at)
