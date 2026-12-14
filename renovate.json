@@ -36,6 +36,24 @@
         "(?<depName>docker\\.io/library/postgres):(?<currentValue>\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The workspace v2 engine: a GitHub release asset, so a bump updates its checksum too. The v1 engine (OPENCODE_VERSION) is left out: it must equal openwork-server's pinned constant",
+      "managerFilePatterns": ["/^images/workspace/Dockerfile$/"],
+      "matchStrings": [
+        "ARG OPENCODE2_VERSION=(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\nADD --checksum=sha256:(?<currentDigest>[a-f0-9]{64}) \\\\\\n\\s+\"https://github\\.com/(?<depName>anomalyco/opencode)/releases/download/\\$\\{OPENCODE2_VERSION\\}/opencode-linux-x64-baseline\\.tar\\.gz\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "openwork-server, the workspace image's server",
+      "managerFilePatterns": ["/^images/workspace/Dockerfile$/"],
+      "matchStrings": ["ARG OPENWORK_SERVER_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "openwork-server",
+      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [
@@ -88,6 +106,17 @@
       "description": "pnpm: mise.toml and packageManager move together",
       "matchPackageNames": ["pnpm"],
       "groupName": "pnpm"
+    },
+    {
+      "description": "OpenCode 2.x: the workspace v2 engine and the mise CLI move together. The automation image moves in home-cluster",
+      "matchPackageNames": ["opencode", "anomalyco/opencode"],
+      "groupName": "OpenCode 2.x",
+      "semanticCommitType": "build"
+    },
+    {
+      "description": "openwork-server waits for approval: a bump changes the engine pins it expects and the anchors images/workspace/patch-web-ui.mjs edits",
+      "matchPackageNames": ["openwork-server"],
+      "dependencyDashboardApproval": true
     },
     {
       "description": "Workflow actions: one PR, each pinned to a commit with its tag in a comment",
