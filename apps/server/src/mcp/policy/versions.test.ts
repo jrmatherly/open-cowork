@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ApiException } from "@kubernetes/client-node";
 import { forEachPostgresPair } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf } from "../../testing/identity.js";
@@ -236,10 +237,32 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     expect(v2.status).toBe("rolled_back");
     expect(await row(v2.version)).toMatchObject({
       status: "invalid",
-      error: "status_read_failed",
+      error: "status_read_failed: TimeoutError",
     });
     expect(cluster.bodies).toHaveLength(3);
     expect(cluster.bodies[2]).toEqual(cluster.bodies[0]);
+  });
+
+  test("a 403 on the status read is recorded as HTTP 403", async () => {
+    await grant("context7");
+    const cluster = fakeCluster();
+    await publish(cluster);
+    const real = cluster.readStatus;
+    let failed = false;
+    cluster.readStatus = async () => {
+      if (failed) return real();
+      failed = true;
+      throw new ApiException(
+        403,
+        "Unsuccessful HTTP Request",
+        { message: "secret-body" },
+        { authorization: "secret-header" },
+      );
+    };
+    await grant("context7", { subject: "ops" });
+    const v2 = await publish(cluster);
+    expect(v2.status).toBe("rolled_back");
+    expect((await row(v2.version))?.error).toBe("status_read_failed: HTTP 403");
   });
 
   test("status reads that keep timing out mark the version invalid and the apply unknown", async () => {
@@ -252,7 +275,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     expect(v2.status).toBe("unknown");
     expect(await row(v2.version)).toMatchObject({
       status: "invalid",
-      error: "status_read_failed",
+      error: "status_read_failed: TimeoutError",
     });
     expect(cluster.bodies).toHaveLength(3);
   });

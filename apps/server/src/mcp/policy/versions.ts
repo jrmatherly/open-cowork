@@ -1,3 +1,4 @@
+import { ApiException } from "@kubernetes/client-node";
 import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import { compilePolicy, type Grant, GrantError } from "../cedar/compile.js";
@@ -164,6 +165,14 @@ export async function createPolicyVersion(
 
 type Rollout = { ok: true } | { ok: false; error: string };
 
+// Not any numeric `code`: a DOMException TimeoutError carries a legacy code 23.
+const readFailure = (e: unknown) =>
+  e instanceof ApiException
+    ? `HTTP ${e.code}`
+    : e instanceof Error
+      ? e.name
+      : "unknown";
+
 const appliedNow = (s: PolicyClusterStatus, generation: number) =>
   s.observedGeneration >= generation &&
   s.valid === true &&
@@ -186,8 +195,11 @@ async function rollOut(
   const deadline = now() + timeoutMs;
   for (;;) {
     // A failed read leaves the rollout unproven, so roll back; a failed apply (above) throws: an aborted write can still land.
-    const s = await cluster.readStatus().catch(() => null);
-    if (s === null) return { ok: false, error: "status_read_failed" };
+    // Never the message: an ApiException's embeds the response headers and body.
+    const s = await cluster
+      .readStatus()
+      .catch((e: unknown) => `status_read_failed: ${readFailure(e)}`);
+    if (typeof s === "string") return { ok: false, error: s };
     if (s.observedGeneration >= generation && s.valid === false) {
       return {
         ok: false,
