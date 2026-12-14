@@ -52,12 +52,12 @@ export function Shell({
     let live = true;
     api<AdminMe>("/api/admin/me").then(
       (me) => {
-        if (!live) return;
+        if (!live || signedOut.current) return;
         sessionStorage.removeItem(SIGN_IN_AT);
         setState({ kind: "ok", me });
       },
       (e: unknown) => {
-        if (!live) return;
+        if (!live || signedOut.current) return;
         if (
           e instanceof ApiError &&
           e.status === 401 &&

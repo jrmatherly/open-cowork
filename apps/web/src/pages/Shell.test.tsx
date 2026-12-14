@@ -285,3 +285,31 @@ it("a failed sign-out says so", async () => {
   expect(navLinks(container)).toHaveLength(9);
   expect(statusText(container)).not.toContain("Loading");
 });
+
+it("a check still running when sign-out finishes cannot sign the admin back in", async () => {
+  const go = vi.spyOn(nav, "signIn").mockImplementation(() => {});
+  let answer = (_: unknown) => {};
+  let first = true;
+  serve({
+    "GET /api/admin/me": () => {
+      if (first) {
+        first = false;
+        return ME;
+      }
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    },
+    "POST /api/auth/sign-out": { success: true },
+  });
+  const { container, router } = await at("/admin/audit");
+  await act(async () => {
+    await router.navigate("/admin/usage");
+  });
+  await act(async () => button(container, "Sign out").click());
+  await act(async () => answer(refuse(401, "unauthorized")));
+  expect(go).not.toHaveBeenCalled();
+  expect(container.querySelector("main")?.textContent).toContain(
+    "You are signed out",
+  );
+});
