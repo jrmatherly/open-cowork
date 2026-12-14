@@ -2,10 +2,11 @@ import {
   ApiException,
   type KubeConfig,
   type KubernetesObject,
-  KubernetesObjectApi,
+  type KubernetesObjectApi,
   PatchStrategy,
 } from "@kubernetes/client-node";
 import { HttpError } from "../http/errors.js";
+import { kubeApis } from "../k8s/client.js";
 import { claimName, routeBackend, workspaceName } from "./render.js";
 
 export type SandboxStatus = {
@@ -190,5 +191,5 @@ export function k8sWorkspaceKube(
   kc: KubeConfig,
   namespace: string,
 ): WorkspaceKube {
-  return workspaceKubeFrom(KubernetesObjectApi.makeApiClient(kc), namespace);
+  return workspaceKubeFrom(kubeApis(kc).objects, namespace);
 }

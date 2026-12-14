@@ -1,13 +1,14 @@
 import {
-  CoreV1Api,
+  type CoreV1Api,
   type KubeConfig,
   type KubernetesObject,
-  KubernetesObjectApi,
+  type KubernetesObjectApi,
   PatchStrategy,
   type V1CronJob,
   type V1Job,
   type V1Secret,
 } from "@kubernetes/client-node";
+import { kubeApis } from "../k8s/client.js";
 import { type ObjectApi, unless } from "../workspaces/kube.js";
 import { CONTAINER } from "./render.js";
 
@@ -180,9 +181,6 @@ export function kubeAutomationCluster(
   kc: KubeConfig,
   ns: string,
 ): KubeAutomationCluster {
-  return new KubeAutomationCluster({
-    api: KubernetesObjectApi.makeApiClient(kc),
-    core: kc.makeApiClient(CoreV1Api),
-    ns,
-  });
+  const { objects, core } = kubeApis(kc);
+  return new KubeAutomationCluster({ api: objects, core, ns });
 }

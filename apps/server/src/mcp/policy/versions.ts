@@ -185,7 +185,9 @@ async function rollOut(
   const { generation } = await cluster.apply({ policies });
   const deadline = now() + timeoutMs;
   for (;;) {
-    const s = await cluster.readStatus();
+    // A failed read leaves the rollout unproven, so roll back; a failed apply (above) throws: an aborted write can still land.
+    const s = await cluster.readStatus().catch(() => null);
+    if (s === null) return { ok: false, error: "status_read_failed" };
     if (s.observedGeneration >= generation && s.valid === false) {
       return {
         ok: false,

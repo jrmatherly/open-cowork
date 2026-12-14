@@ -1,10 +1,11 @@
 import {
   type KubeConfig,
   type KubernetesObject,
-  KubernetesObjectApi,
+  type KubernetesObjectApi,
   PatchStrategy,
 } from "@kubernetes/client-node";
 import type { Config } from "@open-cowork/core";
+import { kubeApis } from "../../k8s/client.js";
 
 type Mcp = NonNullable<Config["mcp"]>;
 
@@ -149,5 +150,5 @@ export function policyClusterFrom(api: ObjectApi, mcp: Mcp): PolicyCluster {
 
 /** The in-cluster client; open-cowork's Role in `mcp` allows exactly these reads and the one patch. */
 export function k8sPolicyCluster(kc: KubeConfig, mcp: Mcp): PolicyCluster {
-  return policyClusterFrom(KubernetesObjectApi.makeApiClient(kc), mcp);
+  return policyClusterFrom(kubeApis(kc).objects, mcp);
 }

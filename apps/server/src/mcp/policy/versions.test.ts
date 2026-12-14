@@ -79,6 +79,9 @@ function fakeCluster(
   return cluster;
 }
 
+/** What a Kubernetes call rejects with when its client timeout fires. */
+const timedOut = () => new DOMException("t", "TimeoutError");
+
 /** Instant polls: each sleep moves the fake clock on, unless `frozen`, which only yields (a held rollout then never times out). */
 function fastTime(frozen = false) {
   let t = 0;
@@ -204,6 +207,73 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     );
     expect((await row(v1)).status).toBe("invalid");
     expect(cluster.bodies.at(-1)?.policies).toEqual(compilePolicy([]).policies);
+  });
+
+  const publish = async (cluster: PolicyCluster) => {
+    const r = await startPolicyApply(
+      db,
+      cluster,
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    if (!r.started) throw new Error("not started");
+    return { version: r.versionId, status: await r.done };
+  };
+
+  test("a status read that times out rolls back, even if the next read would pass", async () => {
+    await grant("context7");
+    const cluster = fakeCluster();
+    await publish(cluster);
+    const real = cluster.readStatus;
+    let failed = false;
+    cluster.readStatus = async () => {
+      if (failed) return real();
+      failed = true;
+      throw timedOut();
+    };
+    await grant("context7", { subject: "ops" });
+    const v2 = await publish(cluster);
+    expect(v2.status).toBe("rolled_back");
+    expect(await row(v2.version)).toMatchObject({
+      status: "invalid",
+      error: "status_read_failed",
+    });
+    expect(cluster.bodies).toHaveLength(3);
+    expect(cluster.bodies[2]).toEqual(cluster.bodies[0]);
+  });
+
+  test("status reads that keep timing out mark the version invalid and the apply unknown", async () => {
+    await grant("context7");
+    const cluster = fakeCluster();
+    await publish(cluster);
+    cluster.readStatus = () => Promise.reject(timedOut());
+    await grant("context7", { subject: "ops" });
+    const v2 = await publish(cluster);
+    expect(v2.status).toBe("unknown");
+    expect(await row(v2.version)).toMatchObject({
+      status: "invalid",
+      error: "status_read_failed",
+    });
+    expect(cluster.bodies).toHaveLength(3);
+  });
+
+  test("an apply that times out is unknown and is not rolled back", async () => {
+    await grant("context7");
+    const cluster = fakeCluster();
+    await publish(cluster);
+    let applies = 0;
+    cluster.apply = async () => {
+      applies += 1;
+      throw timedOut();
+    };
+    await grant("context7", { subject: "ops" });
+    const v2 = await publish(cluster);
+    expect(v2.status).toBe("unknown");
+    expect(await row(v2.version)).toMatchObject({
+      status: "unknown",
+      error: "apply_failed",
+    });
+    expect(applies).toBe(1);
   });
 
   test("apply_refuses_cedar_that_does_not_parse", async () => {
@@ -428,22 +498,28 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
 
 // One connection with re-entrant locks on PGlite proves nothing here.
 forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
-  test("concurrent_publish_is_409", async () => {
+  const seed = async (...subjects: string[]) => {
     await a.kysely
       .insertInto("app.mcp_backends")
       .values({ id: "context7", kind: "entry", cr_name: "c", title: "c" })
       .execute();
-    await a.kysely
+    for (const subject of subjects) await grant(subject);
+  };
+  const grant = (subject: string) =>
+    a.kysely
       .insertInto("app.mcp_grants")
       .values({
         subject_type: "group",
-        subject: "eng",
+        subject,
         backend: "context7",
         effect: "permit",
         actions: ["call"],
         created_by: "admin",
       })
       .execute();
+
+  test("concurrent_publish_is_409", async () => {
+    await seed("eng");
     const held = fakeCluster();
     held.hold();
     const first = await startPolicyApply(
@@ -466,17 +542,7 @@ forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
     });
     held.release();
     if (first.started) expect(await first.done).toBe("applied");
-    await b.kysely
-      .insertInto("app.mcp_grants")
-      .values({
-        subject_type: "group",
-        subject: "ops",
-        backend: "context7",
-        effect: "permit",
-        actions: ["call"],
-        created_by: "admin",
-      })
-      .execute();
+    await grant("ops");
     const third = await startPolicyApply(
       b,
       fakeCluster(),
@@ -485,5 +551,30 @@ forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
     );
     expect(third.started).toBe(true);
     if (third.started) await third.done;
+  }, 30_000);
+
+  test("a publish whose status read times out releases the apply lock", async () => {
+    await seed("eng");
+    const hung = {
+      ...fakeCluster(),
+      readStatus: () => Promise.reject(timedOut()),
+    };
+    const first = await startPolicyApply(
+      a,
+      hung,
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    if (!first.started) throw new Error("not started");
+    expect(await first.done).toBe("unknown");
+    await grant("ops");
+    const next = await startPolicyApply(
+      b,
+      fakeCluster(),
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    expect(next.started).toBe(true);
+    if (next.started) expect(await next.done).toBe("applied");
   }, 30_000);
 });
