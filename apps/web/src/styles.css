@@ -86,9 +86,42 @@ mark {
 
 /* Frame: a sidebar on a wide screen, a scrolling top bar on a narrow one. */
 
+/* Absolute, so it takes no cell of the sidebar grid; shown only when focused. */
+a.skip {
+  position: absolute;
+  left: -9999px;
+  z-index: 1;
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+a.skip:focus {
+  top: 0.5rem;
+  left: 0.5rem;
+}
+
+#main:focus {
+  outline: none;
+}
+
 header.top {
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+
+header.top .account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0 1rem 0.75rem;
+}
+
+header.top .account p {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 header.top .brand {
@@ -145,6 +178,10 @@ header.top a.active {
 
   header.top .brand {
     padding: 1.25rem 1.25rem 0.75rem;
+  }
+
+  header.top .account {
+    padding: 0.75rem 1.25rem 1.25rem;
   }
 
   header.top ul {

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
 import { type ReactNode, useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router";
-import { ApiError, api } from "../api/client";
+import { ApiError, api, post } from "../api/client";
 import { type AdminMe, MeContext, nav as navigate } from "../api/me";
 
 // new code: the states of the /api/admin/me check.
@@ -10,19 +10,34 @@ const SIGN_IN_AT = "ocw-admin-sign-in-at";
 const SIGN_IN_RETRY_MS = 60_000;
 const SIGN_IN_FAILED =
   "Sign-in did not complete. Reload the page to try again.";
+const PRODUCT = "Open CoWork admin";
 
 type MeState =
   | { kind: "loading" }
   | { kind: "ok"; me: AdminMe }
-  | { kind: "refused"; message: string };
+  | { kind: "refused"; message: string }
+  | { kind: "signedOut" };
 
-/** The navigation frame for the admin portal. `nav` is the list items of the main navigation. */
-export function Shell({ nav }: { nav: ReactNode }) {
+/**
+ * The navigation frame for the admin portal. `nav` is the list items of the
+ * main navigation; `pages` names each path for the document title.
+ */
+export function Shell({
+  nav,
+  pages,
+}: {
+  nav: ReactNode;
+  pages: readonly (readonly [path: string, label: string])[];
+}) {
   // new code: admin rights are re-checked on every navigation, so a removed admin's open tab stops working.
   const location = useLocation();
   const [state, setState] = useState<MeState>({ kind: "loading" });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: location.key is the trigger; the pathname is read only for sign-in.
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: location.key is the trigger; the pathname is read only for the title and sign-in.
   useEffect(() => {
+    // new code: the page's label in the tab title.
+    const label = pages.find(([path]) => path === location.pathname)?.[1];
+    document.title = label === undefined ? PRODUCT : `${label} · ${PRODUCT}`;
     let live = true;
     api<AdminMe>("/api/admin/me").then(
       (me) => {
@@ -70,6 +85,20 @@ export function Shell({ nav }: { nav: ReactNode }) {
       </main>
     );
   }
+  // new code: no redirect, since the organization's own sign-in would sign the admin straight back in.
+  if (state.kind === "signedOut") {
+    return (
+      <main className="narrow">
+        <p role="status">
+          You are signed out of {PRODUCT}. Your organization sign-in may still
+          be active, so signing in again can be immediate.
+        </p>
+        <a href={`/auth/sign-in?next=${encodeURIComponent(location.pathname)}`}>
+          Sign in
+        </a>
+      </main>
+    );
+  }
   if (state.kind === "refused") {
     return (
       <main className="narrow">
@@ -79,14 +108,37 @@ export function Shell({ nav }: { nav: ReactNode }) {
   }
   return (
     <MeContext value={state.me}>
+      {/* new code: the skip link, the signed-in admin and sign-out. */}
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
       <header className="top">
         {/* new code: the product name above the navigation. */}
-        <p className="brand">Open CoWork admin</p>
+        <p className="brand">{PRODUCT}</p>
         <nav aria-label="Main">
           <ul>{nav}</ul>
         </nav>
+        <div className="account">
+          <p>Signed in as {state.me.user.email}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setSignOutFailed(false);
+              post("/api/auth/sign-out", {}).then(
+                () => setState({ kind: "signedOut" }),
+                () => setSignOutFailed(true),
+              );
+            }}
+          >
+            Sign out
+          </button>
+          {signOutFailed && <p role="alert">Could not sign out. Try again.</p>}
+        </div>
       </header>
-      <Outlet />
+      {/* A div, so each page's own main stays the only main landmark. */}
+      <div id="main" tabIndex={-1}>
+        <Outlet />
+      </div>
     </MeContext>
   );
 }

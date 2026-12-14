@@ -119,6 +119,22 @@ forEachServerEngine(
       expect(charset.status).toBe(200);
     });
 
+    test("a cookie sign-out ends the admin session", async () => {
+      // Its own login, so the shared `admin` cookie stays valid for the other tests.
+      const cookie = (await runLogin(app, idp, { host: ADMIN, sub: U1 }))
+        .cookie as string;
+      const me = () =>
+        request(app, "GET", "/api/admin/me", { host: ADMIN, cookie });
+      expect((await me()).status).toBe(200);
+      const out = await request(app, "POST", "/api/auth/sign-out", {
+        host: ADMIN,
+        cookie,
+        body: {},
+      });
+      expect(out.status).toBe(200);
+      expect((await me()).status).toBe(401);
+    });
+
     test("admin host / redirects to /admin/", async () => {
       const r = await request(app, "GET", "/", { host: ADMIN });
       expect(r.status).toBe(302);

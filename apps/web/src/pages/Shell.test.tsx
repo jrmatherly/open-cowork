@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { nav } from "../api/me";
 import { routes } from "../routes";
-import { serve } from "../test-admin";
+import { alertText, button, refuse, serve, statusText } from "../test-admin";
 import { renderInto } from "../test-render";
 
 // new code: every test answers /api/admin/me from a stubbed fetch.
@@ -173,4 +173,67 @@ it("a second 401 right after sign-in stops instead of looping", async () => {
   document.body.replaceChildren();
   await at("/admin/users");
   expect(go).toHaveBeenCalledTimes(2);
+});
+
+// new code
+it("the first link skips to the main content", async () => {
+  reply(200, ME);
+  const { container } = await at("/admin/audit");
+  const first = container.querySelector("a");
+  expect(first?.textContent).toBe("Skip to content");
+  expect(first?.getAttribute("href")).toMatch(/#main$/);
+  expect(container.querySelector("#main")).not.toBeNull();
+});
+
+it("the title follows the page", async () => {
+  reply(200, ME);
+  await at("/admin/audit");
+  expect(document.title).toBe("Audit · Open CoWork admin");
+});
+
+it("an unknown path has the plain title", async () => {
+  reply(200, ME);
+  await at("/admin/nope");
+  expect(document.title).toBe("Open CoWork admin");
+});
+
+it("the header names the signed-in admin", async () => {
+  reply(200, ME);
+  const { container } = await at("/admin/audit");
+  expect(container.querySelector("header")?.textContent).toContain(
+    "Signed in as a@x",
+  );
+});
+
+it("Sign out posts once and shows the signed-out page", async () => {
+  const calls = serve({
+    "GET /api/admin/me": ME,
+    "POST /api/auth/sign-out": { success: true },
+  });
+  const { container } = await at("/admin/audit");
+  await act(async () => button(container, "Sign out").click());
+  expect(
+    calls.filter(
+      (r) =>
+        r.method === "POST" && new URL(r.url).pathname === "/api/auth/sign-out",
+    ),
+  ).toHaveLength(1);
+  expect(container.querySelector("main")?.textContent).toContain(
+    "You are signed out of Open CoWork admin. Your organization sign-in may still be active, so signing in again can be immediate.",
+  );
+  expect(container.querySelector("main a")?.textContent).toBe("Sign in");
+  expect(navLinks(container)).toEqual([]);
+});
+
+it("a failed sign-out says so", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "POST /api/auth/sign-out": () => refuse(500, "internal_error"),
+  });
+  // A path with no page loads of its own, so the only alert is the shell's.
+  const { container } = await at("/admin/nope");
+  await act(async () => button(container, "Sign out").click());
+  expect(alertText(container)).toEqual(["Could not sign out. Try again."]);
+  expect(navLinks(container)).toHaveLength(9);
+  expect(statusText(container)).not.toContain("Loading");
 });

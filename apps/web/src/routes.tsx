@@ -54,7 +54,7 @@ function Stub({ title }: { title: string }) {
 /** Every page sits inside the shell, so an unknown address keeps the navigation. */
 export const routes: RouteObject[] = [
   {
-    element: <Shell nav={ADMIN_NAV} />,
+    element: <Shell nav={ADMIN_NAV} pages={PAGES} />,
     // Without this a page that throws shows React Router's own page, stack and all, and loses the navigation.
     errorElement: <Crashed />,
     children: [
