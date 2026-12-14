@@ -84,6 +84,7 @@ export type LlmKeyServiceOptions = {
 export const SEAT_LOCK = 7_301_005;
 const SEAT_LIMIT = 5;
 export const CONCURRENCY_DEFAULT = 3;
+export const PUSH_LIMIT = 3;
 
 type Reader = Db["kysely"] | Tx;
 const reader = (db: Db | Tx): Reader => ("kysely" in db ? db.kysely : db);
@@ -224,6 +225,25 @@ export const auditActor = (
 export class LlmKeyService {
   constructor(readonly options: LlmKeyServiceOptions) {}
 
+  private pushing = 0;
+  private readonly waiting: (() => void)[] = [];
+
+  private async cappedPush(
+    llmKeyId: string,
+    reason: "created" | "rotated",
+  ): Promise<void> {
+    // Each push holds a pool connection for up to ~45 s under a slow CPA; waiting here holds none.
+    if (this.pushing < PUSH_LIMIT) this.pushing += 1;
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    try {
+      await this.finishPush(llmKeyId, reason);
+    } finally {
+      const next = this.waiting.shift();
+      if (next === undefined) this.pushing -= 1;
+      else next();
+    }
+  }
+
   private get db() {
     return this.options.db;
   }
@@ -234,7 +254,7 @@ export class LlmKeyService {
     const existing = await liveRow(this.db, userId);
     if (existing !== undefined) {
       if (existing.pushed_at === null)
-        await this.finishPush(existing.id, "rotated");
+        await this.cappedPush(existing.id, "rotated");
       return { llmKeyId: existing.id, created: false };
     }
     const now = new Date(this.options.now());
@@ -282,7 +302,7 @@ export class LlmKeyService {
     });
     if (line !== null) this.options.log(line);
     if (out.row.pushed_at === null)
-      await this.finishPush(out.row.id, out.created ? "created" : "rotated");
+      await this.cappedPush(out.row.id, out.created ? "created" : "rotated");
     return { llmKeyId: out.row.id, created: out.created };
   }
 

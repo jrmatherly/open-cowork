@@ -1,7 +1,7 @@
 import { EventEmitter, once } from "node:events";
 import type { Db } from "@open-cowork/core";
 import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import {
   lastAuditOf,
   seedUser,
@@ -19,6 +19,7 @@ import {
   keyLabel,
   LlmKeyService,
   lookupModelKey,
+  PUSH_LIMIT,
   SeatGate,
 } from "./llm-keys.js";
 
@@ -372,7 +373,79 @@ test("keyLabel is the email, or the user id when the email is over 64 characters
   expect(keyLabel({ id: U1, email: "  " })).toBe(U1);
 });
 
+/** Holds every `addKeys` until `release`; `count` is the calls that reached it. */
+function holdAdds(cpa: ReturnType<typeof fakeCpa>) {
+  let count = 0;
+  const gate = Promise.withResolvers<void>();
+  const add = cpa.addKeys.bind(cpa);
+  cpa.addKeys = async (keys) => {
+    count += 1;
+    await gate.promise;
+    return add(keys);
+  };
+  return { count: () => count, release: () => gate.resolve() };
+}
+
 forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {
+  test("cap: first keys past the cap wait for a slot and then land", async () => {
+    const users = [U1, U2, U3, U4, U5].slice(0, PUSH_LIMIT + 1);
+    for (const u of users) await seedUser(a, u);
+    await seedDefaults(a);
+    const { svc, cpa } = service(a);
+    const hold = holdAdds(cpa);
+    const before = hold.count();
+    const calls = users.map((u) => svc.ensureKey(u));
+    try {
+      await vi.waitFor(
+        () => expect(hold.count() - before).toBeGreaterThanOrEqual(PUSH_LIMIT),
+        { timeout: 10_000 },
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      expect(hold.count() - before).toBe(PUSH_LIMIT);
+    } finally {
+      hold.release();
+    }
+    await Promise.all(calls);
+    const rows = await a.kysely
+      .selectFrom("app.llm_keys")
+      .select("pushed_at")
+      .where("status", "=", "active")
+      .execute();
+    expect(rows).toHaveLength(PUSH_LIMIT + 1);
+    expect(rows.every((r) => r.pushed_at !== null)).toBe(true);
+  }, 30_000);
+
+  test("cap: rotate pushes even when the cap is full", async () => {
+    const users = [U1, U3, U4, U5].slice(0, PUSH_LIMIT);
+    for (const u of [...users, U6]) await seedUser(a, u);
+    await seedDefaults(a);
+    const { svc, cpa } = service(a);
+    await svc.ensureKey(U6);
+    const hold = holdAdds(cpa);
+    const held = users.map((u) => svc.ensureKey(u));
+    let rotation: Promise<{ llmKeyId: string }> | undefined;
+    try {
+      await vi.waitFor(() => expect(hold.count()).toBe(PUSH_LIMIT), {
+        timeout: 10_000,
+      });
+      rotation = svc.rotate(U6, ADMIN);
+      await vi.waitFor(() => expect(hold.count()).toBe(PUSH_LIMIT + 1), {
+        timeout: 5_000,
+      });
+    } finally {
+      hold.release();
+    }
+    await Promise.all(held);
+    if (rotation === undefined) throw new Error("rotate never started");
+    const { llmKeyId } = await rotation;
+    const fresh = await a.kysely
+      .selectFrom("app.llm_keys")
+      .select("pushed_at")
+      .where("id", "=", llmKeyId)
+      .executeTakeFirstOrThrow();
+    expect(fresh.pushed_at).not.toBeNull();
+  }, 30_000);
+
   test("concurrent ensureKey creates one key", async () => {
     await seedUser(a, U1);
     await seedDefaults(a);
