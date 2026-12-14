@@ -206,7 +206,12 @@ export class AutomationService {
               throw isUniqueViolation(e) ? new HttpError(409, "name_taken") : e;
             }),
       );
-      await this.applyLocked(a, modelKey);
+      // The row has committed, so a 500 here would hide it; its null rendered_hash makes reconcile apply it.
+      await this.applyLocked(a, modelKey).catch((e: unknown) =>
+        this.deps.log(
+          `warn: automation ${a.id} apply failed; reconcile retries ${e instanceof Error ? e.name : "unknown"}`,
+        ),
+      );
     });
     return this.get(a.id);
   }
@@ -273,16 +278,26 @@ export class AutomationService {
         { kind: "automation", subjectRef: id },
         new Date(this.deps.now()),
       );
-      for (const j of await cluster.listJobs(id))
-        await cluster.deleteJob(j.metadata?.name ?? "");
-      await cluster.deleteAll(objectName(a));
+      let failed: { e: unknown } | undefined;
+      try {
+        for (const j of await cluster.listJobs(id))
+          await cluster.deleteJob(j.metadata?.name ?? "");
+        await cluster.deleteAll(objectName(a));
+      } catch (e) {
+        failed = { e };
+      }
       await this.#write(
         actor,
         "automation.remove",
         id,
         { name: a.name },
-        (trx) =>
-          trx.deleteFrom("app.automations").where("id", "=", id).execute(),
+        (trx) => {
+          if (failed !== undefined) throw failed.e;
+          return trx
+            .deleteFrom("app.automations")
+            .where("id", "=", id)
+            .execute();
+        },
       );
     });
   }

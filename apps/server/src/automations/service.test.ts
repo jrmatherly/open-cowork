@@ -627,6 +627,37 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     expect(cluster.ops).toEqual([]);
   });
 
+  test("a failed apply on create still returns the automation", async () => {
+    const real = cluster.applySecret.bind(cluster);
+    cluster.applySecret = async () => {
+      cluster.applySecret = real;
+      throw new Error("apiserver down");
+    };
+    const v = await svc.create(input(), admin);
+    expect(v).toMatchObject({ name: "daily-digest", status: "ok" });
+    expect((await rowOf(v.id)).rendered_hash).toBeNull();
+  });
+
+  test("a failed cluster delete on remove writes an error audit row", async () => {
+    const { id } = await svc.create(input(), admin);
+    const tokenId = (await rowOf(id)).mcp_token_id ?? "";
+    cluster.deleteAll = async () => {
+      throw new Error("apiserver down");
+    };
+    await expect(svc.remove(id, admin)).rejects.toThrow("apiserver down");
+    expect(await lastAuditOf(db, "automation.remove")).toMatchObject({
+      result: "error",
+      targetId: id,
+      actorSub: U1,
+    });
+    const t = await db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select("revoked_at")
+      .where("id", "=", tokenId)
+      .executeTakeFirstOrThrow();
+    expect(t.revoked_at).not.toBeNull();
+  });
+
   test("objectName matches the stored cronjob_name", async () => {
     const { id } = await svc.create(input(), admin);
     const row = await rowOf(id);

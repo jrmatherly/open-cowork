@@ -22,7 +22,7 @@ const OptIn = z.strictObject({ allowAutomations: z.boolean() });
 
 const BASE = "/api/admin/automations";
 
-/** The Automations page API. The service writes the audit rows; only the opt-in PUT audits here. */
+/** The Automations page API. The service writes the audit rows; only the opt-in PUT and the log read audit here. */
 export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // The admin check first, so a non-admin gets 403 even with automations off.
@@ -73,9 +73,32 @@ export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     c.json({ runs: await service().history(c.req.param("id")) }),
   );
 
-  app.get(`${BASE}/:id/runs/:jobName/log`, async (c) =>
-    c.text(await service().runLog(c.req.param("id"), c.req.param("jobName"))),
-  );
+  app.get(`${BASE}/:id/runs/:jobName/log`, async (c) => {
+    const id = c.req.param("id");
+    const jobName = c.req.param("jobName");
+    // Read outside adminWrite (it calls the cluster and deps.db); a failed read is audited as an error row.
+    let failed: { e: unknown } | undefined;
+    let text = "";
+    try {
+      text = await service().runLog(id, jobName);
+    } catch (e) {
+      failed = { e };
+    }
+    await adminWrite(
+      deps,
+      c,
+      {
+        action: "automation.log_read",
+        targetType: "automation",
+        targetId: id,
+        after: { jobName },
+      },
+      async () => {
+        if (failed !== undefined) throw failed.e;
+      },
+    );
+    return c.text(text);
+  });
 
   app.get(`${BASE}/:id/upstream`, async (c) => {
     const a = await service().row(c.req.param("id"));

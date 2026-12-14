@@ -168,6 +168,25 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
       .values({ user_id: U1, group_name: "cowork_users" })
       .execute();
 
+  test("a reconcile pass applies an automation whose create apply failed", async () => {
+    const real = cluster.applySecret.bind(cluster);
+    cluster.applySecret = async () => {
+      cluster.applySecret = real;
+      throw new Error("apiserver down");
+    };
+    const v = await deps.automations.service.create(
+      { ...input, name: "second" },
+      { userId: U1 },
+    );
+    const second = objectName({ id: v.id, name: "second" } as never);
+    cluster.ops = [];
+    await reconcileAutomations(deps);
+    expect(cluster.ops).toEqual([
+      `applySecret ${second}`,
+      `applyCronJob ${second}`,
+    ]);
+  });
+
   test("rotates tokens expiring within 24 h on start", async () => {
     const oldToken = secretData(cluster, name).COWORK_MCP_TOKEN ?? "";
     clock.advance(62 * HOUR); // 10 h left

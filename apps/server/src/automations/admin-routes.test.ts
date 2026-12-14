@@ -267,6 +267,31 @@ forEachServerEngine(
       }
     });
 
+    test("reading a run log is audited", async () => {
+      const s = setup();
+      const a = await created(s);
+      const { jobName } = await json(
+        await s.call("POST", `${BASE}/${a.id}/run`, {}),
+      );
+      s.cluster.logs.set(jobName, "done\n");
+      const r = await s.call("GET", `${BASE}/${a.id}/runs/${jobName}/log`);
+      expect(r.status).toBe(200);
+      expect(await lastAuditOf(db, "automation.log_read")).toMatchObject({
+        actorSub: U1,
+        targetType: "automation",
+        targetId: a.id,
+        after: { jobName },
+        result: "ok",
+      });
+      const miss = await s.call("GET", `${BASE}/${a.id}/runs/other-job/log`);
+      expect(miss.status).toBe(404);
+      expect(await lastAuditOf(db, "automation.log_read")).toMatchObject({
+        targetId: a.id,
+        after: { error: "not_found" },
+        result: "error",
+      });
+    });
+
     test("responses never contain ocw_k_ or ocw_m_", async () => {
       const s = setup();
       const bodies: string[] = [];
