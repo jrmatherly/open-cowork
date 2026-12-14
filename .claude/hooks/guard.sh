@@ -42,7 +42,9 @@ case "$tool" in
     re_op="(^|[;&|(\`[:space:]/\\\"'])[oO][pP][\"']?${flags}[[:space:]]+[\"']?(read|inject|run|(item|document)[\"']?${flags}[[:space:]]+[\"']?get)([^[:alnum:]_-]|\$)"
     [[ "$cmd" =~ $re_op ]] \
       && block "1Password secret reads are owner-only (Jason runs). Describe the step for the owner instead"
-    re_git_force='[gG][iI][tT]([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]]+[^;&|]*)?[[:space:]](-f|--f[orce]*|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'
+    # Global options (with an optional value) may precede the verb; a newline ends the clause.
+    q="[\"']?"
+    re_git_force="[gG][iI][tT]([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(add|stage)([[:space:]]+[^;&|"$'\n'"]*)?[[:space:]]${q}(-f|--f[orce]*|-[a-zA-Z]*f[a-zA-Z]*)${q}([[:space:];&|)]|\$)"
     [[ "$cmd" =~ $re_git_force ]] \
       && block "git add -f bypasses .gitignore; docs/superpowers/ and research/ must stay local. Add the files without -f"
     # Case-insensitive disk: match the folder and the commands in any case.

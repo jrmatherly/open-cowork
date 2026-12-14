@@ -75,6 +75,13 @@ check 0 '{"tool_name":"Bash","tool_input":{"command":"git add -A && git commit -
 check 2 '{"tool_name":"Bash","tool_input":{"command":"GIT add -f docs/superpowers/HANDOFF.md"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"git add --forc research"}}'
 check 0 '{"tool_name":"Bash","tool_input":{"command":"git add -A\ngit commit -F msg.txt"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git add x --force;ls"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git add \"-f\" x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git --no-pager add -f x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git stage -f x"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"git add -A\ngit commit -m \"fix: handle -f flag\""}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"git add x\ngit push --force"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"git add --fixup x"}}'
 # AI-OS-MultiUser read-only
 check 2 '{"tool_name":"Edit","tool_input":{"file_path":"/Users/x/dev/AI-OS-MutliUser/package.json"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"cd ~/dev/AI-OS-MutliUser && pnpm install"}}'
