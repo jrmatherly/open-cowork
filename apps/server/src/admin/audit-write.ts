@@ -58,10 +58,20 @@ export async function auditedWrite<T>(
   } catch (e) {
     let line: string;
     try {
+      const intended = event.after;
+      const kept =
+        intended !== null &&
+        typeof intended === "object" &&
+        !Array.isArray(intended)
+          ? intended
+          : {};
       line = await withTx(deps.db, (trx) =>
         appendAudit(trx, {
           ...event,
-          after: { error: e instanceof HttpError ? e.code : "internal_error" },
+          after: {
+            ...kept,
+            error: e instanceof HttpError ? e.code : "internal_error",
+          },
           result: "error",
         }),
       );

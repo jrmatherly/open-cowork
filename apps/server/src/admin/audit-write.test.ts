@@ -6,7 +6,7 @@ import { HttpError } from "../http/errors.js";
 import type { Principal } from "../http/principal.js";
 import { auditCount, ctxWith, lastAudit, U1 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
-import { adminWrite } from "./audit-write.js";
+import { adminWrite, auditedWrite } from "./audit-write.js";
 
 const ADMIN_PRINCIPAL: Principal = {
   userId: U1,
@@ -90,6 +90,38 @@ forEachServerEngine("adminWrite", ({ deps, db }) => {
       result: "error",
       after: { error: "internal_error" },
     });
+  });
+
+  test("an error row keeps the intended after and adds the error", async () => {
+    const fail = async () => {
+      throw new HttpError(409, "name_taken");
+    };
+    const base = {
+      actorSub: U1,
+      actorKind: "user" as const,
+      action: "admin.test.keep",
+    };
+    await expect(
+      auditedWrite(
+        deps,
+        { ...base, after: { name: "daily", error: "spoof" } },
+        fail,
+      ),
+    ).rejects.toMatchObject({ code: "name_taken" });
+    expect((await lastAudit(db))?.after).toEqual({
+      name: "daily",
+      error: "name_taken",
+    });
+    await expect(
+      auditedWrite(deps, { ...base, after: "text" }, fail),
+    ).rejects.toMatchObject({
+      code: "name_taken",
+    });
+    expect((await lastAudit(db))?.after).toEqual({ error: "name_taken" });
+    await expect(auditedWrite(deps, base, fail)).rejects.toMatchObject({
+      code: "name_taken",
+    });
+    expect((await lastAudit(db))?.after).toEqual({ error: "name_taken" });
   });
 
   test("adminWrite keeps fn's error when the error row cannot be written", async () => {
