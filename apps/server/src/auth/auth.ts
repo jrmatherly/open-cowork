@@ -87,10 +87,18 @@ export function createAuth(deps: {
             pkce: true,
             authentication: "basic",
             requireIdTokenVerification: true,
-            // Never throws: a throw here is a bare 500, not a redirect. The gate is user.validateUserInfo below.
+            // A throw here is a bare 500, not a redirect, so a failed login record returns an empty
+            // email, which Better Auth refuses (email_not_found). The gate is user.validateUserInfo below.
             mapProfileToUser: async (profile) => {
               const c = parsePocketClaims(profile);
-              if (c) await login(c);
+              try {
+                if (c) await login(c);
+              } catch (e) {
+                log?.(
+                  `error: auth.record_login ${e instanceof Error ? e.name : "unknown"}`,
+                );
+                return { email: "", name: "", emailVerified: false };
+              }
               return {
                 email: c?.email ?? String(profile.email ?? ""),
                 name: c?.name ?? c?.email ?? "",

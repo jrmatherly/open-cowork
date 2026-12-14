@@ -1,5 +1,6 @@
 import { testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
+import { createApp } from "../http/app.js";
 import {
   ADMIN,
   authSessions,
@@ -10,9 +11,11 @@ import {
   U3,
   U4,
   U5,
+  U6,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
+import { createAuth } from "./auth.js";
 
 forEachServerEngine(
   "pocket-id sign-in",
@@ -53,6 +56,31 @@ forEachServerEngine(
       const r = await runLogin(app, idp, { host: PUBLIC, sub: U3 });
       expect(r.location).toMatch(/^\/auth\/error\?error=email_not_found/);
       expect(r.cookie).toBeNull();
+    });
+
+    test("a database error while recording the login lands on the error page", async () => {
+      const lines: string[] = [];
+      const log = (l: string) => lines.push(l);
+      const failing = createApp({
+        ...deps,
+        log,
+        auth: createAuth({
+          config: deps.config,
+          db,
+          baseURL: deps.config.publicUrl,
+          log,
+          onLogin: async () => {
+            throw new Error("db down: secret detail");
+          },
+        }),
+      });
+      const before = await authSessions(db);
+      const r = await runLogin(failing, idp, { host: PUBLIC, sub: U6 });
+      expect(r.location).toMatch(/^\/auth\/error\?error=email_not_found/);
+      expect(r.cookie).toBeNull();
+      expect(await authSessions(db)).toBe(before);
+      expect(lines).toContain("error: auth.record_login Error");
+      expect(lines.join("\n")).not.toContain("secret detail");
     });
 
     test("a second sub with an existing email is account_not_linked", async () => {
@@ -238,6 +266,7 @@ forEachServerEngine(
         groupsOnlyInUserinfo: true,
       },
       { sub: U5, email: "a@x.test", name: "A2", groups: ["cowork_users"] },
+      { sub: U6, email: "f@x.test", name: "F", groups: ["cowork_users"] },
     ],
   },
 );

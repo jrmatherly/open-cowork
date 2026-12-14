@@ -29,6 +29,7 @@ export const U2 = "00000000-0000-4000-8000-000000000002";
 export const U3 = "00000000-0000-4000-8000-000000000003";
 export const U4 = "00000000-0000-4000-8000-000000000004";
 export const U5 = "00000000-0000-4000-8000-000000000005";
+export const U6 = "00000000-0000-4000-8000-000000000006";
 
 export const PUBLIC = new URL(testConfig.publicUrl).host;
 export const ADMIN = new URL(testConfig.adminUrl).host;
