@@ -12,7 +12,7 @@ export const cliPage = (origin: string) =>
     "Use the OpenCode CLI",
     html`<h1>Use the OpenCode CLI</h1>
 <p>Reveal your model key, copy it, then run these lines in a terminal.</p>
-<p>This server is tested with OpenCode 1.19.6 and 2.5.1. If OpenWork runs on the same Mac, first set <code>OPENCODE_DB</code> to a file of its own, for example <code>export OPENCODE_DB="$HOME/.local/share/opencode/cli.db"</code>, in your shell profile. Set it before you sign in: OpenCode 2.x keeps its sign-in in that database, and without it either version creates the database OpenWork reads.</p>
+<p>This server is tested with OpenCode 1.19.6 and 2.5.1. If OpenWork runs on the same Mac, first set <code>OPENCODE_DB</code> to a file of its own, for example <code>export OPENCODE_DB="$HOME/.local/share/opencode/cli.db"</code>, in your shell profile, then open a new terminal window. Set it before you sign in: OpenCode 2.x keeps its sign-in in that database, and without it either version creates the database OpenWork reads.</p>
 <p><button type="button" id="reveal">Reveal</button></p>
 <p><code id="key"></code></p>
 <pre><code>(umask 077 &amp;&amp; mkdir -p "${KEY_DIR}" &amp;&amp; pbpaste &gt; "${KEY_FILE}" &amp;&amp; chmod 600 "${KEY_FILE}")

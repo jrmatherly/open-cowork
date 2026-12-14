@@ -224,7 +224,8 @@ main() {
   [[ -n $cli ]] || cli=$(ask "Also install the OpenCode command-line tool? [y/N] " n)
   if yes_to "$cli"; then
     # Its own database: OpenCode would otherwise create the one the desktop app reads
-    # (1.x migrates it; 2.x adds tables that turn the desktop's v1 engine off).
+    # (1.x migrates it; 2.x adds session_v2, which the desktop reads as v2 history and
+    # then refuses v1 chats).
     local db="$HOME/.local/share/opencode/cli.db"
     local lines rc=""
     # shellcheck disable=SC2016 # $HOME and $PATH are for the shell that reads the profile.

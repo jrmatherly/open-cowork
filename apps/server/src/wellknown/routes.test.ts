@@ -511,6 +511,8 @@ forEachServerEngine(
       expect(page).not.toContain(
         "Use OpenCode 1.x, the line this server is tested with",
       );
+      expect(page).toContain("then open a new terminal window");
+      expect(page).toContain("opencode service restart");
       expect(page.indexOf("OPENCODE_DB")).toBeGreaterThan(-1);
       expect(page.indexOf("OPENCODE_DB")).toBeLessThan(
         page.indexOf("opencode auth login"),
