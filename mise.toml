@@ -4,9 +4,10 @@ pnpm = "12.27.0"
 # pg_dump and psql for tests; the major version follows the postgres:18 image.
 "conda:postgresql" = "18"
 lefthook = "2.3.2"
-# Workflow linters; lefthook runs both on .github/workflows changes.
+# Workflow and shell linters, run by lefthook and the CI lint-meta job.
 actionlint = "1.7.12"
 zizmor = "1.33.1"
+shellcheck = "0.12.0"
 # The 2.x CLI for local tests. Renovate moves it with the workspace v2 engine (one group);
 # automations move in home-cluster, and the /cli page's "tested with" text by hand.
 # Run it through scripts/opencode-clean.sh, never bare.

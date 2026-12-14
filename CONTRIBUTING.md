@@ -12,3 +12,5 @@ Requires Node 24 and pnpm 12 (`mise install` sets up the exact versions `mise.to
 pnpm install --frozen-lockfile
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
+
+Run `lefthook install` once after cloning, so the pre-commit checks (shellcheck, actionlint, zizmor and the guard self-test) run before each commit. CI runs them too.
