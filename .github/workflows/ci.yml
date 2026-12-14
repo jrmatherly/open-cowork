@@ -172,7 +172,7 @@ jobs:
 
   # new code: publishing waits for a green check and image; pull requests never publish.
   publish:
-    needs: [check, image]
+    needs: [check, image, lint-meta, contract-drift]
     if: github.event_name == 'push'
     permissions:
       contents: read
