@@ -223,8 +223,8 @@ main() {
   local cli=${OCW_INSTALL_CLI:-}
   [[ -n $cli ]] || cli=$(ask "Also install the OpenCode command-line tool? [y/N] " n)
   if yes_to "$cli"; then
-    # Its own database: OpenCode 1.x would otherwise create the one the desktop app
-    # reads, and a new OpenWork then starts on its older engine.
+    # Its own database: OpenCode would otherwise create the one the desktop app reads
+    # (1.x migrates it; 2.x adds tables that turn the desktop's v1 engine off).
     local db="$HOME/.local/share/opencode/cli.db"
     local lines rc=""
     # shellcheck disable=SC2016 # $HOME and $PATH are for the shell that reads the profile.
@@ -240,7 +240,7 @@ main() {
       printf '\n# Open CoWork: the OpenCode CLI keeps its own database and lives in ~/.opencode/bin.\n%s\n' "$lines" >>"$rc"
     fi
     export OPENCODE_DB="$db"
-    # OpenCode's own installer, which installs only 1.x releases (the line this server is tested with).
+    # OpenCode's own installer, which installs only 1.x releases (1.19.6 is tested; 2.x ships separately).
     get https://opencode.ai/install -o "$tmp/opencode-install"
     bash "$tmp/opencode-install" --no-modify-path
     say "OpenCode CLI installed. Open a new terminal window to use it."

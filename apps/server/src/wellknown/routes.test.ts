@@ -504,6 +504,19 @@ forEachServerEngine(
       expect(res.headers.get("location")).toBe("/auth/sign-in?next=%2Fcli");
     });
 
+    test("cli page names both OpenCode lines and sets OPENCODE_DB before the login line", async () => {
+      const page = await (await request(app, "GET", "/cli", { cookie })).text();
+      expect(page).toContain("1.19.6");
+      expect(page).toContain("2.5.1");
+      expect(page).not.toContain(
+        "Use OpenCode 1.x, the line this server is tested with",
+      );
+      expect(page.indexOf("OPENCODE_DB")).toBeGreaterThan(-1);
+      expect(page.indexOf("OPENCODE_DB")).toBeLessThan(
+        page.indexOf("opencode auth login"),
+      );
+    });
+
     test("cli page has no inline script and loads /cli/reveal.js", async () => {
       const res = await request(app, "GET", "/cli", { cookie });
       expect(res.status).toBe(200);
