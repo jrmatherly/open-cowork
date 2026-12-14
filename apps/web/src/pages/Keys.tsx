@@ -30,7 +30,17 @@ type KeyHolder = {
   override: boolean;
   status: BudgetStatus;
 };
-type Budgets = { defaults: Defaults | null; users: KeyHolder[] };
+type Override = {
+  userId: string;
+  weeklyUsd: number;
+  dailyUsd: number;
+  concurrency: number;
+};
+type Budgets = {
+  defaults: Defaults | null;
+  users: KeyHolder[];
+  overrides: Override[];
+};
 type DirectoryUser = { id: string; email: string };
 type Editing = { userId: string; email: string };
 
@@ -73,6 +83,11 @@ const TEXT: Record<string, string> = {
 };
 
 const percent = (w: SpendWindow) => `${w.usedPercent.toFixed(1)}%`;
+const usd = (x: number) => `$${x.toFixed(2)}`;
+const budgetText = (o: Override | undefined) =>
+  o === undefined
+    ? "Default"
+    : `Override: ${usd(o.weeklyUsd)}/week, ${usd(o.dailyUsd)}/day`;
 const num = (f: FormData, name: string) => Number(f.get(name));
 const dailyAboveWeekly = (f: FormData) =>
   num(f, "dailyUsd") > num(f, "weeklyUsd");
@@ -242,10 +257,15 @@ export function Keys() {
 
   const holders = new Set(data?.users.map((u) => u.userId));
   const pickable = directory.filter((u) => !holders.has(u.id));
+  const overrideOf = (userId: string | undefined) =>
+    data?.overrides.find((o) => o.userId === userId);
+  const editingOverride = overrideOf(editing?.userId);
   // An override freezes this limit: default-budget changes skip users with one.
   const editingConcurrency =
+    editingOverride?.concurrency ??
     data?.users.find((x) => x.userId === editing?.userId)?.status.concurrency
-      .limit ?? defaultConcurrency;
+      .limit ??
+    defaultConcurrency;
 
   return (
     <main className="wide">
@@ -346,7 +366,7 @@ export function Keys() {
                       {u.status.concurrency.limit}
                     </td>
                     <td>
-                      {u.override ? "Override" : "Default"}
+                      {budgetText(overrideOf(u.userId))}
                       {u.status.blocked && ", blocked"}
                     </td>
                     <td>{when(u.status.weekly.resetsAt)}</td>
@@ -433,6 +453,7 @@ export function Keys() {
               min="0.01"
               step="0.01"
               required
+              defaultValue={editingOverride?.weeklyUsd}
             />
           </label>
           <label>
@@ -443,6 +464,7 @@ export function Keys() {
               min="0.01"
               step="0.01"
               required
+              defaultValue={editingOverride?.dailyUsd}
             />
           </label>
           <label>

@@ -305,16 +305,27 @@ export function budgetAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
       .where("k.status", "<>", "revoked")
       .orderBy("u.email")
       .execute();
-    const overrides = new Set(
-      (
-        await d.db.kysely
-          .selectFrom("app.budgets")
-          .select("subject")
-          .where("scope", "=", "user")
-          .where("period", "=", "week")
-          .execute()
-      ).map((r) => r.subject),
-    );
+    const userRows = await d.db.kysely
+      .selectFrom("app.budgets")
+      .select(["subject", "period", "limit_usd", "concurrency"])
+      .where("scope", "=", "user")
+      .orderBy("subject")
+      .execute();
+    // As getDefaultBudget: the day row may be missing, and the week row carries concurrency.
+    const overrides = userRows
+      .filter((w) => w.period === "week")
+      .map((w) => {
+        const day = userRows.find(
+          (r) => r.subject === w.subject && r.period === "day",
+        );
+        return {
+          userId: w.subject,
+          weeklyUsd: Number(w.limit_usd),
+          dailyUsd: Number(day?.limit_usd ?? w.limit_usd),
+          concurrency: w.concurrency ?? CONCURRENCY_DEFAULT,
+        };
+      });
+    const overridden = new Set(overrides.map((o) => o.userId));
     const rows =
       keys.length === 0 ? new Map<string, KeyRow>() : await pluginRows(d);
     return c.json({
@@ -323,12 +334,13 @@ export function budgetAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
         userId: k.user_id,
         email: k.email,
         keyPreview: keyPreview(k),
-        override: overrides.has(k.user_id),
+        override: overridden.has(k.user_id),
         status: statusOf(
           k.caller_scope === null ? undefined : rows.get(k.caller_scope),
           defaults?.concurrency ?? CONCURRENCY_DEFAULT,
         ),
       })),
+      overrides,
     });
   });
 

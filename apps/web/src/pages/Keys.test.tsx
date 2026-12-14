@@ -36,6 +36,12 @@ const BEA = {
     blocked: false,
   },
 };
+const BEA_OVERRIDE = {
+  userId: "u2",
+  weeklyUsd: 40,
+  dailyUsd: 8,
+  concurrency: 2,
+};
 const CAL = {
   id: "u3",
   email: "cal@x.test",
@@ -50,7 +56,11 @@ const DIRECTORY = { users: [CAL], next: null };
 it("Keys page shows % of weekly share", async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
   });
   const c = await at("/admin/keys");
@@ -66,10 +76,79 @@ it("Keys page shows % of weekly share", async () => {
   ]);
 });
 
+const WITH_OVERRIDES = {
+  defaults: DEFAULTS,
+  users: [{ ...BEA, override: true }],
+  overrides: [
+    BEA_OVERRIDE,
+    { userId: "u3", weeklyUsd: 15, dailyUsd: 3, concurrency: 3 },
+  ],
+};
+
+it("an overridden user's cell shows the amounts", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": WITH_OVERRIDES,
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const c = await at("/admin/keys");
+  const cells = [...c.querySelectorAll("tbody td")].map((td) => td.textContent);
+  expect(cells[5]).toBe("Override: $40.00/week, $8.00/day");
+});
+
+it("the editor opens with the override's amounts", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": WITH_OVERRIDES,
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const c = await at("/admin/keys");
+  await act(async () => button(c, "Edit budget for bea@x.test").click());
+  expect(field(c, "Budget for bea@x.test", "weeklyUsd").value).toBe("40");
+  expect(field(c, "Budget for bea@x.test", "dailyUsd").value).toBe("8");
+});
+
+it("a user on the default budget gets empty inputs", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const c = await at("/admin/keys");
+  await act(async () => button(c, "Edit budget for bea@x.test").click());
+  expect(field(c, "Budget for bea@x.test", "weeklyUsd").value).toBe("");
+  expect(field(c, "Budget for bea@x.test", "dailyUsd").value).toBe("");
+});
+
+it("Override for any user opens with an existing override", async () => {
+  serve({
+    "GET /api/admin/me": ME,
+    "GET /api/admin/budgets": WITH_OVERRIDES,
+    "GET /api/admin/users": DIRECTORY,
+  });
+  const c = await at("/admin/keys");
+  const pick = c.querySelector(
+    'form[aria-label="Override for any user"] select',
+  ) as HTMLSelectElement;
+  pick.value = "u3";
+  await act(async () => button(c, "Edit budget").click());
+  expect(field(c, "Budget for cal@x.test", "weeklyUsd").value).toBe("15");
+  expect(field(c, "Budget for cal@x.test", "dailyUsd").value).toBe("3");
+  expect(field(c, "Budget for cal@x.test", "concurrency").value).toBe("3");
+});
+
 it("rotate asks for confirmation and posts to /api/admin/model-keys/:userId/rotate", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
     "POST /api/admin/model-keys/u2/rotate": noContent,
   });
@@ -96,6 +175,7 @@ it("override form sends null to reset to default", async () => {
     "GET /api/admin/budgets": {
       defaults: DEFAULTS,
       users: [{ ...BEA, override: true }],
+      overrides: [BEA_OVERRIDE],
     },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/u2": noContent,
@@ -118,7 +198,11 @@ it("override form sends null to reset to default", async () => {
 it("page never renders a full ocw_k_ key", async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
   });
   const c = await at("/admin/keys");
@@ -129,7 +213,7 @@ it("page never renders a full ocw_k_ key", async () => {
 it('with defaults null the page says "Models are off until a default budget is set" and offers the default form pre-filled with concurrency 3 and Wed 13:00', async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: null, users: [] },
+    "GET /api/admin/budgets": { defaults: null, users: [], overrides: [] },
     "GET /api/admin/users": DIRECTORY,
   });
   const c = await at("/admin/keys");
@@ -144,7 +228,11 @@ it('with defaults null the page says "Models are off until a default budget is s
 it("changing weeklyReset asks for confirmation that it resets every user's window", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/default": noContent,
   });
@@ -188,7 +276,7 @@ it("503 models_not_configured shows not configured", async () => {
 it("first default save confirms that it turns models on and names the 5-seat limit", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: null, users: [] },
+    "GET /api/admin/budgets": { defaults: null, users: [], overrides: [] },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/default": noContent,
   });
@@ -213,7 +301,11 @@ it("first default save confirms that it turns models on and names the 5-seat lim
 it("rotate 404 no_model_key shows no key yet; 503 after rotate shows still being set up", async () => {
   const bodies: Record<string, unknown> = {
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
     "POST /api/admin/model-keys/u2/rotate": () => refuse(404, "no_model_key"),
   };
@@ -235,7 +327,11 @@ it("rotate 404 no_model_key shows no key yet; 503 after rotate shows still being
 it("override save sends the current concurrency", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/u2": noContent,
     "PUT /api/admin/budgets/u3": noContent,
@@ -277,7 +373,7 @@ it("an override while models are off confirms that it turns models on for that u
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: null, users: [] },
+    "GET /api/admin/budgets": { defaults: null, users: [], overrides: [] },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/u3": noContent,
   });
@@ -303,7 +399,11 @@ it("an override while models are off confirms that it turns models on for that u
 it("override save sends a changed concurrency, prefilled with the current limit", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/u2": noContent,
   });
@@ -334,6 +434,7 @@ it("with no default budget, Reset to default is disabled and says why", async ()
     "GET /api/admin/budgets": {
       defaults: null,
       users: [{ ...BEA, override: true }],
+      overrides: [BEA_OVERRIDE],
     },
     "GET /api/admin/users": DIRECTORY,
   });
@@ -348,7 +449,11 @@ it("with no default budget, Reset to default is disabled and says why", async ()
 it("revoke confirms that a new key follows on the next sync and posts to /api/admin/model-keys/:userId/revoke", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
     "POST /api/admin/model-keys/u2/revoke": noContent,
   });
@@ -372,7 +477,7 @@ it("revoke confirms that a new key follows on the next sync and posts to /api/ad
 it("a daily limit above the weekly limit is refused inline, without confirming or sending", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: null, users: [BEA] },
+    "GET /api/admin/budgets": { defaults: null, users: [BEA], overrides: [] },
     "GET /api/admin/users": DIRECTORY,
   });
   const confirm = confirmWith(true);
@@ -401,7 +506,7 @@ it("a daily limit above the weekly limit is refused inline, without confirming o
 it("the weekly reset input carries the server's pattern", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [] },
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [], overrides: [] },
     "GET /api/admin/users": DIRECTORY,
   });
   const confirm = confirmWith(true);
@@ -424,7 +529,11 @@ it("the weekly reset input carries the server's pattern", async () => {
 it("Override for any user lists only directory users who hold no key", async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": {
       users: [{ ...CAL, id: "u2", email: "bea@x.test" }, CAL],
       next: null,
@@ -443,7 +552,11 @@ it("Override for any user lists only directory users who hold no key", async () 
 it("the keys table has an accessible name and shows reset times with a time zone", async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": DIRECTORY,
   });
   const c = await at("/admin/keys");
@@ -460,7 +573,11 @@ it("the keys table has an accessible name and shows reset times with a time zone
 it("a failed directory load shows its own alert and keeps the keys table", async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [BEA] },
+    "GET /api/admin/budgets": {
+      defaults: DEFAULTS,
+      users: [BEA],
+      overrides: [],
+    },
     "GET /api/admin/users": () => refuse(503, "upstream_unavailable"),
   });
   const c = await at("/admin/keys");
@@ -471,7 +588,7 @@ it("a failed directory load shows its own alert and keeps the keys table", async
 it("override 404 not_found says the user is not in the directory", async () => {
   serve({
     "GET /api/admin/me": ME,
-    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [] },
+    "GET /api/admin/budgets": { defaults: DEFAULTS, users: [], overrides: [] },
     "GET /api/admin/users": DIRECTORY,
     "PUT /api/admin/budgets/u3": () => refuse(404, "not_found"),
   });

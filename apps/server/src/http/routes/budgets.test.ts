@@ -328,7 +328,40 @@ forEachServerEngine(
     test("GET /api/admin/budgets returns defaults null before the default is set", async () => {
       const res = await call("GET", "/api/admin/budgets");
       expect(res.status).toBe(200);
-      expect(await json(res)).toEqual({ defaults: null, users: [] });
+      expect(await json(res)).toEqual({
+        defaults: null,
+        users: [],
+        overrides: [],
+      });
+    });
+
+    test("no overrides is an empty list", async () => {
+      await withDefault();
+      await models().keys.ensureKey(U2);
+      const body = await json(await call("GET", "/api/admin/budgets"));
+      expect(body.users).toHaveLength(1);
+      expect(body.overrides).toEqual([]);
+    });
+
+    test("the budgets list carries each override's amounts, for a user without a key too", async () => {
+      await withDefault();
+      await models().keys.ensureKey(U2);
+      for (const [u, b] of [
+        [U2, { weeklyUsd: 40, dailyUsd: 8, concurrency: 2 }],
+        [U1, { weeklyUsd: 15, dailyUsd: 3, concurrency: 3 }],
+      ] as const)
+        expect((await call("PUT", `/api/admin/budgets/${u}`, b)).status).toBe(
+          204,
+        );
+      const body = await json(await call("GET", "/api/admin/budgets"));
+      expect(body.overrides).toEqual(
+        [
+          { userId: U2, weeklyUsd: 40, dailyUsd: 8, concurrency: 2 },
+          { userId: U1, weeklyUsd: 15, dailyUsd: 3, concurrency: 3 },
+        ].sort((a, b) => (a.userId < b.userId ? -1 : 1)),
+      );
+      expect(body.users).toHaveLength(1);
+      expect(body.users[0]).toMatchObject({ userId: U2, override: true });
     });
 
     test("PUT /api/admin/budgets/default creates the plan and the next connect issues a bound key", async () => {
