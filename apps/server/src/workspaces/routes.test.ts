@@ -23,7 +23,7 @@ import { runLogin } from "../testing/mock-idp.js";
 import { fakeKube, fakeModels } from "../testing/workspaces.js";
 import { slugFor } from "./render.js";
 import { createWorkspaceService, type WorkspaceService } from "./service.js";
-import { ENTER_JS, SLOW, WAIT_JS } from "./wait-page.js";
+import { ENTER_JS, SHELL_SEED_JS, SLOW, WAIT_JS } from "./wait-page.js";
 
 forEachServerEngine(
   "workspace routes",
@@ -510,6 +510,18 @@ forEachServerEngine(
     });
 
     const ANALYTICS_PREFIX = "window.__OCW_ANALYTICS__=";
+    const NULL_BODY = `${ANALYTICS_PREFIX}null;\n${SHELL_SEED_JS}`;
+
+    /** Runs the whole analytics.js body against a bare window and a Map-backed store. */
+    function evalScript(body: string) {
+      const window: Record<string, unknown> = {};
+      const store = new Map<string, string>();
+      new Function("window", "localStorage", body)(window, {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+      });
+      return { window, store };
+    }
 
     test("analytics.js answers null when no key is configured", async () => {
       const s = setup();
@@ -520,10 +532,12 @@ forEachServerEngine(
         "text/javascript; charset=utf-8",
       );
       expect(r.headers.get("cache-control")).toBe("no-cache");
-      expect(await r.text()).toBe(`${ANALYTICS_PREFIX}null;`);
+      const body = await r.text();
+      expect(body).toBe(NULL_BODY);
+      expect(evalScript(body).window.__OCW_ANALYTICS__).toBeNull();
     });
 
-    test("analytics.js carries the configured key and host and nothing else", async () => {
+    test("analytics.js sets exactly key and host as the analytics global, then seeds", async () => {
       const analytics = {
         posthogKey: `phc_${"x".repeat(43)}`,
         posthogHost: "https://ph.example.test/ingest",
@@ -532,13 +546,13 @@ forEachServerEngine(
       const { host } = await ready(s);
       const r = await request(s.app, "GET", "/_cowork/analytics.js", { host });
       expect(r.status).toBe(200);
-      const body = await r.text();
-      expect(body.startsWith(ANALYTICS_PREFIX)).toBe(true);
-      expect(body.endsWith(";")).toBe(true);
-      expect(JSON.parse(body.slice(ANALYTICS_PREFIX.length, -1))).toEqual({
+      const { window, store } = evalScript(await r.text());
+      expect(window.__OCW_ANALYTICS__).toStrictEqual({
         key: analytics.posthogKey,
         host: analytics.posthogHost,
       });
+      expect(Object.keys(window)).toEqual(["__OCW_ANALYTICS__"]);
+      expect(store.get("openwork.openworkModelsPromo.hidden")).toBe("1");
     });
 
     test("analytics.js is served before the owner lookup, for GET only", async () => {
@@ -548,7 +562,7 @@ forEachServerEngine(
         host,
       });
       expect(get.status).toBe(200);
-      expect(await get.text()).toBe(`${ANALYTICS_PREFIX}null;`);
+      expect(await get.text()).toBe(NULL_BODY);
       const post = await request(s.app, "POST", "/_cowork/analytics.js", {
         host,
       });

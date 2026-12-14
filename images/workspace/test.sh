@@ -55,7 +55,11 @@ sh_in "$image" -c 'cd /usr/local/lib/node_modules/openwork-server/web &&
   [ "$(grep -o "\"\$identify\"" assets/app-*.js | wc -l)" = 1 ] &&
   grep -qF "__OCW_ANALYTICS__?.identify===!0&&" assets/app-*.js &&
   grep -qF "(location.origin,\"sign-up\")" assets/app-*.js &&
-  ! grep -qF ".baseUrl,\"sign-up\")" assets/app-*.js'
+  ! grep -qF ".baseUrl,\"sign-up\")" assets/app-*.js &&
+  grep -qF "openwork.shell-config" assets/app-*.js &&
+  grep -qF "docsButton" assets/app-*.js &&
+  grep -qF "feedbackButton" assets/app-*.js &&
+  grep -qF "openwork.openworkModelsPromo.hidden" assets/app-*.js'
 # A second run on the patched package stops at the stock pin: no silent double patch.
 out=$(sh_in -v "$PWD/patch-web-ui.mjs:/p.mjs:ro" "$image" -c '
   cp -r /usr/local/lib/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)

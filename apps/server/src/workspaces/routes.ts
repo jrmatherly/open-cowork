@@ -20,6 +20,7 @@ import {
   enterPage,
   REFUSALS,
   refusalPage,
+  SHELL_SEED_JS,
   WAIT_JS,
   waitPage,
 } from "./wait-page.js";
@@ -110,7 +111,7 @@ export function workspaceHostRoutes(
             host: analytics.posthogHost,
           })
         : "null"
-    };`,
+    };\n${SHELL_SEED_JS}`,
   };
 
   /**

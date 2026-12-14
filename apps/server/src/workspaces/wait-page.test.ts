@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { ENTER_FAILED, ENTER_JS, SLOW, WAIT_JS } from "./wait-page.js";
+import {
+  ENTER_FAILED,
+  ENTER_JS,
+  SHELL_SEED_JS,
+  SLOW,
+  WAIT_JS,
+} from "./wait-page.js";
 
 /** Runs WAIT_JS against fakes; `step()` fires the next pending timer and settles its promises. */
 function run(
@@ -221,5 +227,71 @@ describe("enter.js", () => {
     expect(second.reloads).toBe(0);
     expect(second.note.textContent).toBe(ENTER_FAILED);
     expect(second.store.has("cowork-enter-reload")).toBe(false);
+  });
+});
+
+describe("shell seed", () => {
+  const CONFIG = "openwork.shell-config";
+  const PROMO = "openwork.openworkModelsPromo.hidden";
+  type Storage = {
+    getItem(k: string): string | null;
+    setItem(k: string, v: string): void;
+  };
+  const mapStorage = (store: Map<string, string>): Storage => ({
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => void store.set(k, v),
+  });
+  function seed(storage: Storage) {
+    new Function("localStorage", SHELL_SEED_JS)(storage);
+  }
+
+  test("an empty store gets both buttons off and the promo dismissed", () => {
+    const store = new Map<string, string>();
+    seed(mapStorage(store));
+    expect(JSON.parse(store.get(CONFIG) ?? "null")).toEqual({
+      docsButton: false,
+      feedbackButton: false,
+    });
+    expect(store.get(PROMO)).toBe("1");
+  });
+
+  test("an existing config keeps its other keys, cloudSignin included", () => {
+    const store = new Map([
+      [CONFIG, '{"cloudSignin":true,"theme":"dark","docsButton":true}'],
+    ]);
+    seed(mapStorage(store));
+    expect(JSON.parse(store.get(CONFIG) ?? "null")).toEqual({
+      cloudSignin: true,
+      theme: "dark",
+      docsButton: false,
+      feedbackButton: false,
+    });
+  });
+
+  test("malformed JSON is replaced", () => {
+    const store = new Map([[CONFIG, "{"]]);
+    seed(mapStorage(store));
+    expect(JSON.parse(store.get(CONFIG) ?? "null")).toEqual({
+      docsButton: false,
+      feedbackButton: false,
+    });
+  });
+
+  test("a store that throws does not throw out of the script", () => {
+    const throwing: Storage = {
+      getItem() {
+        throw new Error("denied");
+      },
+      setItem() {
+        throw new Error("denied");
+      },
+    };
+    expect(() => seed(throwing)).not.toThrow();
+  });
+
+  test("the seed names no sign-in or analytics preference", () => {
+    expect(SHELL_SEED_JS).not.toMatch(
+      /cloudSignin|analyticsEnabled|identify|__OCW_ANALYTICS__/,
+    );
   });
 });
