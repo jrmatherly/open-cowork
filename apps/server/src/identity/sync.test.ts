@@ -85,7 +85,7 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     expect(await lastAuditOf(db, "identity.sync")).toMatchObject({
       actorSub: null,
       actorKind: "system",
-      after: { ended: 1, skippedNoEmail: 0 },
+      after: { ended: 1, skippedNoEmail: 0, keptAbsent: 0 },
       result: "ok",
     });
   });
@@ -120,12 +120,17 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     await recordLogin(deps, member(U1));
     await recordLogin(deps, member(U2));
     await createDesktopSessionRow(db, U1);
+    const listed = [pocketUser(U2, { groups: ["cowork_users"] })];
     deps.pocketId = {
-      ...fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]),
+      ...fakePocket(listed),
       getUser: async () =>
         pocketUser(U1, { groups: ["cowork_users", "cowork_eng"] }),
     };
     expect(await syncDirectory(deps)).toMatchObject({ ok: true, ended: [] });
+    expect(listed.map((u) => u.id)).toEqual([U2]);
+    expect((await lastAuditOf(db, "identity.sync"))?.after).toMatchObject({
+      keptAbsent: 1,
+    });
     expect((await rowOf(db, "users", U1))?.status).toBe("active");
     expect(await liveDesktopSessions(db, U1)).toBe(1);
     // Synced from getUser, so a group only U1 holds is not dropped.
@@ -151,6 +156,9 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     expect(lines).toContain(
       "warn: identity.sync kept 1 absent users: 0 still in Pocket ID, 1 lookups failed",
     );
+    expect((await lastAuditOf(db, "identity.sync"))?.after).toMatchObject({
+      keptAbsent: 1,
+    });
   });
 
   test("a getUser timeout keeps groups only that user holds", async () => {

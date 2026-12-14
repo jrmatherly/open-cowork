@@ -153,11 +153,17 @@ export function createApp(
   }
   app.route("/", desktopAuthRoutes(deps));
   // new code: one Better Auth instance per host, each with its own baseURL and cookie names.
-  app.all("/api/auth/*", (c) =>
-    (isAdminHost(c, deps.config) ? deps.adminAuth : deps.auth).handler(
-      c.req.raw,
-    ),
-  );
+  app.all("/api/auth/*", async (c) => {
+    const auth = isAdminHost(c, deps.config) ? deps.adminAuth : deps.auth;
+    const r = await auth.handler(c.req.raw);
+    // new code: Better Auth's own 404s are plain text or empty, not our error body.
+    if (
+      r.status === 404 &&
+      !JSON_TYPE.test(r.headers.get("content-type") ?? "")
+    )
+      return c.notFound();
+    return r;
+  });
   // new code: P2's /v1/me routes, not the source's.
   app.route("/", meRoutes(deps));
   app.route("/", appVersionRoutes());

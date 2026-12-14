@@ -146,7 +146,10 @@ forEachServerEngine(
             ...signedIn,
             ...(method === "POST" && { body: {} }),
           });
-          if (r.status !== 404) answered.push(`${method} ${p} ${r.status}`);
+          const body = await r.text();
+          if (r.status !== 404 || body !== '{"error":"not_found"}') {
+            answered.push(`${method} ${p} ${r.status} ${body}`);
+          }
         }
       }
       expect(answered).toEqual([]);
@@ -175,6 +178,34 @@ forEachServerEngine(
       });
       expect(out.status).toBe(200);
       expect(await authSessions(db)).toBe(before - 1);
+    });
+
+    test("auth 404s are the app's JSON 404 on both hosts; Better Auth's JSON answers pass through", async () => {
+      for (const host of [PUBLIC, ADMIN]) {
+        for (const [method, path] of [
+          ["POST", "/api/auth/sign-up/email"],
+          ["GET", "/api/auth/nope"],
+        ] as const) {
+          const r = await request(app, method, path, {
+            host,
+            ...(method === "POST" && { body: {} }),
+          });
+          expect(r.status, `${host} ${method} ${path}`).toBe(404);
+          expect(await r.json()).toEqual({ error: "not_found" });
+        }
+        const session = await request(app, "GET", "/api/auth/get-session", {
+          host,
+        });
+        expect(session.status).toBe(200);
+        expect(await session.json()).toBeNull();
+        const bad = await request(app, "POST", "/api/auth/sign-in/social", {
+          host,
+          body: {},
+        });
+        expect(bad.status).toBe(400);
+        expect(bad.headers.get("content-type")).toMatch(/json/);
+        expect(await bad.json()).not.toEqual({ error: "not_found" });
+      }
     });
 
     test("a returning member who lost cowork_users is not_member and gets no session", async () => {

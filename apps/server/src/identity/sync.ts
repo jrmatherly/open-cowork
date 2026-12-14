@@ -107,7 +107,8 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
   const now = new Date(deps.now());
   let pocket: PocketUser[];
   try {
-    pocket = await deps.pocketId.listUsers();
+    // A copy: users found by getUser are pushed onto it, not onto the caller's array.
+    pocket = [...(await deps.pocketId.listUsers())];
   } catch (e) {
     // Never the message: it can carry URLs or upstream text.
     const error =
@@ -152,9 +153,10 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
       else unconfirmed.push(id);
     }
   }
-  if (found + unconfirmed.length > 0) {
+  const keptAbsent = found + unconfirmed.length;
+  if (keptAbsent > 0) {
     deps.log(
-      `warn: identity.sync kept ${found + unconfirmed.length} absent users: ${found} still in Pocket ID, ${unconfirmed.length} lookups failed`,
+      `warn: identity.sync kept ${keptAbsent} absent users: ${found} still in Pocket ID, ${unconfirmed.length} lookups failed`,
     );
   }
 
@@ -306,7 +308,7 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
       actorSub: null,
       actorKind: "system",
       action: "identity.sync",
-      after: { users: synced, ended: ended.length, skippedNoEmail },
+      after: { users: synced, ended: ended.length, skippedNoEmail, keptAbsent },
       result: "ok",
     });
     return { line, ended, synced };

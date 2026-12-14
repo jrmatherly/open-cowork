@@ -207,6 +207,8 @@ export async function revokeAtProvider(
     const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
     if (p.revokeUrl === null || p.client === null) return;
     if (p.id === "github") {
+      // DELETE .../grant removes every token of the user's authorization, so a reconnect finished during this
+      // post-commit revoke dies too and heals at next use as reconnect_required; kept because offboarding needs it.
       let access = tokens.access;
       // GitHub's grant endpoint needs a live token.
       if (
