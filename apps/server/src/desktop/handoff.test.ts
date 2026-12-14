@@ -323,6 +323,26 @@ forEachServerEngine(
       expect(me.status).toBe(200);
     });
 
+    test("a failed exchange audit leaves no session and the grant unspent", async () => {
+      const sessions = async () =>
+        (
+          await db.kysely
+            .selectFrom("app.sessions_desktop")
+            .select("id")
+            .where("user_id", "=", U1)
+            .execute()
+        ).length;
+      const before = await sessions();
+      await expect(
+        exchangeGrant(deps, grant, "ua", undefined, "not-an-ip"),
+      ).rejects.toThrow(/inet/);
+      expect(await sessions()).toBe(before);
+      expect(
+        await exchangeGrant(deps, grant, "ua", undefined, "5.5.5.5"),
+      ).not.toBeNull();
+      expect(await sessions()).toBe(before + 1);
+    });
+
     test("the exchange audit row carries the client address and commits with the session", async () => {
       const lines: string[] = [];
       const body = await exchangeGrant(

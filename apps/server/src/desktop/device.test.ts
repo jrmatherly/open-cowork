@@ -16,6 +16,7 @@ import {
   DEVICE_CLIENT_ID,
   decideDevice,
   normaliseUserCode,
+  pollDevice,
   startDevice,
 } from "./device.js";
 
@@ -325,6 +326,31 @@ forEachServerEngine(
           ip: "6.6.6.6",
         });
       }
+    });
+
+    test("a failed device sign-in audit leaves no session and the code unspent", async () => {
+      const sessions = async () =>
+        (
+          await db.kysely
+            .selectFrom("app.sessions_desktop")
+            .select("id")
+            .where("user_id", "=", U1)
+            .execute()
+        ).length;
+      clock.advance(10 * 60_000 + 1);
+      const s = await startBody(app);
+      expect((await approveAs(app, idp, U1, s.user_code)).status).toBe(200);
+      const before = await sessions();
+      const input = {
+        grantType: "urn:ietf:params:oauth:grant-type:device_code",
+        deviceCode: s.device_code,
+        clientId: DEVICE_CLIENT_ID,
+      };
+      await expect(pollDevice(deps, input, "ua", "not-an-ip")).rejects.toThrow(/inet/);
+      expect(await sessions()).toBe(before);
+      clock.advance(5_000);
+      expect((await pollDevice(deps, input, "ua", "5.5.5.5")).status).toBe(200);
+      expect(await sessions()).toBe(before + 1);
     });
 
     test("a device sign-in audit row carries the client address", async () => {
