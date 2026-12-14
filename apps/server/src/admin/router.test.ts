@@ -126,10 +126,12 @@ forEachServerEngine(
       const me = () =>
         request(app, "GET", "/api/admin/me", { host: ADMIN, cookie });
       expect((await me()).status).toBe(200);
+      // Named, though the helper sends it too: the portal's browser sends this Origin.
       const out = await request(app, "POST", "/api/auth/sign-out", {
         host: ADMIN,
         cookie,
         body: {},
+        headers: { origin: `https://${ADMIN}` },
       });
       expect(out.status).toBe(200);
       expect((await me()).status).toBe(401);

@@ -140,7 +140,7 @@ describe("an audit line", () => {
   });
 
   it("leaves the address out when there is none", () => {
-    expect(auditLine(row({ ip: null }))).not.toContain("ip ");
+    expect(auditLine(row({ ip: null }))).not.toMatch(/ · ip /);
   });
 
   it("shows the address when there is one", () => {

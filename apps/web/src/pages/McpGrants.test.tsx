@@ -871,9 +871,9 @@ it("the grants table shows a backend's title", async () => {
   const c = await at("/admin/mcp");
   const cells = [...row(c, "cowork_eng").querySelectorAll("td")];
   expect(cells[1]?.textContent).toBe("GitHub");
-  expect(
-    button(c, "Delete cowork_eng on GitHub (all tools)"),
-  ).not.toBeUndefined();
+  expect(button(c, "Delete cowork_eng on GitHub (all tools)")).toBeInstanceOf(
+    HTMLButtonElement,
+  );
 });
 
 it("a form check failure clears the earlier notice", async () => {

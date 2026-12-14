@@ -149,7 +149,9 @@ it("a connected service shows its display name", async () => {
   const cells = [...table.querySelectorAll("td")].map((td) => td.textContent);
   expect(cells).toContain("GitHub");
   expect(cells).not.toContain("github");
-  expect(button(c, "Allow automations to use GitHub")).toBeDefined();
+  expect(button(c, "Allow automations to use GitHub")).toBeInstanceOf(
+    HTMLButtonElement,
+  );
 });
 
 it("an unknown provider falls back to its id", async () => {
