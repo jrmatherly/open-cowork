@@ -1,4 +1,5 @@
 import { connect, type Socket } from "node:net";
+import { setTimeout as delayFor } from "node:timers/promises";
 import type { Db } from "@open-cowork/core";
 import { AuthBackoff } from "../models/auth-backoff.js";
 import { CpaAuthFailed } from "../models/errors.js";
@@ -21,6 +22,9 @@ export type UsageSubscriberOptions = {
   /** Tests replace these. */
   ingest?: (raw: string) => Promise<IngestResult>;
   schedule?: (fn: () => void, ms: number) => () => void;
+  /** Waits between ingest tries; a record gets `retryDelays.length + 1` tries. */
+  retryDelays?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
 };
 
 const isError = (v: RespValue): v is { error: string } =>
@@ -37,8 +41,9 @@ function defaultSchedule(fn: () => void, ms: number): () => void {
  * `AUTH <key>` and then `SUBSCRIBE usage`: CPA counts any command before AUTH
  * as a failed management key. A refused AUTH waits 15 minutes under the shared
  * backoff; any other drop reconnects after 1 s, doubling to 60 s. Records are
- * ingested one at a time, in order. Returns a stop that waits for the record
- * in hand.
+ * ingested one at a time, in order, each retried after 250 ms, 1 s and 4 s
+ * before it is dropped. Returns a stop that waits for the record in hand and
+ * drops it rather than wait out a retry.
  */
 export function startUsageSubscriber(
   o: UsageSubscriberOptions,
@@ -46,6 +51,13 @@ export function startUsageSubscriber(
   const backoff = o.backoff ?? new AuthBackoff({ now: o.now, log: o.log });
   const ingest = o.ingest ?? ((raw: string) => ingestUsageRecord(o.db, raw));
   const schedule = o.schedule ?? defaultSchedule;
+  const retryDelays = o.retryDelays ?? [250, 1000, 4000];
+  const sleep =
+    o.sleep ?? ((ms: number) => delayFor(ms, undefined, { ref: false }));
+  let wake!: () => void;
+  const stopSignal = new Promise<void>((r) => {
+    wake = r;
+  });
   let stopped = false;
   let sock: Socket | null = null;
   let cancel: () => void = () => {};
@@ -55,6 +67,24 @@ export function startUsageSubscriber(
   const later = (ms: number) => {
     cancel = schedule(() => attempt(), ms);
   };
+
+  // Ingest is idempotent on execution_id, so a retry never double-counts.
+  async function ingestWithRetry(raw: string): Promise<void> {
+    for (let i = 0; ; i++) {
+      try {
+        if ((await ingest(raw)) === "invalid")
+          o.log("warn: usage record invalid");
+        return;
+      } catch (e) {
+        o.log(`error: usage ingest ${e instanceof Error ? e.name : "unknown"}`);
+      }
+      const wait = retryDelays[i];
+      if (wait === undefined) break;
+      await Promise.race([sleep(wait), stopSignal]);
+      if (stopped) break;
+    }
+    o.log("error: usage ingest dropped");
+  }
 
   function attempt(): void {
     if (stopped) return;
@@ -109,16 +139,8 @@ export function startUsageSubscriber(
           Buffer.isBuffer(v[2])
         ) {
           const raw = v[2].toString("utf8");
-          chain = chain.then(async () => {
-            try {
-              if ((await ingest(raw)) === "invalid")
-                o.log("warn: usage record invalid");
-            } catch (e) {
-              o.log(
-                `error: usage ingest ${e instanceof Error ? e.name : "unknown"}`,
-              );
-            }
-          });
+          // shortcut: the queue is unbounded, so a long outage holds records in memory; cap it if usage volume grows.
+          chain = chain.then(() => ingestWithRetry(raw));
         }
       }
     });
@@ -138,6 +160,7 @@ export function startUsageSubscriber(
   attempt();
   return async () => {
     stopped = true;
+    wake();
     cancel();
     sock?.destroy();
     await chain;

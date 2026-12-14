@@ -311,7 +311,10 @@ export async function run(): Promise<void> {
     stopKeepAlive();
     stopReconciler();
     stopAutomations();
-    const usageStopped = stopUsage();
+    const usageStopped = Promise.race([
+      stopUsage(),
+      new Promise((r) => setTimeout(r, STOP_GRACE_MS).unref()),
+    ]);
     // Requests under way may finish. A connection that carries none ends at
     // once: a browser's spare one would hold the process until it let go.
     // new code: a policy apply under way finishes, or gives up, before the pool closes.

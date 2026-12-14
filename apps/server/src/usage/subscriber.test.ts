@@ -190,3 +190,94 @@ test("a dropped connection reconnects with growing delays from 1 s", async () =>
   await until(() => delays.length === 2);
   expect(delays[1]).toBe(2_000);
 });
+
+async function subscribeWith(
+  o: Partial<Parameters<typeof startUsageSubscriber>[0]>,
+) {
+  const cpa = await fakeCpaResp("ok");
+  const stop = startUsageSubscriber({
+    host: "127.0.0.1",
+    port: cpa.port,
+    managementKey: "test-mgmt",
+    db: {} as Db,
+    log: () => {},
+    now: Date.now,
+    ...o,
+  });
+  cleanup.push(async () => {
+    await stop();
+    await cpa.close();
+  });
+  await until(() => cpa.commands.length === 2);
+  await new Promise((r) => setTimeout(r, 20));
+  return { cpa, stop };
+}
+
+test("a record whose ingest fails twice is ingested on the third try", async () => {
+  const lines: string[] = [];
+  const slept: number[] = [];
+  let tries = 0;
+  const stored: string[] = [];
+  const { cpa } = await subscribeWith({
+    log: (l) => lines.push(l),
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
+    ingest: async (raw) => {
+      tries += 1;
+      if (tries <= 2) throw new Error("db down");
+      stored.push(raw);
+      return "stored";
+    },
+  });
+  cpa.push('{"request_id":"r1"}');
+  await until(() => stored.length === 1);
+  expect(stored).toEqual(['{"request_id":"r1"}']);
+  expect(tries).toBe(3);
+  expect(slept).toEqual([250, 1000]);
+  expect(lines.filter((l) => l.startsWith("error: usage ingest"))).toEqual([
+    "error: usage ingest Error",
+    "error: usage ingest Error",
+  ]);
+});
+
+test("a record that always fails is logged as dropped once", async () => {
+  const lines: string[] = [];
+  let tries = 0;
+  const { cpa } = await subscribeWith({
+    log: (l) => lines.push(l),
+    retryDelays: [1, 2, 3],
+    sleep: async () => {},
+    ingest: async () => {
+      tries += 1;
+      throw new Error("db down");
+    },
+  });
+  cpa.push('{"request_id":"r1"}');
+  await until(() => lines.some((l) => l.includes("dropped")));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(tries).toBe(4);
+  expect(
+    lines.filter((l) => /^error: usage ingest dropped/.test(l)),
+  ).toHaveLength(1);
+});
+
+test("stop ends retries and logs the record as dropped", async () => {
+  const lines: string[] = [];
+  let tries = 0;
+  const { cpa, stop } = await subscribeWith({
+    log: (l) => lines.push(l),
+    sleep: () => new Promise(() => {}),
+    ingest: async () => {
+      tries += 1;
+      throw new Error("db down");
+    },
+  });
+  cpa.push('{"request_id":"r1"}');
+  await until(() => tries === 1);
+  await stop();
+  expect(tries).toBe(1);
+  expect(
+    lines.filter((l) => /^error: usage ingest dropped/.test(l)),
+  ).toHaveLength(1);
+});
