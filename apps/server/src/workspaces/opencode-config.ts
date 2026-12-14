@@ -5,7 +5,13 @@ import {
 } from "@open-cowork/core";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
 import { OCW_LLM_PUBLIC_PATH, workloadOrigin } from "../models/offered.js";
-import { KEY_FILE, MCP_TOKEN_FILE, OPENCODE_DIR } from "./render.js";
+import { WEBSEARCH_PROVIDER_ID, websearchConfig } from "../websearch/plugin.js";
+import {
+  KEY_FILE,
+  MCP_TOKEN_FILE,
+  OPENCODE_DIR,
+  WEBSEARCH_DIR,
+} from "./render.js";
 
 /**
  * Drops `instructions` URLs on the public origin: a workspace reaches the org
@@ -44,10 +50,11 @@ const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
 
 /**
  * Managed policies (OpenCode 2.x; `/etc/opencode` outranks project config): only the org's
- * tools server and model provider, two of openwork's own plugins, no integrations.
+ * tools server and model provider, two of openwork's own plugins and the org's web search, no integrations.
  * The last matching rule wins, so each allow follows its deny. A plugin allow is an exact
- * absolute directory: `*` crosses `/` and would admit a member-written plugin dir. The allowed dirs
- * are themselves member-writable, so this is hygiene against stray plugins, not a security boundary.
+ * absolute directory: `*` crosses `/` and would admit a member-written plugin dir. openwork's
+ * dirs are member-writable, so for them this is hygiene, not a security boundary.
+ * Only provider `cowork` searches: the built-in ones (keyless Exa and others) are never offered.
  */
 const WORKSPACE_POLICIES = [
   { action: "mcp.use", resource: "*", effect: "deny" },
@@ -60,6 +67,9 @@ const WORKSPACE_POLICIES = [
     resource: `${OPENWORK_V2_PLUGINS}/${name}-plugin`,
     effect: "allow",
   })),
+  { action: "plugin.use", resource: WEBSEARCH_DIR, effect: "allow" },
+  { action: "websearch.use", resource: "*", effect: "deny" },
+  { action: "websearch.use", resource: WEBSEARCH_PROVIDER_ID, effect: "allow" },
   { action: "integration.connect", resource: "*", effect: "deny" },
 ];
 
@@ -76,13 +86,14 @@ export function buildWorkspaceOpenCodeConfig(
   log: (line: string) => void,
 ): object {
   const origin = workloadOrigin(input.publicUrl);
+  const mcpUrl = MCP_TOOLS_URL(origin);
   const cfg = renderRemoteConfig({
     baseURL: new URL(OCW_LLM_PUBLIC_PATH, origin).href,
     apiKey: fileRef(KEY_FILE),
     models: input.models,
     published: withoutPublicInstructions(input.published, input.publicUrl, log),
     tools: input.toolsEnabled
-      ? { url: MCP_TOOLS_URL(origin), token: fileRef(MCP_TOKEN_FILE) }
+      ? { url: mcpUrl, token: fileRef(MCP_TOKEN_FILE) }
       : null,
   });
   // Project config stays off (a repo's config can send the key elsewhere), so the workspace root's
@@ -102,5 +113,11 @@ export function buildWorkspaceOpenCodeConfig(
     ],
     share: "disabled",
     policies: WORKSPACE_POLICIES,
+    ...(input.toolsEnabled &&
+      websearchConfig({
+        dir: WEBSEARCH_DIR,
+        mcpUrl,
+        token: { file: `${OPENCODE_DIR}/${MCP_TOKEN_FILE}` },
+      })),
   };
 }

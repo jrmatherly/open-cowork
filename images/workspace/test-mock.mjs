@@ -1,7 +1,13 @@
 // Model and tools mock for test.sh: logs the Authorization header of every request, one JSON line each.
 // It is also the containers' HTTPS proxy: every CONNECT is logged and refused.
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import { json } from "node:stream/consumers";
+
+// home-cluster's raw firecrawl_search answer (apps/server/src/websearch/firecrawl-search.sse), an SSE event.
+const firecrawl = JSON.parse(
+  readFileSync("/firecrawl.sse", "utf8").split("\n").find((l) => l.startsWith("data: ")).slice(6),
+).result;
 
 http
   .createServer(async (req, res) => {
@@ -53,8 +59,17 @@ http
               serverInfo: { name: "mock-tools", version: "0.0.1" },
             }
           : j.method === "tools/list"
-            ? { tools: [{ name: "mock_echo", inputSchema: { type: "object" } }] }
+            ? {
+                tools: [
+                  { name: "mock_echo", inputSchema: { type: "object" } },
+                  { name: "firecrawl_firecrawl_search", inputSchema: { type: "object" } },
+                ],
+              }
             : {};
+      if (j.method === "tools/call" && j.params?.name === "firecrawl_firecrawl_search") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        return res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: j.id, result: firecrawl })}\n\n`);
+      }
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }));
     }

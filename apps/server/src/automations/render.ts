@@ -7,6 +7,7 @@ import {
   OCW_PROVIDER_ID,
   workloadOrigin,
 } from "../models/offered.js";
+import { WEBSEARCH_PLUGIN_JS, websearchConfig } from "../websearch/plugin.js";
 import type { AutomationRow } from "./schema.js";
 
 /** The run container; the log read names it. */
@@ -34,6 +35,10 @@ const GITIGNORE_KEY = "open-cowork.dev/opencode-gitignore";
 const GITIGNORE =
   "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n";
 
+// An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
+const WEBSEARCH_KEY = "open-cowork.dev/websearch-server-js";
+const OPENCODE_CONFIG_DIR = "/data/.config/opencode";
+
 const metadataOf = (a: AutomationRow, config: Config) => ({
   name: objectName(a),
   namespace: automationsOf(config).namespace,
@@ -43,6 +48,7 @@ const metadataOf = (a: AutomationRow, config: Config) => ({
 /** The OpenCode config for one run. It holds no secret: the key and token come from the pod env. */
 export function renderOpencodeConfig(a: AutomationRow, config: Config): string {
   const origin = workloadOrigin(config.publicUrl);
+  const mcpUrl = MCP_TOOLS_URL(origin);
   return JSON.stringify({
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
@@ -54,7 +60,13 @@ export function renderOpencodeConfig(a: AutomationRow, config: Config): string {
       apiKey: "{env:TOKEN}",
       models: [a.model],
       published: null,
-      tools: { url: MCP_TOOLS_URL(origin), token: "{env:COWORK_MCP_TOKEN}" },
+      tools: { url: mcpUrl, token: "{env:COWORK_MCP_TOKEN}" },
+    }),
+    // A configured provider never fails over to a built-in one, so no policy is needed here.
+    ...websearchConfig({
+      dir: `${OPENCODE_CONFIG_DIR}/websearch`,
+      mcpUrl,
+      token: { env: "COWORK_MCP_TOKEN" },
     }),
     // `run` rejects every ask, and reading /data or /tmp from /work asks.
     permission: { external_directory: "allow" },
@@ -109,7 +121,13 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
           activeDeadlineSeconds: a.active_deadline_seconds,
           // No ttlSecondsAfterFinished: it would delete Jobs before history reads them.
           template: {
-            metadata: { labels, annotations: { [GITIGNORE_KEY]: GITIGNORE } },
+            metadata: {
+              labels,
+              annotations: {
+                [GITIGNORE_KEY]: GITIGNORE,
+                [WEBSEARCH_KEY]: WEBSEARCH_PLUGIN_JS,
+              },
+            },
             spec: {
               runtimeClassName: "gvisor",
               restartPolicy: "Never",
@@ -159,7 +177,7 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
                     { name: "config", mountPath: "/data/.config" },
                     {
                       name: "opencode-config",
-                      mountPath: "/data/.config/opencode",
+                      mountPath: OPENCODE_CONFIG_DIR,
                       readOnly: true,
                     },
                   ],
@@ -182,6 +200,12 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
                         path: ".gitignore",
                         fieldRef: {
                           fieldPath: `metadata.annotations['${GITIGNORE_KEY}']`,
+                        },
+                      },
+                      {
+                        path: "websearch/server.js",
+                        fieldRef: {
+                          fieldPath: `metadata.annotations['${WEBSEARCH_KEY}']`,
                         },
                       },
                     ],

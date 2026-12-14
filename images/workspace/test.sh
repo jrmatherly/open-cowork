@@ -23,12 +23,15 @@ vol=ws-cfg-$$
 skills=ws-skills-$$
 skills_src=ws-skills-src-$$
 # The pod's /etc/opencode: the server renders opencode.test.json (opencode-config.test.ts) with its
-# models and tools at `mock`, plus the two key files, each root:1000 0440 (the projected Secret under fsGroup 1000).
+# models and tools at `mock`, the two key files and the web search plugin (plugin.test.ts), each file
+# root:1000 0440 (the projected Secret under fsGroup 1000).
 cp opencode.test.json "$cfg/opencode.json"
 printf 'k-file' >"$cfg/token"
 printf 'm-file' >"$cfg/mcp-token"
-chmod 0755 "$cfg"
-chmod 0644 "$cfg"/*
+mkdir "$cfg/websearch"
+cp websearch-server.test.js "$cfg/websearch/server.js"
+chmod 0755 "$cfg" "$cfg/websearch"
+chmod 0644 "$cfg"/*.json "$cfg/token" "$cfg/mcp-token" "$cfg/websearch/server.js"
 # the image runs as uid 1000 and mktemp -d makes 0700 owned by the runner (uid 1001 on GitHub-hosted Ubuntu), so /data would not be writable; Docker Desktop hides this
 chmod 0777 "$tmp" "$bk"
 cleanup() { docker rm -f ws >/dev/null 2>&1 || true; }
@@ -208,9 +211,10 @@ fetched
 
 docker network create "$net" >/dev/null
 docker run --rm --platform linux/amd64 --user 0 --entrypoint sh -v "$vol:/c" -v "$cfg:/src:ro" "$image" \
-  -c 'cp /src/* /c/ && chown 0:1000 /c/* && chmod 0440 /c/*'
+  -c 'cp -r /src/. /c/ && chown -R 0:1000 /c && find /c -type f -exec chmod 0440 {} + && chmod 0550 /c/websearch'
 docker run -d --name wsmock --platform linux/amd64 --network "$net" --network-alias mock --read-only --user 1000:1000 \
-  -v "$PWD/test-mock.mjs:/mock.mjs:ro" --entrypoint node "$image" /mock.mjs >/dev/null
+  -v "$PWD/test-mock.mjs:/mock.mjs:ro" -v "$PWD/../../apps/server/src/websearch/firecrawl-search.sse:/firecrawl.sse:ro" \
+  --entrypoint node "$image" /mock.mjs >/dev/null
 
 run() {
   cleanup
@@ -313,6 +317,12 @@ poll 20 listed provider
 poll 20 listed mcp
 api "$v2/api/provider" | jq -e '[.data[].id] == ["ocw-llms"]' || { api "$v2/api/provider" >&2; exit 1; }
 api "$v2/api/mcp" | jq -e '[.data[].name] == ["tools"]' || { api "$v2/api/mcp" >&2; exit 1; }
+# Web search: only the org's provider, and a search answers with the Firecrawl body through the tools server.
+poll 20 listed websearch/provider
+api "$v2/api/websearch/provider" | jq -e '[.data[].id] == ["cowork"]' || { api "$v2/api/websearch/provider" >&2; exit 1; }
+api -H 'content-type: application/json' -d '{"query":"opencode release notes"}' "$v2/api/websearch" |
+  jq -e '.data.providerID == "cowork" and .data.results[0].url == "https://opencode.ai/changelog"' ||
+  { api -H 'content-type: application/json' -d '{"query":"x"}' "$v2/api/websearch" >&2; exit 1; }
 # The org set loads, and its ws-skill wins over the member's: the org directory is the last `skills` entry.
 # Wait for both ids, then assert the winner once.
 both_skills() { api "$v2/api/skill" | jq -e '[.data[].id] | index("org-skill") != null and index("ws-skill") != null' >/dev/null; }
@@ -360,9 +370,10 @@ ask 'say hi'
 # Checked now, before the engine restart below, which would load the file at start anyway.
 docker logs wsmock 2>/dev/null | jq -es 'any(.[]; .url == "/llm/v1/chat/completions" and .mark == true)' >/dev/null ||
   { echo "the new session's system prompt lacks the AGENTS.md the engine wrote" >&2; exit 1; }
-# Exactly openwork's two allowed plugins load: the allow names directories, so a layout change loads none.
+# Exactly openwork's two allowed plugins and the org's web search load: the allow names directories, so a
+# layout change loads none.
 api "$v2/api/plugin" | jq -e '[.data[] | select(.source.type != "builtin") | "\(.id)=\(.state.status)"] | sort
-  == ["openwork.mcp-results=active", "openwork.visible-reasoning=active"]' || { api "$v2/api/plugin" >&2; exit 1; }
+  == ["cowork.websearch=active", "openwork.mcp-results=active", "openwork.visible-reasoning=active"]' || { api "$v2/api/plugin" >&2; exit 1; }
 # The planted plugin is still there, so the check above saw it and ignored it.
 docker exec ws test -s /data/.config/openwork/opencode-v2/state/config/plugins/x-plugin/server.js
 # A file planted while the engine runs: the engine's restart, not the watcher, is what would load it.

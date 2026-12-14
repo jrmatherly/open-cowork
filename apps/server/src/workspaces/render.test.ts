@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 import {
   hostFor,
   ORG_SKILLS_FETCH,
@@ -236,6 +237,7 @@ test("the secret holds every key the pod reads", () => {
     COWORK_MCP_TOKEN: "m",
     OPENWORK_TOKEN: "o",
     OPENWORK_HOST_TOKEN: "h",
+    "websearch-server.js": WEBSEARCH_PLUGIN_JS,
   });
   const pod = j(renderWorkspace(input).sandbox).spec.podTemplate.spec;
   const refs = pod.containers[0].env
@@ -253,7 +255,7 @@ test("the secret holds every key the pod reads", () => {
     (v: { name: string }) => v.name === "opencode",
   ).projected.sources[0].secret;
   expect(projected.name).toBe(secret.metadata.name);
-  expect(projected.items).toHaveLength(3);
+  expect(projected.items).toHaveLength(4);
   for (const item of projected.items)
     expect(decoded).toHaveProperty([item.key]);
 });
@@ -333,6 +335,8 @@ test("mounts the key files 0440 beside opencode.json", () => {
     { key: "opencode.json", path: "opencode.json" },
     { key: "TOKEN", path: "token" },
     { key: "COWORK_MCP_TOKEN", path: "mcp-token" },
+    // A Secret key cannot hold `/`; the path puts the plugin in its own directory.
+    { key: "websearch-server.js", path: "websearch/server.js" },
   ]);
 });
 

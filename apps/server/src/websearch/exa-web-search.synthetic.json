@@ -1,0 +1,11 @@
+{
+  "note": "SYNTHETIC: written in the text-block format OpenCode 2.5.1's Exa provider parses (plugin/websearch/exa.ts). Replace with a real exa_web_search_exa body when home-cluster adds the exa backend.",
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "Title: Exa result one\nURL: https://example.org/exa-one\nPublished: 2026-12-01T00:00:00.000Z\nAuthor: N/A\nText: First Exa result text.\n\n---\n\nTitle: Exa result two\nURL: https://example.org/exa-two\nPublished: N/A\nAuthor: N/A\nHighlights:\nSecond Exa result highlight."
+      }
+    ]
+  }
+}

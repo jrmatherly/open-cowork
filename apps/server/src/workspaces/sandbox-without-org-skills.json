@@ -153,6 +153,10 @@
                       {
                         "key": "COWORK_MCP_TOKEN",
                         "path": "mcp-token"
+                      },
+                      {
+                        "key": "websearch-server.js",
+                        "path": "websearch/server.js"
                       }
                     ]
                   }

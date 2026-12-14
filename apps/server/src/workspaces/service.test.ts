@@ -27,6 +27,7 @@ const SECRET_KEYS = [
   "OPENWORK_TOKEN",
   "TOKEN",
   "opencode.json",
+  "websearch-server.js",
 ];
 
 forEachServerEngine("workspace service", ({ db, config, clock }) => {

@@ -11,9 +11,9 @@ on:
     branches: [main]
     # GitHub does not evaluate path filters for tag pushes, so every workspace-v* tag runs.
     tags: ["workspace-v*"]
-    paths: ["images/workspace/**", ".github/workflows/workspace-image.yaml"]
+    paths: ["images/workspace/**", "apps/server/src/websearch/firecrawl-search.sse", ".github/workflows/workspace-image.yaml"]
   pull_request:
-    paths: ["images/workspace/**", ".github/workflows/workspace-image.yaml"]
+    paths: ["images/workspace/**", "apps/server/src/websearch/firecrawl-search.sse", ".github/workflows/workspace-image.yaml"]
 
 permissions:
   contents: read

@@ -1,6 +1,7 @@
 import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
+import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 import {
   cronJobHash,
   objectName,
@@ -116,6 +117,13 @@ test("cronjob is hardened and forbids overlap", () => {
                 "metadata.annotations['open-cowork.dev/opencode-gitignore']",
             },
           },
+          {
+            path: "websearch/server.js",
+            fieldRef: {
+              fieldPath:
+                "metadata.annotations['open-cowork.dev/websearch-server-js']",
+            },
+          },
         ],
       },
     },
@@ -148,6 +156,28 @@ test("the pod template carries the .gitignore text for the read-only OpenCode co
   ).toBe(
     "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n",
   );
+});
+
+test("the pod template carries the web search plugin", () => {
+  const tpl = renderCronJob(row(), config).spec?.jobTemplate.spec?.template;
+  expect(
+    tpl?.metadata?.annotations?.["open-cowork.dev/websearch-server-js"],
+  ).toBe(WEBSEARCH_PLUGIN_JS);
+});
+
+test("config searches the web through the cowork plugin with the env token", () => {
+  const c = JSON.parse(renderOpencodeConfig(row(), config));
+  expect(c.plugins).toEqual([
+    {
+      package: "/data/.config/opencode/websearch",
+      options: {
+        mcpUrl: "https://cowork.test:10444/mcp/agent/connections/tools",
+        token: { env: "COWORK_MCP_TOKEN" },
+        tools: ["firecrawl_firecrawl_search", "exa_web_search_exa"],
+      },
+    },
+  ]);
+  expect(c.websearch).toEqual({ provider: "cowork" });
 });
 
 // The namespace quota counts both: a container missing either is refused (FailedCreate on the Job only).

@@ -185,8 +185,46 @@ test("a workspace config carries the managed policies, whatever is published", (
       resource: "/data/.config/openwork/opencode-v2/state/mcp-results-plugin",
       effect: "allow",
     },
+    {
+      action: "plugin.use",
+      resource: "/etc/opencode/websearch",
+      effect: "allow",
+    },
+    { action: "websearch.use", resource: "*", effect: "deny" },
+    { action: "websearch.use", resource: "cowork", effect: "allow" },
     { action: "integration.connect", resource: "*", effect: "deny" },
   ]);
+});
+
+test("web search goes through the cowork plugin with the member's token file", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: { websearch: { provider: "exa" } },
+    toolsEnabled: true,
+  });
+  expect(cfg.plugins).toEqual([
+    {
+      package: "/etc/opencode/websearch",
+      options: {
+        mcpUrl: "https://cowork.example.com:10444/mcp/agent/connections/tools",
+        token: { file: "/etc/opencode/mcp-token" },
+        tools: ["firecrawl_firecrawl_search", "exa_web_search_exa"],
+      },
+    },
+  ]);
+  expect(cfg.websearch).toEqual({ provider: "cowork" });
+});
+
+test("without the tools server there is no search plugin", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: false,
+  });
+  expect(cfg.plugins).toBeUndefined();
+  expect(cfg.websearch).toBeUndefined();
 });
 
 test("a workspace never shares a chat, whatever is published", () => {

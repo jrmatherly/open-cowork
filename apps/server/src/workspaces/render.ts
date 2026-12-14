@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 
 export type WorkspaceInput = {
   userId: string;
@@ -35,10 +36,12 @@ export type WorkspaceSecretData = {
 
 const PORT = 8787;
 
-/** Where the pod mounts its Secret: `opencode.json` and the two key files. */
+/** Where the pod mounts its Secret: `opencode.json`, the two key files and the web search plugin. */
 export const OPENCODE_DIR = "/etc/opencode";
 export const KEY_FILE = "token";
 export const MCP_TOKEN_FILE = "mcp-token";
+export const WEBSEARCH_DIR = `${OPENCODE_DIR}/websearch`;
+const WEBSEARCH_KEY = "websearch-server.js";
 
 /** The init container's emptyDir, read-only in the workspace container. */
 export const ORG_SKILLS_MOUNT = "/opt/org-skills";
@@ -273,6 +276,8 @@ function sandboxOf(i: WorkspaceInput): object {
                         { key: "opencode.json", path: "opencode.json" },
                         { key: "TOKEN", path: KEY_FILE },
                         { key: "COWORK_MCP_TOKEN", path: MCP_TOKEN_FILE },
+                        // A Secret key cannot hold `/`; the path puts the plugin in its own directory.
+                        { key: WEBSEARCH_KEY, path: "websearch/server.js" },
                       ],
                     },
                   },
@@ -472,7 +477,7 @@ export function renderWorkspace(input: WorkspaceInput): WorkspaceObjects {
   };
 }
 
-/** The Secret `ws-<slug>`: `opencode.json`, the two key files and the two env vars the pod reads. */
+/** The Secret `ws-<slug>`: `opencode.json`, the two key files, the web search plugin and the two env vars the pod reads. */
 export function workspaceSecret(
   input: WorkspaceInput,
   data: WorkspaceSecretData,
@@ -483,6 +488,7 @@ export function workspaceSecret(
     COWORK_MCP_TOKEN: data.mcpToken,
     OPENWORK_TOKEN: data.openworkToken,
     OPENWORK_HOST_TOKEN: data.hostToken,
+    [WEBSEARCH_KEY]: WEBSEARCH_PLUGIN_JS,
   };
   return {
     apiVersion: "v1",
