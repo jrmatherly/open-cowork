@@ -119,8 +119,8 @@ export const enterPage = () =>
 
 export const ENTER_FAILED = "Couldn't sign you in. Reload to try again.";
 
-// Appended to /_cowork/analytics.js: turns off the shell's Docs and Feedback buttons and the
-// OpenWork Models promo, keeping the member's other shell preferences.
+// The 0.18.79 chunk is frozen, so the page's boot script seeds the shell's own preferences
+// instead of editing the chunk. cloudSignin is left alone: false sends the sign-in button upstream.
 export const SHELL_SEED_JS = `try{const k="openwork.shell-config";let c={};try{c=JSON.parse(localStorage.getItem(k))||{}}catch{}
 localStorage.setItem(k,JSON.stringify({...c,docsButton:false,feedbackButton:false}));
 localStorage.setItem("openwork.openworkModelsPromo.hidden","1")}catch{}`;
