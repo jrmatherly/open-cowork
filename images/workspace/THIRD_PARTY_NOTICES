@@ -6,8 +6,9 @@ edition directory is excluded and is not used).
 Copyright (c) 2026 Different AI
 
 Modified in this image: the build changes the web UI that openwork-server
-bundles (web/assets/app-*.js and web/index.html), using patch-web-ui.mjs from
-the open-cowork repository.
+bundles (web/assets/app-*.js and web/index.html) and the server itself
+(dist/openwork-server.mjs), using patch-web-ui.mjs from the open-cowork
+repository.
 1. A failed or skipped "OpenWork Connect" check shows no status in the
    account menu.
 2. Settings > Advanced > Diagnostics shows a different sentence for that case.
@@ -19,6 +20,8 @@ the open-cowork repository.
    when the organization's server turns that on.
 6. The "Sign in" buttons of a signed-out web UI open the workspace's own
    address, where the organization's server signs the member in.
+7. Removing a skill the organization provides (in /.claude/skills) answers
+   that it can't be removed here, instead of a server error.
 Nothing else in openwork-server is changed.
 
 OpenCode 1.18.33 and the OpenCode 2.x engine (anomalyco/opencode release

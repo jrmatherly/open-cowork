@@ -1,4 +1,4 @@
-// Patches the web UI that openwork-server bundles (THIRD_PARTY_NOTICES says what changes and why).
+// Patches the web UI that openwork-server bundles, and one server edit (THIRD_PARTY_NOTICES says what changes and why).
 // Usage: node patch-web-ui.mjs <openwork-server package dir>. Any miss exits 1 and fails the image build.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,6 +15,8 @@ const web = join(pkg, "web");
 const chunks = readdirSync(join(web, "assets")).filter((f) => /^app-.*\.js$/.test(f));
 if (chunks.length !== 1) fail(`entry-chunk: expected 1 match in assets, found ${chunks.length}`);
 const ENTRY = `assets/${chunks[0]}`;
+// The server bundle, relative to web/ like the other files.
+const SERVER = "../dist/openwork-server.mjs";
 
 // The entry chunk is served immutable for a year. A pin's `patched` value may change only in the commit
 // that adds a new version key.
@@ -43,6 +45,10 @@ const EDITS = [
   // The default sign-in link opens this host, whose "/" is the org server's enter page, after any page load.
   { file: ENTRY, name: "sign-in-origin",
     anchor: /\([\w$]+\(\)\.baseUrl,"sign-up"\)/g, to: '(location.origin,"sign-up")' },
+  // The org server's pod mounts org skills read-only at /.claude/skills, so Remove there would fail with EROFS (a 500).
+  { file: SERVER, name: "skill-read-only",
+    anchor: /(throw new ApiError\(404, "skill_not_found", `Skill not found: \$\{trimmed\}`\);\n  \}\n)(  const skillDir = dirname)/g,
+    to: '$1  if (item.path.startsWith("/.claude/skills/")) {\n    throw new ApiError(403, "skill_read_only", "This skill is provided by your organization, so it can\'t be removed here.");\n  }\n$2' },
 ];
 // Scanned in every .js .mjs .html .css .json .map under web/ and dist/, read as latin1. A missing
 // web/ or dist/ is an error, not a clean scan. All three ignore case, as the grep in test.sh does.
@@ -58,7 +64,7 @@ const pin = PINS[version];
 if (!pin) fail(`no pin for openwork-server ${version}`);
 // latin1 keeps every byte as it is, so the hashes are of the bytes that ship.
 const sha256 = (text) => createHash("sha256").update(text, "latin1").digest("hex");
-const files = new Map([ENTRY, "index.html"].map((f) => [f, readFileSync(join(web, f), "latin1")]));
+const files = new Map([ENTRY, "index.html", SERVER].map((f) => [f, readFileSync(join(web, f), "latin1")]));
 const checkPin = (kind) => {
   const got = sha256(files.get(ENTRY));
   if (got !== pin[kind]) fail(`${kind} sha256 of ${ENTRY} is ${got}, pinned ${pin[kind]}`);
@@ -83,4 +89,4 @@ for (const dir of ["web", "dist"]) {
     }
   }
 }
-console.log(`web-ui patch: applied ${EDITS.length} edits to ${basename(ENTRY)} and index.html`);
+console.log(`web-ui patch: applied ${EDITS.length} edits to ${basename(ENTRY)}, index.html and ${basename(SERVER)}`);

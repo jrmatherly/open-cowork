@@ -225,6 +225,7 @@ run() {
   docker run -d --name ws --platform linux/amd64 --read-only --tmpfs /tmp:exec \
     --cap-drop ALL --security-opt no-new-privileges --network "$net" \
     -v "$tmp:/data" -v "$vol:/etc/opencode:ro" -v "$skills:/opt/org-skills:ro" -p 127.0.0.1:8787:8787 \
+    --mount "type=volume,src=$skills,dst=/.claude/skills,readonly,volume-subpath=repo/skills" \
     -e OPENWORK_TOKEN=t -e OPENWORK_HOST_TOKEN=h -e OPENCODE_DISABLE_PROJECT_CONFIG=1 \
     -e OPENCODE_MODELS_URL=http://mock:10444/llm/v1/catalog.json \
     -e HTTPS_PROXY=http://mock:10444 -e HTTP_PROXY=http://mock:10444 -e NO_PROXY=mock,localhost,127.0.0.1 \
@@ -337,6 +338,14 @@ poll 30 both_skills || { api "$v2/api/skill" >&2; exit 1; }
 api "$v2/api/skill" | jq -e '[.data[] | select(.id == "ws-skill") | tostring | contains("ORG-COPY") and (contains("MEMBER-COPY") | not)] == [true]' ||
   { api "$v2/api/skill" >&2; exit 1; }
 docker exec ws sh -c '! touch /opt/org-skills/x'
+# Settings > Library lists the org set from the pod's /.claude/skills mount, and Remove on an org skill answers
+# skill_read_only and leaves it.
+lib=http://localhost:8787/workspace/$id/skills
+api "$lib" | jq -e '[.items[] | select(.name == "org-skill") | .path] == ["/.claude/skills/org-skill/SKILL.md"]' ||
+  { api "$lib" >&2; exit 1; }
+out=$(curl -s -w ' %{http_code}' -X DELETE -H 'Authorization: Bearer t' "$lib/org-skill")
+{ [ "${out##* }" = 403 ] && jq -e '.code == "skill_read_only"' <<<"${out% *}" >/dev/null; } || { echo "$out" >&2; exit 1; }
+docker exec ws test -s /.claude/skills/org-skill/SKILL.md
 # openwork applies runtime changes by rewriting its opencode.json (a temporary file renamed over it). The engine
 # gets that file through the wrapper's OPENCODE_CONFIG and must still take a change with no restart.
 docker exec ws sh -c 'mkdir -p /data/rt-skills/rt-skill && printf "%s\n" --- "name: rt-skill" "description: x" --- x \
@@ -429,6 +438,9 @@ cleanup
 out=$(init_fetch /src 0000000000000000000000000000000000000000)
 grep -qx 'exit 0' <<<"$out" || { echo "$out" >&2; exit 1; }
 in_skills ! -e /opt/org-skills/repo
+# The kubelet makes a missing subPath as an empty directory with the volume's mode; Docker would refuse the mount.
+docker run --rm --platform linux/amd64 --user 0 --network none --entrypoint sh -v "$skills:/opt/org-skills" "$image" \
+  -c 'mkdir -p /opt/org-skills/repo/skills && chmod "$(stat -c %a /opt/org-skills)" /opt/org-skills/repo /opt/org-skills/repo/skills'
 start_ok
 poll 60 v2_running
 member_skill() { api "$v2/api/skill" | jq -e '[.data[] | select(.id == "ws-skill") | tostring | contains("MEMBER-COPY")] == [true]' >/dev/null; }
