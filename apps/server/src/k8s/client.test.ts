@@ -60,6 +60,11 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     const path = (req.url ?? "").split("?")[0] ?? "";
     seen.push({ path, agent: req.headers["user-agent"] });
+    if (path === "/apis/agents.x-k8s.io/v1beta1/namespaces/ns/sandboxes/half") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"kind":"Sandbox",');
+      return;
+    }
     const body = ANSWERS[path];
     if (body === undefined || hangAll) return;
     res.writeHead(200, { "content-type": "application/json" });
@@ -148,4 +153,10 @@ test("a hung discovery request gives up too", async () => {
   } finally {
     hangAll = false;
   }
+});
+
+test("a response that stalls after its headers gives up", async () => {
+  await bounded(() =>
+    workspaceKubeFrom(kubeApis(kc, 100).objects, "ns").getSandbox("half"),
+  );
 });
