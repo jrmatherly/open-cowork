@@ -9,16 +9,21 @@ const clientCalls = readClientCalls();
 const TOLERATED = new Set([
   "GET /v1/automation-runners", // lib/den.ts:3485 -> null
   "GET /v1/automation-runners/presence", // lib/den.ts:3471 -> null
+  "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off while GET /v1/org 404s
   "POST /v1/cloud/instance/retry", // lib/den.ts:3325, falls back to GET /v1/cloud/instance (unserved)
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3063, unobserved: returns the status only
   "GET /v1/gateway/usage/me", // gateway-member-usage-section.tsx:45 -> null, section hidden
+  "GET /v1/inference-providers/inventory/events", // opencode-plugin inventory-events.ts:225-226: a 404 not "organization_not_found" ends the stream; plugin.ts:491 still polls
   "GET /v1/me/activation", // lib/den.ts:3146 -> null
   "POST /v1/me/activation/events", // lib/den.ts:3155 -> null
   "GET /v1/me/prompts", // cloud-provider-sync.ts:546,470 allowUnavailableResource
+  "GET /v1/org", // use-org-feature.ts:36-41: every org feature off; managed-desktop-policy.ts:697 -> false; Den sharing dialogs show "could not be loaded"
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:568,470 allowUnavailableResource
   "GET /v1/org/inventory-revision", // lib/den.ts:4291 -> null, never skips a refresh
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3839 -> null
+  "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync
   "GET /v1/resolved-plugins", // lib/den.ts:4327, falls back to GET /v1/plugins/:p/resolved (unserved)
+  "POST /v1/session-runners/token", // automation-runner-bridge.tsx:102-105: a 404 disconnects the runner
 ]);
 
 // Known gaps: Den features this server does not offer. How the desktop takes each 404 is not
@@ -68,7 +73,6 @@ const UNSERVED = new Set([
   "GET /v1/computer-runners/access",
   "PUT /v1/computer-runners/access",
   "GET /v1/computer-runners/commands",
-  "GET /v1/computers", // use-remote-devices.ts:65, only when the devices view enables it
   "GET /v1/computer-sources/computers",
   "POST /v1/computer-sources/computers/:p/authorize",
   "PUT /v1/computers/:p/access",
@@ -93,7 +97,6 @@ const UNSERVED = new Set([
   "GET /v1/inference-providers/:p/credential-sets",
   "PATCH /v1/inference-providers/:p/credential-sets/:p",
   "GET /v1/inference-providers/:p/oauth/start",
-  "GET /v1/inference-providers/inventory/events",
   "GET /v1/inference/analytics/:p",
   "GET /v1/inference/free/credential",
   "GET /v1/install-config",
@@ -113,7 +116,6 @@ const UNSERVED = new Set([
   "GET /v1/me/private-value-fills",
   "GET /v1/notifications",
   "POST /v1/notifications/:p/desktop-claim",
-  "GET /v1/org", // not traced at v0.18.79
   "POST /v1/org/feature-usage",
   "GET /v1/org/sandbox-status",
   "GET /v1/personal-agents",
@@ -176,9 +178,7 @@ const UNSERVED = new Set([
   "POST /v1/remote-sessions/status",
   "GET /v1/remote-sessions/stream",
   "GET /v1/remote-sessions/tail/:p",
-  "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; its queue swallows it (:121-124), its caller is not traced
   "PUT /v1/session-runners/sessions",
-  "POST /v1/session-runners/token",
   "GET /v1/sessions",
   "GET /v1/shared-automations",
   "POST /v1/shared-automations/:p/copy",
