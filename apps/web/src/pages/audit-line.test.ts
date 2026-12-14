@@ -77,7 +77,7 @@ describe("an audit line", () => {
       }),
     );
     expect(line).toMatch(
-      /^#7 · .+ · budget\.user\.set · by a@example\.com · b@example\.com · ip —$/,
+      /^#7 · .+ · budget\.user\.set · by a@example\.com · b@example\.com$/,
     );
     expect(line).not.toMatch(/\$|usd|weekly/i);
   });
@@ -110,7 +110,7 @@ describe("an audit line", () => {
       }),
     );
     expect(line).toMatch(
-      /^#7 · .+ · identity\.sync · by system · b@example\.com · ip —$/,
+      /^#7 · .+ · identity\.sync · by system · b@example\.com$/,
     );
   });
 
@@ -137,6 +137,14 @@ describe("an audit line", () => {
   it("shows an unknown person's id rather than nothing", () => {
     const line = auditLine(row({ actorSub: "u-gone", actorEmail: null }));
     expect(line).toContain("by u-gone");
+  });
+
+  it("leaves the address out when there is none", () => {
+    expect(auditLine(row({ ip: null }))).not.toContain("ip ");
+  });
+
+  it("shows the address when there is one", () => {
+    expect(auditLine(row({ ip: "192.0.2.7" }))).toContain("ip 192.0.2.7");
   });
 
   it("shows a refused or failed result, and the failure's code", () => {

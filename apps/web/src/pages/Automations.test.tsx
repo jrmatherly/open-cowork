@@ -194,7 +194,9 @@ it("a failed log load shows in the runs panel", async () => {
   const c = await at("/admin/automations");
   await act(async () => button(c, "Runs for daily-digest").click());
   await act(async () => button(c, `Log for ${RUN.jobName}`).click());
-  expect(alertText(c)).toEqual(["Not found; it may have been removed"]);
+  expect(alertText(c)).toEqual([
+    "Not found. It may have been removed; reload the page.",
+  ]);
   expect(c.querySelector("pre")).toBeNull();
 });
 
@@ -373,7 +375,9 @@ it("create shows seat_limit_pending_d7 inline", async () => {
   });
   const c = await at("/admin/automations");
   await fill(c, GOOD);
-  expect(alertText(c).join(" ")).toContain("D7");
+  expect(alertText(c)).toContain(
+    "No model key for the owner: the 5-user seat limit is still on (server setting OCW_D7_DECISION)",
+  );
 });
 
 it("run now on a non-ok automation shows automation_not_runnable with its status, and owner_not_member inline", async () => {
@@ -392,7 +396,9 @@ it("run now on a non-ok automation shows automation_not_runnable with its status
   );
 
   await fill(c, GOOD);
-  expect(alertText(c)).toEqual(["The owner is not a member (cowork_users)"]);
+  expect(alertText(c)).toEqual([
+    "The owner is not a member of the users group",
+  ]);
 });
 
 it("a write refused with automations_not_configured says so", async () => {

@@ -68,7 +68,6 @@ const NOT_CONNECTED = "MCP is not connected to a cluster on this server";
 const TEXT: Record<string, string> = {
   cluster_unavailable: NOT_CONNECTED,
   publish_in_progress: "A publish is already running",
-  not_found: "Not found",
 };
 const RESTARTS = "restarts vMCP and drops every open MCP session.";
 const BATCHED = "Grant edits since the last publish all go live together.";
@@ -483,7 +482,7 @@ export function McpGrants() {
                       {/* A seeded row can only be re-seeded while its backend is synced. */}
                       {g.createdBy === "system" &&
                       (backends === null || synced.has(g.backend))
-                        ? "Seeded by P4; re-added on the next backend sync"
+                        ? "Added automatically; re-added on the next backend sync"
                         : del(g)}
                     </td>
                   </tr>

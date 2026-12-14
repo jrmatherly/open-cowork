@@ -113,7 +113,9 @@ it("a P5 refusal on resume shows its own text", async () => {
   });
   const c = await at("/admin/workspaces");
   await act(async () => button(c, "Resume workspace for cy@x.test").click());
-  expect(alertText(c).join(" ")).toContain("D7");
+  expect(alertText(c)).toContain(
+    "No model key for this user: the 5-user seat limit is still on (server setting OCW_D7_DECISION)",
+  );
 });
 
 for (const [status, code, text] of [

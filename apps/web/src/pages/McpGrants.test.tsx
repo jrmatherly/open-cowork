@@ -278,7 +278,7 @@ it("system rows have no Delete", async () => {
     tr.textContent?.includes("createConfluenceMauiApp"),
   ) as HTMLElement;
   expect(row.textContent).toContain(
-    "Seeded by P4; re-added on the next backend sync",
+    "Added automatically; re-added on the next backend sync",
   );
   expect(row.querySelector("button")).toBeNull();
 });

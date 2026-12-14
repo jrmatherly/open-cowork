@@ -41,18 +41,16 @@ const RUNNING: State[] = ["ready", "starting"];
 const MISMATCH = "The slug did not match; nothing was purged";
 const TEXT: Record<string, string> = {
   seat_limit_pending_d7:
-    "No model key for this user: until the D7 decision is recorded, at most 5 users get a key",
+    "No model key for this user: the 5-user seat limit is still on (server setting OCW_D7_DECISION)",
   budget_not_configured:
     "No budget applies to this user. Set a default budget first (Model keys & Budgets).",
   upstream_unavailable: "The budget service is not answering",
-  models_not_configured: "Models are not configured on this server",
   workspaces_not_configured: "Workspaces are not enabled",
   workspace_quota_exceeded:
     "No room for a new workspace: purge a departed member's workspace first",
   no_model_keys:
     "The model proxy has no model key yet, so no models can be offered",
   confirm_required: MISMATCH,
-  not_found: "Not found; it may have been removed",
 };
 
 // P7 Task 10: PATCH takes idleMinutes 5..1440.

@@ -198,7 +198,7 @@ it("first default save confirms that it turns models on and names the 5-seat lim
   field(c, "Default budget", "dailyUsd").value = "10";
   await act(async () => button(c, "Save default budget").click());
   expect(confirm).toHaveBeenCalledWith(
-    "This turns on models for every member. Until the D7 decision is recorded, at most 5 users get a key; the 6th sees seat_limit_pending_d7.",
+    "This turns on models for every member. While the 5-user seat limit is on (server setting OCW_D7_DECISION), a 6th user gets no key.",
   );
   const put = writes(calls)[0] as Request;
   expect(new URL(put.url).pathname).toBe("/api/admin/budgets/default");

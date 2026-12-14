@@ -62,7 +62,7 @@ it("Audit page renders admin.* rows with actor email", async () => {
   const c = await at("/admin/audit");
   expect(lines(c)).toHaveLength(2);
   expect(lines(c)[0]).toMatch(
-    /^#9 · .+ · admin\.user\.groups_changed · by u1@x\.test · u2@x\.test · ip —$/,
+    /^#9 · .+ · admin\.user\.groups_changed · by u1@x\.test · u2@x\.test$/,
   );
   expect(statusText(c).join(" ")).toContain("verified");
   expect(alertText(c)).toEqual([]);

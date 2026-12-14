@@ -40,8 +40,8 @@ export function auditLine(r: AuditRow): string {
   } else if (r.targetType !== null) {
     parts.push(`${r.targetType} ${r.targetLabel ?? r.targetId ?? ""}`.trim());
   }
-  // new code: P5's budget and key rows and P4's policy rows carry no ip.
-  parts.push(`ip ${r.ip ?? "—"}`);
+  // new code: budget, key and policy rows carry no ip.
+  if (r.ip !== null) parts.push(`ip ${r.ip}`);
   // new code: the failure's code adminWrite recorded, as the server passes it on.
   if (r.result !== "ok") {
     parts.push(r.error === null ? r.result : `${r.result} ${r.error}`);

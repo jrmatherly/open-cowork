@@ -72,17 +72,15 @@ const RUN_STATUS: Record<Run["status"], string> = {
 
 const TEXT: Record<string, string> = {
   seat_limit_pending_d7:
-    "No model key for the owner: until the D7 decision is recorded, at most 5 users get a key",
+    "No model key for the owner: the 5-user seat limit is still on (server setting OCW_D7_DECISION)",
   budget_not_configured:
     "No budget applies to the owner. Set a default budget first (Model keys & Budgets).",
   upstream_unavailable: "The budget service is not answering",
-  models_not_configured: "Models are not configured on this server",
-  owner_not_member: "The owner is not a member (cowork_users)",
+  owner_not_member: "The owner is not a member of the users group",
   already_running: "Already running",
   name_taken: "An automation with that name already exists",
   automation_not_runnable: "This automation cannot run now",
   automations_not_configured: "Automations are not enabled on this server",
-  not_found: "Not found; it may have been removed",
 };
 
 // P8's AutomationInput rules, checked here so a bad form never reaches the server.

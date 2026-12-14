@@ -43,7 +43,7 @@ const WEEKLY_RESET_PATTERN =
 const DAILY_ABOVE_WEEKLY = "The daily limit cannot be above the weekly limit.";
 
 const TURN_ON =
-  "This turns on models for every member. Until the D7 decision is recorded, at most 5 users get a key; the 6th sees seat_limit_pending_d7.";
+  "This turns on models for every member. While the 5-user seat limit is on (server setting OCW_D7_DECISION), a 6th user gets no key.";
 const RESET_WARNING =
   "Changing the weekly reset resets every user's spent budget window now. Continue?";
 const ROTATE_PENDING =
@@ -63,7 +63,6 @@ const KEY_ACTIONS = {
 };
 
 const TEXT: Record<string, string> = {
-  models_not_configured: "Models are not configured on this server",
   upstream_unavailable: "The budget service is not answering",
   no_model_key: "This user has no key yet",
   budget_not_configured:
