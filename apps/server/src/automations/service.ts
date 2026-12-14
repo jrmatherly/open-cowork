@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { V1CronJob, V1Job } from "@kubernetes/client-node";
-import type { Config, Db, Tx } from "@open-cowork/core";
+import { type Config, type Db, type Tx, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
@@ -273,11 +273,19 @@ export class AutomationService {
     const { db, cluster } = this.deps;
     return withAutomationLock(id, async () => {
       const a = await this.row(id);
-      await revokeWorkloadTokens(
-        db,
-        { kind: "automation", subjectRef: id },
-        new Date(this.deps.now()),
-      );
+      // Disabled first: a failed cluster delete keeps the row for a retry, and the background loops never re-mint a disabled row.
+      await withTx(db, async (trx) => {
+        await revokeWorkloadTokens(
+          trx,
+          { kind: "automation", subjectRef: id },
+          new Date(this.deps.now()),
+        );
+        await trx
+          .updateTable("app.automations")
+          .set({ enabled: false })
+          .where("id", "=", id)
+          .execute();
+      });
       let failed: { e: unknown } | undefined;
       try {
         for (const j of await cluster.listJobs(id))

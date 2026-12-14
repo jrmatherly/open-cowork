@@ -7,6 +7,11 @@ import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
 import { FakeAutomationCluster, forEachServerEngine } from "../testing/kit.js";
+import {
+  type ReconcileDeps,
+  reconcileAutomations,
+  rotateDueTokens,
+} from "./reconcile.js";
 import { objectName } from "./render.js";
 import type { AutomationInput } from "./schema.js";
 import { type Actor, AutomationService } from "./service.js";
@@ -656,6 +661,34 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
       .where("id", "=", tokenId)
       .executeTakeFirstOrThrow();
     expect(t.revoked_at).not.toBeNull();
+  });
+
+  test("a remove whose cluster delete fails leaves the row disabled, and reconcile and rotation mint no token", async () => {
+    const { id } = await svc.create(input(), admin);
+    cluster.deleteAll = async () => {
+      throw new Error("apiserver down");
+    };
+    await expect(svc.remove(id, admin)).rejects.toThrow("apiserver down");
+    expect((await rowOf(id)).enabled).toBe(false);
+    const deps: ReconcileDeps = {
+      db,
+      config: { ...base, automations: testAutomationsConfig },
+      log: () => {},
+      now: clock.now,
+      automations: { service: svc, cluster },
+      models: { keys, offeredModels: async () => offered },
+    };
+    const before = await tokenCount();
+    await rotateDueTokens(deps);
+    await reconcileAutomations(deps);
+    expect(await tokenCount()).toBe(before);
+    const live = await db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select("id")
+      .where("revoked_at", "is", null)
+      .execute();
+    expect(live).toEqual([]);
+    expect(cluster.cronJobs.get(await nameOf(id))?.spec?.suspend).toBe(true);
   });
 
   test("objectName matches the stored cronjob_name", async () => {

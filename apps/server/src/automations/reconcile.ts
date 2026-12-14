@@ -115,6 +115,8 @@ export function reconcileOne(
       .executeTakeFirst();
     if (cur === undefined) return "unchanged";
     const d = await decide(deps, cur, offered, ensure);
+    // A disabled row's CronJob is suspended, so it needs no token; a failed remove relies on this.
+    const key = cur.enabled ? d.key : null;
     // Before the apply: a cluster outage must not keep the tokens live, and with no key the Job has nothing to lose.
     if (d.status === "suspended_no_key")
       await revokeWorkloadTokens(
@@ -124,8 +126,8 @@ export function reconcileOne(
       );
     const wrote =
       d.status === cur.status && d.reason === cur.status_reason
-        ? await deps.automations.service.applyLocked(cur, d.key, force)
-        : await setAndApply(deps, cur, d.status, d.reason, d.key, force);
+        ? await deps.automations.service.applyLocked(cur, key, force)
+        : await setAndApply(deps, cur, d.status, d.reason, key, force);
     if (d.status !== cur.status)
       return d.status === "ok" ? "resumed" : "suspended";
     return wrote ? "applied" : "unchanged";
@@ -144,6 +146,7 @@ export async function rotateDueTokens(
     .selectFrom("app.automations as a")
     .leftJoin("app.mcp_tokens as t", "t.id", "a.mcp_token_id")
     .selectAll("a")
+    .where("a.enabled", "=", true)
     .where((eb) =>
       eb.or([
         eb("t.id", "is", null),
