@@ -74,6 +74,39 @@ jobs:
       - run: zizmor --offline .github/workflows
       - run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
+  # new code: the copied client contract against the desktop's MIT client source, from a sparse clone
+  # of its apps and packages only. OPENWORK_TAG and OPENWORK_COMMIT move with client-paths.mjs REVISION
+  # and drift.mjs PINNED.
+  contract-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      OPENWORK_TAG: v0.18.79
+      OPENWORK_COMMIT: 06b12b4e7d54f434e443ac61c998729b5784a846
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm # zizmor: ignore[cache-poisoning]
+      # A local tag ref, because client-paths.mjs runs git grep and git rev-parse at the tag.
+      - name: Sparse clone of the OpenWork client
+        run: |
+          git init -q "$RUNNER_TEMP/ow"
+          cd "$RUNNER_TEMP/ow"
+          git remote add origin https://github.com/different-ai/openwork.git
+          git sparse-checkout set --no-cone /apps/app/ /apps/desktop/ /apps/server/ /packages/
+          git fetch -q --depth 1 --filter=blob:none origin "refs/tags/$OPENWORK_TAG:refs/tags/$OPENWORK_TAG"
+          git checkout -q "$OPENWORK_TAG"
+          test "$(git rev-parse "$OPENWORK_TAG^{commit}")" = "$OPENWORK_COMMIT"
+      - run: pnpm install --frozen-lockfile
+      - run: OPENWORK_SRC="$RUNNER_TEMP/ow" OPENWORK_GIT="$RUNNER_TEMP/ow" pnpm --filter @open-cowork/contract test drift client-paths
+
   # new code: the portal's browser suite; the image waits for it.
   browser:
     needs: check
