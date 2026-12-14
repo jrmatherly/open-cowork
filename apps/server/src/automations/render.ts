@@ -128,20 +128,16 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
                   image: automationsOf(config).image,
                   workingDir: "/work",
                   // `--` keeps a prompt starting with `-` from being read as a flag.
-                  args: [
-                    "run",
-                    "--print-logs",
-                    "--log-level",
-                    "WARN",
-                    "--",
-                    "$(OCW_PROMPT)",
-                  ],
+                  args: ["run", "--print-logs", "--", "$(OCW_PROMPT)"],
                   env: [
                     { name: "HOME", value: "/data" },
                     { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
                     { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
                     // A file the run writes under /work never becomes config.
                     { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+                    // 2.x rejects `--log-level WARN` and 1.x `--log-level warn`; this env works on both.
+                    { name: "OPENCODE_LOG_LEVEL", value: "WARN" },
+                    { name: "OPENCODE_DISABLE_FILEWATCHER", value: "1" },
                   ],
                   // OPENCODE_CONFIG_CONTENT, OCW_PROMPT, TOKEN and COWORK_MCP_TOKEN.
                   envFrom: [{ secretRef: { name: objectName(a) } }],

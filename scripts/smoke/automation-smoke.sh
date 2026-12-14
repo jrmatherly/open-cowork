@@ -70,14 +70,14 @@ check() { # <label> <command...>
 }
 # shellcheck disable=SC2329 # called through check
 absent() { ! grep -q "$1" "$log"; }
-# The log strings below are OpenCode's own, as of 1.19.6; re-check them on an OpenCode bump.
+# The log strings below are OpenCode's own, checked on 1.19.6 and 2.5.1; re-check them on an OpenCode bump.
 last_line=$(sed $'s/\e\\[[0-9;]*m//g' "$log" | grep -v '^[[:space:]]*$' | tail -1 || true)
 check "Job succeeded (${status:-no result})" test "${status%% *}" = Complete
 check "runtime gvisor (${runtime:-unknown})" test "$runtime" = gvisor
 check "log ends with DONE" grep -Eq '^[[:space:]]*DONE\.?[[:space:]]*$' <<<"$last_line"
 check "no ocw_ in log" absent 'ocw_'
 check "no failed MCP server" absent 'status=failed'
-check "no failed plugin install" absent 'background dependency install failed'
+check "no cancelled input request" absent 'Cancelled a request for input'
 
 # kubectl top columns: POD CONTAINER CPU(m) MEMORY(Mi)
 if [[ -s "$out/top.txt" ]]; then

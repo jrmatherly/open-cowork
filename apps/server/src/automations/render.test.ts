@@ -90,19 +90,14 @@ test("cronjob is hardened and forbids overlap", () => {
     capabilities: { drop: ["ALL"] },
   });
   expect(c?.workingDir).toBe("/work");
-  expect(c?.args).toEqual([
-    "run",
-    "--print-logs",
-    "--log-level",
-    "WARN",
-    "--",
-    "$(OCW_PROMPT)",
-  ]);
+  expect(c?.args).toEqual(["run", "--print-logs", "--", "$(OCW_PROMPT)"]);
   expect(c?.env).toEqual([
     { name: "HOME", value: "/data" },
     { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
     { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
     { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+    { name: "OPENCODE_LOG_LEVEL", value: "WARN" },
+    { name: "OPENCODE_DISABLE_FILEWATCHER", value: "1" },
   ]);
   expect(c?.envFrom).toEqual([{ secretRef: { name: objectName(row()) } }]);
   expect(pod?.volumes).toEqual([
