@@ -1,9 +1,9 @@
 // Copied from AI-OS-MultiUser apps/web/src/pages/Shell.tsx @ ff1417a8 (adapted).
 // Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router";
 import { ApiError, api, post } from "../api/client";
-import { type AdminMe, MeContext, nav as navigate } from "../api/me";
+import { type AdminMe, MeContext, nav as navigate, signInUrl } from "../api/me";
 
 // new code: the states of the /api/admin/me check.
 const SIGN_IN_AT = "ocw-admin-sign-in-at";
@@ -33,8 +33,19 @@ export function Shell({
   const location = useLocation();
   const [state, setState] = useState<MeState>({ kind: "loading" });
   const [signOutFailed, setSignOutFailed] = useState(false);
+  // new code: a ref, so Back or Forward after sign-out cannot sign the admin back in.
+  const signedOut = useRef(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const signedOutMessage = useRef<HTMLParagraphElement>(null);
+  // new code: the signed-out page takes focus and the plain title.
+  useEffect(() => {
+    if (state.kind !== "signedOut") return;
+    document.title = PRODUCT;
+    signedOutMessage.current?.focus();
+  }, [state.kind]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: location.key is the trigger; the pathname is read only for the title and sign-in.
   useEffect(() => {
+    if (signedOut.current) return;
     // new code: the page's label in the tab title.
     const label = pages.find(([path]) => path === location.pathname)?.[1];
     document.title = label === undefined ? PRODUCT : `${label} · ${PRODUCT}`;
@@ -89,13 +100,11 @@ export function Shell({
   if (state.kind === "signedOut") {
     return (
       <main className="narrow">
-        <p role="status">
+        <p role="status" tabIndex={-1} ref={signedOutMessage}>
           You are signed out of {PRODUCT}. Your organization sign-in may still
           be active, so signing in again can be immediate.
         </p>
-        <a href={`/auth/sign-in?next=${encodeURIComponent(location.pathname)}`}>
-          Sign in
-        </a>
+        <a href={signInUrl(location.pathname)}>Sign in</a>
       </main>
     );
   }
@@ -122,11 +131,19 @@ export function Shell({
           <p>Signed in as {state.me.user.email}</p>
           <button
             type="button"
+            disabled={signingOut}
             onClick={() => {
               setSignOutFailed(false);
+              setSigningOut(true);
               post("/api/auth/sign-out", {}).then(
-                () => setState({ kind: "signedOut" }),
-                () => setSignOutFailed(true),
+                () => {
+                  signedOut.current = true;
+                  setState({ kind: "signedOut" });
+                },
+                () => {
+                  setSigningOut(false);
+                  setSignOutFailed(true);
+                },
               );
             }}
           >

@@ -221,8 +221,55 @@ it("Sign out posts once and shows the signed-out page", async () => {
   expect(container.querySelector("main")?.textContent).toContain(
     "You are signed out of Open CoWork admin. Your organization sign-in may still be active, so signing in again can be immediate.",
   );
-  expect(container.querySelector("main a")?.textContent).toBe("Sign in");
+  const signIn = container.querySelector("main a");
+  expect(signIn?.textContent).toBe("Sign in");
+  expect(signIn?.getAttribute("href")).toBe(
+    "/auth/sign-in?next=%2Fadmin%2Faudit",
+  );
   expect(navLinks(container)).toEqual([]);
+  expect(document.activeElement).toBe(
+    container.querySelector('main [role="status"]'),
+  );
+  expect(document.title).toBe("Open CoWork admin");
+});
+
+it("navigating after sign-out stays signed out", async () => {
+  const go = vi.spyOn(nav, "signIn").mockImplementation(() => {});
+  let signedIn = true;
+  serve({
+    "GET /api/admin/me": () => (signedIn ? ME : refuse(401, "unauthorized")),
+    "POST /api/auth/sign-out": () => {
+      signedIn = false;
+      return { success: true };
+    },
+  });
+  const { container, router } = await at("/admin/audit");
+  await act(async () => button(container, "Sign out").click());
+  await act(async () => {
+    await router.navigate("/admin/usage");
+  });
+  expect(go).not.toHaveBeenCalled();
+  expect(container.querySelector("main")?.textContent).toContain(
+    "You are signed out",
+  );
+});
+
+it("Sign out is disabled while the request is in flight", async () => {
+  let finish = (_: unknown) => {};
+  serve({
+    "GET /api/admin/me": ME,
+    "POST /api/auth/sign-out": () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  const { container } = await at("/admin/nope");
+  await act(async () => button(container, "Sign out").click());
+  expect(button(container, "Sign out").disabled).toBe(true);
+  await act(async () => finish({ success: true }));
+  expect(container.querySelector("main")?.textContent).toContain(
+    "You are signed out",
+  );
 });
 
 it("a failed sign-out says so", async () => {

@@ -16,9 +16,13 @@ export function useMe(): AdminMe {
   return me;
 }
 
+/** The organization sign-in, returning to `next`. */
+export const signInUrl = (next: string) =>
+  `/auth/sign-in?next=${encodeURIComponent(next)}`;
+
 // An object, so a test can spy on the navigation instead of leaving jsdom.
 export const nav = {
   signIn(next: string): void {
-    window.location.assign(`/auth/sign-in?next=${encodeURIComponent(next)}`);
+    window.location.assign(signInUrl(next));
   },
 };
