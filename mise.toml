@@ -7,12 +7,14 @@ lefthook = "2.3.2"
 # Workflow linters; lefthook runs both on .github/workflows changes.
 actionlint = "1.7.12"
 zizmor = "1.33.1"
-# The CLI the server is checked against (the workspace image pins the same); run it
-# through scripts/opencode-clean.sh, never bare: see that script.
-opencode = "1.19.6"
+# The 2.x CLI the server's /cli page names as tested; workspace chat and automations
+# run the same version. Run it through scripts/opencode-clean.sh, never bare.
+opencode = "2.5.1"
 
 [env]
-# Guard for a bare `opencode` run here: OpenCode 1.x would migrate the OpenWork
-# desktop's live database (~/.local/share/opencode/opencode.db). Only the database
-# moves; login, config and cache stay shared, so test through scripts/opencode-clean.sh.
+# Guard for a bare `opencode` run here that starts its own server: it would otherwise
+# open the OpenWork desktop's live database (~/.local/share/opencode/opencode.db),
+# which in 2.x also holds the sign-in. A bare run that attaches to a running 2.x
+# service uses that service's database, and config and cache stay shared, so test
+# only through scripts/opencode-clean.sh.
 OPENCODE_DB = "{{config_root}}/.opencode-clean/bare.db"
