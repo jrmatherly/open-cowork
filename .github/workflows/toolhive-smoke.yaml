@@ -30,6 +30,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. Pushes to main and tags each get their
+# own group, so no queued release run is replaced by a later push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   policy:
     runs-on: ubuntu-latest

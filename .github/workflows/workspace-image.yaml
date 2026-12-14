@@ -18,9 +18,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run; main and tag runs still queue per ref.
 concurrency:
   group: workspace-image-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
