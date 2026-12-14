@@ -7,12 +7,14 @@ block() { printf 'Blocked by .claude/hooks/guard.sh: %s\n' "$1" >&2; exit 2; }
 command -v jq >/dev/null || block "jq is required by the guard; install it (brew install jq) and retry"
 
 input=$(cat)
-tool=$(jq -r '.tool_name // empty' <<<"$input")
+tool=$(jq -er '.tool_name' <<<"$input") || block "the hook input has no tool_name jq can read, so the call can't be checked"
 project="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 scratch=$(jq -r '.scratchpad_dir // empty' <<<"$input")
 
 # Rule 1: a path or glob that enters an `ee/` tree. This repo never has one, so any match is a clean-room hit.
-ee_re='(^|/)ee(/|$)'
+# The disk is case-insensitive, so this folder and the 1Password binary match in any case. Known limits of a regex
+# on command text: globs, split quoting, variables and a recursive read of a clone root still get through.
+ee_re='(^|[/{,])[eE][eE]([/},]|$)'
 ee_msg="the clean-room rule forbids anything under ee/ in different-ai/openwork. Use the MIT client (apps/, packages/) or packages/contract instead"
 
 case "$tool" in
@@ -32,9 +34,13 @@ case "$tool" in
     ;;
   Bash)
     cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
-    [[ "$cmd" =~ (^|[[:space:]\"\'=/])ee/ ]] \
-      && block "$ee_msg. To search this repo's own text for 'ee/', use the Grep tool with a path inside the repo"
-    [[ "$cmd" =~ (^|[;&|\(\`[:space:]])op[[:space:]]+(read|inject|run|item[[:space:]]+get|document[[:space:]]+get)([[:space:]]|$) ]] \
+    # ee as a whole path segment, so a bare word in a quoted message blocks too.
+    re_ee_bash='(^|[^[:alnum:]_.-])[eE][eE]([^[:alnum:]_.-]|$)'
+    [[ "$cmd" =~ $re_ee_bash ]] \
+      && block "$ee_msg. The bare word blocks anywhere in a command, prose included: reword it, or to search this repo's own text use the Grep tool with a path inside the repo"
+    flags="([[:space:]]+--[^[:space:]=]+([=[:space:]](\"[^\"]*\"|'[^']*'|[^-[:space:]][^[:space:]]*))?)*"
+    re_op="(^|[;&|(\`[:space:]/\\\"'])[oO][pP][\"']?${flags}[[:space:]]+[\"']?(read|inject|run|(item|document)[\"']?${flags}[[:space:]]+[\"']?get)([^[:alnum:]_-]|\$)"
+    [[ "$cmd" =~ $re_op ]] \
       && block "1Password secret reads are owner-only (Jason runs). Describe the step for the owner instead"
     re_git_force='git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]]+[^;&|]*)?[[:space:]](-f|--force|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'
     [[ "$cmd" =~ $re_git_force ]] \

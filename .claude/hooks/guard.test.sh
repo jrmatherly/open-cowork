@@ -6,10 +6,14 @@ export CLAUDE_PROJECT_DIR="$PWD"
 P="$PWD"
 fail=0
 
+run() {
+  local want=$1 input=$2 got
+  printf '%s' "$input" | .claude/hooks/guard.sh >/dev/null 2>&1; got=$?
+  if [[ $got -ne $want ]]; then echo "FAIL want=$want got=$got $input"; fail=1; fi
+}
 check() {
-  local want=$1 json=$2 got
-  printf '%s' "$json" | .claude/hooks/guard.sh >/dev/null 2>&1; got=$?
-  if [[ $got -ne $want ]]; then echo "FAIL want=$want got=$got $json"; fail=1; fi
+  jq -e . <<<"$2" >/dev/null 2>&1 || { echo "FAIL malformed case JSON: $2"; fail=1; return; }
+  run "$@"
 }
 
 # Clean room
@@ -18,6 +22,21 @@ check 2 '{"tool_name":"Grep","tool_input":{"pattern":"token","path":"/tmp/ow/rep
 check 2 '{"tool_name":"Glob","tool_input":{"pattern":"**/ee/**/*.ts"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"cat /tmp/ow/repo/ee/LICENSE"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"cd /tmp/ow/repo && ls ee/apps"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"ls /tmp/openwork/ee"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git show v0.18.79:ee/x.ts"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"ls {ee,apps}/"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"cat /tmp/ow/repo/EE/LICENSE"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"ls Ee/apps"}}'
+check 2 '{"tool_name":"Read","tool_input":{"file_path":"/tmp/ow/repo/EE/apps/x.ts"}}'
+check 2 '{"tool_name":"Glob","tool_input":{"pattern":"**/Ee/**/*.ts"}}'
+check 2 '{"tool_name":"Glob","tool_input":{"pattern":"**/{ee,apps}/**/*.ts","path":"/tmp/ow/repo"}}'
+check 2 '{"tool_name":"Grep","tool_input":{"pattern":"token","path":"/tmp/ow/repo","glob":"eE/**"}}'
+# A bare ee word blocks even inside a quoted message: the guard can't tell prose from a path argument.
+check 2 '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"skip the ee tree\""}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"fix: see the fee table\""}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"ls ./deep/"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"LANG=et_EE.UTF-8 date"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"echo y | tee x"}}'
 check 0 '{"tool_name":"Read","tool_input":{"file_path":"/tmp/ow/repo/apps/app/src/app/lib/den.ts"}}'
 check 0 '{"tool_name":"Grep","tool_input":{"pattern":"ee/","path":"'"$P"'/docs"}}'
 check 0 '{"tool_name":"Read","tool_input":{"file_path":"'"$P"'/packages/core/src/free/x.ts"}}'
@@ -25,7 +44,29 @@ check 0 '{"tool_name":"Read","tool_input":{"file_path":"'"$P"'/packages/core/src
 check 2 '{"tool_name":"Bash","tool_input":{"command":"op read op://vault/item/field"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"echo x && op item get foo"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"op run -- env"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"/opt/homebrew/bin/op read x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"\"op\" read x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op --account x read y"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op --account \"My Acct\" read x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"\\op read x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op \"read\" x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op '\''read'\'' x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op item --account x get foo"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op document --vault=x get foo"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op \"item\" get foo"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op '\''document'\'' get foo"}}'
+# shellcheck disable=SC2016
+check 2 '{"tool_name":"Bash","tool_input":{"command":"x=$(cat t|op inject)"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"cat t|op inject>out"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"op inject<t.env"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"OP read x"}}'
 check 0 '{"tool_name":"Bash","tool_input":{"command":"pnpm test --filter op"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"op --version"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"op item list"}}'
+# Hook input jq can't parse must block, not pass.
+run 2 'not json'
+run 2 ''
+run 2 '{"tool_input":{"command":"ls"}}'
 # git add -f
 check 2 '{"tool_name":"Bash","tool_input":{"command":"git add -f docs/superpowers/HANDOFF.md"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"git -C . add --force research"}}'
