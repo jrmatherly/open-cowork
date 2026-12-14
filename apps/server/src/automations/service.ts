@@ -50,6 +50,8 @@ export type AutomationView = {
   statusReason: string | null;
   nextRunAt: string | null;
   promptPreview: string;
+  /** False until a create's first apply lands. Nothing resets it, so a later failed apply or an out-of-band CronJob delete leaves it true. */
+  applied: boolean;
 };
 export type AutomationDetail = AutomationView & { prompt: string };
 
@@ -130,7 +132,10 @@ function manualJob(cj: V1CronJob, name: string): V1Job {
   };
 }
 
-type DbRow = AutomationRow & { status_reason: string | null };
+type DbRow = AutomationRow & {
+  status_reason: string | null;
+  rendered_hash: string | null;
+};
 
 const toRow = (r: AutomationRow): AutomationRow => ({
   id: r.id,
@@ -477,7 +482,7 @@ export class AutomationService {
       status: r.status,
       statusReason: r.status_reason,
       nextRunAt:
-        r.enabled && r.status === "ok"
+        r.enabled && r.status === "ok" && r.rendered_hash !== null
           ? (nextRunAt(
               r.cron,
               r.tz,
@@ -485,6 +490,7 @@ export class AutomationService {
             )?.toISOString() ?? null)
           : null,
       promptPreview: r.prompt.slice(0, 200),
+      applied: r.rendered_hash !== null,
     };
   }
 

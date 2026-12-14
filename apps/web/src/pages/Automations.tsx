@@ -27,6 +27,7 @@ type View = {
   status: Status;
   statusReason: string | null;
   nextRunAt: string | null;
+  applied: boolean;
   promptPreview: string;
 };
 type Detail = View & { prompt: string };
@@ -528,7 +529,11 @@ export function Automations() {
                       <td>{a.model}</td>
                       <td>{a.enabled ? "Yes" : "No"}</td>
                       <td>{statusOf(a.status, a.statusReason)}</td>
-                      <td>{when(a.nextRunAt)}</td>
+                      <td>
+                        {a.applied
+                          ? when(a.nextRunAt)
+                          : "Not applied yet; retrying within 10 minutes"}
+                      </td>
                       <td>
                         {rowButton(
                           `${a.enabled ? "Disable" : "Enable"} ${a.name}`,

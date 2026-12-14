@@ -143,6 +143,7 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
       model: MODEL,
       status: "ok",
       promptPreview: "Summarise my inbox",
+      applied: true,
     });
     expect(v.nextRunAt).not.toBeNull();
   });
@@ -640,7 +641,20 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     };
     const v = await svc.create(input(), admin);
     expect(v).toMatchObject({ name: "daily-digest", status: "ok" });
+    expect(v.applied).toBe(false);
+    expect(v.nextRunAt).toBeNull();
     expect((await rowOf(v.id)).rendered_hash).toBeNull();
+    await reconcileAutomations({
+      db,
+      config: { ...base, automations: testAutomationsConfig },
+      log: () => {},
+      now: clock.now,
+      automations: { service: svc, cluster },
+      models: { keys, offeredModels: async () => offered },
+    });
+    const after = await svc.get(v.id);
+    expect(after.applied).toBe(true);
+    expect(after.nextRunAt).not.toBeNull();
   });
 
   test("a failed cluster delete on remove writes an error audit row", async () => {

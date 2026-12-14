@@ -34,6 +34,7 @@ const auto = (over: Record<string, unknown> = {}) => ({
   statusReason: null,
   nextRunAt: "2026-12-11T14:00:00.000Z",
   promptPreview: "Summarise my inbox",
+  applied: true,
   ...over,
 });
 const USERS = {
@@ -101,6 +102,14 @@ it("lists automations with the owner's email and the next run", async () => {
   expect(r.textContent).toContain("bea@x.test");
   expect(r.textContent).toContain("Weekdays at 09:00 (America/New_York)");
   expect(r.textContent).toContain("OK");
+});
+
+it("an automation not applied yet says it is retrying", async () => {
+  page({}, { automations: [auto({ applied: false, nextRunAt: null })] });
+  const c = await at("/admin/automations");
+  expect(row(c, "daily-digest").textContent).toContain(
+    "Not applied yet; retrying within 10 minutes",
+  );
 });
 
 it("the schedule reads in words", async () => {
