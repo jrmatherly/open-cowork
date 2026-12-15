@@ -235,6 +235,17 @@ test("refuses_more_than_16_MiB_inflated", () => {
   );
 });
 
+test("refuses_a_tar_entry_with_a_bad_size_field", () => {
+  // "-1000" once moved the read position by 0 bytes and looped for ever.
+  for (const size of ["-1000", "-2000", "12x", "8"]) {
+    const h = block(`${TOP}/skills/a/SKILL.md`, 0, "0");
+    h.fill(0, 124, 136);
+    h.write(size, 124);
+    const tgz = gzipSync(Buffer.concat([h, Buffer.alloc(2048)]));
+    expect(() => parseSkillArchive(tgz, pin), size).toThrow(SkillArchiveError);
+  }
+});
+
 test("skill_archive_error_names_itself", () => {
   expect(new SkillArchiveError("x").name).toBe("SkillArchiveError");
 });

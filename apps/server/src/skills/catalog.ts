@@ -76,8 +76,12 @@ function readTar(tar: Uint8Array, commit: string): Map<string, Uint8Array> {
   for (let off = 0; off + 512 <= tar.length; ) {
     const h = tar.subarray(off, off + 512);
     if (h.every((b) => b === 0)) break;
-    const size = Number.parseInt(field(h, 124, 12).trim() || "0", 8);
-    if (!Number.isSafeInteger(size) || off + 512 + size > tar.length)
+    // Octal digits only: a negative size would stop the read position advancing.
+    const sizeField = field(h, 124, 12).trim();
+    if (!/^[0-7]*$/.test(sizeField))
+      throw new SkillArchiveError("bad tar size field");
+    const size = Number.parseInt(sizeField || "0", 8);
+    if (off + 512 + size > tar.length)
       throw new SkillArchiveError("truncated tar entry");
     const body = tar.subarray(off + 512, off + 512 + size);
     off += 512 + Math.ceil(size / 512) * 512;
