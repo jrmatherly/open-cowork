@@ -8,6 +8,7 @@ import {
 import type { Hono } from "hono";
 import { beforeAll, expect, test } from "vitest";
 import { AgentService } from "../agents/service.js";
+import { TurnRunner } from "../agents/turns.js";
 import { AutomationService } from "../automations/service.js";
 import type { AppEnv } from "../deps.js";
 import { recordLogin } from "../identity/login.js";
@@ -154,13 +155,19 @@ forEachServerEngine(
         }),
       };
       // Without it the sweep stops at agentsOn's 503 and never reaches an agent handler.
+      const agentDeps = {
+        db,
+        config,
+        now: clock.now,
+        log: () => {},
+        automations: deps.automations,
+      };
       deps.agents = {
-        service: new AgentService({
-          db,
-          config,
-          now: clock.now,
-          log: () => {},
-          automations: deps.automations,
+        service: new AgentService(agentDeps),
+        turns: new TurnRunner({
+          ...agentDeps,
+          keys: models.keys,
+          offered: () => listOfferedModels(deps),
         }),
       };
       await seedProviders(db, config);

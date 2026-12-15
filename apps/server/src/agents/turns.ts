@@ -1,0 +1,449 @@
+import { isDeepStrictEqual } from "node:util";
+import type { V1Job } from "@kubernetes/client-node";
+import { type Db, getValidPublished } from "@open-cowork/core";
+import { ClaimQuotaExceeded } from "../automations/k8s.js";
+import { detailOf } from "../automations/member-view.js";
+import { runView } from "../automations/service.js";
+import { HttpError } from "../http/errors.js";
+import { accessOf } from "../identity/access.js";
+import {
+  type MintedToken,
+  mintWorkloadToken,
+  revokeMcpToken,
+} from "../mcp/tokens.js";
+import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
+import type { LlmKeyService } from "../models/llm-keys.js";
+import { OCW_PROVIDER_ID } from "../models/offered.js";
+import { unless } from "../workspaces/kube.js";
+import { withUserLock } from "../workspaces/lock.js";
+import { type AgentDeps, agentById } from "./service.js";
+import {
+  parseTurnOutput,
+  type ToolCall,
+  type TurnPart,
+} from "./turn-output.js";
+import {
+  renderAgentClaim,
+  renderTurnJob,
+  renderTurnSecret,
+  TURN_DEADLINE_SECONDS,
+  turnJobName,
+} from "./turn-render.js";
+import type { AgentRow, TurnRow } from "./view.js";
+
+export type TurnDeps = AgentDeps & {
+  keys: Pick<LlmKeyService, "ensureKey" | "getActiveKeyPlaintext">;
+  offered: () => Promise<string[]>;
+  /** Task 8 files the completed calls as change requests. */
+  fileRequests?: (
+    agent: AgentRow,
+    turn: TurnRow,
+    calls: ToolCall[],
+  ) => Promise<void>;
+};
+
+/** A turn with no Job past this is lost (the server restarted, or the Job was removed). */
+const GRACE_MS = 60_000;
+/** The Job's own deadline plus room for the pass to see its final condition. */
+const OVERDUE_MS = (TURN_DEADLINE_SECONDS + 120) * 1000;
+const AGENT_LABEL = "open-cowork.dev/agent-id";
+const TURN_LABEL = "open-cowork.dev/turn-id";
+
+/** S5, S15: `turn.error` is never shown, so a refusal the member can act on is the reply. */
+const REFUSALS = {
+  default_model_unset:
+    "I can't reply yet. Ask an administrator to set the default model in Org config.",
+  key_unavailable: "I can't reply right now. Your model key is unavailable.",
+  storage_quota:
+    "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.",
+} as const;
+
+type End = {
+  status?: "succeeded" | "failed";
+  error: string | null;
+  reply?: string | null;
+  parts?: TurnPart[];
+};
+
+const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
+const isUniqueViolation = (e: unknown) =>
+  (e as { code?: unknown } | null)?.code === "23505";
+const partsJson = (p: TurnPart[]) => (p.length ? JSON.stringify(p) : null);
+
+/** Runs each chat turn as one Job on the agent's session; every row write is guarded by `status = 'running'`. */
+export class TurnRunner {
+  constructor(private readonly deps: TurnDeps) {}
+
+  /** The next pass sweeps even with nothing running: true at start (a restart may have left an orphan) and after a failed delete. */
+  #unswept = true;
+
+  #rows() {
+    return this.deps.db.kysely.selectFrom("app.agent_turns").selectAll();
+  }
+
+  async #turn(id: string): Promise<TurnRow | undefined> {
+    return (await this.#rows().where("id", "=", id).executeTakeFirst()) as
+      | TurnRow
+      | undefined;
+  }
+
+  /** Idempotent on (agent, clientMessageId). `started` settles when the background start has; it never rejects. */
+  async send(
+    agent: AgentRow,
+    input: { clientMessageId: string; message: string },
+  ): Promise<{ turn: TurnRow; created: boolean; started: Promise<void> }> {
+    const { db, log } = this.deps;
+    let turn: TurnRow;
+    try {
+      turn = (await db.kysely
+        .insertInto("app.agent_turns")
+        .values({
+          agent_id: agent.id,
+          client_message_id: input.clientMessageId,
+          message: input.message,
+          created_at: new Date(this.deps.now()),
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow()) as TurnRow;
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      // Either the resend's own row, or the one-running index refused a second turn.
+      const again = (await this.#rows()
+        .where("agent_id", "=", agent.id)
+        .where("client_message_id", "=", input.clientMessageId)
+        .executeTakeFirst()) as TurnRow | undefined;
+      if (again === undefined)
+        throw new HttpError(
+          409,
+          "personal_agent_chat_busy",
+          "This agent is still replying.",
+        );
+      return { turn: again, created: false, started: Promise.resolve() };
+    }
+    const started = this.start(turn.id).catch((e: unknown) =>
+      log(`error: agents start ${turn.id} ${errName(e)}`),
+    );
+    return { turn, created: true, started };
+  }
+
+  /** Under the agent's lock; safe to repeat for one turn. `send` calls it once, `pass` again while the turn has no Job and no token. */
+  async start(turnId: string): Promise<void> {
+    const t = await this.#turn(turnId);
+    if (t?.status !== "running") return;
+    // shortcut: a per-process lock (workspaces/lock.ts), so the one-pod precheck is race-free only within one replica; revisit before adding a second.
+    await withUserLock(`agent-turn:${t.agent_id}`, () => this.#start(turnId));
+  }
+
+  async #start(turnId: string): Promise<void> {
+    const { db, config, keys, log } = this.deps;
+    const { cluster } = this.deps.automations;
+    const t = await this.#turn(turnId);
+    if (t?.status !== "running") return;
+    const agent = await agentById(db, t.agent_id);
+    // A send that raced the archive.
+    if (agent === undefined || agent.archived_at !== null) {
+      await this.#end(t.id, { error: "stopped" }, false);
+      return;
+    }
+    const refuse = async (error: keyof typeof REFUSALS) => {
+      await this.#end(t.id, { error, reply: REFUSALS[error] }, false);
+    };
+    const mine = turnJobName(t.id);
+    let minted: MintedToken | undefined;
+    try {
+      // Before any key call, so an owner who lost membership never reaches the seat or budget code.
+      if ((await accessOf(db, config, agent.user_id))?.isMember !== true)
+        return await refuse("key_unavailable");
+      const model = await this.#defaultModel();
+      if (model === null) return await refuse("default_model_unset");
+      let key: string | null = null;
+      try {
+        await keys.ensureKey(agent.user_id);
+        key = await keys.getActiveKeyPlaintext(agent.user_id);
+      } catch (e) {
+        if (!(e instanceof BudgetNotConfigured || e instanceof SeatLimitError))
+          throw e;
+        log(`warn: agents key ${agent.id} ${errName(e)}`);
+      }
+      if (key === null) return await refuse("key_unavailable");
+
+      // One pod per session: a listed Job may still have a pod on the session file, finished or not.
+      const jobs = (await cluster.listTurnJobs()).filter(
+        (j) => j.metadata?.labels?.[AGENT_LABEL] === agent.id,
+      );
+      if (jobs.some((j) => j.metadata?.name === mine)) return;
+      if (jobs.length > 0) {
+        // The one-running index makes any other turn's Job an orphan; `pass` starts this turn again once it is gone.
+        for (const j of jobs)
+          if (j.metadata?.deletionTimestamp === undefined)
+            await this.#deleteJob(j.metadata?.name ?? "");
+        return;
+      }
+
+      try {
+        await cluster.createClaim(renderAgentClaim(agent.id, config));
+      } catch (e) {
+        if (e instanceof ClaimQuotaExceeded)
+          return await refuse("storage_quota");
+        throw e;
+      }
+      const routines = await this.#routines(agent);
+      const now = new Date(this.deps.now());
+      minted = await mintWorkloadToken(
+        db,
+        { kind: "automation", userId: agent.user_id, automationId: agent.id },
+        now,
+      );
+      const r = await db.kysely
+        .updateTable("app.agent_turns")
+        .set({ token_id: minted.tokenId })
+        .where("id", "=", t.id)
+        .where("status", "=", "running")
+        .executeTakeFirst();
+      if (r.numUpdatedRows === 0n) {
+        await revokeMcpToken(db, minted.tokenId, now);
+        return;
+      }
+      const input = {
+        agent: { id: agent.id, name: agent.name, brief: agent.brief },
+        routines,
+        turnId: t.id,
+        message: t.message,
+        model,
+      };
+      await cluster.applySecret(
+        renderTurnSecret(input, config, key, minted.token),
+      );
+      // AlreadyExists is this turn's own Job: the name is the turn's.
+      await unless(409, cluster.createJob(renderTurnJob(input, config)));
+      // A Stop, an archive or an access end that landed outside this lock: nothing else would remove this Job.
+      if ((await this.#turn(t.id))?.status !== "running") {
+        await this.#deleteJob(mine);
+        await revokeMcpToken(db, minted.tokenId, new Date(this.deps.now()));
+      }
+    } catch (e) {
+      log(`error: agents start ${t.id} ${errName(e)}`);
+      if (minted !== undefined)
+        await revokeMcpToken(db, minted.tokenId, new Date(this.deps.now()));
+      await this.#end(t.id, { error: "start_failed", reply: null }, false);
+      // Even when a Stop ended the turn first: a Job created before the throw may have a pod on the session.
+      await this.#deleteJob(mine);
+    }
+  }
+
+  /** D42: the published org model, bare, and only when it is offered. */
+  async #defaultModel(): Promise<string | null> {
+    const { db, config } = this.deps;
+    const published = await getValidPublished(db, config.org.id, {
+      origin: config.publicUrl,
+    });
+    const model = (published?.config as { model?: unknown } | null | undefined)
+      ?.model;
+    const prefix = `${OCW_PROVIDER_ID}/`;
+    if (
+      typeof model !== "string" ||
+      !model.startsWith(prefix) ||
+      model.length === prefix.length
+    )
+      return null;
+    const id = model.slice(prefix.length);
+    return (await this.deps.offered()).includes(id) ? id : null;
+  }
+
+  async #routines(agent: AgentRow) {
+    const now = this.deps.now();
+    return (await this.deps.automations.service.listOwned(agent.user_id))
+      .filter((r) => r.agent_id === agent.id && r.archived_at === null)
+      .flatMap((r) => {
+        const d = detailOf(r, [], now);
+        return d === null
+          ? []
+          : [{ id: r.id, name: r.name, state: d.automation.state }];
+      });
+  }
+
+  /** Every turn-Job delete is Foreground: the Job stays listed until its pod is gone, and a listed Job holds back the agent's next Start. */
+  async #deleteJob(name: string): Promise<void> {
+    try {
+      await this.deps.automations.cluster.deleteJob(name, "Foreground");
+    } catch (e) {
+      this.#unswept = true;
+      throw e;
+    }
+  }
+
+  /**
+   * The one move out of `running`. Returns false when another actor finished the turn first.
+   * Revokes the turn's own token (never the agent's subject: S13), then deletes its Job when `job` is set.
+   */
+  async #end(id: string, end: End, job: boolean): Promise<boolean> {
+    const { db } = this.deps;
+    const now = new Date(this.deps.now());
+    const r = await db.kysely
+      .updateTable("app.agent_turns")
+      .set({
+        status: end.status ?? "failed",
+        error: end.error,
+        ...(end.reply !== undefined && { reply: end.reply }),
+        ...(end.parts !== undefined && { parts: partsJson(end.parts) }),
+        finished_at: now,
+      })
+      .where("id", "=", id)
+      .where("status", "=", "running")
+      .returning("token_id")
+      .executeTakeFirst();
+    if (r === undefined) return false;
+    if (r.token_id !== null) await revokeMcpToken(db, r.token_id, now);
+    if (job) await this.#deleteJob(turnJobName(id));
+    return true;
+  }
+
+  /** One reader pass over every running turn, after deleting orphaned turn Jobs; returns how many turns it finished. No cluster call when none runs and no delete has failed. */
+  async pass(): Promise<number> {
+    const running = () =>
+      this.#rows().where("status", "=", "running").execute() as Promise<
+        TurnRow[]
+      >;
+    if ((await running()).length === 0 && !this.#unswept) return 0;
+    this.#unswept = false;
+    const listed = await this.deps.automations.cluster.listTurnJobs();
+    // Read after the list: a listed Job's turn row existed before it, so a running turn's Job is never taken for an orphan.
+    const turns = await running();
+    const ids = new Set(turns.map((t) => t.id));
+    for (const j of listed) {
+      const turn = j.metadata?.labels?.[TURN_LABEL];
+      if (
+        turn === undefined ||
+        ids.has(turn) ||
+        j.metadata?.deletionTimestamp !== undefined
+      )
+        continue;
+      try {
+        await this.#deleteJob(j.metadata?.name ?? "");
+      } catch (e) {
+        this.deps.log(`error: agents sweep ${turn} ${errName(e)}`);
+      }
+    }
+    const jobs = new Map(listed.map((j) => [j.metadata?.name, j]));
+    let finished = 0;
+    for (const t of turns) {
+      try {
+        if (await this.#read(t, jobs.get(turnJobName(t.id)))) finished++;
+      } catch (e) {
+        this.deps.log(`error: agents pass ${t.id} ${errName(e)}`);
+      }
+    }
+    return finished;
+  }
+
+  async #read(t: TurnRow, job: V1Job | undefined): Promise<boolean> {
+    const { db, fileRequests } = this.deps;
+    const age = this.deps.now() - new Date(t.created_at).getTime();
+    if (job === undefined) {
+      if (age > GRACE_MS)
+        return this.#end(t.id, { error: "job_missing" }, true);
+      // A turn that got its token is never started twice: its prompt would enter the session twice.
+      if (t.token_id === null) await this.start(t.id);
+      return false;
+    }
+    // shortcut: readLog returns the last 500 lines, so a turn with more output loses its earliest text; give turns their own log read if that shows up.
+    const out = parseTurnOutput(
+      await this.deps.automations.cluster.readLog(turnJobName(t.id), 1 << 20),
+    );
+    if (out.reply !== t.reply || !isDeepStrictEqual(out.parts, t.parts ?? []))
+      await db.kysely
+        .updateTable("app.agent_turns")
+        .set({ reply: out.reply, parts: partsJson(out.parts) })
+        .where("id", "=", t.id)
+        .where("status", "=", "running")
+        .execute();
+    if (fileRequests !== undefined) {
+      const agent = await agentById(db, t.agent_id);
+      if (agent !== undefined) await fileRequests(agent, t, out.calls);
+    }
+    const view = runView(job);
+    if (view.status === "running")
+      return age > OVERDUE_MS
+        ? this.#end(t.id, { error: "deadline_exceeded" }, true)
+        : false;
+    const failed = view.status !== "succeeded" || out.error !== null;
+    return this.#end(
+      t.id,
+      {
+        status: failed ? "failed" : "succeeded",
+        error: !failed
+          ? null
+          : (out.error ??
+            (view.status === "deadline_exceeded"
+              ? "deadline_exceeded"
+              : "execution_failed")),
+        reply: out.reply,
+        parts: out.parts,
+      },
+      true,
+    );
+  }
+
+  /** Ends the agent's running turn, if any (S6): failed "stopped", the partial reply kept. Does not take Start's lock. */
+  async stop(agentId: string): Promise<void> {
+    const t = await this.#rows()
+      .where("agent_id", "=", agentId)
+      .where("status", "=", "running")
+      .executeTakeFirst();
+    if (t !== undefined) await this.#end(t.id, { error: "stopped" }, true);
+  }
+
+  /** The newest 50 turns, oldest first. */
+  async thread(agentId: string): Promise<TurnRow[]> {
+    const rows = (await this.#rows()
+      .where("agent_id", "=", agentId)
+      .orderBy("created_at", "desc")
+      .orderBy("id", "desc")
+      .limit(50)
+      .execute()) as TurnRow[];
+    return rows.reverse();
+  }
+}
+
+/** The `accessRevoked` handler: the member's model key and tokens are already revoked; this ends their agents' turns. */
+export function stopTurnsOnAccessEnd(
+  db: Db,
+  turns: TurnRunner,
+  log: (line: string) => void,
+): (userId: string) => Promise<void> {
+  return async function stopAgentTurnsOnAccessEnd(userId) {
+    const agents = await db.kysely
+      .selectFrom("app.personal_agents")
+      .select("id")
+      .where("user_id", "=", userId)
+      .execute();
+    for (const a of agents)
+      try {
+        await turns.stop(a.id);
+      } catch (e) {
+        log(`error: agents access end ${a.id} ${errName(e)}`);
+      }
+  };
+}
+
+/** `pass` every 2 s, never overlapping; returns its stop. */
+export function startAgentLoop(
+  turns: TurnRunner,
+  log: (line: string) => void,
+): () => void {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await turns.pass();
+    } catch (e) {
+      log(`error: agents pass ${errName(e)}`);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), 2_000);
+  timer.unref();
+  return () => clearInterval(timer);
+}

@@ -53,24 +53,36 @@ export type AgentPatch = {
   monthlyBudgetMicros?: number | null;
 };
 
+const agentRows = (db: Db) =>
+  db.kysely
+    .selectFrom("app.personal_agents")
+    .select([
+      "id",
+      "org_id",
+      "user_id",
+      "name",
+      "brief",
+      "tool_policy",
+      "monthly_budget_micros",
+      "archived_at",
+      "created_at",
+      "updated_at",
+    ]);
+
+/** Any owner's agent by id; for the turn runner, which acts with no caller. */
+export async function agentById(
+  db: Db,
+  id: string,
+): Promise<AgentRow | undefined> {
+  const r = await agentRows(db).where("id", "=", id).executeTakeFirst();
+  return r && rowOf(r);
+}
+
 export class AgentService {
   constructor(private readonly deps: AgentDeps) {}
 
   #rows() {
-    return this.deps.db.kysely
-      .selectFrom("app.personal_agents")
-      .select([
-        "id",
-        "org_id",
-        "user_id",
-        "name",
-        "brief",
-        "tool_policy",
-        "monthly_budget_micros",
-        "archived_at",
-        "created_at",
-        "updated_at",
-      ]);
+    return agentRows(this.deps.db);
   }
 
   /** D37: the caller's own agent, archived or not, or 404 not_found. Every agent route calls this first. */

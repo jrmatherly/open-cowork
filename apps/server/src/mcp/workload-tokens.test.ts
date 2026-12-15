@@ -6,6 +6,7 @@ import { introspectionResponse } from "./introspect-route.js";
 import {
   MCP_TOOLS_URL,
   mintWorkloadToken,
+  revokeMcpToken,
   revokeWorkloadTokens,
 } from "./tokens.js";
 
@@ -204,6 +205,27 @@ forEachServerEngine("workload tokens", ({ db, config }) => {
       ),
     ).toBe(1);
     expect(await active(ws.token, at(4000))).toBe(false);
+  });
+
+  test("revokeMcpToken revokes one token and leaves the subject's others live", async () => {
+    const subject = {
+      kind: "automation",
+      userId: U1,
+      automationId: "r1",
+    } as const;
+    const a = await mintWorkloadToken(db, subject, T0);
+    const b = await mintWorkloadToken(db, subject, T0);
+    expect(await revokeMcpToken(db, a.tokenId, at(1000))).toBe(true);
+    expect(await active(a.token, at(2000))).toBe(false);
+    expect(await active(b.token, at(2000))).toBe(true);
+    // Already revoked: nothing changes, and the first revoke time stays.
+    expect(await revokeMcpToken(db, a.tokenId, at(5000))).toBe(false);
+    const row = await db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select("revoked_at")
+      .where("id", "=", a.tokenId)
+      .executeTakeFirstOrThrow();
+    expect(new Date(row.revoked_at as Date).getTime()).toBe(at(1000).getTime());
   });
 
   test("mcp_tools_url_has_no_double_slash", () => {

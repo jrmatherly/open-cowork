@@ -1,5 +1,6 @@
 import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
+import type { TurnPart } from "./turn-output.js";
 
 export type ToolPolicy = {
   connections: Record<string, string>;
@@ -130,4 +131,33 @@ export function agentDetailOf(
     listed: true,
     canShare: false,
   } as const;
+}
+
+export type TurnRow = {
+  id: string;
+  agent_id: string;
+  client_message_id: string;
+  message: string;
+  status: "running" | "succeeded" | "failed";
+  reply: string | null;
+  parts: TurnPart[] | null;
+  error: string | null;
+  token_id: string | null;
+  created_at: Date;
+  finished_at: Date | null;
+};
+
+/** The client's PersonalAgentChatTurn (parsed): its times take only a trailing `Z`; never the token id. */
+export function turnOf(t: TurnRow) {
+  return {
+    id: t.id,
+    clientMessageId: t.client_message_id,
+    message: t.message,
+    status: t.status,
+    reply: t.reply,
+    error: t.error,
+    createdAt: iso(t.created_at),
+    finishedAt: t.finished_at === null ? null : iso(t.finished_at),
+    ...(t.parts?.length ? { parts: t.parts } : {}),
+  };
 }

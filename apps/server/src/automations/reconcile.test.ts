@@ -537,11 +537,15 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     const built = buildDeps(full, db, () => {}, kc);
     expect(built.automations).toBeDefined();
     expect(built.startAutomations).toBeDefined();
+    // C2's agents ride on automations (S2).
+    expect(built.agents?.turns).toBeDefined();
+    expect(built.startAgents).toBeDefined();
     // After P5's key revoke, so the owner already has no key when P8 suspends.
     expect(built.accessRevoked.map((f) => f.name)).toEqual([
       "revokeUpstreamOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
       "suspendAutomationsOnAccessEnd",
+      "stopAgentTurnsOnAccessEnd",
     ]);
     expect(built.models?.events.listenerCount("key-changed")).toBe(1);
 
@@ -549,6 +553,7 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     const outside = buildDeps(full, db, (l) => log.push(l), undefined);
     expect(outside.automations).toBeUndefined();
     expect(outside.startAutomations).toBeUndefined();
+    expect(outside.agents).toBeUndefined();
     expect(log).toContain("automations: no in-cluster Kubernetes config");
     expect(
       buildDeps({ ...full, mcp: undefined }, db, () => {}, kc).automations,

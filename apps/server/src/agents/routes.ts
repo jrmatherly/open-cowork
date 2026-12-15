@@ -98,16 +98,14 @@ const cloudOnly = (target: string | undefined) => {
     );
 };
 
-// S11: Task 6's TurnRunner.stop replaces this.
-const noTurn = async () => {};
-
 /** The desktop's personal agents (D37): each route answers only for the caller's own agents. */
 export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
   const guard = [requireUser(deps), agentsOn(deps)] as const;
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
-  const svc = () => deps.agents!.service;
+  const agents = () => deps.agents!;
+  const svc = () => agents().service;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
   const actor = (c: Context<AppEnv>): Actor => ({
     userId: caller(c),
@@ -140,7 +138,9 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.delete(`${BASE}/:id`, ...guard, async (c) => {
     const a = await svc().owned(c.req.param("id"), caller(c));
     return c.json(
-      await svc().detail(await svc().archive(a.id, actor(c), noTurn)),
+      await svc().detail(
+        await svc().archive(a.id, actor(c), (id) => agents().turns.stop(id)),
+      ),
     );
   });
 

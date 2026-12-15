@@ -23,6 +23,10 @@ export class FakeAutomationCluster implements AutomationCluster {
   /** When set, creating a new claim past this many rejects with `ClaimQuotaExceeded`. */
   claimQuota?: number;
   ops: string[] = [];
+  /** How many read calls (gets, lists, logs) reached the cluster. */
+  reads = 0;
+  /** Runs inside `createJob` before the Job is stored or recorded. */
+  beforeCreateJob?: () => Promise<void>;
   #runs = 0;
 
   async applySecret(s: V1Secret) {
@@ -40,6 +44,7 @@ export class FakeAutomationCluster implements AutomationCluster {
   }
 
   async getCronJob(name: string) {
+    this.reads++;
     return structuredClone(this.cronJobs.get(name)) ?? null;
   }
 
@@ -55,6 +60,7 @@ export class FakeAutomationCluster implements AutomationCluster {
   }
 
   async listManagedCronJobs() {
+    this.reads++;
     return [...this.cronJobs.values()]
       .filter(
         (c) =>
@@ -65,18 +71,21 @@ export class FakeAutomationCluster implements AutomationCluster {
   }
 
   async createJob(j: V1Job) {
+    await this.beforeCreateJob?.();
     this.ops.push(`createJob ${nameOf(j)}`);
     this.jobs.set(nameOf(j), structuredClone(j));
     return structuredClone(j);
   }
 
   async listJobs(automationId: string) {
+    this.reads++;
     return structuredClone(
       [...this.jobs.values()].filter((j) => idOf(j) === automationId),
     );
   }
 
   async listOwnerJobs(userId: string) {
+    this.reads++;
     const owner = ownerLabel(userId);
     return structuredClone(
       [...this.jobs.values()].filter(
@@ -90,10 +99,23 @@ export class FakeAutomationCluster implements AutomationCluster {
     propagationPolicy: "Background" | "Foreground" = "Background",
   ) {
     this.ops.push(`deleteJob ${name} ${propagationPolicy}`);
+    const j = this.jobs.get(name);
+    // A turn Job deleted Foreground stays listed, terminating, until `reap`: its pod may still run.
+    if (
+      propagationPolicy === "Foreground" &&
+      j?.metadata?.labels?.["open-cowork.dev/turn-id"] !== undefined
+    )
+      j.metadata.deletionTimestamp = new Date();
+    else this.jobs.delete(name);
+  }
+
+  /** The garbage collector finishing a Foreground delete: the pod is gone, and so is the Job. */
+  reap(name: string) {
     this.jobs.delete(name);
   }
 
   async readLog(jobName: string, maxBytes: number) {
+    this.reads++;
     return tailBytes(this.logs.get(jobName) ?? "", maxBytes);
   }
 
@@ -117,6 +139,7 @@ export class FakeAutomationCluster implements AutomationCluster {
   }
 
   async listTurnJobs() {
+    this.reads++;
     return structuredClone(
       [...this.jobs.values()].filter(
         (j) => j.metadata?.labels?.["open-cowork.dev/turn-id"] !== undefined,

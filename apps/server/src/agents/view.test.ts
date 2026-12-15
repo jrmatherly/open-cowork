@@ -7,6 +7,8 @@ import {
   agentRevisionDigest,
   agentRevisionId,
   routineSummaryOf,
+  type TurnRow,
+  turnOf,
 } from "./view.js";
 
 const T = new Date("2026-12-15T09:00:00.000Z");
@@ -109,4 +111,69 @@ test("a_routine_summary_has_iso_times", () => {
   const d = agentDetailOf(row(), owner, [s], 0);
   expect(accepts.personalAgentDetail(d)).toBe(true);
   expect(d.routineCount).toBe(1);
+});
+
+const turnRow = (over: Partial<TurnRow> = {}): TurnRow => ({
+  id: "7a1d1c2e-1111-4222-8333-444455556666",
+  agent_id: "6f9d1c2e-1111-4222-8333-444455556666",
+  client_message_id: "c-1",
+  message: "hello",
+  status: "running",
+  reply: null,
+  parts: null,
+  error: null,
+  token_id: "8b1d1c2e-1111-4222-8333-444455556666",
+  created_at: T,
+  finished_at: null,
+  ...over,
+});
+
+test("a_running_turn_maps", () => {
+  const turn = turnOf(turnRow());
+  expect(turn).toMatchObject({ reply: null, finishedAt: null });
+  expect("parts" in turn).toBe(false);
+  expect("token_id" in turn).toBe(false);
+  expect("tokenId" in turn).toBe(false);
+  expect(turnOf(turnRow({ parts: [] }))).not.toHaveProperty("parts");
+  expect(accepts.personalAgentTurn({ turn })).toBe(true);
+});
+
+test("a_finished_turn_has_iso_times_and_parts", () => {
+  const turn = turnOf(
+    turnRow({
+      status: "succeeded",
+      reply: "Done.",
+      parts: [{ type: "text", text: "Done." }],
+      finished_at: new Date(T.getTime() + 5000),
+    }),
+  );
+  expect(turn).toMatchObject({
+    status: "succeeded",
+    reply: "Done.",
+    parts: [{ type: "text", text: "Done." }],
+    createdAt: "2026-12-15T09:00:00.000Z",
+    finishedAt: "2026-12-15T09:00:05.000Z",
+  });
+  expect(accepts.personalAgentTurn({ turn })).toBe(true);
+});
+
+test("turn_times_end_in_z_and_parse", () => {
+  const d = new Date(1765843200000);
+  const turn = turnOf(
+    turnRow({
+      status: "failed",
+      error: "stopped",
+      created_at: d,
+      finished_at: d,
+    }),
+  );
+  expect(turn.createdAt).toBe(d.toISOString());
+  expect(turn.createdAt).toMatch(/\.\d{3}Z$/);
+  expect(turn.finishedAt).toMatch(/\.\d{3}Z$/);
+  expect(accepts.personalAgentTurn({ turn })).toBe(true);
+  expect(accepts.personalAgentStandingChat({ turns: [turn] })).toBe(true);
+  // What pg would give for a timestamp passed through without toISOString.
+  const offset = { ...turn, createdAt: "2026-12-15T09:00:00.000+00:00" };
+  expect(accepts.personalAgentTurn({ turn: offset })).toBe(false);
+  expect(accepts.personalAgentStandingChat({ turns: [offset] })).toBe(false);
 });

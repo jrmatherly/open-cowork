@@ -228,6 +228,21 @@ export async function revokeWorkloadTokens(
   return Number(r.numUpdatedRows);
 }
 
+/** Revokes the one token `tokenId` if it is live; says whether it did. Its subject's other tokens stay live. */
+export async function revokeMcpToken(
+  db: Db | Tx,
+  tokenId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const r = await ("kysely" in db ? db.kysely : db)
+    .updateTable("app.mcp_tokens")
+    .set({ revoked_at: now })
+    .where("id", "=", tokenId)
+    .where("revoked_at", "is", null)
+    .executeTakeFirst();
+  return r.numUpdatedRows > 0n;
+}
+
 /** Revokes every live CLI token of `userId` now; returns how many. Pass the transaction that ends the model key they were minted with. */
 export async function revokeCliTokens(
   db: Db | Tx,

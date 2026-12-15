@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
-import { testAgents } from "../testing/agents.js";
+import { publishModel, testAgents } from "../testing/agents.js";
 import {
   auditCount,
   createDesktopSessionRow,
@@ -30,6 +30,7 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     u2 = await createDesktopSessionRow(db, U2);
   });
   beforeEach(async () => {
+    await db.kysely.deleteFrom("app.org_config_versions").execute();
     await db.kysely.deleteFrom("app.automations").execute();
     await db.kysely.deleteFrom("app.personal_agents").execute();
   });
@@ -262,7 +263,8 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       s.call("PATCH", path, { name: "Late" }),
     ]);
     expect([x.status, y.status]).toEqual([200, 200]);
-    expect(z.status).toBe(409);
+    // The PATCH may win the lock first; either way nothing is written after the archive.
+    expect([200, 409]).toContain(z.status);
     const archives = await db.kysely
       .selectFrom("app.audit_log")
       .select("seq")
@@ -270,7 +272,10 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       .where("target_id", "=", a.agent.id)
       .execute();
     expect(archives).toHaveLength(1);
-    expect((await rows())[0]?.name).toBe("New agent");
+    expect((await rows())[0]?.name).toBe(
+      z.status === 200 ? "Late" : "New agent",
+    );
+    expect((await s.call("PATCH", path, { name: "After" })).status).toBe(409);
   });
 
   test("the_limit_refuses_the_next_create", async () => {
@@ -360,6 +365,13 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         ],
         ["GET", `/v1/personal-agents/${id}/tools`],
         ["GET", `/v1/personal-agents/${id}/memory`],
+        ["GET", `/v1/personal-agents/${id}/standing-chat`],
+        [
+          "POST",
+          `/v1/personal-agents/${id}/standing-chat`,
+          { clientMessageId: "c-1", message: "hi" },
+        ],
+        ["POST", `/v1/personal-agents/${id}/standing-chat/stop`],
       ] as const) {
         const r = await s.call(method, path, body, u2);
         expect([method, path, r.status]).toEqual([method, path, 404]);
@@ -368,6 +380,36 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     }
     expect(await rows()).toEqual(before);
     expect(await auditCount(db)).toBe(audits);
+    expect(
+      await db.kysely.selectFrom("app.agent_turns").selectAll().execute(),
+    ).toEqual([]);
+  });
+
+  test("archiving_stops_the_running_turn", async () => {
+    const s = setup();
+    await publishModel(s.deps, "ocw-llms/m1");
+    const a = await s.create();
+    const r = await s.call(
+      "POST",
+      `/v1/personal-agents/${a.agent.id}/standing-chat`,
+      { clientMessageId: "c-1", message: "hello" },
+    );
+    expect(r.status).toBe(201);
+    const { turn } = await json(r);
+    // The route does not await the start; let it settle.
+    await vi.waitFor(() =>
+      expect(s.cluster.ops).toContain(`createJob turn-${turn.id}`),
+    );
+    expect(
+      (await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`)).status,
+    ).toBe(200);
+    const row = await db.kysely
+      .selectFrom("app.agent_turns")
+      .select(["status", "error"])
+      .where("id", "=", turn.id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ status: "failed", error: "stopped" });
+    expect(s.cluster.ops).toContain(`deleteJob turn-${turn.id} Foreground`);
   });
 
   test("the_stub_answers_match_the_client", async () => {
@@ -417,6 +459,13 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       ],
       ["GET", `/v1/personal-agents/${id}/tools`],
       ["GET", `/v1/personal-agents/${id}/memory`],
+      ["GET", `/v1/personal-agents/${id}/standing-chat`],
+      [
+        "POST",
+        `/v1/personal-agents/${id}/standing-chat`,
+        { clientMessageId: "c-1", message: "hi" },
+      ],
+      ["POST", `/v1/personal-agents/${id}/standing-chat/stop`],
     ] as const;
     for (const [method, path, body] of routes) {
       const r = await s.call(method, path, body);

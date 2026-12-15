@@ -6,6 +6,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { adminRoutes } from "../admin/router.js";
+import { agentChatRoutes } from "../agents/chat-routes.js";
 import { agentRoutes } from "../agents/routes.js";
 import { automationMemberRoutes } from "../automations/member-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -192,6 +193,7 @@ export function createApp(
   app.route("/", automationMemberRoutes(deps));
   // new code: C2's personal agents.
   app.route("/", agentRoutes(deps));
+  app.route("/", agentChatRoutes(deps));
   // new code: P6's OpenCode CLI origin, on the public host only.
   app.route("/", wellknownRoutes(deps));
   // P6: the rest of admin, each behind requireAdmin.

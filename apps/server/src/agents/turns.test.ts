@@ -1,0 +1,971 @@
+import { randomUUID } from "node:crypto";
+import type { V1Job } from "@kubernetes/client-node";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { runView } from "../automations/service.js";
+import { HttpError } from "../http/errors.js";
+import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
+import { publishModel, testAgents } from "../testing/agents.js";
+import { seedUser, U1, U2 } from "../testing/identity.js";
+import { forEachServerEngine } from "../testing/kit.js";
+import { stopTurnsOnAccessEnd, TurnRunner } from "./turns.js";
+
+const DEFAULT_MODEL_REPLY =
+  "I can't reply yet. Ask an administrator to set the default model in Org config.";
+const KEY_REPLY = "I can't reply right now. Your model key is unavailable.";
+const QUOTA_REPLY =
+  "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.";
+
+const text = (t: string) => JSON.stringify({ type: "text", part: { text: t } });
+const tool = (id: string) =>
+  JSON.stringify({
+    type: "tool_use",
+    part: {
+      id,
+      tool: "agent_propose_routine",
+      state: {
+        status: "completed",
+        input: { name: "Morning digest" },
+        output: "Sent to the owner to approve.",
+      },
+    },
+  });
+const errorLine = (m: string) =>
+  JSON.stringify({ type: "error", error: { message: m } });
+
+const conditionOn = (j: V1Job | undefined, type: string, reason?: string) => {
+  if (j === undefined) throw new Error("no such Job");
+  j.status = { conditions: [{ type, status: "True", reason }] };
+};
+
+forEachServerEngine("turn runner", ({ db, config, clock }) => {
+  beforeAll(async () => {
+    await seedUser(db, U1);
+    await seedUser(db, U2);
+  });
+  beforeEach(async () => {
+    await db.kysely.deleteFrom("app.mcp_tokens").execute();
+    await db.kysely.deleteFrom("app.org_config_versions").execute();
+    await db.kysely.deleteFrom("app.automations").execute();
+    await db.kysely.deleteFrom("app.personal_agents").execute();
+  });
+
+  async function setup(o: { model?: string | null; owner?: string } = {}) {
+    const { deps, cluster, models } = testAgents({
+      db,
+      config,
+      now: clock.now,
+    });
+    if (o.model !== null) await publishModel(deps, o.model ?? "ocw-llms/m1");
+    // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
+    const agents = deps.agents!;
+    const newAgent = async (name = "Helper") =>
+      (
+        await agents.service.create(
+          { name, brief: "Sort my inbox." },
+          { userId: o.owner ?? U1 },
+        )
+      ).agent;
+    const agent = await newAgent();
+    const turns = agents.turns;
+    const send = (clientMessageId = "c-1", message = "hello", a = agent) =>
+      turns.send(a, { clientMessageId, message });
+    const row = (id: string) =>
+      db.kysely
+        .selectFrom("app.agent_turns")
+        .selectAll()
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+    const tokens = (a = agent) =>
+      db.kysely
+        .selectFrom("app.mcp_tokens")
+        .select(["id", "client_kind", "subject_ref", "revoked_at"])
+        .where("subject_ref", "=", a.id)
+        .execute();
+    const liveTokens = async (a = agent) =>
+      (await tokens(a)).filter((t) => t.revoked_at === null);
+    const ofAgent = (a = agent) =>
+      [...cluster.jobs.values()].filter(
+        (j) => j.metadata?.labels?.["open-cowork.dev/agent-id"] === a.id,
+      );
+    /** The blocker: never two unfinished turn Jobs (terminating included) for one agent. */
+    const onePod = () =>
+      expect(
+        ofAgent().filter((j) => runView(j).status === "running").length,
+      ).toBeLessThanOrEqual(1);
+    const createdJobs = () =>
+      cluster.ops.filter((x) => x.startsWith("createJob"));
+    return {
+      deps,
+      cluster,
+      models,
+      agent,
+      newAgent,
+      turns,
+      send,
+      row,
+      tokens,
+      liveTokens,
+      ofAgent,
+      onePod,
+      createdJobs,
+    };
+  }
+
+  test("send_creates_a_running_turn_and_starts_a_job", async () => {
+    const s = await setup();
+    const { turn, created, started } = await s.send();
+    expect(created).toBe(true);
+    expect(turn.status).toBe("running");
+    expect(new Date(turn.created_at).getTime()).toBe(clock.now());
+    await started;
+    expect(s.cluster.ops).toEqual([
+      `createClaim agt-${s.agent.id}`,
+      `applySecret agt-${s.agent.id}`,
+      `createJob turn-${turn.id}`,
+    ]);
+    const labels = s.cluster.jobs.get(`turn-${turn.id}`)?.metadata?.labels;
+    expect(labels?.["open-cowork.dev/agent-id"]).toBe(s.agent.id);
+    expect(labels?.["open-cowork.dev/turn-id"]).toBe(turn.id);
+    const live = await s.liveTokens();
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({
+      client_kind: "automation",
+      subject_ref: s.agent.id,
+    });
+    expect((await s.row(turn.id)).token_id).toBe(live[0]?.id);
+  });
+
+  test("a_send_after_stop_waits_for_the_old_job", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    await s.turns.stop(s.agent.id);
+    s.onePod();
+    const b = await s.send("b");
+    await b.started;
+    s.onePod();
+    expect(b.turn.status).toBe("running");
+    expect(s.createdJobs()).not.toContain(`createJob turn-${b.turn.id}`);
+    expect((await s.row(b.turn.id)).token_id).toBeNull();
+    expect(s.ofAgent().map((j) => j.metadata?.name)).toEqual([
+      `turn-${a.turn.id}`,
+    ]);
+    const ops = [...s.cluster.ops];
+    await s.turns.pass();
+    s.onePod();
+    expect(s.cluster.ops).toEqual(ops);
+    expect((await s.row(b.turn.id)).status).toBe("running");
+    s.cluster.reap(`turn-${a.turn.id}`);
+    await s.turns.pass();
+    s.onePod();
+    expect(s.createdJobs()).toContain(`createJob turn-${b.turn.id}`);
+    expect(await s.liveTokens()).toHaveLength(1);
+  });
+
+  test("a_send_after_a_deadline_waits_for_the_old_job", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    clock.advance(1_021_000);
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(a.turn.id)).toMatchObject({
+      status: "failed",
+      error: "deadline_exceeded",
+    });
+    expect(s.cluster.ops.at(-1)).toBe(`deleteJob turn-${a.turn.id} Foreground`);
+    const b = await s.send("b");
+    await b.started;
+    s.onePod();
+    expect(s.createdJobs()).not.toContain(`createJob turn-${b.turn.id}`);
+    s.cluster.reap(`turn-${a.turn.id}`);
+    await s.turns.pass();
+    s.onePod();
+    expect(s.createdJobs()).toContain(`createJob turn-${b.turn.id}`);
+  });
+
+  test("a_send_after_a_missing_job_waits_for_the_late_job", async () => {
+    const s = await setup();
+    // A's start is slow between its token and its Job, so the pass sees no Job past the grace.
+    let reached = () => {};
+    const atCreate = new Promise<void>((r) => {
+      reached = r;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    s.cluster.beforeCreateJob = async () => {
+      reached();
+      await gate;
+    };
+    const a = await s.send("a");
+    await atCreate;
+    clock.advance(61_000);
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(a.turn.id)).toMatchObject({
+      status: "failed",
+      error: "job_missing",
+    });
+    s.cluster.beforeCreateJob = undefined;
+    release();
+    await a.started;
+    // The late Job is deleted by the start that made it, and stays listed until its pod is gone.
+    expect(s.cluster.ops.slice(-2)).toEqual([
+      `createJob turn-${a.turn.id}`,
+      `deleteJob turn-${a.turn.id} Foreground`,
+    ]);
+    expect(await s.liveTokens()).toHaveLength(0);
+    const b = await s.send("b");
+    await b.started;
+    s.onePod();
+    expect(s.createdJobs()).not.toContain(`createJob turn-${b.turn.id}`);
+    s.cluster.reap(`turn-${a.turn.id}`);
+    await s.turns.pass();
+    s.onePod();
+    expect(s.createdJobs()).toContain(`createJob turn-${b.turn.id}`);
+  });
+
+  test("a_waiting_turn_fails_job_missing_when_the_old_job_never_goes", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    await s.turns.stop(s.agent.id);
+    const b = await s.send("b");
+    await b.started;
+    clock.advance(59_000);
+    expect(await s.turns.pass()).toBe(0);
+    expect((await s.row(b.turn.id)).status).toBe("running");
+    clock.advance(2_000);
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(b.turn.id)).toMatchObject({
+      status: "failed",
+      error: "job_missing",
+    });
+    expect(s.createdJobs()).not.toContain(`createJob turn-${b.turn.id}`);
+    s.onePod();
+  });
+
+  test("a_finished_leftover_job_does_not_block_the_next_turn", async () => {
+    const s = await setup();
+    // A Failed condition (a deadline) can still have a terminating pod, so a finished leftover is reaped like any other.
+    for (const condition of ["Complete", "Failed"]) {
+      const a = await s.send(`a-${condition}`);
+      await a.started;
+      const name = `turn-${a.turn.id}`;
+      conditionOn(s.cluster.jobs.get(name), condition);
+      s.cluster.logs.set(name, text("Done."));
+      const spy = vi
+        .spyOn(s.cluster, "deleteJob")
+        .mockRejectedValueOnce(new Error("api down"));
+      // The move commits before the delete fails; the pass logs the error and goes on.
+      await s.turns.pass();
+      expect((await s.row(a.turn.id)).status).not.toBe("running");
+      expect(s.cluster.jobs.has(name)).toBe(true);
+      spy.mockRestore();
+      const b = await s.send(`b-${condition}`);
+      await b.started;
+      s.onePod();
+      expect(s.cluster.ops).toContain(`deleteJob ${name} Foreground`);
+      expect(s.createdJobs()).not.toContain(`createJob turn-${b.turn.id}`);
+      s.cluster.reap(name);
+      await s.turns.pass();
+      s.onePod();
+      expect(s.createdJobs()).toContain(`createJob turn-${b.turn.id}`);
+      await s.turns.stop(s.agent.id);
+      s.cluster.reap(`turn-${b.turn.id}`);
+    }
+  });
+
+  test("a_job_missing_turn_whose_job_lands_during_the_pass_blocks_the_next_send", async () => {
+    const s = await setup();
+    let reached = () => {};
+    const atCreate = new Promise<void>((r) => {
+      reached = r;
+    });
+    let open = () => {};
+    const gate = new Promise<void>((r) => {
+      open = r;
+    });
+    s.cluster.beforeCreateJob = async () => {
+      s.cluster.beforeCreateJob = undefined;
+      reached();
+      await gate;
+    };
+    const b = await s.send("b");
+    await atCreate;
+    clock.advance(61_000);
+    // The pass lists before B's Job exists; B's createJob lands before the pass ends B.
+    const list = s.cluster.listTurnJobs.bind(s.cluster);
+    vi.spyOn(s.cluster, "listTurnJobs").mockImplementationOnce(async () => {
+      const snapshot = await list();
+      open();
+      while (!s.cluster.jobs.has(`turn-${b.turn.id}`))
+        await new Promise((r) => setTimeout(r, 1));
+      return snapshot;
+    });
+    await s.turns.pass();
+    await b.started;
+    expect(await s.row(b.turn.id)).toMatchObject({ error: "job_missing" });
+    expect(s.cluster.ops).not.toContain(
+      `deleteJob turn-${b.turn.id} Background`,
+    );
+    const c = await s.send("c");
+    await c.started;
+    s.onePod();
+    expect(s.createdJobs()).not.toContain(`createJob turn-${c.turn.id}`);
+    s.cluster.reap(`turn-${b.turn.id}`);
+    await s.turns.pass();
+    expect(s.createdJobs()).toContain(`createJob turn-${c.turn.id}`);
+  });
+
+  test("a_stop_whose_delete_throws_leaves_no_running_job", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    const name = `turn-${a.turn.id}`;
+    vi.spyOn(s.cluster, "deleteJob").mockRejectedValueOnce(
+      new Error("apiserver 500"),
+    );
+    await expect(s.turns.stop(s.agent.id)).rejects.toThrow();
+    expect((await s.row(a.turn.id)).status).toBe("failed");
+    // With nothing running, the next pass still deletes the orphan.
+    await s.turns.pass();
+    expect(s.cluster.jobs.get(name)?.metadata?.deletionTimestamp).toBeDefined();
+    const ops = [...s.cluster.ops];
+    expect(await s.turns.pass()).toBe(0);
+    expect(s.cluster.ops).toEqual(ops);
+    const b = await s.send("b");
+    await b.started;
+    s.onePod();
+    expect(s.createdJobs()).not.toContain(`createJob turn-${b.turn.id}`);
+    s.cluster.reap(name);
+    await s.turns.pass();
+    expect(s.createdJobs()).toContain(`createJob turn-${b.turn.id}`);
+  });
+
+  test("a_create_that_lands_then_throws_after_a_stop_leaves_no_job", async () => {
+    const s = await setup();
+    s.cluster.beforeCreateJob = async () => {
+      s.cluster.beforeCreateJob = undefined;
+      await s.turns.stop(s.agent.id);
+    };
+    const create = s.cluster.createJob.bind(s.cluster);
+    vi.spyOn(s.cluster, "createJob").mockImplementationOnce(async (j) => {
+      await create(j);
+      throw new Error("socket hang up");
+    });
+    const a = await s.send("a");
+    await a.started;
+    expect(await s.row(a.turn.id)).toMatchObject({ error: "stopped" });
+    expect(
+      s.cluster.jobs.get(`turn-${a.turn.id}`)?.metadata?.deletionTimestamp,
+    ).toBeDefined();
+    expect(await s.liveTokens()).toEqual([]);
+  });
+
+  test("a_stop_during_start_leaves_no_job", async () => {
+    const s = await setup();
+    s.cluster.beforeCreateJob = async () => {
+      s.cluster.beforeCreateJob = undefined;
+      await s.turns.stop(s.agent.id);
+    };
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+    });
+    expect(s.cluster.ops.slice(-2)).toEqual([
+      `createJob turn-${turn.id}`,
+      `deleteJob turn-${turn.id} Foreground`,
+    ]);
+    expect(await s.liveTokens()).toHaveLength(0);
+    s.cluster.reap(`turn-${turn.id}`);
+    expect(s.ofAgent()).toEqual([]);
+  });
+
+  test("an_archive_during_start_leaves_no_job", async () => {
+    const s = await setup();
+    s.cluster.beforeCreateJob = async () => {
+      s.cluster.beforeCreateJob = undefined;
+      await s.deps.agents?.service.archive(s.agent.id, { userId: U1 }, (id) =>
+        s.turns.stop(id),
+      );
+    };
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+    });
+    expect(s.cluster.ops.slice(-2)).toEqual([
+      `createJob turn-${turn.id}`,
+      `deleteJob turn-${turn.id} Foreground`,
+    ]);
+    expect(await s.liveTokens()).toHaveLength(0);
+    s.cluster.reap(`turn-${turn.id}`);
+    expect(s.ofAgent()).toEqual([]);
+  });
+
+  test("a_send_that_races_an_archive_never_starts", async () => {
+    const s = await setup();
+    const t = await db.kysely
+      .insertInto("app.agent_turns")
+      .values({
+        agent_id: s.agent.id,
+        client_message_id: "c-1",
+        message: "hello",
+        created_at: new Date(clock.now()),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db.kysely
+      .updateTable("app.personal_agents")
+      .set({ archived_at: new Date(clock.now()) })
+      .where("id", "=", s.agent.id)
+      .execute();
+    await s.turns.start(t.id);
+    expect(await s.row(t.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+      reply: null,
+    });
+    expect(s.cluster.ops).toEqual([]);
+    expect(s.cluster.reads).toBe(0);
+  });
+
+  test("finishing_one_turn_keeps_the_next_turns_token", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    const nameA = `turn-${a.turn.id}`;
+    conditionOn(s.cluster.jobs.get(nameA), "Complete");
+    s.cluster.logs.set(nameA, text("Done."));
+    let b: Awaited<ReturnType<typeof s.send>> | undefined;
+    // While this pass reads A's log, A is stopped, its pod goes, and B starts: the pass's late finish of A must not touch B.
+    const readLog = s.cluster.readLog.bind(s.cluster);
+    vi.spyOn(s.cluster, "readLog").mockImplementationOnce(async (n, max) => {
+      await s.turns.stop(s.agent.id);
+      s.cluster.reap(nameA);
+      b = await s.send("b");
+      await b.started;
+      return readLog(n, max);
+    });
+    await s.turns.pass();
+    if (b === undefined) throw new Error("B was not sent");
+    expect((await s.row(a.turn.id)).error).toBe("stopped");
+    expect((await s.row(b.turn.id)).status).toBe("running");
+    await s.turns.pass();
+    const all = await s.tokens();
+    expect(all).toHaveLength(2);
+    const tokenB = (await s.row(b.turn.id)).token_id;
+    const tokenA = (await s.row(a.turn.id)).token_id;
+    expect(all.find((t) => t.id === tokenB)?.revoked_at).toBeNull();
+    expect(all.find((t) => t.id === tokenA)?.revoked_at).not.toBeNull();
+    expect(new Set(all.map((t) => t.subject_ref))).toEqual(
+      new Set([s.agent.id]),
+    );
+  });
+
+  test("a_progress_write_does_not_touch_a_finished_turn", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    const name = `turn-${turn.id}`;
+    s.cluster.logs.set(name, text("partial"));
+    await s.turns.pass();
+    expect((await s.row(turn.id)).reply).toBe("partial");
+    s.cluster.logs.set(name, [text("partial"), text("newer")].join("\n"));
+    const readLog = s.cluster.readLog.bind(s.cluster);
+    vi.spyOn(s.cluster, "readLog").mockImplementationOnce(async (n, max) => {
+      await s.turns.stop(s.agent.id);
+      return readLog(n, max);
+    });
+    await s.turns.pass();
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+      reply: "partial",
+    });
+  });
+
+  test("pass_restarts_a_turn_whose_start_never_ran", async () => {
+    const s = await setup();
+    const t = await db.kysely
+      .insertInto("app.agent_turns")
+      .values({
+        agent_id: s.agent.id,
+        client_message_id: "c-1",
+        message: "hello",
+        created_at: new Date(clock.now() - 10_000),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    expect(await s.turns.pass()).toBe(0);
+    expect(s.createdJobs()).toEqual([`createJob turn-${t.id}`]);
+    await s.turns.start(t.id);
+    await s.turns.start(t.id);
+    expect(s.createdJobs()).toHaveLength(1);
+    expect(await s.liveTokens()).toHaveLength(1);
+  });
+
+  test("send_is_idempotent_on_the_client_message_id", async () => {
+    const s = await setup();
+    const first = await s.send("c-1", "hello");
+    await first.started;
+    const again = await s.send("c-1", "something else");
+    await again.started;
+    expect(again.created).toBe(false);
+    expect(again.turn.id).toBe(first.turn.id);
+    expect(again.turn.message).toBe("hello");
+    expect(s.createdJobs()).toHaveLength(1);
+  });
+
+  test("two_sends_racing", async () => {
+    const s = await setup();
+    const [x, y] = await Promise.all([s.send("c-1"), s.send("c-1")]);
+    await Promise.all([x.started, y.started]);
+    expect(x.turn.id).toBe(y.turn.id);
+    expect([x.created, y.created].sort()).toEqual([false, true]);
+    const rows = await db.kysely
+      .selectFrom("app.agent_turns")
+      .select("id")
+      .where("agent_id", "=", s.agent.id)
+      .execute();
+    expect(rows).toHaveLength(1);
+    expect(s.createdJobs()).toHaveLength(1);
+  });
+
+  test("a_second_message_while_one_runs_is_busy", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    const busy = await s.send("b").catch((e: unknown) => e);
+    expect(busy).toBeInstanceOf(HttpError);
+    expect(busy).toMatchObject({
+      status: 409,
+      code: "personal_agent_chat_busy",
+      message: "This agent is still replying.",
+    });
+    expect(s.createdJobs()).toHaveLength(1);
+    conditionOn(s.cluster.jobs.get(`turn-${a.turn.id}`), "Complete");
+    await s.turns.pass();
+    s.cluster.reap(`turn-${a.turn.id}`);
+    const c = await s.send("c");
+    await c.started;
+    expect(s.createdJobs()).toContain(`createJob turn-${c.turn.id}`);
+  });
+
+  test("no_default_model_fails_the_turn_with_a_readable_reply", async () => {
+    const s = await setup({ model: null });
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "default_model_unset",
+      reply: DEFAULT_MODEL_REPLY,
+    });
+    expect(s.cluster.ops).toEqual([]);
+    expect(s.cluster.reads).toBe(0);
+  });
+
+  test("a_default_model_that_is_not_offered_fails_the_same_way", async () => {
+    const s = await setup({ model: "ocw-llms/m2" });
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "default_model_unset",
+      reply: DEFAULT_MODEL_REPLY,
+    });
+    expect(s.cluster.ops).toEqual([]);
+  });
+
+  test("no_model_key_fails_the_turn", async () => {
+    const s = await setup();
+    s.models.plaintext = null;
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "key_unavailable",
+      reply: KEY_REPLY,
+    });
+    expect(s.cluster.ops).toEqual([]);
+  });
+
+  test("a_refused_key_fails_the_turn_readably", async () => {
+    const s = await setup();
+    for (const [i, refusal] of [
+      new BudgetNotConfigured(),
+      new SeatLimitError(),
+    ].entries()) {
+      s.models.refusal = refusal;
+      const { turn, started } = await s.send(`c-${i}`);
+      await started;
+      expect(await s.row(turn.id)).toMatchObject({
+        status: "failed",
+        error: "key_unavailable",
+        reply: KEY_REPLY,
+      });
+    }
+    expect(s.cluster.ops).toEqual([]);
+    expect(s.cluster.reads).toBe(0);
+  });
+
+  test("a_key_error_that_is_not_a_refusal_is_start_failed", async () => {
+    const s = await setup();
+    s.models.refusal = new Error("database down");
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "start_failed",
+      reply: null,
+    });
+  });
+
+  test("an_owner_who_is_not_a_member_never_reaches_the_key_call", async () => {
+    const outsider = randomUUID();
+    await seedUser(db, outsider, { groups: [] });
+    const s = await setup({ owner: outsider });
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "key_unavailable",
+      reply: KEY_REPLY,
+    });
+    expect(s.models.ensured).toBe(0);
+    expect(s.cluster.ops).toEqual([]);
+  });
+
+  test("a_refused_claim_fails_the_turn_with_a_readable_reply", async () => {
+    const s = await setup();
+    s.cluster.claimQuota = 0;
+    const { turn, started } = await s.send("a");
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "storage_quota",
+      reply: QUOTA_REPLY,
+      token_id: null,
+    });
+    expect(s.cluster.ops.some((x) => x.startsWith("applySecret"))).toBe(false);
+    expect(s.createdJobs()).toEqual([]);
+    expect(await s.tokens()).toEqual([]);
+    s.cluster.claimQuota = undefined;
+    const b = await s.send("b");
+    await b.started;
+    expect(s.createdJobs()).toEqual([`createJob turn-${b.turn.id}`]);
+    // The claim exists now, so the quota no longer refuses this agent.
+    s.cluster.claimQuota = 1;
+    conditionOn(s.cluster.jobs.get(`turn-${b.turn.id}`), "Complete");
+    await s.turns.pass();
+    s.cluster.reap(`turn-${b.turn.id}`);
+    const c = await s.send("c");
+    await c.started;
+    expect(s.createdJobs()).toContain(`createJob turn-${c.turn.id}`);
+  });
+
+  test("a_403_that_is_not_the_quota_is_start_failed", async () => {
+    const s = await setup();
+    vi.spyOn(s.cluster, "createClaim").mockRejectedValueOnce(
+      Object.assign(new Error("forbidden"), { code: 403 }),
+    );
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "start_failed",
+      reply: null,
+    });
+  });
+
+  test("a_start_that_throws_fails_the_turn_and_revokes_the_token", async () => {
+    const s = await setup();
+    vi.spyOn(s.cluster, "applySecret").mockRejectedValueOnce(
+      new Error("api down"),
+    );
+    const a = await s.send("a");
+    await a.started;
+    expect(await s.row(a.turn.id)).toMatchObject({
+      status: "failed",
+      error: "start_failed",
+    });
+    expect(await s.tokens()).toHaveLength(1);
+    expect(await s.liveTokens()).toEqual([]);
+    const b = await s.send("b");
+    await b.started;
+    expect(s.createdJobs()).toEqual([`createJob turn-${b.turn.id}`]);
+  });
+
+  test("pass_copies_progress_into_a_running_turn", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    s.cluster.logs.set(`turn-${turn.id}`, text("Working on it"));
+    expect(await s.turns.pass()).toBe(0);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "running",
+      reply: "Working on it",
+    });
+  });
+
+  test("pass_finishes_a_completed_job", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    const name = `turn-${turn.id}`;
+    conditionOn(s.cluster.jobs.get(name), "Complete");
+    s.cluster.logs.set(
+      name,
+      ["noise", tool("call_1"), text("Sent.")].join("\n"),
+    );
+    clock.advance(5_000);
+    expect(await s.turns.pass()).toBe(1);
+    const r = await s.row(turn.id);
+    expect(r).toMatchObject({
+      status: "succeeded",
+      reply: "Sent.",
+      error: null,
+    });
+    expect(r.parts).toHaveLength(2);
+    expect(new Date(r.finished_at as Date).getTime()).toBe(clock.now());
+    expect(s.cluster.ops.at(-1)).toBe(`deleteJob ${name} Foreground`);
+    expect(await s.liveTokens()).toEqual([]);
+    const ops = [...s.cluster.ops];
+    const reads = s.cluster.reads;
+    expect(await s.turns.pass()).toBe(0);
+    expect(s.cluster.ops).toEqual(ops);
+    expect(s.cluster.reads).toBe(reads);
+  });
+
+  test("pass_fails_a_failed_job_and_keeps_its_text", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    const nameA = `turn-${a.turn.id}`;
+    conditionOn(s.cluster.jobs.get(nameA), "Failed");
+    s.cluster.logs.set(
+      nameA,
+      [text("Half"), errorLine("stub boom")].join("\n"),
+    );
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(a.turn.id)).toMatchObject({
+      status: "failed",
+      error: "stub boom",
+      reply: "Half",
+    });
+    s.cluster.reap(nameA);
+    const b = await s.send("b");
+    await b.started;
+    conditionOn(
+      s.cluster.jobs.get(`turn-${b.turn.id}`),
+      "Failed",
+      "DeadlineExceeded",
+    );
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(b.turn.id)).toMatchObject({
+      status: "failed",
+      error: "deadline_exceeded",
+    });
+    s.cluster.reap(`turn-${b.turn.id}`);
+    const c = await s.send("c");
+    await c.started;
+    conditionOn(s.cluster.jobs.get(`turn-${c.turn.id}`), "Failed");
+    await s.turns.pass();
+    expect((await s.row(c.turn.id)).error).toBe("execution_failed");
+  });
+
+  test("a_completed_job_whose_output_has_an_error_line_is_failed", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    const name = `turn-${turn.id}`;
+    conditionOn(s.cluster.jobs.get(name), "Complete");
+    s.cluster.logs.set(name, errorLine("model refused"));
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "model refused",
+    });
+  });
+
+  test("a_turn_with_no_job_fails_after_the_grace", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    s.cluster.jobs.delete(`turn-${turn.id}`);
+    clock.advance(59_000);
+    expect(await s.turns.pass()).toBe(0);
+    expect((await s.row(turn.id)).status).toBe("running");
+    expect(s.createdJobs()).toHaveLength(1);
+    clock.advance(2_000);
+    expect(await s.turns.pass()).toBe(1);
+    const r = await s.row(turn.id);
+    expect(r).toMatchObject({ status: "failed", error: "job_missing" });
+    expect(new Date(r.finished_at as Date).getTime()).toBe(clock.now());
+    expect(await s.liveTokens()).toEqual([]);
+  });
+
+  test("a_turn_past_its_deadline_fails", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    clock.advance(1_019_000);
+    expect(await s.turns.pass()).toBe(0);
+    clock.advance(2_000);
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "deadline_exceeded",
+    });
+    expect(s.cluster.ops.at(-1)).toBe(`deleteJob turn-${turn.id} Foreground`);
+  });
+
+  test("pass_with_nothing_running_makes_no_cluster_call", async () => {
+    const s = await setup();
+    // The first pass after a start sweeps once, for orphans a restart left.
+    expect(await s.turns.pass()).toBe(0);
+    expect(s.cluster.reads).toBe(1);
+    expect(await s.turns.pass()).toBe(0);
+    expect(s.cluster.ops).toEqual([]);
+    expect(s.cluster.reads).toBe(1);
+  });
+
+  test("the_first_pass_after_a_restart_deletes_an_orphan", async () => {
+    const s = await setup();
+    // A Job an earlier process created and never deleted; no turn row is running.
+    await s.cluster.createJob({
+      metadata: {
+        name: "turn-orphan",
+        labels: {
+          "open-cowork.dev/agent-id": s.agent.id,
+          "open-cowork.dev/turn-id": "00000000-0000-4000-8000-000000000000",
+        },
+      },
+    });
+    const fresh = new TurnRunner({
+      db,
+      config: s.deps.config,
+      now: clock.now,
+      log: () => {},
+      // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
+      automations: s.deps.automations!,
+      keys: s.models.models.keys,
+      offered: async () => ["m1"],
+    });
+    await fresh.pass();
+    expect(s.cluster.ops).toContain("deleteJob turn-orphan Foreground");
+  });
+
+  test("one_bad_turn_does_not_stop_the_pass", async () => {
+    const s = await setup();
+    const other = await s.newAgent("Other");
+    const a = await s.send("a");
+    const b = await s.send("b", "hi", other);
+    await Promise.all([a.started, b.started]);
+    for (const t of [a.turn, b.turn]) {
+      conditionOn(s.cluster.jobs.get(`turn-${t.id}`), "Complete");
+      s.cluster.logs.set(`turn-${t.id}`, text("Done."));
+    }
+    const readLog = s.cluster.readLog.bind(s.cluster);
+    vi.spyOn(s.cluster, "readLog").mockImplementation(async (n, max) => {
+      if (n === `turn-${a.turn.id}`) throw new Error("log gone");
+      return readLog(n, max);
+    });
+    expect(await s.turns.pass()).toBe(1);
+    expect((await s.row(a.turn.id)).status).toBe("running");
+    expect((await s.row(b.turn.id)).status).toBe("succeeded");
+  });
+
+  test("stop_ends_the_running_turn", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    s.cluster.logs.set(`turn-${turn.id}`, text("partial"));
+    await s.turns.pass();
+    await s.turns.stop(s.agent.id);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+      reply: "partial",
+    });
+    expect(s.cluster.ops.at(-1)).toBe(`deleteJob turn-${turn.id} Foreground`);
+    expect(await s.liveTokens()).toEqual([]);
+    const ops = [...s.cluster.ops];
+    await s.turns.stop(s.agent.id);
+    expect(s.cluster.ops).toEqual(ops);
+    conditionOn(s.cluster.jobs.get(`turn-${turn.id}`), "Complete");
+    s.cluster.logs.set(`turn-${turn.id}`, text("finished after all"));
+    await s.turns.pass();
+    expect((await s.row(turn.id)).status).toBe("failed");
+  });
+
+  test("pass_hands_completed_calls_to_fileRequests", async () => {
+    const s = await setup();
+    const fileRequests = vi.fn(async () => {});
+    const turns = new TurnRunner({
+      db,
+      config: s.deps.config,
+      now: clock.now,
+      log: () => {},
+      // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
+      automations: s.deps.automations!,
+      keys: s.models.models.keys,
+      offered: async () => ["m1"],
+      fileRequests,
+    });
+    const { turn, started } = await turns.send(s.agent, {
+      clientMessageId: "c-1",
+      message: "make a routine",
+    });
+    await started;
+    s.cluster.logs.set(
+      `turn-${turn.id}`,
+      [tool("call_1"), text("Sent.")].join("\n"),
+    );
+    await turns.pass();
+    expect(fileRequests).toHaveBeenCalledTimes(1);
+    expect(fileRequests).toHaveBeenCalledWith(
+      expect.objectContaining({ id: s.agent.id }),
+      expect.objectContaining({ id: turn.id }),
+      [
+        {
+          id: "call_1",
+          tool: "agent_propose_routine",
+          input: { name: "Morning digest" },
+        },
+      ],
+    );
+  });
+
+  test("access_end_stops_the_owners_running_turns", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    await stopTurnsOnAccessEnd(db, s.turns, () => {})(U1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+    });
+  });
+
+  test("access_end_stops_every_agent_when_one_stop_throws", async () => {
+    const s = await setup();
+    const other = await s.newAgent("Other");
+    const a = await s.send("a");
+    const b = await s.send("b", "hi", other);
+    await Promise.all([a.started, b.started]);
+    const stop = s.turns.stop.bind(s.turns);
+    vi.spyOn(s.turns, "stop").mockImplementation(async (id) => {
+      if (id === s.agent.id) throw new Error("api down");
+      return stop(id);
+    });
+    const lines: string[] = [];
+    await stopTurnsOnAccessEnd(db, s.turns, (l) => lines.push(l))(U1);
+    expect((await s.row(b.turn.id)).error).toBe("stopped");
+    expect(lines).toEqual([`error: agents access end ${s.agent.id} Error`]);
+  });
+});

@@ -3,6 +3,7 @@
 import type { EventEmitter } from "node:events";
 import type { Config, Db } from "@open-cowork/core";
 import type { AgentService } from "./agents/service.js";
+import type { TurnRunner } from "./agents/turns.js";
 import type { Auth } from "./auth/auth.js";
 import type { AutomationCluster } from "./automations/k8s.js";
 import type { AutomationService } from "./automations/service.js";
@@ -50,7 +51,7 @@ export type ServerDeps = {
   // new code: P8's automations, set only when `config.automations`, `config.mcp` and `models` are and the in-cluster Kubernetes config loads.
   automations?: { service: AutomationService; cluster: AutomationCluster };
   // new code: C2's personal agents, set only where `automations` is (S2).
-  agents?: { service: AgentService };
+  agents?: { service: AgentService; turns: TurnRunner };
   // new code: Phase B's org skills, loaded in the background; empty until a load succeeds.
   skills?: { current(): SkillCatalog };
   // new code: Phase B's check that vMCP serves members our catalog, set only with `config.mcp` and `policyCluster`.

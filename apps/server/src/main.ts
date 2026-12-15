@@ -10,6 +10,12 @@ import {
   loadConfig,
   openDatabase,
 } from "@open-cowork/core";
+import { AgentService } from "./agents/service.js";
+import {
+  startAgentLoop,
+  stopTurnsOnAccessEnd,
+  TurnRunner,
+} from "./agents/turns.js";
 import { createAuth } from "./auth/auth.js";
 import { kubeAutomationCluster } from "./automations/k8s.js";
 import {
@@ -77,6 +83,8 @@ type BuiltDeps = ServerDeps & {
   startReaper?: () => () => Promise<void>;
   // new code: P8's rotation and reconcile loops; returns their stop.
   startAutomations?: () => () => void;
+  // new code: C2's turn reader loop; returns its stop.
+  startAgents?: () => () => void;
 };
 
 /** The deployed wiring. */
@@ -201,6 +209,17 @@ export function buildDeps(
       deps.startAutomations = () => startAutomationLoops(r);
       deps.accessRevoked.push(suspendOnAccessEnd(r));
       models.events.on("key-changed", onAutomationKeyChanged(r));
+      // new code: C2's personal agents ride on automations (S2).
+      const agentDeps = { db, config, now, log, automations };
+      const turns = new TurnRunner({
+        ...agentDeps,
+        keys: models.keys,
+        offered: () => listOfferedModels(deps),
+      });
+      deps.agents = { service: new AgentService(agentDeps), turns };
+      deps.startAgents = () => startAgentLoop(turns, log);
+      // After suspendOnAccessEnd; the model key and tokens are revoked before either runs.
+      deps.accessRevoked.push(stopTurnsOnAccessEnd(db, turns, log));
     }
   }
   return deps;
@@ -311,6 +330,8 @@ export async function run(): Promise<void> {
   const stopReaper = deps.startReaper?.() ?? (async () => {});
   // new code: P8's token rotation and reconcile loops.
   const stopAutomations = deps.startAutomations?.() ?? (() => {});
+  // new code: C2's turn reader loop.
+  const stopAgents = deps.startAgents?.() ?? (() => {});
   // new code: Phase B's skill catalog canary.
   const stopCanary = deps.skillCanary?.start() ?? (() => {});
   const stop = () => {
@@ -323,6 +344,7 @@ export async function run(): Promise<void> {
     stopKeepAlive();
     stopReconciler();
     stopAutomations();
+    stopAgents();
     // new code: the usage drain gets the same grace as the reaper.
     const usageStopped = Promise.race([
       stopUsage(),
