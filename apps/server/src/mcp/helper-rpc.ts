@@ -1,10 +1,12 @@
-// No imports: the built file also runs alone in the ToolHive smoke test's stub.
+// Type-only imports: the built file also runs alone in the ToolHive smoke test's stub.
+import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
 
 /**
- * The stateless JSON-RPC behind vMCP's two composite tools. The stock desktop's
+ * The stateless JSON-RPC behind vMCP's composite tools. The stock desktop's
  * health probe needs the names `search_capabilities` and `execute_capability`;
  * it never calls them. The org's real tools are already listed beside them, so
  * neither tool dispatches anything: each tells the model to call the listed tool.
+ * `get_skill` and `list_skills` answer from the org skill catalog.
  */
 
 export const HELPER_PROTOCOL_VERSIONS = [
@@ -44,10 +46,33 @@ const TOOLS = [
     },
     annotations: READ_ONLY,
   },
+  {
+    name: "get_skill",
+    description:
+      "Read one organization skill's full instructions by name or capability.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "list_skills",
+    description: "List the organization's skills.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: READ_ONLY,
+  },
 ];
 
-const SEARCH_TEXT =
-  "Your organization's tools are already listed on this server. Call them by their listed names; this search has nothing more to add.";
+const EMPTY: SkillCatalog = { revision: null, pluginName: "", skills: [] };
+const SEARCH_HEAD =
+  "Your organization's tools are already listed on this server. Call them by their listed names";
+const SEARCH_TEXT = `${SEARCH_HEAD}; this search has nothing more to add.`;
+const NO_SKILLS = "No organization skills are available on this server.";
+const GET_USAGE = 'get_skill takes {"name": "<skill name>"}.';
+// A skill is asked for as `skill:<name>` or by its `plugin:<id>:<name>` capability; a backend may be named `plugin`.
+const SKILL_NAME = /^(skill:|plugin:[^:]*:)/;
 const USAGE_TEXT =
   'execute_capability takes {"name": "<backend>:<tool>", "arguments": {...}}. Call the listed tool directly instead.';
 const NAME = /^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/;
@@ -70,10 +95,75 @@ function parsed(raw: unknown): { ok: true; value: unknown } | { ok: false } {
   }
 }
 
-function executeCapability(rawArgs: unknown): ToolResult {
+const skillLine = (s: OrgSkill) =>
+  `- ${s.name} (${s.capability}): ${s.description}`;
+
+function skillText(name: string, catalog: SkillCatalog): ToolResult {
+  if (catalog.skills.length === 0) return text(NO_SKILLS, true);
+  const skill = catalog.skills.find(
+    (s) =>
+      name === s.name || name === `skill:${s.name}` || name === s.capability,
+  );
+  return skill === undefined
+    ? text(
+        `No organization skill named "${name}". Call list_skills to see the names.`,
+        true,
+      )
+    : text(skill.markdown);
+}
+
+function getSkill(rawArgs: unknown, catalog: SkillCatalog): ToolResult {
+  const args = parsed(rawArgs);
+  if (!args.ok || !isRecord(args.value) || typeof args.value.name !== "string")
+    return text(GET_USAGE, true);
+  return skillText(args.value.name, catalog);
+}
+
+const listSkills = (catalog: SkillCatalog): ToolResult =>
+  text(
+    catalog.skills.length === 0
+      ? NO_SKILLS
+      : catalog.skills.map(skillLine).join("\n"),
+  );
+
+function searchCapabilities(
+  rawArgs: unknown,
+  catalog: SkillCatalog,
+): ToolResult {
+  if (catalog.skills.length === 0) return text(SEARCH_TEXT);
+  const args = parsed(rawArgs);
+  const query =
+    args.ok && isRecord(args.value) && typeof args.value.query === "string"
+      ? args.value.query
+      : "";
+  // A Go template prints `<no value>` for a parameter the caller left out.
+  const words = (query === "<no value>" ? "" : query)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const hits =
+    words.length === 0
+      ? []
+      : catalog.skills.filter((s) => {
+          const hay = `${s.name} ${s.description}`.toLowerCase();
+          return words.every((w) => hay.includes(w));
+        });
+  const skills =
+    hits.length === 0
+      ? "Organization skills are listed by list_skills."
+      : `Organization skills matching your search:\n${hits.map(skillLine).join("\n")}`;
+  return text(`${SEARCH_HEAD}.\n\n${skills}`);
+}
+
+function executeCapability(
+  rawArgs: unknown,
+  catalog: SkillCatalog,
+): ToolResult {
   const args = parsed(rawArgs);
   if (!args.ok || !isRecord(args.value)) return text(USAGE_TEXT, true);
   const { name } = args.value;
+  if (typeof name === "string" && SKILL_NAME.test(name))
+    return skillText(name, catalog);
   if (typeof name !== "string" || !NAME.test(name)) {
     return text(USAGE_TEXT, true);
   }
@@ -100,7 +190,7 @@ const fail = (
   body: { jsonrpc: "2.0", id, error: { code, message } },
 });
 
-export function helperRpc(body: unknown): Reply {
+export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
   if (
     !isRecord(body) ||
     body.jsonrpc !== "2.0" ||
@@ -126,12 +216,18 @@ export function helperRpc(body: unknown): Reply {
     case "tools/list":
       return ok(id, { tools: TOOLS });
     case "tools/call":
-      if (params.name === "search_capabilities")
-        return ok(id, text(SEARCH_TEXT));
-      if (params.name === "execute_capability") {
-        return ok(id, executeCapability(params.arguments));
+      switch (params.name) {
+        case "search_capabilities":
+          return ok(id, searchCapabilities(params.arguments, catalog));
+        case "execute_capability":
+          return ok(id, executeCapability(params.arguments, catalog));
+        case "get_skill":
+          return ok(id, getSkill(params.arguments, catalog));
+        case "list_skills":
+          return ok(id, listSkills(catalog));
+        default:
+          return fail(id, -32602, "Unknown tool");
       }
-      return fail(id, -32602, "Unknown tool");
     default:
       return fail(id, -32601, "Method not found");
   }

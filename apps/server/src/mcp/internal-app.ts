@@ -18,7 +18,7 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
     } catch {
       body = undefined;
     }
-    const reply = helperRpc(body);
+    const reply = helperRpc(body, deps.skills?.current());
     if (reply.body === null) return c.body(null, reply.status);
     return c.json(reply.body, reply.status);
   });

@@ -1,6 +1,28 @@
 // Serves the real built helper (dist/mcp/helper-rpc.js), so the smoke test exercises Task 10's logic, not a copy.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { helperRpc } from "./helper-rpc.js";
+
+// A full OrgSkill by hand: the ConfigMap ships only these two files, so catalog.js is not here to import.
+const markdown =
+  "---\nname: smoke-skill\ndescription: The smoke test's skill.\n---\nSMOKE-SKILL-BODY\n";
+const bytes = Buffer.from(markdown, "utf8");
+const CATALOG = {
+  revision: "smoke",
+  pluginName: "Org skills",
+  skills: [
+    {
+      name: "smoke-skill",
+      capability: "plugin:org-skills:smoke-skill",
+      url: "skill://smoke-skill/SKILL.md",
+      description: "The smoke test's skill.",
+      markdown,
+      digest: createHash("sha256").update(bytes).digest("hex"),
+      size: bytes.length,
+      files: [],
+    },
+  ],
+};
 
 createServer((req, res) => {
   if (req.url !== "/mcp/helper") {
@@ -22,7 +44,7 @@ createServer((req, res) => {
     } catch {
       body = undefined;
     }
-    const reply = helperRpc(body);
+    const reply = helperRpc(body, CATALOG);
     res.writeHead(
       reply.status,
       reply.body === null ? {} : { "content-type": "application/json" },

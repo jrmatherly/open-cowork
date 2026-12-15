@@ -482,6 +482,43 @@ try {
       : `search_capabilities ${se.r.status} ${se.r.text.slice(0, 200)}`;
   });
 
+  await check("skill_composites", async () => {
+    const s = await opened(AGENT, "t-allow");
+    // vMCP wraps a composite's text as JSON ({"text": ...}, spike S8), so the needle is matched in the unwrapped text.
+    const composite = async (name: string, args: unknown) => {
+      const { r, body } = await s.call("tools/call", { name, arguments: args });
+      const result = body?.result as
+        | { content?: { text?: string }[]; isError?: boolean }
+        | undefined;
+      const raw = (result?.content ?? []).map((c) => c.text ?? "").join("\n");
+      let text = raw;
+      try {
+        const inner = JSON.parse(raw) as { text?: unknown };
+        if (typeof inner?.text === "string") text = inner.text;
+      } catch {}
+      console.log(`  ${name}: ${r.status} ${raw.slice(0, 200)}`);
+      return { ok: r.status === 200 && result?.isError !== true, text };
+    };
+    for (const [name, args, needle] of [
+      [
+        "get_skill",
+        { name: "plugin:org-skills:smoke-skill" },
+        "SMOKE-SKILL-BODY",
+      ],
+      [
+        "execute_capability",
+        { name: "skill:smoke-skill", arguments: {} },
+        "SMOKE-SKILL-BODY",
+      ],
+      ["list_skills", {}, "- smoke-skill (plugin:org-skills:smoke-skill)"],
+    ] as const) {
+      const got = await composite(name, args);
+      if (!got.ok || !got.text.includes(needle))
+        return `${name}: ok=${got.ok} ${got.text.slice(0, 200)}`;
+    }
+    return true;
+  });
+
   // --- The resources spike (Phase B Task 2). FIXTURE is live here; S3 adds the skill permit, S1/S4/S5 run under it. ---
 
   const readUri = async (s: Session, uri: string, meta?: unknown) => {
@@ -636,7 +673,10 @@ try {
   await check("t-deny", async () => {
     const s = await opened(AGENT, "t-deny");
     const names = await s.toolNames();
-    if (names.sort().join(",") !== "execute_capability,search_capabilities")
+    if (
+      names.sort().join(",") !==
+      "execute_capability,get_skill,list_skills,search_capabilities"
+    )
       return `tools ${names.join(",")}`;
     const call = await http(
       "POST",

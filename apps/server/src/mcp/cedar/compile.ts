@@ -23,9 +23,11 @@ export class GrantError extends Error {
   }
 }
 
-/** vMCP's two composite tools (Task 3). They have no Backend parent, so only their own permits cover them. */
+/** vMCP's composite tools, sorted. They have no Backend parent, so only their own permits cover them. */
 export const COMPOSITE_TOOLS = [
   "execute_capability",
+  "get_skill",
+  "list_skills",
   "search_capabilities",
 ] as const;
 export const AUTOMATION_GUARDRAIL_ID = "automation-guardrail";

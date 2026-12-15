@@ -122,7 +122,7 @@ export async function dryRunAsUser(
     throw new HttpError(
       400,
       "invalid_input",
-      "backend is null exactly for search_capabilities and execute_capability",
+      `backend is null exactly for ${COMPOSITE_TOOLS.join(", ")}`,
     );
   }
   const user = await db.kysely

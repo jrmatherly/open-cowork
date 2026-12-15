@@ -148,7 +148,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const r = await row(version);
     expect(r.status).toBe("applied");
     expect(r.applied_at).not.toBeNull();
-    expect(cluster.bodies[0]?.policies).toHaveLength(5);
+    expect(cluster.bodies[0]?.policies).toHaveLength(7);
   });
 
   test("apply_rolls_back_when_vmcp_rollout_fails", async () => {

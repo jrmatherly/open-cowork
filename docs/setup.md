@@ -130,7 +130,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_STORAGE` | No | `10Gi` | Size of a new workspace's volume (`Mi`, `Gi` or `Ti`). |
 | `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
 | `WORKSPACE_CONNECT_FENCE` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds a `connect-src` policy to workspace pages. With PostHog set, its host must then be an `https` URL whose host is a plain DNS name, with an optional port. |
-| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. |
+| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools (see [Desktop users](#desktop-users)). |
 | `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
 
 ### Automations
@@ -160,4 +160,10 @@ The server logs a line at startup for a feature that is configured but cannot ru
 
 People in the organization install the OpenWork desktop app and point it at `PUBLIC_URL`. On a Mac, `scripts/install-macos.sh` does both; its header lists the variables for an unattended run.
 
-Connectors are enabled in the admin portal. Organization skills come from `WORKSPACE_SKILLS_REPO` and are available in workspaces, not in the desktop app. In the desktop, "Add connector" answers with a message that says where connectors are managed.
+Connectors are enabled in the admin portal. In the desktop, "Add connector" answers with a message that says where connectors are managed.
+
+Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMIT`. Workspaces fetch them at start, and the desktop agent reads the same pinned skills through the organization's cloud tools (`list_skills` and `get_skill`). Three limits apply:
+
+- The repository must be on a host that serves `<repo>/archive/<commit>.tar.gz`, such as GitHub or Gitea. GitLab is not supported.
+- The server pod must reach that host on port 443, and also the download host the archive URL redirects to.
+- Desktops get the skills only when workspaces are enabled, because the pin is part of the workspace settings.

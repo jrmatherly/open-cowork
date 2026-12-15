@@ -192,8 +192,10 @@ spec:
     policies:
       - '@id("default-deny-anchor") permit(principal, action, resource) when { false };'
       - '@id("composite-execute_capability") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"execute_capability");'
+      - '@id("composite-get_skill") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"get_skill");'
+      - '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");'
       - '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");'
-      - '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"search_capabilities" };'
+      - '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };'
     entities_json: "[]"
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
@@ -233,6 +235,23 @@ spec:
                 name: "{{.params.name}}",
                 arguments: "{{json .params.arguments}}",
               }
+      - name: get_skill
+        description: Read one organization skill's full instructions by name or capability.
+        parameters:
+          type: object
+          properties: { name: { type: string } }
+          required: [name]
+        steps:
+          - id: g
+            tool: openwork-helper.get_skill
+            arguments: { name: "{{.params.name}}" }
+      - name: list_skills
+        description: List the organization's skills.
+        parameters: { type: object, properties: {} }
+        steps:
+          - id: l
+            tool: openwork-helper.list_skills
+            arguments: {}
   incomingAuth:
     type: oidc
     oidcConfigRef:

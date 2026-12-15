@@ -1,6 +1,7 @@
 import type { Config } from "@open-cowork/core";
 import { expect, test } from "vitest";
 import { startListeners } from "../main.js";
+import type { SkillCatalog } from "../skills/catalog.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { internalApp } from "./internal-app.js";
 
@@ -30,7 +31,7 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     expect(list.status).toBe(200);
     expect(list.headers.get("content-type")).toMatch(/^application\/json/);
     const body = (await list.json()) as { result: { tools: unknown[] } };
-    expect(body.result.tools).toHaveLength(2);
+    expect(body.result.tools).toHaveLength(4);
     const note = await request(internal(), "POST", "/mcp/helper", {
       host: INTERNAL,
       body: { jsonrpc: "2.0", method: "notifications/initialized" },
@@ -48,6 +49,49 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     });
     expect(other.status).toBe(404);
     expect(await other.json()).toEqual({ error: "not_found" });
+  });
+
+  test("internal_app_answers_get_skill_from_the_catalog", async () => {
+    const markdown = "---\nname: tdd\n---\nTDD-BODY";
+    const catalog: SkillCatalog = {
+      revision: "r1",
+      pluginName: "Org skills",
+      skills: [
+        {
+          name: "tdd",
+          capability: "plugin:org-skills:tdd",
+          url: "skill://tdd/SKILL.md",
+          description: "d",
+          markdown,
+          digest: "0".repeat(64),
+          size: markdown.length,
+          files: [],
+        },
+      ],
+    };
+    const res = await request(
+      internalApp(
+        makeTestDeps(
+          { db, config: withMcp(config) },
+          { skills: { current: () => catalog } },
+        ),
+      ),
+      "POST",
+      "/mcp/helper",
+      {
+        host: INTERNAL,
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_skill", arguments: { name: "tdd" } },
+        },
+      },
+    );
+    const body = (await res.json()) as {
+      result: { content: { text: string }[] };
+    };
+    expect(body.result.content[0]?.text).toBe(markdown);
   });
 
   test("helper_not_on_public_app", async () => {

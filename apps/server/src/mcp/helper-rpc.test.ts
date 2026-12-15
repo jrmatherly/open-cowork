@@ -1,17 +1,45 @@
 import { expect, test } from "vitest";
+import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
 import { HELPER_PROTOCOL_VERSIONS, helperRpc } from "./helper-rpc.js";
 
-// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
-const rpc = (method: string, params?: unknown, id: number | null = 1): any =>
-  helperRpc({
-    jsonrpc: "2.0",
-    ...(id !== null && { id }),
-    method,
-    ...(params !== undefined && { params }),
-  });
+const skill = (name: string, description: string): OrgSkill => ({
+  name,
+  capability: `plugin:org-skills:${name}`,
+  url: `skill://${name}/SKILL.md`,
+  description,
+  markdown: `---\nname: ${name}\n---\n${name.toUpperCase()}-BODY`,
+  digest: "0".repeat(64),
+  size: 1,
+  files: [],
+});
+const CATALOG: SkillCatalog = {
+  revision: "r1",
+  pluginName: "Org skills",
+  skills: [
+    skill("tdd", "Test driven development, red then green."),
+    skill("unslop", "Plain prose without filler."),
+  ],
+};
 
-const call = (name: string, args: unknown) =>
-  rpc("tools/call", { name, arguments: args }).body.result;
+const rpc = (
+  method: string,
+  params?: unknown,
+  id: number | null = 1,
+  catalog?: SkillCatalog,
+  // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+): any =>
+  helperRpc(
+    {
+      jsonrpc: "2.0",
+      ...(id !== null && { id }),
+      method,
+      ...(params !== undefined && { params }),
+    },
+    catalog,
+  );
+
+const call = (name: string, args: unknown, catalog?: SkillCatalog) =>
+  rpc("tools/call", { name, arguments: args }, 1, catalog).body.result;
 
 const text = (result: { content: { type: string; text: string }[] }) =>
   result.content.map((c) => c.text).join("\n");
@@ -51,12 +79,20 @@ test("helper_notification_is_202_empty", () => {
   });
 });
 
-test("helper_lists_two_read_only_tools", () => {
+test("helper_lists_four_read_only_tools", () => {
   const { tools } = rpc("tools/list").body.result;
   expect(tools.map((t: { name: string }) => t.name)).toEqual([
     "search_capabilities",
     "execute_capability",
+    "get_skill",
+    "list_skills",
   ]);
+  expect(tools[2].inputSchema).toEqual({
+    type: "object",
+    properties: { name: { type: "string" } },
+    required: ["name"],
+  });
+  expect(tools[3].inputSchema).toEqual({ type: "object", properties: {} });
   expect(tools[0].inputSchema).toEqual({
     type: "object",
     properties: { query: { type: "string" }, intent: { type: "string" } },
@@ -119,4 +155,95 @@ test("helper_unknown_tool_and_method", () => {
     body: { error: { code: -32600 } },
   });
   expect(helperRpc({ id: 1, method: "tools/list" }).status).toBe(400);
+});
+
+test("get_skill_returns_the_markdown_for_each_name_form", () => {
+  for (const name of ["tdd", "skill:tdd", "plugin:org-skills:tdd"]) {
+    const r = call("get_skill", { name }, CATALOG);
+    expect(r.isError).not.toBe(true);
+    expect(text(r)).toBe(CATALOG.skills[0]?.markdown);
+  }
+  expect(text(call("get_skill", '{"name":"unslop"}', CATALOG))).toBe(
+    CATALOG.skills[1]?.markdown,
+  );
+});
+
+test("get_skill_unknown_name_points_at_list_skills", () => {
+  const r = call("get_skill", { name: "nope" }, CATALOG);
+  expect(r.isError).toBe(true);
+  expect(text(r)).toBe(
+    'No organization skill named "nope". Call list_skills to see the names.',
+  );
+  expect(call("get_skill", {}, CATALOG).isError).toBe(true);
+});
+
+test("get_skill_with_no_catalog_says_none_are_available", () => {
+  const empty = { ...CATALOG, skills: [] };
+  for (const catalog of [undefined, empty]) {
+    const r = call("get_skill", { name: "tdd" }, catalog);
+    expect(r.isError).toBe(true);
+    expect(text(r)).toBe(
+      "No organization skills are available on this server.",
+    );
+  }
+});
+
+test("execute_capability_returns_a_skill_and_keeps_the_tool_answer", () => {
+  for (const name of ["skill:tdd", "plugin:org-skills:tdd"]) {
+    const r = call("execute_capability", { name, arguments: {} }, CATALOG);
+    expect(r.isError).not.toBe(true);
+    expect(text(r)).toBe(CATALOG.skills[0]?.markdown);
+  }
+  const tool = call(
+    "execute_capability",
+    { name: "github:create_issue", arguments: {} },
+    CATALOG,
+  );
+  expect(tool.isError).toBe(true);
+  expect(text(tool)).toContain("github_create_issue");
+  expect(
+    text(
+      call("execute_capability", { name: "plugin:x", arguments: {} }, CATALOG),
+    ),
+  ).toContain("plugin_x");
+});
+
+test("list_skills_names_capability_and_description", () => {
+  const r = call("list_skills", {}, CATALOG);
+  expect(r.isError).not.toBe(true);
+  expect(text(r)).toContain(
+    "- tdd (plugin:org-skills:tdd): Test driven development, red then green.",
+  );
+  expect(text(r)).toContain("- unslop (plugin:org-skills:unslop): ");
+  const none = call("list_skills", {});
+  expect(none.isError).not.toBe(true);
+  expect(text(none)).toBe(
+    "No organization skills are available on this server.",
+  );
+});
+
+test("search_capabilities_with_skills_does_not_say_there_is_nothing_more", () => {
+  const t = text(call("search_capabilities", {}, CATALOG));
+  expect(t).toContain("already listed");
+  expect(t).not.toContain("nothing more to add");
+});
+
+test("search_capabilities_adds_matching_skills", () => {
+  const hit = text(
+    call("search_capabilities", { query: "TEST driven" }, CATALOG),
+  );
+  expect(hit).toContain("Organization skills matching your search:");
+  expect(hit).toContain("- tdd (plugin:org-skills:tdd)");
+  expect(hit).not.toContain("unslop");
+  for (const args of [{ query: "<no value>" }, {}, { query: "zzz" }]) {
+    expect(text(call("search_capabilities", args, CATALOG))).toContain(
+      "Organization skills are listed by list_skills.",
+    );
+  }
+  expect(text(call("search_capabilities", { query: "tdd" }))).toBe(
+    text(call("search_capabilities", {})),
+  );
+  expect(text(call("search_capabilities", {}))).toContain(
+    "nothing more to add",
+  );
 });
