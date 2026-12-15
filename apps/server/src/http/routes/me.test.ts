@@ -205,7 +205,7 @@ forEachServerEngine(
         },
       });
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({});
+      expect(await r.json()).toEqual({ connectEnabled: true });
     });
 
     test("desktop-config serves the published org model as the desktop's default", async () => {
@@ -223,6 +223,7 @@ forEachServerEngine(
         );
       await publishConfig({ model: "ocw-llms/claude-haiku-5-5" });
       expect(await get()).toEqual({
+        connectEnabled: true,
         defaultModel: {
           providerID: "lpr_ocw_llms",
           modelID: "claude-haiku-5-5",
@@ -230,9 +231,9 @@ forEachServerEngine(
         },
       });
       await publishConfig({ model: "ocw-llms/" });
-      expect(await get()).toEqual({});
+      expect(await get()).toEqual({ connectEnabled: true });
       await publishConfig({});
-      expect(await get()).toEqual({});
+      expect(await get()).toEqual({ connectEnabled: true });
     });
 
     test("desktop-config names the pod provider for a workspace session", async () => {
@@ -256,6 +257,7 @@ forEachServerEngine(
         env: { wsOwner: U1 },
       });
       expect(await r.json()).toEqual({
+        connectEnabled: true,
         defaultModel: {
           providerID: "ocw-llms",
           modelID: "claude-haiku-5-5",

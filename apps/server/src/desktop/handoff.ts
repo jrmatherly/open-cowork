@@ -18,6 +18,7 @@ export type ExchangeBody = {
   token: string;
   user: { id: string; email: string; name: string | null };
   organization: { id: string; slug: string; name: string };
+  connectEnabled: boolean;
 };
 
 export function isDesktopScheme(s: string | undefined): s is DesktopScheme {
@@ -131,7 +132,7 @@ export async function exchangeGrant(
       ip,
       result: "ok",
     });
-    return { body: { token, user, organization }, line };
+    return { body: { token, user, organization, connectEnabled: true }, line };
   });
   if (done === null) return null;
   deps.log(done.line);

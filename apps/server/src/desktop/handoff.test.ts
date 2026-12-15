@@ -305,6 +305,7 @@ forEachServerEngine(
       ).json()) as ExchangeBody;
       expect(accepts.exchange(body)).toBe(true);
       expect(body.token).toMatch(/^ocw_s_/);
+      expect(body.connectEnabled).toBe(true);
       expect(body.organization).toEqual({
         id: "org_cowork",
         slug: "cowork",

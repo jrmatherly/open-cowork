@@ -75,6 +75,8 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet.
   app.get("/v1/me/desktop-config", user, async (c) => {
+    // The desktop pushes this to its local server; absent, Connect shows "disabled by organization policy".
+    const connectEnabled = true;
     const row = await getValidPublished(deps.db, config.org.id, {
       origin: config.publicUrl,
     });
@@ -85,10 +87,11 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       !model.startsWith(prefix) ||
       model.length === prefix.length
     )
-      return c.json({});
+      return c.json({ connectEnabled });
     // The desktop keys our provider by its list id; a workspace's pod mounts it as ocw-llms.
     const p = c.var.principal as Principal;
     return c.json({
+      connectEnabled,
       defaultModel: {
         providerID:
           p.via === "workspace" ? OCW_PROVIDER_ID : OCW_DESKTOP_PROVIDER_ID,
