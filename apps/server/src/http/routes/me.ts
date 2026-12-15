@@ -5,6 +5,11 @@ import {
   OCW_DESKTOP_PROVIDER_ID,
   OCW_PROVIDER_ID,
 } from "../../models/offered.js";
+import {
+  EMPTY_CATALOG,
+  SKILL_PLUGIN_ID,
+  SKILL_PLUGIN_NAME,
+} from "../../skills/catalog.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
 
@@ -13,6 +18,9 @@ const text = (raw: unknown, name: string): string | undefined => {
   const v = (raw as Record<string, unknown>)[name];
   return typeof v === "string" && v !== "" ? v : undefined;
 };
+
+// The client's batch size for /v1/resolved-plugins.
+const MAX_PLUGIN_IDS = 100;
 
 /** The signed-in user's identity, orgs and desktop config. */
 export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -111,7 +119,70 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get("/v1/resources/marketplace-capabilities", user, (c) =>
     c.json({ items: [] }),
   );
-  app.get("/v1/me/library", user, (c) => c.json({ items: [] }));
+  // A workspace mounts the same skills natively, and its UI never asks for /v1/resolved-plugins.
+  app.get("/v1/me/library", user, (c) => {
+    const skills = deps.skills?.current().skills ?? [];
+    if (
+      skills.length === 0 ||
+      (c.var.principal as Principal).via === "workspace"
+    )
+      return c.json({ items: [] });
+    return c.json({
+      items: [
+        {
+          type: "plugin",
+          id: SKILL_PLUGIN_ID,
+          name: SKILL_PLUGIN_NAME,
+          description: "Skills your organization published.",
+          componentKinds: ["skill"],
+          componentCount: skills.length,
+          role: "viewer",
+          edges: [],
+        },
+      ],
+    });
+  });
+  // Every requested id is answered: any failures[id], or an id left out, makes the client drop the whole Library.
+  app.get("/v1/resolved-plugins", user, (c) => {
+    const ids = (c.req.query("pluginIds") ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter((id) => id !== "");
+    if (ids.length > MAX_PLUGIN_IDS) {
+      throw new HttpError(
+        400,
+        "invalid_request",
+        `Ask for at most ${MAX_PLUGIN_IDS} plugins at a time`,
+      );
+    }
+    const catalog = deps.skills?.current() ?? EMPTY_CATALOG;
+    const skillItems = catalog.skills.map((s) => ({
+      id: `${SKILL_PLUGIN_ID}:${s.name}`,
+      pluginId: SKILL_PLUGIN_ID,
+      configObjectId: s.name,
+      configObject: {
+        id: s.name,
+        objectType: "skill",
+        title: s.name,
+        description: s.description,
+        currentFileName: "SKILL.md",
+        currentFileExtension: "md",
+        currentRelativePath: `skills/${s.name}/SKILL.md`,
+        status: "active",
+        updatedAt: null,
+        latestVersion: { id: catalog.revision },
+      },
+    }));
+    return c.json({
+      plugins: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          { items: id === SKILL_PLUGIN_ID ? skillItems : [] },
+        ]),
+      ),
+      failures: {},
+    });
+  });
   app.get("/v1/inference-providers/device-share-options", user, (c) =>
     c.json({
       canShare: false,
@@ -127,7 +198,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     throw new HttpError(
       404,
       "feature_disabled",
-      "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures and are available in workspaces. Org plugins aren't available on this server.",
+      "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures. Org plugins can't be created on this server.",
     );
   });
 

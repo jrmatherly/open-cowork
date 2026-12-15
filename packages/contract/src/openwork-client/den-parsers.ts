@@ -1,7 +1,9 @@
 // Copied from different-ai/openwork apps/app/src/app/lib/den.ts @ cd51d80 (verbatim function bodies). Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
+// Blocks added in Phase B were taken at v0.18.79; drift.mjs lists their ranges.
 // Local stubs for the source's imports: DenUser, DenPluginConfigObjectType, DenAssignedMarketplaceCapability,
-// DenMeLibraryPlugin (from ./den-types) and DenOrgGatewayProvider (den.ts:391, from @openwork/types).
+// DenMeLibraryPlugin, DenPluginConfigObjectVersion, DenPluginConfigObject, DenPluginMembership, DenOrgPlugin,
+// DenOrgPluginResolved (from ./den-types) and DenOrgGatewayProvider (den.ts:391, from @openwork/types).
 // new code: local stub for the type den.ts imports from ./den-types.
 type DenUser = {
   id: string;
@@ -198,6 +200,12 @@ type DenOrgGatewayProvider = { id: string; providerId: string; name: string; sou
 type DenPluginConfigObjectType = "skill" | "agent" | "command" | "tool" | "mcp" | "hook" | "context" | "custom" | "workflow";
 type DenAssignedMarketplaceCapability = { configObjectId: string; marketplaceId: string | null; objectType: DenPluginConfigObjectType; pluginId: string };
 type DenMeLibraryPlugin = { id: string; name: string; description: string | null };
+// new code: local stubs, shaped as the parsers below build them, for den-types' plugin types.
+type DenPluginConfigObjectVersion = { id: string; rawSourceText: string | null; normalizedPayloadJson: Record<string, unknown> | null; sourceRevisionRef: string | null; createdAt: string | null };
+export type DenPluginConfigObject = { id: string; objectType: DenPluginConfigObjectType; title: string; description: string | null; currentFileName: string | null; currentFileExtension: string | null; currentRelativePath: string | null; status: string; updatedAt: string | null; latestVersion: DenPluginConfigObjectVersion | null };
+type DenPluginMembership = { id: string; pluginId: string; configObjectId: string; configObject?: DenPluginConfigObject };
+type DenOrgPlugin = { id: string; name: string };
+type DenOrgPluginResolved = { plugin: DenOrgPlugin; memberships: DenPluginMembership[] };
 
 function getDenOrgGatewayProviders(payload: unknown): DenOrgGatewayProvider[] {
   const invalidPayload = () => new DenApiError(
@@ -234,6 +242,61 @@ function parsePluginConfigObjectType(value: unknown): DenPluginConfigObjectType 
     value === "mcp" || value === "hook" || value === "context" || value === "custom" || value === "workflow"
     ? value
     : null;
+}
+
+function parsePluginConfigObjectVersion(value: unknown): DenPluginConfigObjectVersion | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  return {
+    id: value.id,
+    rawSourceText: typeof value.rawSourceText === "string" ? value.rawSourceText : null,
+    normalizedPayloadJson: isRecord(value.normalizedPayloadJson) ? value.normalizedPayloadJson : null,
+    sourceRevisionRef: typeof value.sourceRevisionRef === "string" ? value.sourceRevisionRef : null,
+    createdAt: typeof value.createdAt === "string" ? value.createdAt : null,
+  };
+}
+
+function parsePluginConfigObject(value: unknown): DenPluginConfigObject | null {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string") return null;
+  const objectType = parsePluginConfigObjectType(value.objectType);
+  if (!objectType) return null;
+  return {
+    id: value.id,
+    objectType,
+    title: value.title,
+    description: typeof value.description === "string" ? value.description : null,
+    currentFileName: typeof value.currentFileName === "string" ? value.currentFileName : null,
+    currentFileExtension: typeof value.currentFileExtension === "string" ? value.currentFileExtension : null,
+    currentRelativePath: typeof value.currentRelativePath === "string" ? value.currentRelativePath : null,
+    status: typeof value.status === "string" ? value.status : "active",
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
+    latestVersion: parsePluginConfigObjectVersion(value.latestVersion),
+  };
+}
+
+function parsePluginMembership(value: unknown): DenPluginMembership | null {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.pluginId !== "string" || typeof value.configObjectId !== "string") {
+    return null;
+  }
+  const configObject = parsePluginConfigObject(value.configObject);
+  return {
+    id: value.id,
+    pluginId: value.pluginId,
+    configObjectId: value.configObjectId,
+    ...(configObject ? { configObject } : {}),
+  };
+}
+function getOrgPluginResolved(plugin: DenOrgPlugin, payload: unknown): DenOrgPluginResolved {
+  const memberships = isRecord(payload) && Array.isArray(payload.items)
+    ? payload.items.flatMap((item) => {
+        const membership = parsePluginMembership(item);
+        return membership ? [membership] : [];
+      })
+    : [];
+  return { plugin, memberships };
+}
+
+function hasModeledObjectType(value: unknown): boolean {
+  return !isRecord(value) || typeof value.objectType !== "string" || parsePluginConfigObjectType(value.objectType) !== null;
 }
 
 function getAssignedMarketplaceCapabilities(payload: unknown): DenAssignedMarketplaceCapability[] {
@@ -295,8 +358,10 @@ export {
   getExchangeOrganization,
   getMeLibraryPlugins,
   getOrgList,
+  getOrgPluginResolved,
   getToken,
   getUser,
+  hasModeledObjectType,
   isRecord,
   readRuntimeConfigDenApiUrl,
 };

@@ -191,6 +191,29 @@ const COPIES = [
     "getAssignedMarketplaceCapabilities",
   ],
   ["den-parsers.ts", `${LIB}/den.ts`, 2690, 2702, "getMeLibraryPlugins"],
+  // Cloud skills catalog, Task 7: the Library's resolved org skills plugin.
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    2244,
+    2271,
+    "parsePluginConfigObjectVersion, parsePluginConfigObject",
+  ],
+  ["den-parsers.ts", `${LIB}/den.ts`, 2620, 2631, "parsePluginMembership"],
+  [
+    "den-parsers.ts",
+    `${LIB}/den.ts`,
+    2654,
+    2666,
+    "getOrgPluginResolved, hasModeledObjectType",
+  ],
+  [
+    "capability-inventory.ts",
+    "apps/app/src/react-app/domains/session/surface/connect-capability-inventory.ts",
+    112,
+    115,
+    "skillTrigger",
+  ],
   [
     "device-provider-share.ts",
     "packages/types/src/den/device-provider-share.ts",

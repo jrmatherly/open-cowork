@@ -1,8 +1,9 @@
 import { accepts, isSessionEnding } from "@open-cowork/contract";
 import { publish, saveDraft, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
+import type { OrgSkill, SkillCatalog } from "../../skills/catalog.js";
 import {
   ADMIN,
   approveAs,
@@ -21,6 +22,17 @@ import { runLogin } from "../../testing/mock-idp.js";
 const json = async (r: Response | Promise<Response>): Promise<any> =>
   (await r).json();
 
+const skill = (name: string, description: string) =>
+  ({ name, description }) as OrgSkill;
+const catalog: SkillCatalog = {
+  revision: "abc123",
+  pluginName: "Org skills",
+  skills: [
+    skill("pdf-forms", "Fill PDF forms."),
+    skill("tdd", "Write the test first."),
+  ],
+};
+
 forEachServerEngine(
   "v1 me",
   ({ deps, db, app, idp, clock }) => {
@@ -38,6 +50,9 @@ forEachServerEngine(
           via: "handoff",
         })
       ).token;
+    });
+    afterEach(() => {
+      deps.skills = undefined;
     });
 
     test.each([
@@ -367,6 +382,108 @@ forEachServerEngine(
       },
     );
 
+    const get = (path: string, bearer: string = token) =>
+      request(app, "GET", path, { host: PUBLIC, bearer });
+
+    test("library lists the org skills plugin when skills are loaded", async () => {
+      deps.skills = { current: () => catalog };
+      const body = await json(get("/v1/me/library"));
+      expect(body).toEqual({
+        items: [
+          {
+            type: "plugin",
+            id: "org-skills",
+            name: "Org skills",
+            description: "Skills your organization published.",
+            componentKinds: ["skill"],
+            componentCount: 2,
+            role: "viewer",
+            edges: [],
+          },
+        ],
+      });
+      expect(accepts.meLibrary(body)).toBe(true);
+    });
+
+    test("library stays empty with no skills", async () => {
+      expect(await json(get("/v1/me/library"))).toEqual({ items: [] });
+      deps.skills = { current: () => ({ ...catalog, skills: [] }) };
+      expect(await json(get("/v1/me/library"))).toEqual({ items: [] });
+    });
+
+    test("library stays empty for a workspace session", async () => {
+      deps.skills = { current: () => catalog };
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: "org_cowork",
+        via: "workspace",
+      });
+      const r = await request(app, "GET", "/v1/me/library", {
+        host: PUBLIC,
+        bearer: ws.token,
+        env: { wsOwner: U1 },
+      });
+      expect(await r.json()).toEqual({ items: [] });
+    });
+
+    test("resolved-plugins returns one skill object per skill", async () => {
+      deps.skills = { current: () => catalog };
+      const r = await get("/v1/resolved-plugins?pluginIds=org-skills");
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(body.failures).toEqual({});
+      const plugin = body.plugins["org-skills"];
+      expect(Object.keys(plugin)).toEqual(["items"]);
+      expect(plugin.items).toHaveLength(2);
+      expect(plugin.items[0]).toEqual({
+        id: "org-skills:pdf-forms",
+        pluginId: "org-skills",
+        configObjectId: "pdf-forms",
+        configObject: {
+          id: "pdf-forms",
+          objectType: "skill",
+          title: "pdf-forms",
+          description: "Fill PDF forms.",
+          currentFileName: "SKILL.md",
+          currentFileExtension: "md",
+          currentRelativePath: "skills/pdf-forms/SKILL.md",
+          status: "active",
+          updatedAt: null,
+          latestVersion: { id: "abc123" },
+        },
+      });
+      expect(accepts.resolvedPluginSkills(plugin)).toBe(true);
+    });
+
+    test("resolved-plugins answers an unknown plugin with no items", async () => {
+      deps.skills = { current: () => catalog };
+      // Any failures[id] makes the client throw and lose every plugin (den.ts:2994-3000), and a 404
+      // sends it to a per-plugin path we don't serve (den.ts:4326-4329), so a stale id is an empty success.
+      const body = await json(
+        get("/v1/resolved-plugins?pluginIds=org-skills,nope"),
+      );
+      expect(body.plugins.nope).toEqual({ items: [] });
+      expect(body.failures).toEqual({});
+      expect(body.plugins["org-skills"].items).toHaveLength(2);
+    });
+
+    test("resolved-plugins refuses more than 100 ids", async () => {
+      const ids = Array.from({ length: 101 }, (_, i) => `p${i}`).join(",");
+      const r = await get(`/v1/resolved-plugins?pluginIds=${ids}`);
+      expect(r.status).toBe(400);
+      expect((await json(r)).error).toBe("invalid_request");
+    });
+
+    test("resolved-plugins needs a session", async () => {
+      const r = await request(
+        app,
+        "GET",
+        "/v1/resolved-plugins?pluginIds=org-skills",
+        { host: PUBLIC },
+      );
+      expect(r.status).toBe(401);
+    });
+
     test("device sharing is unavailable, so Open in Den stays hidden", async () => {
       const body = await json(
         request(app, "GET", "/v1/inference-providers/device-share-options", {
@@ -382,7 +499,7 @@ forEachServerEngine(
       [
         "POST",
         "/v1/plugins",
-        "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures and are available in workspaces. Org plugins aren't available on this server.",
+        "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures. Org plugins can't be created on this server.",
       ],
       [
         "PUT",

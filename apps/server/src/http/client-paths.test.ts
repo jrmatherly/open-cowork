@@ -18,10 +18,9 @@ const TOLERATED = new Set([
   "POST /v1/me/activation/events", // lib/den.ts:3155 -> null
   "GET /v1/me/prompts", // cloud-provider-sync.ts:546,470 allowUnavailableResource
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:568,470 allowUnavailableResource
-  "GET /v1/org/inventory-revision", // lib/den.ts:4291 -> null, never skips a refresh
+  "GET /v1/org/inventory-revision", // lib/den.ts:4291 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3839 -> null
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync
-  "GET /v1/resolved-plugins", // lib/den.ts:4327, falls back to GET /v1/plugins/:p/resolved (unserved)
   "POST /v1/session-runners/token", // automation-runner-bridge.tsx:102-105: a 404 disconnects the runner
 ]);
 

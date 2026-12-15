@@ -1,3 +1,4 @@
+import { skillTrigger } from "./openwork-client/capability-inventory.js";
 import {
   parseProviderConnection,
   parseProviderList,
@@ -12,8 +13,10 @@ import {
   getDenOrgGatewayProviders,
   getMeLibraryPlugins,
   getOrgList,
+  getOrgPluginResolved,
   getToken,
   getUser,
+  hasModeledObjectType,
   isDenSessionRevokedError,
   isRecord,
   parseDenMcpToken,
@@ -106,6 +109,21 @@ export const accepts = {
     passes(() => getDenOrgGatewayProviders(body)),
   marketplaceCapabilities: keepsEveryItem(getAssignedMarketplaceCapabilities),
   meLibrary: keepsEveryItem(getMeLibraryPlugins),
+  // One plugin's body from /v1/resolved-plugins: every item must stay a skill the client can mount under its own name.
+  resolvedPluginSkills: (body: unknown) => {
+    if (!isRecord(body) || !Array.isArray(body.items)) return false;
+    const { memberships } = getOrgPluginResolved({ id: "", name: "" }, body);
+    return (
+      memberships.length === body.items.length &&
+      body.items.every(
+        (item) => isRecord(item) && hasModeledObjectType(item.configObject),
+      ) &&
+      memberships.every(
+        ({ configObject: o }) =>
+          o?.objectType === "skill" && skillTrigger(o) === o.id,
+      )
+    );
+  },
   deviceShareOptions: (body: unknown) =>
     deviceShareOptionsSchema.safeParse(body).success,
   gatewayUsageStatus: (body: unknown) =>
