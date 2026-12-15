@@ -347,3 +347,255 @@ test("automation answers the client refuses", () => {
     accepts.automationRunList({ items: [failedRun], nextCursor: "c" }),
   ).toBe(false);
 });
+
+const ISO = "2026-12-15T09:00:00.000Z";
+const agentDetail = {
+  agent: {
+    id: "agt_1",
+    organizationId: "org_cowork",
+    ownerMemberId: "mem_1",
+    memberId: null,
+    name: "Mail helper",
+    state: "active",
+    currentRevisionId: "rev_0123456789abcdef01234567",
+    createdAt: ISO,
+    updatedAt: ISO,
+    archivedAt: null,
+    pausedAt: null,
+  },
+  revision: {
+    id: "rev_0123456789abcdef01234567",
+    agentId: "agt_1",
+    version: 1,
+    brief: "Summarize my mail.",
+    toolPolicy: { connections: {}, tools: {} },
+    defaultExecutionTarget: "cloud",
+    monthlyBudgetMicros: null,
+    digest: "0123456789abcdef0123456789abcdef",
+    createdAt: ISO,
+  },
+  routineCount: 1,
+  role: "owner",
+  owner: { memberId: "mem_1", name: "Ada" },
+  sharedWith: [],
+  routines: [
+    {
+      id: "aut_1",
+      name: "Daily digest",
+      state: "active",
+      schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+      nextDueAt: ISO,
+      latestRun: {
+        id: "run_1",
+        status: "succeeded",
+        createdAt: ISO,
+        finishedAt: ISO,
+      },
+    },
+  ],
+  spend: {
+    monthMicros: 0,
+    unpricedTokens: 0,
+    budgetMicros: null,
+    ownerBudgetMicros: null,
+    adminBudgetMicros: null,
+    overBudget: false,
+  },
+  openRequestCount: 0,
+  audience: { organization: false, autoAddOrganization: false, teams: [] },
+  listed: true,
+  canShare: false,
+};
+const runningTurn = {
+  id: "trn_1",
+  clientMessageId: "m1",
+  message: "Hello",
+  status: "running",
+  reply: null,
+  error: null,
+  createdAt: ISO,
+  finishedAt: null,
+};
+const toolPart = {
+  type: "tool",
+  id: "call_1",
+  name: "agent_propose_routine",
+  status: "completed",
+  input: "{}",
+  output: "Sent to the owner to approve.",
+  error: null,
+  truncated: false,
+};
+const succeededTurn = {
+  ...runningTurn,
+  id: "trn_0",
+  clientMessageId: "m0",
+  status: "succeeded",
+  reply: "Done.",
+  parts: [{ type: "text", text: "Done." }, toolPart],
+  finishedAt: ISO,
+};
+const changeRequest = {
+  id: "req_1",
+  agentId: "agt_1",
+  kind: "change",
+  status: "pending",
+  requestedBy: { memberId: "mem_1", name: "Mail helper" },
+  requestedByCaller: false,
+  runId: null,
+  connectionId: null,
+  connectionName: null,
+  toolName: null,
+  toolTitle: null,
+  summary: "Add a daily digest",
+  change: {
+    newRoutine: {
+      name: "Daily digest",
+      instructions: "Summarize yesterday's mail.",
+      schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+    },
+  },
+  decidedBy: null,
+  decidedAt: null,
+  createdAt: ISO,
+  canDecide: ["approve", "deny"],
+};
+const withoutKey = (body: Record<string, unknown>, key: string) =>
+  Object.fromEntries(Object.entries(body).filter(([k]) => k !== key));
+
+test("personal agent answers the client accepts", () => {
+  expect(accepts.personalAgentDetail(agentDetail)).toBe(true);
+  expect(
+    accepts.personalAgentList({
+      items: [agentDetail, { ...agentDetail, routines: [], routineCount: 0 }],
+      nextCursor: null,
+    }),
+  ).toBe(true);
+  expect(
+    accepts.personalAgentChat({
+      chat: {
+        agentId: "agt_1",
+        workspaceId: "ws_1",
+        sessionId: "ses_1",
+        updatedAt: ISO,
+      },
+    }),
+  ).toBe(true);
+  expect(
+    accepts.personalAgentStandingChat({ turns: [succeededTurn, runningTurn] }),
+  ).toBe(true);
+  expect(accepts.personalAgentTurn({ turn: runningTurn })).toBe(true);
+  expect(
+    accepts.personalAgentToolCatalog({ connections: [], skills: [] }),
+  ).toBe(true);
+  expect(
+    accepts.personalAgentMemory({
+      notes: "",
+      version: 0,
+      updatedAt: null,
+      updatedBy: null,
+      canEdit: false,
+      routines: [],
+    }),
+  ).toBe(true);
+  expect(accepts.personalAgentRequest(changeRequest)).toBe(true);
+  expect(
+    accepts.personalAgentRequestList({
+      items: [
+        changeRequest,
+        {
+          ...changeRequest,
+          status: "approved",
+          decidedBy: { memberId: "mem_1", name: "Ada" },
+          decidedAt: ISO,
+          canDecide: [],
+        },
+      ],
+    }),
+  ).toBe(true);
+  expect(
+    accepts.personalAgentRunResponse({
+      run: failedRun,
+      routine: { automation, revision, latestRun: failedRun },
+      agentRevision: { id: "rev_0123456789abcdef01234567", version: 1 },
+    }),
+  ).toBe(true);
+  expect(accepts.personalAgentRunList({ items: [] })).toBe(true);
+  // The part schema is a plain z.object, so an extra key is stripped, not refused.
+  expect(
+    accepts.personalAgentTurn({
+      turn: { ...succeededTurn, parts: [{ ...toolPart, startedAt: 1 }] },
+    }),
+  ).toBe(true);
+  const epoch = new Date(0).toISOString();
+  expect(
+    accepts.personalAgentTurn({
+      turn: { ...succeededTurn, createdAt: epoch, finishedAt: epoch },
+    }),
+  ).toBe(true);
+  expect(
+    accepts.personalAgentDetail({
+      ...agentDetail,
+      agent: { ...agentDetail.agent, createdAt: epoch },
+    }),
+  ).toBe(true);
+});
+
+test("personal agent answers the client refuses", () => {
+  expect(accepts.personalAgentDetail(withoutKey(agentDetail, "routines"))).toBe(
+    false,
+  );
+  expect(
+    accepts.personalAgentList({
+      items: [withoutKey(agentDetail, "spend")],
+      nextCursor: null,
+    }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentTurn({
+      turn: { ...runningTurn, status: "cancelled" },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentTurn({ turn: { ...runningTurn, createdAt: 0 } }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentTurn({
+      turn: {
+        ...succeededTurn,
+        parts: Array.from({ length: 201 }, () => ({ type: "text", text: "x" })),
+      },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentTurn({
+      turn: { ...runningTurn, createdAt: "2026-12-15T00:00:00.000+00:00" },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentRequest({ ...changeRequest, status: "open" }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentDetail({
+      ...agentDetail,
+      agent: { ...agentDetail.agent, createdAt: "2026-12-15T09:00:00" },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentDetail({
+      ...agentDetail,
+      revision: { ...agentDetail.revision, toolPolicy: { connections: {} } },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.personalAgentDetail({ ...agentDetail, request: changeRequest }),
+  ).toBe(false);
+  expect(
+    accepts.automationDetail({
+      automation,
+      revision,
+      latestRun: null,
+      request: changeRequest,
+    }),
+  ).toBe(false);
+});

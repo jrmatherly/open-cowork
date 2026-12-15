@@ -137,6 +137,7 @@ packages/contract/src/openwork-client/prompts.ts | packages/types/src/den/prompt
 packages/contract/src/openwork-client/desktop-policies.ts | packages/types/src/den/desktop-policies.ts | verbatim function bodies
 packages/contract/src/openwork-client/den-parsers.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
 packages/contract/src/openwork-client/automations.ts | packages/types/src/automations.ts | verbatim function bodies
+packages/contract/src/openwork-client/personal-agents.ts | packages/types/src/den/personal-agents.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

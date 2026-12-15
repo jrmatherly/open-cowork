@@ -1,7 +1,7 @@
 // Copied from different-ai/openwork packages/types/src/automations.ts @ v0.18.79 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Only the schemas of the automation answers the server sends, and the create, update and run-now bodies, are copied. No local stubs.
+// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, and the transcript parts the agent chat reuses, are copied. No local stubs.
 import { z } from "zod"
 
 const idSchema = z.string().trim().min(1).max(160)
@@ -323,3 +323,32 @@ export const automationRunReceiptSchema = z.object({
   revision: automationRevisionSchema,
   events: z.array(automationRunEventSchema),
 }).meta({ ref: "AutomationRunReceipt" })
+
+export const REMOTE_SESSION_TRANSCRIPT_TEXT_MAX_LENGTH = 20_000
+export const REMOTE_SESSION_TOOL_SUMMARY_MAX_LENGTH = 2_000
+export const REMOTE_SESSION_TRANSCRIPT_PARTS_MAX = 200
+export const REMOTE_SESSION_REASONING_PART_MAX_LENGTH = 4_000
+
+const boundedSummarySchema = z.string().max(REMOTE_SESSION_TOOL_SUMMARY_MAX_LENGTH).nullable()
+
+export const remoteSessionTranscriptPartSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text"), text: z.string().max(REMOTE_SESSION_TRANSCRIPT_TEXT_MAX_LENGTH) }),
+  z.object({
+    type: z.literal("reasoning"),
+    text: z.string().max(REMOTE_SESSION_REASONING_PART_MAX_LENGTH),
+    durationMs: timestampSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("tool"),
+    id: z.string().max(240),
+    name: z.string().max(240),
+    status: z.string().max(60).nullable(),
+    title: z.string().max(240).optional(),
+    input: boundedSummarySchema,
+    output: boundedSummarySchema,
+    error: boundedSummarySchema,
+    truncated: z.boolean(),
+    startedAt: timestampSchema.optional(),
+    endedAt: timestampSchema.optional(),
+  }),
+])

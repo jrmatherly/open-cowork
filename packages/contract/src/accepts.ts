@@ -50,6 +50,19 @@ import {
   getDenExternalMcpConnections,
   getDenMcpConnectionConnectStart,
 } from "./openwork-client/mcp-connections.js";
+import {
+  personalAgentChatResponseSchema,
+  personalAgentChatTurnResponseSchema,
+  personalAgentDetailSchema,
+  personalAgentListSchema,
+  personalAgentMemorySchema,
+  personalAgentRequestListSchema,
+  personalAgentRequestSchema,
+  personalAgentRunListSchema,
+  personalAgentRunResponseSchema,
+  personalAgentStandingChatSchema,
+  personalAgentToolCatalogSchema,
+} from "./openwork-client/personal-agents.js";
 import { memberPromptsSchema } from "./openwork-client/prompts.js";
 import { skillIndexSchema } from "./openwork-client/skill-catalog.js";
 
@@ -78,6 +91,36 @@ const everyItemParses = (
   isRecord(body) &&
   Array.isArray(body.items) &&
   body.items.every((item) => schema.safeParse(item).success);
+
+// The client reads `"request" in <answer>` as "a request was filed instead" (agent-rename.tsx:27, agent-start.ts:66).
+const hasNoRequest = (body: unknown) => isRecord(body) && !("request" in body);
+
+// The client casts agent answers, so a zod default would hide a key it reads unguarded.
+const DETAIL_KEYS = [
+  "routines",
+  "role",
+  "owner",
+  "spend",
+  "audience",
+  "sharedWith",
+  "openRequestCount",
+  "listed",
+  "canShare",
+];
+const isAgentDetail = (body: unknown): boolean =>
+  hasNoRequest(body) &&
+  isRecord(body) &&
+  DETAIL_KEYS.every((key) => key in body) &&
+  isRecord(body.revision) &&
+  isRecord(body.revision.toolPolicy) &&
+  isRecord(body.revision.toolPolicy.connections) &&
+  isRecord(body.revision.toolPolicy.tools) &&
+  personalAgentDetailSchema.safeParse(body).success;
+
+const parses =
+  (schema: { safeParse: (body: unknown) => { success: boolean } }) =>
+  (body: unknown) =>
+    schema.safeParse(body).success;
 
 /** Would the stock OpenWork desktop client accept this response body? One function per endpoint. */
 export const accepts = {
@@ -177,7 +220,7 @@ export const accepts = {
   automationList: (body: unknown) =>
     automationListSchema.safeParse(body).success,
   automationDetail: (body: unknown) =>
-    automationDetailSchema.safeParse(body).success,
+    hasNoRequest(body) && automationDetailSchema.safeParse(body).success,
   automationRun: (body: unknown) =>
     isRecord(body) && automationRunSchema.safeParse(body.run).success,
   // A run history is one page: we never send a cursor.
@@ -192,6 +235,21 @@ export const accepts = {
     automationSharingSchema.safeParse(body).success,
   sharedAutomationList: (body: unknown) =>
     sharedAutomationListSchema.safeParse(body).success,
+  personalAgentDetail: isAgentDetail,
+  personalAgentList: (body: unknown) =>
+    personalAgentListSchema.safeParse(body).success &&
+    isRecord(body) &&
+    Array.isArray(body.items) &&
+    body.items.every(isAgentDetail),
+  personalAgentChat: parses(personalAgentChatResponseSchema),
+  personalAgentStandingChat: parses(personalAgentStandingChatSchema),
+  personalAgentTurn: parses(personalAgentChatTurnResponseSchema),
+  personalAgentToolCatalog: parses(personalAgentToolCatalogSchema),
+  personalAgentMemory: parses(personalAgentMemorySchema),
+  personalAgentRequest: parses(personalAgentRequestSchema),
+  personalAgentRequestList: parses(personalAgentRequestListSchema),
+  personalAgentRunResponse: parses(personalAgentRunResponseSchema),
+  personalAgentRunList: parses(personalAgentRunListSchema),
 };
 
 export const SESSION_ENDING_CODES: readonly string[] = [

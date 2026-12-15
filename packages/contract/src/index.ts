@@ -16,6 +16,16 @@ export {
   connectionNeedsReconnect,
   connectPollOutcome,
 } from "./openwork-client/mcp-connections.js";
+export {
+  createPersonalAgentRoutineSchema,
+  createPersonalAgentSchema,
+  decidePersonalAgentRequestSchema,
+  personalAgentChangeSchema,
+  runPersonalAgentNowSchema,
+  sendPersonalAgentChatMessageSchema,
+  updatePersonalAgentRoutineSchema,
+  updatePersonalAgentSchema,
+} from "./openwork-client/personal-agents.js";
 
 // Read at runtime so src/ (tests) and dist/ (consumers) share the one fixtures/ folder.
 const dir = new URL("../fixtures/", import.meta.url);
