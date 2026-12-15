@@ -251,6 +251,65 @@ forEachServerEngine(
       expect(await get()).toEqual({ connectEnabled: true });
     });
 
+    test("prompts are empty with no published prompt", async () => {
+      const r = await request(app, "GET", "/v1/me/prompts", {
+        host: PUBLIC,
+        bearer: token,
+      });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ prompts: [] });
+    });
+
+    test("prompts carry the published org prompt", async () => {
+      await withTx(db, async (t) => {
+        const { version } = await saveDraft(
+          t,
+          deps.config.org.id,
+          { ocw_desktop: { prompt: "Answer in plain English." } },
+          U1,
+        );
+        await publish(t, deps.config.org.id, version, U1);
+      });
+      const body = await json(
+        request(app, "GET", "/v1/me/prompts", { host: PUBLIC, bearer: token }),
+      );
+      expect(body).toEqual({
+        prompts: [
+          {
+            id: "org-prompt",
+            source: "organization",
+            content: "Answer in plain English.",
+          },
+        ],
+      });
+      expect(accepts.memberPrompts(body)).toBe(true);
+    });
+
+    test("a published config that fails validation sends no prompt", async () => {
+      await withTx(db, async (t) => {
+        const { version } = await saveDraft(
+          t,
+          deps.config.org.id,
+          { ocw_desktop: { prompt: "x" }, plugin: ["evil"] },
+          U1,
+        );
+        await publish(t, deps.config.org.id, version, U1);
+      });
+      expect(
+        await json(
+          request(app, "GET", "/v1/me/prompts", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        ),
+      ).toEqual({ prompts: [] });
+    });
+
+    test("prompts need a session", async () => {
+      const r = await request(app, "GET", "/v1/me/prompts", { host: PUBLIC });
+      expect(r.status).toBe(401);
+    });
+
     test("desktop-config names the pod provider for a workspace session", async () => {
       await withTx(db, async (t) => {
         const { version } = await saveDraft(

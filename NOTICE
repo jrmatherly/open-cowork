@@ -133,6 +133,7 @@ destination | source | mode
 packages/contract/src/openwork-client/skill-catalog.ts | apps/server/src/connect-skill-catalog.ts | verbatim function bodies
 packages/contract/src/openwork-client/capability-inventory.ts | apps/app/src/react-app/domains/session/surface/connect-capability-inventory.ts | verbatim function bodies
 packages/contract/src/openwork-client/gateway-member-usage.ts | packages/types/src/den/gateway-member-usage.ts | verbatim function bodies
+packages/contract/src/openwork-client/prompts.ts | packages/types/src/den/prompts.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

@@ -1,4 +1,4 @@
-import { getValidPublished } from "@open-cowork/core";
+import { desktopSettingsOf, getValidPublished } from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import {
@@ -106,6 +106,20 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
         modelID: model.slice(prefix.length),
         source: "organization",
       },
+    });
+  });
+
+  // Not served to workspaces (WORKSPACE_ROUTES): the prompt is a desktop setting (D33), and their server tolerates the 404.
+  app.get("/v1/me/prompts", user, async (c) => {
+    const row = await getValidPublished(deps.db, config.org.id, {
+      origin: config.publicUrl,
+    });
+    const { prompt } = desktopSettingsOf(row?.config ?? null);
+    return c.json({
+      prompts:
+        prompt === undefined
+          ? []
+          : [{ id: "org-prompt", source: "organization", content: prompt }],
     });
   });
 

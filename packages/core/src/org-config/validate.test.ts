@@ -83,6 +83,7 @@ const FULL = {
   watcher: { ignore: ["node_modules/**"] },
   subagent_depth: 2,
   logLevel: "INFO",
+  ocw_desktop: { prompt: "Answer in plain English." },
 };
 
 describe("validateOrgConfig", () => {
@@ -599,4 +600,40 @@ describe("validateOrgConfig", () => {
   ])("closes the Task 9 gap: %s", (_, config, error) => {
     expect(errorsOf(config)).toContainEqual(error);
   });
+});
+
+test("ocw_desktop prompt is allowed up to 20,000 characters", () => {
+  expect(errorsOf({ ocw_desktop: { prompt: "x".repeat(20_000) } })).toEqual([]);
+  expect(errorsOf({ ocw_desktop: { prompt: "x".repeat(20_001) } })).toEqual([
+    {
+      path: "$.ocw_desktop.prompt",
+      message: "must be a string of 1 to 20,000 characters, not all blank",
+    },
+  ]);
+});
+
+test("ocw_desktop refuses a blank prompt", () => {
+  for (const prompt of ["", " \n\t", 1, null]) {
+    expect(errorsOf({ ocw_desktop: { prompt } })).toEqual([
+      {
+        path: "$.ocw_desktop.prompt",
+        message: "must be a string of 1 to 20,000 characters, not all blank",
+      },
+    ]);
+  }
+});
+
+test("ocw_desktop refuses other keys", () => {
+  expect(errorsOf({ ocw_desktop: { prompt: "x", theme: "dark" } })).toEqual([
+    { path: "$.ocw_desktop.theme", message: NOT },
+  ]);
+  expect(errorsOf({ ocw_desktop: "x" })).toEqual([
+    { path: "$.ocw_desktop", message: "must be an object" },
+  ]);
+});
+
+test("ocw_desktop prompt still refuses {env:}", () => {
+  expect(errorsOf({ ocw_desktop: { prompt: "Use {env:HOME}" } })).toEqual([
+    { path: "$.ocw_desktop.prompt", message: ENV },
+  ]);
 });

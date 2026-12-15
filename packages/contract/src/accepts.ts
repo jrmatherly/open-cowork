@@ -35,6 +35,7 @@ import {
   getDenExternalMcpConnections,
   getDenMcpConnectionConnectStart,
 } from "./openwork-client/mcp-connections.js";
+import { memberPromptsSchema } from "./openwork-client/prompts.js";
 import { skillIndexSchema } from "./openwork-client/skill-catalog.js";
 
 // The client's checks throw where it rejects a body; here that means "not accepted".
@@ -131,6 +132,7 @@ export const accepts = {
     gatewayUsageStatusSchema.safeParse(body).success,
   gatewayMemberUsage: (body: unknown) =>
     gatewayMemberUsageResponseSchema.safeParse(body).success,
+  memberPrompts: (body: unknown) => memberPromptsSchema.safeParse(body).success,
   // remoteDeviceListResponseSchema imports two other @openwork/types modules, so like desktopConfig it isn't copied.
   remoteDevices: (body: unknown) =>
     isRecord(body) && Array.isArray(body.devices),

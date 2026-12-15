@@ -161,3 +161,15 @@ test("renderRemoteConfig uses the given apiKey", () => {
     apiKey: "{file:/etc/opencode/token}",
   });
 });
+
+test("ocw_desktop never reaches a rendered config", () => {
+  const cfg = renderRemoteConfig({
+    baseURL,
+    apiKey,
+    models: ["m1"],
+    published: { model: "ocw-llms/m1", ocw_desktop: { prompt: "x" } },
+    tools,
+  });
+  expect(Object.hasOwn(cfg, "ocw_desktop")).toBe(false);
+  expect(cfg.model).toBe("ocw-llms/m1");
+});

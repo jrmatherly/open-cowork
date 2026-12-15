@@ -24,6 +24,10 @@ export { type Db, openDatabase } from "./db/connect.js";
 export { latestMigration, migrate } from "./db/migrate.js";
 export type { AutomationStatus } from "./db/schema.js";
 export { sql, type Tx, withTx } from "./db/tx.js";
+export {
+  type DesktopSettings,
+  desktopSettingsOf,
+} from "./org-config/desktop.js";
 export { renderRemoteConfig } from "./org-config/render.js";
 export {
   OCW_PROVIDER_ID,

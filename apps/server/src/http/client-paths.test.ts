@@ -15,7 +15,6 @@ const TOLERATED = new Set([
   "GET /v1/inference-providers/inventory/events", // opencode-plugin inventory-events.ts:225-226: a 404 not "organization_not_found" ends the stream; plugin.ts:491 still polls
   "GET /v1/me/activation", // lib/den.ts:3146 -> null
   "POST /v1/me/activation/events", // lib/den.ts:3155 -> null
-  "GET /v1/me/prompts", // cloud-provider-sync.ts:546,470 allowUnavailableResource
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:568,470 allowUnavailableResource
   "GET /v1/org/inventory-revision", // lib/den.ts:4291 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3839 -> null

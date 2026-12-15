@@ -301,6 +301,13 @@ const rootRules = (origin: string): Check =>
     policies: refuse("OpenCode v2 org policies are not supported"),
     agents: refuse("OpenCode v2 key; use agent"),
     mode: refuse("the old name of agent; use agent"),
+    // Read by the server for the desktop (D33); renderRemoteConfig strips it.
+    ocw_desktop: fields({
+      prompt: is(
+        (v) => typeof v === "string" && v.length <= 20_000 && v.trim() !== "",
+        "must be a string of 1 to 20,000 characters, not all blank",
+      ),
+    }),
   });
 
 /**

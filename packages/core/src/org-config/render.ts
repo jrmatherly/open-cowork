@@ -40,7 +40,7 @@ const withoutOwned = (m: unknown) =>
  * redirect model calls or MCP access, validated or not. `enabled_providers` is
  * always `ocw-llms`: OpenCode's built-in provider offers free hosted models
  * outside the org's budgets. `models` null omits the model list; `tools` null
- * adds no MCP entry.
+ * adds no MCP entry. `ocw_desktop` is for the desktop, never OpenCode.
  */
 export function renderRemoteConfig(input: {
   baseURL: string;
@@ -60,6 +60,7 @@ export function renderRemoteConfig(input: {
     },
   };
   const out = merge(base, input.published ?? {}) as Obj;
+  delete out.ocw_desktop;
   const providers = isObj(out.provider) ? out.provider : {};
   const merged = own(providers, OCW_PROVIDER_ID);
   const ocw = isObj(merged) ? merged : {};

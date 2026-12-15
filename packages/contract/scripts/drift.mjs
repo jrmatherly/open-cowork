@@ -307,6 +307,22 @@ const COPIES = [
     91,
     "gatewayMemberUsageResponseSchema, GatewayMemberUsageResponse",
   ],
+  // Cloud skills catalog, Task 9: the org prompt, GET /v1/me/prompts.
+  ["prompts.ts", "packages/types/src/den/prompts.ts", 1, 1, "zod import"],
+  [
+    "prompts.ts",
+    "packages/types/src/den/prompts.ts",
+    21,
+    21,
+    "ORG_PROMPT_MAX_LENGTH",
+  ],
+  [
+    "prompts.ts",
+    "packages/types/src/den/prompts.ts",
+    69,
+    87,
+    "ORG_PROMPT_SOURCES .. memberPromptsSchema, MemberPrompts",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;
