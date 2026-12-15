@@ -523,6 +523,48 @@ forEachServerEngine(
       expect((await create(s)).status).toBe(409);
     });
 
+    test("the_total_cap_counts_archived_rows", async () => {
+      const s = setup(true, 2);
+      const ids: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const id = await createdId(s);
+        ids.push(id);
+        if (i < 3)
+          expect((await s.call("DELETE", `/v1/automations/${id}`)).status).toBe(
+            200,
+          );
+      }
+      const r = await create(s);
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "automation_limit",
+        message:
+          "You have 3 archived automations. Ask an administrator to delete some in the portal before you create another.",
+      });
+      const restored = await s.call(
+        "POST",
+        `/v1/automations/${ids[0]}/deactivate`,
+        {},
+      );
+      expect(restored.status).toBe(200);
+      await s.call("DELETE", `/v1/automations/${ids[3]}`);
+      const again = await create(s);
+      expect(again.status).toBe(409);
+      expect((await json(again)).message).toMatch(/^You have 3 archived/);
+      await s.service.remove(ids[1] as string, admin);
+      expect((await create(s)).status).toBe(201);
+    });
+
+    test("admin_creates_ignore_the_total_cap", async () => {
+      const s = setup(true, 1);
+      for (let i = 0; i < 2; i++)
+        await s.call("DELETE", `/v1/automations/${await createdId(s)}`);
+      expect((await create(s)).status).toBe(409);
+      await s.service.create(input(), admin);
+      await s.service.create(input(), admin);
+      expect((await s.service.listOwned(U1)).length).toBe(4);
+    });
+
     test("two_creates_racing_at_the_limit", async () => {
       const s = setup(true, 1);
       const statuses = (

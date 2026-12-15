@@ -135,7 +135,11 @@ forEachServerEngine(
       const list = await json(await s.call("GET", BASE));
       expect(list.automations.map((x: { id: string }) => x.id)).toContain(a.id);
       const detail = await json(await s.call("GET", `${BASE}/${a.id}`));
-      expect(detail).toMatchObject({ id: a.id, prompt: "Summarise my inbox" });
+      expect(detail).toMatchObject({
+        id: a.id,
+        prompt: "Summarise my inbox",
+        archivedAt: null,
+      });
 
       const p = await s.call("PATCH", `${BASE}/${a.id}`, { enabled: false });
       expect(p.status).toBe(200);
@@ -183,6 +187,10 @@ forEachServerEngine(
       const s = setup();
       const a = await created(s);
       await s.service.archive(a.id, { userId: U1 });
+      const { automations } = await json(await s.call("GET", BASE));
+      expect(automations[0].archivedAt).toBe(
+        new Date(clock.now()).toISOString(),
+      );
       const cronJob = `auto-${a.id.slice(0, 8)}-${a.name}`;
       expect(s.cluster.cronJobs.has(cronJob)).toBe(true);
       expect((await s.call("DELETE", `${BASE}/${a.id}`)).status).toBe(204);

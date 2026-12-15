@@ -30,6 +30,8 @@ type View = {
   /** Missing from servers before 0.5.11, where it is unknown. */
   applied?: boolean;
   promptPreview: string;
+  /** Missing from servers before archived rows were shown. */
+  archivedAt?: string | null;
 };
 type Detail = View & { prompt: string };
 type Run = {
@@ -528,7 +530,9 @@ export function Automations() {
                         {words} ({a.timeZone})
                       </td>
                       <td>{a.model}</td>
-                      <td>{a.enabled ? "Yes" : "No"}</td>
+                      <td>
+                        {a.archivedAt ? "Archived" : a.enabled ? "Yes" : "No"}
+                      </td>
                       <td>{statusOf(a.status, a.statusReason)}</td>
                       <td>
                         {a.applied === false

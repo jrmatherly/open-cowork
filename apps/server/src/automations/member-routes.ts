@@ -118,26 +118,32 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     userId: caller(c),
     ip: clientIp(c, deps.config),
   });
-  /** D38: `fn` runs only while the caller has fewer live rows than the limit. */
+  /** D38: `fn` runs only while the caller has fewer live rows than the limit, and on create fewer than twice the limit in all. */
   const underLimit = <T>(
     userId: string,
-    then: string,
+    action: "create" | "restore",
     fn: () => Promise<T>,
   ) => {
     const limit = deps.config.automations?.limitPerUser ?? 0;
     // shortcut: a process-local lock, so two replicas could admit one automation over the limit; move to a session advisory lock if the server runs more than one replica.
     return withUserLock(`automation-create:${userId}`, async () => {
-      // S13: archived and hidden rows do not count.
-      const live = (await on().service.listOwned(userId)).filter(
-        (a) => a.archived_at === null,
-      );
-      if (live.length >= limit)
+      // S13: hidden rows do not count; archived rows count only toward the total.
+      const all = await on().service.listOwned(userId);
+      const live = all.filter((a) => a.archived_at === null).length;
+      if (live >= limit)
         throw new HttpError(
           409,
           "automation_limit",
           limit === 0
             ? "Automations from the desktop are turned off on this server."
-            : `You have reached the limit of ${limit} automations. Archive one to ${then}.`,
+            : `You have reached the limit of ${limit} automations. Archive one to ${action === "create" ? "create another" : "restore this one"}.`,
+        );
+      // A restore leaves the total unchanged, so only a create checks it.
+      if (action === "create" && all.length >= 2 * limit)
+        throw new HttpError(
+          409,
+          "automation_limit",
+          `You have ${all.length - live} archived automations. Ask an administrator to delete some in the portal before you create another.`,
         );
       return fn();
     });
@@ -200,7 +206,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       activeDeadlineSeconds: CREATE_DEADLINE_SECONDS,
       ownerUserId: userId,
     };
-    const created = await underLimit(userId, "create another", () =>
+    const created = await underLimit(userId, "create", () =>
       service.create(input, actor(c)),
     );
     return fresh(c, created.id, 201);
@@ -258,7 +264,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await service.owned(c.req.param("id"), caller(c));
     // D38: a restored row counts toward the limit again.
     if (a.archived_at !== null)
-      await underLimit(caller(c), "restore this one", () =>
+      await underLimit(caller(c), "restore", () =>
         service.restore(a.id, actor(c)),
       );
     else await service.update(a.id, { enabled: false }, actor(c));

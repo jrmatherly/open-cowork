@@ -54,6 +54,7 @@ export type AutomationView = {
   promptPreview: string;
   /** False until a create's first apply lands. Nothing resets it, so a later failed apply or an out-of-band CronJob delete leaves it true. */
   applied: boolean;
+  archivedAt: string | null;
 };
 export type AutomationDetail = AutomationView & { prompt: string };
 
@@ -135,11 +136,6 @@ function manualJob(cj: V1CronJob, name: string): V1Job {
     spec: t?.spec,
   };
 }
-
-type DbRow = AutomationRow & {
-  status_reason: string | null;
-  rendered_hash: string | null;
-};
 
 const toRow = (r: AutomationRow): AutomationRow => ({
   id: r.id,
@@ -603,7 +599,7 @@ export class AutomationService {
       .select("u.email as owner_email");
   }
 
-  #view(r: DbRow & { owner_email: string }): AutomationView {
+  #view(r: MemberRow & { owner_email: string }): AutomationView {
     return {
       id: r.id,
       name: r.name,
@@ -626,6 +622,7 @@ export class AutomationService {
           : null,
       promptPreview: r.prompt.slice(0, 200),
       applied: r.rendered_hash !== null,
+      archivedAt: r.archived_at?.toISOString() ?? null,
     };
   }
 

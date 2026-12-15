@@ -113,6 +113,19 @@ it("an automation not applied yet says it is retrying", async () => {
   );
 });
 
+it("an archived automation reads Archived", async () => {
+  page(
+    {},
+    {
+      automations: [
+        auto({ enabled: false, archivedAt: "2026-12-10T10:00:00.000Z" }),
+      ],
+    },
+  );
+  const c = await at("/admin/automations");
+  expect(row(c, "daily-digest").cells[4]?.textContent).toBe("Archived");
+});
+
 it("an older server that omits applied shows the next run", async () => {
   const { applied: _, ...old } = auto();
   page({}, { automations: [old] });
