@@ -10,6 +10,7 @@ import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
 import type { AuthBackoff } from "./models/auth-backoff.js";
 import type { BillingClient, LlmKeyService } from "./models/llm-keys.js";
+import type { SkillCatalog } from "./skills/catalog.js";
 import type { WorkspaceService } from "./workspaces/service.js";
 
 export type ServerDeps = {
@@ -46,6 +47,8 @@ export type ServerDeps = {
   workspaces?: WorkspaceService;
   // new code: P8's automations, set only when `config.automations`, `config.mcp` and `models` are and the in-cluster Kubernetes config loads.
   automations?: { service: AutomationService; cluster: AutomationCluster };
+  // new code: Phase B's org skills, loaded in the background; empty until a load succeeds.
+  skills?: { current(): SkillCatalog };
 };
 
 // new code: P2's Principal, set by the require* middleware.

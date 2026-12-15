@@ -39,6 +39,7 @@ import { listOfferedModels } from "./models/offered.js";
 import type { ModelsDeps } from "./models/plans.js";
 import { startReconciler } from "./models/reconcile.js";
 import { buildModels } from "./models/wiring.js";
+import { startSkillCatalog } from "./skills/load.js";
 import {
   revokeUpstreamOnAccessEnd,
   startKeepAlive,
@@ -127,6 +128,8 @@ export function buildDeps(
     accessRevoked: [],
     pocketId,
     policyCluster,
+    // new code: the pin lives under workspaces because the workspaces mount the same commit.
+    skills: startSkillCatalog({ pin: config.workspaces?.skills, log }),
   };
   // new code: P4's upstream connections go with the user's access.
   if (config.mcp !== undefined) {
