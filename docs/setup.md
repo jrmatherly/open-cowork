@@ -112,6 +112,7 @@ Atlassian, Notion and Linear need no variables. An admin registers the server as
 | `CPA_MANAGEMENT_KEY` | Turns models on | | CLIProxyAPI management key. |
 | `CPA_BASE_URL` | No | CLIProxyAPI's in-cluster Service URL | CLIProxyAPI's base URL. Plain `http` is allowed. |
 | `OCW_D7_DECISION` | No | | While unset, at most five users can hold an active model key. Any value that is not blank lifts the cap. |
+| `CPA_USER_KEY_ROUTE` | No | | A cpa-key-billing route id. When set, every model key is bound to that route, and a key that cannot be bound is taken back out of CLIProxyAPI. While unset, no key is bound to a route. |
 
 The server labels each model key in the billing plugin with its owner's email, or with the user id when the email is blank or longer than 64 characters. The plugin's key list then shows whose key each one is. Those emails are stored by the plugin.
 
