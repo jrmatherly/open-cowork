@@ -48,6 +48,8 @@ forEachEngine("schema 0001-0002", ({ db }) => {
 
   test("tables and pinned types", async () => {
     expect(await tablesIn(db, "app")).toEqual([
+      "agent_requests",
+      "agent_turns",
       "audit_log",
       "automations",
       "budgets",
@@ -63,6 +65,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "model_prices",
       "org_config_versions",
       "orgs",
+      "personal_agents",
       "sessions_desktop",
       "upstream_connect_states",
       "upstream_connections",
@@ -663,5 +666,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0016_automations_member");
+  expect(latestMigration).toBe("0017_personal_agents");
 });

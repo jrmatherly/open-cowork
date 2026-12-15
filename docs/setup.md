@@ -140,6 +140,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `OCW_AUTOMATION_IMAGE` | Turns automations on | | The image each CronJob runs, pinned by digest (`…@sha256:<64 hex>`). |
 | `OCW_AUTOMATION_NAMESPACE` | No | `automations` | Namespace of the CronJobs. |
 | `OCW_AUTOMATION_LIMIT_PER_USER` | No | `10` | The most automations one member may own before a create from the desktop is refused. A create from the desktop is also refused once a member owns twice this number, archived automations included. An administrator deletes archived ones in the portal. Automations an administrator creates are not limited. `0` turns off creating or restoring automations from the desktop. |
+| `OCW_AGENT_LIMIT_PER_USER` | No | `5` | The most personal agents one member may have. A create is also refused once a member owns twice this number, deleted agents included. `0` turns off creating agents. |
 
 When automations are on, members manage their own automations from the desktop app. A schedule runs daily, weekly or every few hours. Archiving an automation in the desktop pauses it. An administrator deletes it in the portal.
 

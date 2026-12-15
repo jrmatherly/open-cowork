@@ -471,6 +471,7 @@ test("namespace defaults to automations", () => {
     image: automationImage,
     namespace: "automations",
     limitPerUser: 10,
+    agentLimitPerUser: 5,
   });
   expect(
     loadConfig({ ...on, OCW_AUTOMATION_NAMESPACE: "auto" }).automations
@@ -491,6 +492,23 @@ test("OCW_AUTOMATION_LIMIT_PER_USER defaults to 10 and reads a whole number from
     expect(load).toThrow(ConfigError);
     expect(load).toThrow(/OCW_AUTOMATION_LIMIT_PER_USER/);
   }
+});
+
+test("OCW_AGENT_LIMIT_PER_USER defaults to 5 and reads a whole number from 0 to 1000", () => {
+  const on = { ...base, OCW_AUTOMATION_IMAGE: automationImage };
+  expect(loadConfig(on).automations?.agentLimitPerUser).toBe(5);
+  expect(
+    loadConfig({ ...on, OCW_AGENT_LIMIT_PER_USER: "2" }).automations
+      ?.agentLimitPerUser,
+  ).toBe(2);
+  for (const limit of ["-1", "x"]) {
+    const load = () => loadConfig({ ...on, OCW_AGENT_LIMIT_PER_USER: limit });
+    expect(load).toThrow(ConfigError);
+    expect(load).toThrow(/OCW_AGENT_LIMIT_PER_USER/);
+  }
+  expect(
+    loadConfig({ ...base, OCW_AGENT_LIMIT_PER_USER: "2" }).automations,
+  ).toBeUndefined();
 });
 
 test("the limit alone does not turn automations on", () => {

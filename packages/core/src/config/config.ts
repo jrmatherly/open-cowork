@@ -74,7 +74,12 @@ export type Config = {
     skills?: { repo: string; commit: string; path: string };
   };
   /** Present only when OCW_AUTOMATION_IMAGE is set; absent turns automations off. */
-  automations?: { image: string; namespace: string; limitPerUser: number };
+  automations?: {
+    image: string;
+    namespace: string;
+    limitPerUser: number;
+    agentLimitPerUser: number;
+  };
   /** Present only when DESKTOP_BRAND_ACCENT or DESKTOP_BRAND_LOGO_FILE is set. */
   desktop?: { brandAccent?: string; brandLogoFile?: string };
 };
@@ -333,6 +338,13 @@ const schema = z
       .min(0)
       .max(1000)
       .default(10),
+    // 0 stops agent creates.
+    OCW_AGENT_LIMIT_PER_USER: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(1000)
+      .default(5),
     DESKTOP_BRAND_ACCENT: z.enum(BRAND_ACCENTS).optional(),
     // The extension picks the logo route's content type.
     DESKTOP_BRAND_LOGO_FILE: z
@@ -554,6 +566,7 @@ export function loadConfig(
           image: v.OCW_AUTOMATION_IMAGE,
           namespace: v.OCW_AUTOMATION_NAMESPACE,
           limitPerUser: v.OCW_AUTOMATION_LIMIT_PER_USER,
+          agentLimitPerUser: v.OCW_AGENT_LIMIT_PER_USER,
         }
       : undefined,
     desktop:

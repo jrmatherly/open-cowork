@@ -364,6 +364,55 @@ export type AutomationsTable = {
   created_by: string | null;
   title: string | null;
   archived_at: Date | null;
+  agent_id: string | null;
+};
+
+export type PersonalAgentsTable = {
+  id: Generated<string>;
+  org_id: string;
+  user_id: string;
+  name: string;
+  brief: string;
+  tool_policy: DefaultedJson;
+  /** PostgreSQL returns `bigint` as a string; read it with `Number()`. */
+  monthly_budget_micros: ColumnType<
+    string | number | null,
+    number | null | undefined,
+    number | null
+  >;
+  idempotency_key: string | null;
+  archived_at: NullableTimestamp;
+  created_at: CreatedAt;
+  updated_at: DefaultedTimestamp;
+};
+
+/** Inserted `running`; moves once to `succeeded` or `failed` with `finished_at` set. */
+export type AgentTurnsTable = {
+  id: Generated<string>;
+  agent_id: string;
+  client_message_id: string;
+  message: string;
+  status: Generated<"running" | "succeeded" | "failed">;
+  reply: string | null;
+  parts: ColumnType<unknown, string | null | undefined, string | null>;
+  error: string | null;
+  token_id: string | null;
+  created_at: CreatedAt;
+  finished_at: NullableTimestamp;
+};
+
+/** Inserted `pending`; moves once to `approved` or `denied` with `decided_by` and `decided_at` set. */
+export type AgentRequestsTable = {
+  id: Generated<string>;
+  agent_id: string;
+  turn_id: string;
+  call_id: string;
+  summary: string;
+  change: Json;
+  status: Generated<"pending" | "approved" | "denied">;
+  decided_by: string | null;
+  decided_at: NullableTimestamp;
+  created_at: CreatedAt;
 };
 
 /** At most one published version per org. */
@@ -427,6 +476,9 @@ export type Database = {
   "app.upstream_connect_states": UpstreamConnectStatesTable;
   "app.workspaces": WorkspacesTable;
   "app.automations": AutomationsTable;
+  "app.personal_agents": PersonalAgentsTable;
+  "app.agent_turns": AgentTurnsTable;
+  "app.agent_requests": AgentRequestsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
   "app.audit_log": AuditLogTable;
 };
