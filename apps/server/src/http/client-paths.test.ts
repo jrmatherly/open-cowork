@@ -9,7 +9,7 @@ const clientCalls = readClientCalls();
 const TOLERATED = new Set([
   "GET /v1/automation-runners", // lib/den.ts:3485 -> null
   "GET /v1/automation-runners/presence", // lib/den.ts:3471 -> null
-  "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off while GET /v1/org 404s
+  "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
   "POST /v1/cloud/instance/retry", // lib/den.ts:3325, falls back to GET /v1/cloud/instance (unserved)
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3063, unobserved: returns the status only
   "GET /v1/gateway/usage/me", // gateway-member-usage-section.tsx:45 -> null, section hidden
@@ -17,7 +17,6 @@ const TOLERATED = new Set([
   "GET /v1/me/activation", // lib/den.ts:3146 -> null
   "POST /v1/me/activation/events", // lib/den.ts:3155 -> null
   "GET /v1/me/prompts", // cloud-provider-sync.ts:546,470 allowUnavailableResource
-  "GET /v1/org", // use-org-feature.ts:36-41: every org feature off; managed-desktop-policy.ts:697 -> false; Den sharing dialogs show "could not be loaded" (built-app-share-button.tsx:96)
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:568,470 allowUnavailableResource
   "GET /v1/org/inventory-revision", // lib/den.ts:4291 -> null, never skips a refresh
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3839 -> null

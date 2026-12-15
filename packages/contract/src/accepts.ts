@@ -92,6 +92,12 @@ export const accepts = {
       if (provider === undefined) throw new Error("no listed provider");
       parseProviderConnection(connect, provider);
     }),
+  // getOrgFeatures keeps only boolean values; a dropped key would leave its feature off.
+  orgFeatures: (body: unknown) =>
+    isRecord(body) &&
+    isRecord(body.features) &&
+    Object.keys(deploymentFeatures(body)).length ===
+      Object.keys(body.features).length,
   // normalizeDesktopConfig isn't self-contained (zod plus ~15 schemas), so only the record check is copied.
   desktopConfig: (body: unknown) => isRecord(body),
   // This reader throws on any bad provider, so it never drops one.

@@ -39,6 +39,7 @@ const COPIES = [
   ],
   ["den-parsers.ts", `${LIB}/den.ts`, 1889, 1911, "parseDenMcpToken"],
   ["den-parsers.ts", `${LIB}/den.ts`, 2888, 2888, "requestJson error code"],
+  ["den-parsers.ts", `${LIB}/den.ts`, 4091, 4092, "getOrgFeatures filter"],
   [
     "den-parsers.ts",
     `${LIB}/den.ts`,

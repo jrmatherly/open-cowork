@@ -27,6 +27,7 @@ import { desktopAuthRoutes } from "./routes/desktop-auth.js";
 import { healthRoutes } from "./routes/health.js";
 import { llmProvidersRoute } from "./routes/llm-providers.js";
 import { meRoutes } from "./routes/me.js";
+import { orgRoutes } from "./routes/org.js";
 import { publicRoutes } from "./routes/public.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -166,6 +167,7 @@ export function createApp(
   });
   // new code: P2's /v1/me routes, not the source's.
   app.route("/", meRoutes(deps));
+  app.route("/", orgRoutes(deps));
   app.route("/", appVersionRoutes());
   // P4, P5: the rest of v1.
   app.route("/", tokenRoute(deps));
