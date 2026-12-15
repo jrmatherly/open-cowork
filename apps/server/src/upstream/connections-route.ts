@@ -135,6 +135,20 @@ export function connectionsRoute(deps: ServerDeps): Hono<AppEnv> {
 
   app.get("/v1/mcp-connections/presets", user, (c) => c.json({ presets: [] }));
 
+  // The desktop shows the body's message, so "Add connector" says where to go instead of a bare 404.
+  app.on(
+    "POST",
+    ["/v1/mcp-connections", "/v1/mcp-connections/discover"],
+    user,
+    () => {
+      throw new HttpError(
+        404,
+        "feature_disabled",
+        "Connectors are managed by your administrator in the admin portal.",
+      );
+    },
+  );
+
   app.get("/v1/mcp-connections/:id/connect/start", user, async (c) => {
     const p = c.var.principal as Principal;
     const item = await usable(p, c.req.param("id"));

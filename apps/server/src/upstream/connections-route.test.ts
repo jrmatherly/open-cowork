@@ -274,6 +274,23 @@ forEachServerEngine("v1 mcp connections", ({ db, config, app }) => {
     ).toEqual({ kind: "connected" });
   });
 
+  test("connector_add_and_discover_say_where_to_go", async () => {
+    for (const path of [
+      "/v1/mcp-connections",
+      "/v1/mcp-connections/discover",
+    ]) {
+      const res = await request(app, "POST", path, { bearer, body: {} });
+      expect(res.status).toBe(404);
+      expect(await json(res)).toEqual({
+        error: "feature_disabled",
+        message:
+          "Connectors are managed by your administrator in the admin portal.",
+      });
+      expect((await request(app, "POST", path, { body: {} })).status).toBe(401);
+    }
+    expect((await list()).connections).toBeInstanceOf(Array);
+  });
+
   test("my_credential_route_is_not_served", async () => {
     const res = await request(
       app,
