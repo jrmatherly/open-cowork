@@ -129,8 +129,11 @@ export function buildDeps(
     accessRevoked: [],
     pocketId,
     policyCluster,
-    // new code: the pin lives under workspaces because the workspaces mount the same commit.
-    skills: startSkillCatalog({ pin: config.workspaces?.skills, log }),
+    // new code: the pin lives under workspaces because the workspaces mount the same commit; the desktop reads it only through MCP.
+    skills: startSkillCatalog({
+      pin: config.mcp === undefined ? undefined : config.workspaces?.skills,
+      log,
+    }),
   };
   // new code: Phase B's skill catalog canary, off without MCP or the policy cluster.
   deps.skillCanary = skillCanary(deps);

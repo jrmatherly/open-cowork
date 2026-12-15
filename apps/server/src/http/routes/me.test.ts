@@ -62,7 +62,19 @@ forEachServerEngine(
     });
     afterEach(() => {
       deps.skills = undefined;
+      deps.config.mcp = undefined;
     });
+    // Org skills reach the desktop only through the cloud tools, so they need MCP on.
+    const withSkills = (c = catalog) => {
+      deps.skills = { current: () => c };
+      deps.config.mcp = {
+        introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
+        namespace: "mcp",
+        policyName: "mcp-policy",
+        vmcpName: "tools",
+        internalPort: 8081,
+      };
+    };
 
     test.each([
       ["/api/runtime-config", "runtimeConfig", undefined],
@@ -600,7 +612,7 @@ forEachServerEngine(
       request(app, "GET", path, { host: PUBLIC, bearer });
 
     test("library lists the org skills plugin when skills are loaded", async () => {
-      deps.skills = { current: () => catalog };
+      withSkills();
       const body = await json(get("/v1/me/library"));
       expect(body).toEqual({
         items: [
@@ -621,12 +633,23 @@ forEachServerEngine(
 
     test("library stays empty with no skills", async () => {
       expect(await json(get("/v1/me/library"))).toEqual({ items: [] });
-      deps.skills = { current: () => ({ ...catalog, skills: [] }) };
+      withSkills({ ...catalog, skills: [] });
       expect(await json(get("/v1/me/library"))).toEqual({ items: [] });
     });
 
+    test("library and resolved-plugins list no org skills with MCP off", async () => {
+      withSkills();
+      deps.config.mcp = undefined;
+      expect(await json(get("/v1/me/library"))).toEqual({ items: [] });
+      const body = await json(get("/v1/resolved-plugins?pluginIds=org-skills"));
+      expect(body).toEqual({
+        plugins: { "org-skills": { items: [] } },
+        failures: {},
+      });
+    });
+
     test("library stays empty for a workspace session", async () => {
-      deps.skills = { current: () => catalog };
+      withSkills();
       const ws = await createDesktopSession(deps, {
         userId: U1,
         orgId: "org_cowork",
@@ -641,7 +664,7 @@ forEachServerEngine(
     });
 
     test("resolved-plugins returns one skill object per skill", async () => {
-      deps.skills = { current: () => catalog };
+      withSkills();
       const r = await get("/v1/resolved-plugins?pluginIds=org-skills");
       expect(r.status).toBe(200);
       const body = await json(r);
@@ -670,7 +693,7 @@ forEachServerEngine(
     });
 
     test("resolved-plugins answers an unknown plugin with no items", async () => {
-      deps.skills = { current: () => catalog };
+      withSkills();
       // Any failures[id] makes the client throw and lose every plugin (den.ts:2994-3000), and a 404
       // sends it to a per-plugin path we don't serve (den.ts:4326-4329), so a stale id is an empty success.
       const body = await json(

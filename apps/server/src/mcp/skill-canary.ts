@@ -19,6 +19,8 @@ type Read =
   | { kind: "error"; detail: string };
 
 const EVERY_MS = 5 * 60_000;
+// At boot the catalog is still loading and a rolling update still routes to the old pod, so a first check then reads a false fault.
+const FIRST_MS = 60_000;
 const TIMEOUT_MS = 10_000;
 // Mint for the hour a minute ago, so a replica whose clock runs behind ours still accepts it at the turn of the hour.
 const SKEW_MS = 60_000;
@@ -180,7 +182,7 @@ type CanaryDeps = Pick<
 export type SkillCanary = {
   state(): SkillCanaryState | null;
   check(): Promise<SkillCanaryState>;
-  /** Checks now and every `intervalMs`; returns the stop. */
+  /** Checks a minute after the start and every `intervalMs`; returns the stop. */
   start(intervalMs?: number): () => void;
 };
 
@@ -242,10 +244,14 @@ function canaryOn(
             `warn: skill_canary ${e instanceof Error ? e.name : "error"}`,
           ),
         );
-      void run();
+      const first = setTimeout(() => void run(), FIRST_MS);
       const timer = setInterval(() => void run(), intervalMs);
+      first.unref();
       timer.unref();
-      return () => clearInterval(timer);
+      return () => {
+        clearTimeout(first);
+        clearInterval(timer);
+      };
     },
   };
 }

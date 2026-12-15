@@ -113,7 +113,7 @@ const digestOf = (b: Uint8Array) =>
 
 /** The frontmatter's single-line `description:`, unquoted; `""` for none or a block scalar. */
 function descriptionOf(markdown: string): string {
-  const lines = markdown.replace(/^﻿/, "").split(/\r?\n/);
+  const lines = markdown.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0] !== "---") return "";
   const end = lines.indexOf("---", 1);
   if (end < 0) return "";

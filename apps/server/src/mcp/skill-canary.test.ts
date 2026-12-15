@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   capabilityOf,
   EMPTY_CATALOG,
@@ -121,6 +121,35 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     backends = [backend("0-openwork-helper"), backend("context7")];
     logs = [];
     reads = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("the_first_check_waits_a_minute_after_boot", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    let calls = 0;
+    const c = make({
+      fetch: async () => {
+        calls += 1;
+        return new Response("bad gateway", { status: 502 });
+      },
+    });
+    const stop = c.start();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(calls).toBe(0);
+    expect(c.state()).toBeNull();
+    expect(logs).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(c.state()?.index).toBe("unreachable"));
+    expect(logs).toHaveLength(1);
+    stop();
+    calls = 0;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(calls).toBe(0);
   });
 
   test("off_without_mcp_or_the_policy_cluster", () => {
