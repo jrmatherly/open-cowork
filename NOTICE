@@ -135,6 +135,7 @@ packages/contract/src/openwork-client/capability-inventory.ts | apps/app/src/rea
 packages/contract/src/openwork-client/gateway-member-usage.ts | packages/types/src/den/gateway-member-usage.ts | verbatim function bodies
 packages/contract/src/openwork-client/prompts.ts | packages/types/src/den/prompts.ts | verbatim function bodies
 packages/contract/src/openwork-client/desktop-policies.ts | packages/types/src/den/desktop-policies.ts | verbatim function bodies
+packages/contract/src/openwork-client/den-parsers.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

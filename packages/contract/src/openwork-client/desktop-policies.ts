@@ -45,7 +45,7 @@ export const brandAccentColorValues = [
   "yellow",
 ] as const;
 
-// The three brand fields of desktopConfigSchema's extend block.
+// new code: the three brand fields of desktopConfigSchema's extend block.
 export const desktopBrandFieldsSchema = z.object({
   brandLogoUrl: z.string().url().max(2048).optional(),
   brandIconUrl: z.string().url().max(2048).optional(),
