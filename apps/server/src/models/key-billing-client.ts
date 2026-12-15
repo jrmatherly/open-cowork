@@ -54,9 +54,14 @@ export type KeyRow = {
   blocked: boolean;
   unlimited: boolean;
   retry_at?: string;
-  /** Null when the key was never bound to a route. */
-  route_bindings?: { route_ids: string[] | null };
+  route_bindings?: RouteBindings;
   windows: KeyRowWindow[];
+};
+
+/** A key's routes (null when never bound) and its inline rule fields, which PUT takes back as they came. */
+export type RouteBindings = {
+  route_ids: string[] | null;
+  [rule: string]: unknown;
 };
 
 export type PlanWindow = {
@@ -122,11 +127,16 @@ export class KeyBillingClient implements KeyBillingPort {
     });
   }
 
-  /** Replaces the scope's whole route bindings with this one route. */
-  async bindRoute(scope: string, routeId: string): Promise<void> {
+  /** Replaces the scope's whole route bindings with `keep` (routes and rules) plus this route. */
+  async bindRoute(
+    scope: string,
+    routeId: string,
+    keep?: RouteBindings,
+  ): Promise<void> {
+    const ids = (keep?.route_ids ?? []).filter((id) => id !== routeId);
     await this.send("PUT", "/keys/routes", {
       scope,
-      bindings: { route_ids: [routeId] },
+      bindings: { ...keep, route_ids: [...ids, routeId] },
     });
   }
 

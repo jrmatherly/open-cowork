@@ -18,6 +18,7 @@ import type {
   PlanAmounts,
   PlanRow,
   PriceRow,
+  RouteBindings,
 } from "./key-billing-client.js";
 import {
   callerScope,
@@ -44,7 +45,11 @@ export type KeyBillingPort = {
   setConcurrency(scope: string, limit: number): Promise<void>;
   unbind(scope: string): Promise<void>;
   setLabel(scope: string, label: string): Promise<void>;
-  bindRoute(scope: string, routeId: string): Promise<void>;
+  bindRoute(
+    scope: string,
+    routeId: string,
+    keep?: RouteBindings,
+  ): Promise<void>;
 };
 
 /** The owner as the billing plugin shows a key: the email, or the user id when the email is blank or too long. */

@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { withModels } from "../testing/models.js";
-import { UpstreamUnavailable } from "./errors.js";
+import { CpaAuthFailed, UpstreamUnavailable } from "./errors.js";
 import { callerScope } from "./key-material.js";
 import { setDefaultBudget, setUserBudget } from "./plans.js";
 import { reconcileOnce } from "./reconcile.js";
@@ -391,5 +391,67 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     const svc = callerScope("svc-claude-code").slice(0, 12);
     expect(lines).toContain(`warn: service key ${svc} unrouted`);
     expect(cpa.keys).toContain("svc-claude-code");
+  });
+
+  test("the service route is added beside a service key's own routes and rules", async () => {
+    const { deps, billing } = await setupWithUsers([U1], undefined, "r-deny");
+    const scope = callerScope("svc-main");
+    billing.routes[scope] = ["cheap"];
+    billing.rules[scope] = { denied_models: ["opus"] };
+    await reconcileOnce(deps);
+    expect(billing.routes[scope]).toEqual(["cheap", "r-deny"]);
+    expect(billing.rules[scope]).toEqual({ denied_models: ["opus"] });
+  });
+
+  test("a known service key that lacks the route is bound without a sync", async () => {
+    const { deps, billing } = await setupWithUsers([U1], undefined, "r-deny");
+    billing.routes[callerScope("svc-main")] = [];
+    const syncs = billing.synced.length;
+    await reconcileOnce(deps);
+    expect(billing.synced.length).toBe(syncs);
+    expect(billing.routes[callerScope("svc-main")]).toEqual(["r-deny"]);
+  });
+
+  test("service keys are routed even when the rest of the pass fails", async () => {
+    const { deps, cpa, billing } = await setupWithUsers(
+      [U1],
+      undefined,
+      "r-deny",
+    );
+    cpa.keys.push("svc-claude-code");
+    const listPlans = billing.listPlans;
+    billing.listPlans = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await reconcileOnce(deps);
+    billing.listPlans = listPlans;
+    expect(billing.routes[callerScope("svc-claude-code")]).toEqual(["r-deny"]);
+  });
+
+  test("a refused management key on a service bind is logged as an auth failure", async () => {
+    const { deps, billing } = await setupWithUsers([U1], undefined, "r-deny");
+    billing.bindRoute = async () => {
+      throw new CpaAuthFailed();
+    };
+    const lines: string[] = [];
+    await reconcileOnce({ ...deps, log: (l) => lines.push(l) });
+    expect(lines).toContain("warn: reconcile: service keys cpa_auth_failed");
+  });
+
+  test("a revoked model key still in CPA never gets the service route", async () => {
+    const { deps, cpa, billing, key } = await setupWithUsers(
+      [U1],
+      undefined,
+      "r-deny",
+    );
+    const k = key(U1);
+    await deps.db.kysely
+      .updateTable("app.llm_keys")
+      .set({ status: "revoked" })
+      .execute();
+    cpa.removeKeys = async () => {};
+    await reconcileOnce(deps);
+    expect(cpa.keys).toContain(k);
+    expect(billing.routed.map((r) => r.scope)).not.toContain(callerScope(k));
   });
 });

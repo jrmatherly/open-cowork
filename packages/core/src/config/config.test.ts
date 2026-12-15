@@ -338,6 +338,17 @@ test("empty CPA_SERVICE_KEY_ROUTE is null; a value is kept", () => {
   expect(cpa(" r-deny ")).toBe("r-deny");
 });
 
+test("the user and service key routes must differ", () => {
+  expect(() =>
+    loadConfig({
+      ...base,
+      CPA_MANAGEMENT_KEY: "m",
+      CPA_USER_KEY_ROUTE: "r1",
+      CPA_SERVICE_KEY_ROUTE: " r1",
+    }),
+  ).toThrow(/CPA_SERVICE_KEY_ROUTE/);
+});
+
 const ws = {
   WORKSPACES_ENABLED: "true",
   WORKSPACE_IMAGE: "ghcr.io/o/open-cowork-workspace:1@sha256:abc",

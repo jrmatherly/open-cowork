@@ -299,6 +299,16 @@ const schema = z
     OCW_AUTOMATION_NAMESPACE: nonEmpty.default("automations"),
   })
   .superRefine((v, ctx) => {
+    // The same id would bind model keys to the route that denies them the API key.
+    if (
+      v.CPA_USER_KEY_ROUTE &&
+      v.CPA_USER_KEY_ROUTE === v.CPA_SERVICE_KEY_ROUTE
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["CPA_SERVICE_KEY_ROUTE"],
+        message: "must differ from CPA_USER_KEY_ROUTE",
+      });
     const key = v.WORKSPACE_ANALYTICS_POSTHOG_KEY;
     const host = v.WORKSPACE_ANALYTICS_POSTHOG_HOST;
     if ((key === undefined) !== (host === undefined))

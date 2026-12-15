@@ -5,6 +5,7 @@ import type {
   KeyRow,
   PlanRow,
   PriceRow,
+  RouteBindings,
 } from "../models/key-billing-client.js";
 import type { BillingClient, CpaKeysPort } from "../models/llm-keys.js";
 import { buildModels } from "../models/wiring.js";
@@ -70,6 +71,8 @@ export function fakeBilling(): BillingClient & {
   labels: Record<string, string>;
   /** Route ids bound to each caller scope. */
   routes: Record<string, string[]>;
+  /** Inline rule fields bound to each caller scope, beside its route ids. */
+  rules: Record<string, Record<string, unknown>>;
   /** Every `bindRoute` call, in order. */
   routed: { scope: string; routeId: string }[];
   plans: Record<string, PlanRow>;
@@ -88,6 +91,7 @@ export function fakeBilling(): BillingClient & {
     bindings: {} as Record<string, { planId: string; concurrency: number }>,
     labels: {} as Record<string, string>,
     routes: {} as Record<string, string[]>,
+    rules: {} as Record<string, Record<string, unknown>>,
     routed: [] as { scope: string; routeId: string }[],
     plans: {} as Record<string, PlanRow>,
     synced: [] as string[][],
@@ -153,10 +157,15 @@ export function fakeBilling(): BillingClient & {
       call();
       state.labels[scope] = label;
     },
-    async bindRoute(scope: string, routeId: string) {
+    async bindRoute(scope: string, routeId: string, keep?: RouteBindings) {
       call();
       state.routed.push({ scope, routeId });
-      state.routes[scope] = [routeId];
+      const { route_ids, ...rule } = keep ?? { route_ids: null };
+      state.routes[scope] = [
+        ...(route_ids ?? []).filter((id) => id !== routeId),
+        routeId,
+      ];
+      state.rules[scope] = rule;
     },
     async listKeys(): Promise<KeyRow[]> {
       call();
@@ -175,7 +184,10 @@ export function fakeBilling(): BillingClient & {
         current_concurrency: 0,
         blocked: false,
         unlimited: false,
-        route_bindings: { route_ids: state.routes[scope] ?? null },
+        route_bindings: {
+          ...state.rules[scope],
+          route_ids: state.routes[scope] ?? null,
+        },
         windows: [],
       }));
     },

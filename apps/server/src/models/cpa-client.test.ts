@@ -113,6 +113,19 @@ test("bindRoute puts the scope's whole bindings to /keys/routes", async () => {
   });
 });
 
+test("bindRoute keeps the scope's other routes and rules and adds this route", async () => {
+  const fake = fakeCpaHttp();
+  await new KeyBillingClient({ ...opts, fetch: fake.fetch }).bindRoute(
+    "s1",
+    "r1",
+    { route_ids: ["cheap", "r1"], denied_models: ["opus"] },
+  );
+  expect(fake.lastBody("/keys/routes")).toEqual({
+    scope: "s1",
+    bindings: { route_ids: ["cheap", "r1"], denied_models: ["opus"] },
+  });
+});
+
 test("setLabel posts {scope, label} to /keys/label", async () => {
   const fake = fakeCpaHttp();
   await new KeyBillingClient({ ...opts, fetch: fake.fetch }).setLabel(

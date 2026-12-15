@@ -85,17 +85,29 @@ export async function reconcileOnce(
       );
     let known = await read();
     if (service.some((s) => !known.has(s))) {
-      await billing.syncKeys(all);
+      // Re-read: a key pushed since `all` was read must not be synced out.
+      await billing.syncKeys(await cpa.listKeys());
       known = await read();
     }
     for (const scope of service) {
-      if (known.get(scope)?.route_bindings?.route_ids?.includes(to)) continue;
-      await billing.bindRoute(scope, to).catch((e: unknown) => {
+      const has = known.get(scope)?.route_bindings;
+      if (has?.route_ids?.includes(to)) continue;
+      // The owner may have bound other routes or rules to these keys by hand; they stay.
+      await billing.bindRoute(scope, to, has).catch((e: unknown) => {
         if (e instanceof CpaAuthFailed) throw e;
         deps.log(`warn: service key ${scope.slice(0, 12)} unrouted`);
       });
     }
   };
+  // First and on its own: nothing else in the pass may keep a service key unrestricted.
+  if (serviceRoute !== null)
+    await routeServiceKeys(serviceRoute).catch((e: unknown) => {
+      if (e instanceof CpaAuthFailed)
+        deps.log("warn: reconcile: service keys cpa_auth_failed");
+      else if (e instanceof UpstreamUnavailable)
+        deps.log("warn: reconcile: service keys cpa_unavailable");
+      else throw e;
+    });
   try {
     r.plansRecreated = (await ensurePlans(deps, { overrides: true })).recreated;
     const rows = await db.kysely
@@ -226,7 +238,6 @@ export async function reconcileOnce(
       if (unbound.length > 0) await cpa.removeKeys(unbound);
       r.readded = add.length - unbound.length;
     }
-    if (serviceRoute !== null) await routeServiceKeys(serviceRoute);
     if (bindFailure !== null) throw bindFailure;
   } catch (e) {
     if (e instanceof CpaAuthFailed)
