@@ -167,6 +167,14 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     });
   });
 
+  app.get("/api/admin/mcp/skills/canary", admin, (c) => {
+    cluster();
+    if (deps.skillCanary === undefined) {
+      throw new HttpError(503, "canary_unavailable");
+    }
+    return c.json({ canary: deps.skillCanary.state() });
+  });
+
   app.post("/api/admin/mcp/backends/sync", admin, async (c) => {
     const p = c.var.principal as Principal;
     const synced = await syncMcpBackends(deps.db, cluster());

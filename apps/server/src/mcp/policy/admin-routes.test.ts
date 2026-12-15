@@ -343,6 +343,30 @@ forEachServerEngine(
       expect((await json(res)).error).toBe("unknown_backend");
     });
 
+    test("skills_canary_route_shows_the_last_check", async () => {
+      const path = "/api/admin/mcp/skills/canary";
+      deps.skillCanary = undefined;
+      const off = await call("GET", path);
+      expect(off.status).toBe(503);
+      expect(await json(off)).toEqual({ error: "canary_unavailable" });
+      const state = {
+        checkedAt: "2026-12-15T00:00:00.000Z",
+        index: "other" as const,
+        sortsBeforeHelper: ["0-a"],
+        detail: "1 skills read, 0 ours",
+      };
+      let last: typeof state | null = null;
+      deps.skillCanary = {
+        state: () => last,
+        check: async () => state,
+        start: () => () => {},
+      };
+      expect(await json(await call("GET", path))).toEqual({ canary: null });
+      last = state;
+      expect(await json(await call("GET", path))).toEqual({ canary: state });
+      deps.skillCanary = undefined;
+    });
+
     test("admin_routes_403_for_non_admin", async () => {
       for (const [method, path] of [
         ["GET", "/api/admin/mcp/policy/versions"],
@@ -352,6 +376,7 @@ forEachServerEngine(
         ["GET", "/api/admin/mcp/backends"],
         ["POST", "/api/admin/mcp/backends/sync"],
         ["POST", "/api/admin/mcp/policy/dry-run"],
+        ["GET", "/api/admin/mcp/skills/canary"],
       ] as const) {
         expect((await call(method, path, member)).status).toBe(403);
         // The public host never serves admin routes.
@@ -372,6 +397,7 @@ forEachServerEngine(
         ["GET", "/api/admin/mcp/backends"],
         ["POST", "/api/admin/mcp/backends/sync"],
         ["POST", "/api/admin/mcp/policy/dry-run"],
+        ["GET", "/api/admin/mcp/skills/canary"],
       ] as const) {
         const res = await call(method, path);
         expect(res.status).toBe(503);

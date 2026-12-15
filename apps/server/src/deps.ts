@@ -8,6 +8,7 @@ import type { AutomationService } from "./automations/service.js";
 import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
+import type { SkillCanary } from "./mcp/skill-canary.js";
 import type { AuthBackoff } from "./models/auth-backoff.js";
 import type { BillingClient, LlmKeyService } from "./models/llm-keys.js";
 import type { SkillCatalog } from "./skills/catalog.js";
@@ -49,6 +50,8 @@ export type ServerDeps = {
   automations?: { service: AutomationService; cluster: AutomationCluster };
   // new code: Phase B's org skills, loaded in the background; empty until a load succeeds.
   skills?: { current(): SkillCatalog };
+  // new code: Phase B's check that vMCP serves members our catalog, set only with `config.mcp` and `policyCluster`.
+  skillCanary?: SkillCanary;
 };
 
 // new code: P2's Principal, set by the require* middleware.

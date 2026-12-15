@@ -31,6 +31,7 @@ import {
   markInterruptedApplies,
   waitForApplies,
 } from "./mcp/policy/versions.js";
+import { skillCanary } from "./mcp/skill-canary.js";
 import { migrateAll } from "./migrate-all.js";
 import { AuthBackoff } from "./models/auth-backoff.js";
 import { CpaClient } from "./models/cpa-client.js";
@@ -131,6 +132,8 @@ export function buildDeps(
     // new code: the pin lives under workspaces because the workspaces mount the same commit.
     skills: startSkillCatalog({ pin: config.workspaces?.skills, log }),
   };
+  // new code: Phase B's skill catalog canary, off without MCP or the policy cluster.
+  deps.skillCanary = skillCanary(deps);
   // new code: P4's upstream connections go with the user's access.
   if (config.mcp !== undefined) {
     deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
@@ -305,8 +308,11 @@ export async function run(): Promise<void> {
   const stopReaper = deps.startReaper?.() ?? (async () => {});
   // new code: P8's token rotation and reconcile loops.
   const stopAutomations = deps.startAutomations?.() ?? (() => {});
+  // new code: Phase B's skill catalog canary.
+  const stopCanary = deps.skillCanary?.start() ?? (() => {});
   const stop = () => {
     stopSync();
+    stopCanary();
     const reaperStopped = Promise.race([
       stopReaper(),
       new Promise((r) => setTimeout(r, STOP_GRACE_MS).unref()),
