@@ -699,6 +699,38 @@ try {
       : `${got.status} ${text.slice(0, 200)}`;
   });
 
+  // Task 5b: the canary principal (no user, no groups) reads the index and nothing else, decided by cedar-go.
+  await check("canary_reads_only_the_index", async () => {
+    const r = await replaySkillCatalogRead(
+      `http://${HOST}${AGENT}`,
+      "t-canary",
+      gatewayFetch,
+    );
+    if (!r.ok || r.skills !== 1) return `index: ${JSON.stringify(r)}`;
+    const s = await opened(AGENT, "t-canary");
+    const index = await readUri(s, "skill://index.json");
+    const url = (
+      JSON.parse(index.result?.contents?.[0]?.text ?? "{}") as {
+        skills?: { url: string }[];
+      }
+    ).skills?.[0]?.url;
+    if (url === undefined) return `no index entry ${index.status}`;
+    const member = await readUri(await opened(AGENT, "t-allow"), url);
+    if (member.result?.contents === undefined)
+      return `a member cannot read ${url}: ${member.status}`;
+    const md = await readUri(s, url);
+    if (md.result?.contents !== undefined) return `${url} served to the canary`;
+    const names = await s.toolNames();
+    if (names.length > 0) return `tools listed: ${names.join(",")}`;
+    const call = await s.call("tools/call", {
+      name: "get_skill",
+      arguments: { name: "smoke-skill" },
+    });
+    return call.r.status === 403
+      ? true
+      : `get_skill ${call.r.status} ${call.r.text.slice(0, 200)}`;
+  });
+
   await check("helper_hidden", async () => {
     const s = await opened(AGENT, "t-allow");
     const names = await s.toolNames();

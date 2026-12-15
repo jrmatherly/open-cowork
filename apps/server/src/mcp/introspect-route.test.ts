@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
@@ -5,6 +6,8 @@ import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { introspectionResponse } from "./introspect-route.js";
 import {
+  CANARY_CLIENT_ID,
+  canaryToken,
   findActiveMcpToken,
   mintCliToken,
   mintDesktopToken,
@@ -170,6 +173,81 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
       new Date(Date.now() - 73 * 3600_000),
     );
     expect(await introspect(old.token)).toEqual({ active: false });
+  });
+
+  test("canary_token_is_active_for_its_hour_and_the_next_only", async () => {
+    const keyring = cfg().keyring;
+    const token = canaryToken(keyring, T0.getTime());
+    expect(token).toMatch(/^ocw_m_[A-Za-z0-9_-]{43}$/);
+    const ask = (t: string, ms: number, c = cfg()) =>
+      introspectionResponse(db, c, t, at(ms));
+    const exp = T0.getTime() / 1000 + 7200;
+    expect(await ask(token, 0)).toEqual({
+      active: true,
+      sub: CANARY_CLIENT_ID,
+      client_id: CANARY_CLIENT_ID,
+      iss: BASE(),
+      aud: `${BASE()}/mcp/agent/connections/tools`,
+      scope: "mcp:read",
+      groups: [],
+      iat: T0.getTime() / 1000,
+      exp,
+    });
+    expect(CANARY_CLIENT_ID).toBe("open-cowork-canary");
+    // Its own hour and the next one, then nothing.
+    expect((await ask(token, 120 * MIN - 1)).active).toBe(true);
+    expect(await ask(token, 120 * MIN)).toEqual({ active: false });
+    expect(await ask(token, -1)).toEqual({ active: false });
+    // No row, no user, no lookup that touches one.
+    expect(
+      await db.kysely.selectFrom("app.mcp_tokens").select("id").execute(),
+    ).toEqual([]);
+  });
+
+  test("canary_token_survives_a_keyring_rotation_and_nothing_else", async () => {
+    const old = cfg().keyring;
+    const token = canaryToken(old, T0.getTime());
+    const rotated = {
+      ...cfg(),
+      keyring: {
+        current: "k2",
+        keys: new Map([["k2", Buffer.alloc(32, 2)], ...old.keys]),
+      },
+    };
+    expect((await introspectionResponse(db, rotated, token, T0)).active).toBe(
+      true,
+    );
+    // The rotated ring mints under its new current key.
+    expect(canaryToken(rotated.keyring, T0.getTime())).not.toBe(token);
+    const foreign = {
+      ...cfg(),
+      keyring: { current: "k9", keys: new Map([["k9", Buffer.alloc(32, 9)]]) },
+    };
+    expect(await introspectionResponse(db, foreign, token, T0)).toEqual({
+      active: false,
+    });
+    // Tampered: every other last character.
+    const last = token.at(-1);
+    const tampered = `${token.slice(0, -1)}${last === "A" ? "B" : "A"}`;
+    expect(await introspectionResponse(db, cfg(), tampered, T0)).toEqual({
+      active: false,
+    });
+    // The HMAC key is derived, never the raw keyring key.
+    const raw = createHmac("sha256", old.keys.get(old.current) as Buffer)
+      .update(`skill-canary:${T0.getTime() / 3_600_000}`)
+      .digest("base64url");
+    expect(token).not.toBe(`ocw_m_${raw}`);
+  });
+
+  test("canary_token_through_the_route", async () => {
+    const body = await introspect(canaryToken(cfg().keyring, Date.now()));
+    expect(body).toMatchObject({
+      active: true,
+      sub: CANARY_CLIENT_ID,
+      client_id: CANARY_CLIENT_ID,
+      groups: [],
+    });
+    expect(body.email).toBeUndefined();
   });
 
   test("introspect_rejects_bad_client_auth_without_lookup", async () => {

@@ -4,6 +4,9 @@ import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import {
+  CANARY_CLIENT_ID,
+  CANARY_WINDOW_MS,
+  canaryTokenFor,
   findActiveMcpToken,
   MAX_ACTIVE_DEADLINE_SECONDS,
   MCP_TOOLS_URL,
@@ -20,8 +23,9 @@ export type IntrospectionActive = {
   client_id: string;
   scope: string;
   groups: string[];
-  email: string;
-  name: string | null;
+  /** Absent for the canary, which is no user. */
+  email?: string;
+  name?: string | null;
 };
 
 const INACTIVE = { active: false } as const;
@@ -92,19 +96,51 @@ async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
   });
 }
 
-/** RFC 7662 answer for `token`, with live groups; inactive unless the owner is a current member. */
+const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
+const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
+
+/**
+ * The hour window of `token` when it is the canary's for this hour or the
+ * previous one under any keyring key, so a rolling rotation keeps working.
+ * Every candidate is compared, so the time says nothing about which was close.
+ */
+function canaryWindow(config: Config, token: string, now: Date): number | null {
+  const w = Math.floor(now.getTime() / CANARY_WINDOW_MS);
+  let found: number | null = null;
+  for (const key of config.keyring.keys.values()) {
+    for (const c of [w, w - 1])
+      if (same(canaryTokenFor(key, c), token)) found = c;
+  }
+  return found;
+}
+
+/** RFC 7662 answer for `token`, with live groups; inactive unless the owner is a current member or it is the canary's. */
 export async function introspectionResponse(
   db: Db,
   config: Config,
   token: string,
   now: Date = new Date(),
 ): Promise<IntrospectionActive | typeof INACTIVE> {
+  const origin = new URL(config.publicUrl).origin;
+  const window = canaryWindow(config, token, now);
+  if (window !== null) {
+    return {
+      active: true,
+      sub: CANARY_CLIENT_ID,
+      iss: origin,
+      aud: MCP_TOOLS_URL(origin),
+      exp: ((window + 2) * CANARY_WINDOW_MS) / 1000,
+      iat: (window * CANARY_WINDOW_MS) / 1000,
+      client_id: CANARY_CLIENT_ID,
+      scope: "mcp:read",
+      groups: [],
+    };
+  }
   const row = await findActiveMcpToken(db, token, now);
   if (row === null) return INACTIVE;
   const access = await accessOf(db, config, row.user_id);
   if (access === null || !access.isMember) return INACTIVE;
   await recordUse(db, row, now);
-  const origin = new URL(config.publicUrl).origin;
   return {
     active: true,
     sub: row.user_id,
@@ -120,9 +156,6 @@ export async function introspectionResponse(
     name: access.user.name,
   };
 }
-
-const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
-const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /** The `id:secret` pair of an HTTP Basic header, each half URL-decoded (RFC 6749 §2.3.1). */
 function basicCredentials(

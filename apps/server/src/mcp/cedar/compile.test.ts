@@ -8,6 +8,7 @@ import {
   compilePolicy,
   type Grant,
   GrantError,
+  SKILL_CANARY_ONLY_ID,
 } from "./compile.js";
 import { validateCedar } from "./validate.js";
 
@@ -30,11 +31,12 @@ const SEED = [
   '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");',
   '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");',
   '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
+  '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && resource.uri == "skill://index.json" };',
   '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
 ];
 
-// The anchor, the composite permits and the skill read permit come first, then the guardrail, then the grants.
-const GUARD = 2 + COMPOSITE_TOOLS.length;
+// The anchor, the composite permits, the skill read permit and the canary forbid come first, then the guardrail, then the grants.
+const GUARD = 3 + COMPOSITE_TOOLS.length;
 
 /** Cedar's decision for a call to `tool` (parents MCP::"tools" and, unless null, Backend::"<backend>") by a client of `clientId`. */
 function decide(
@@ -71,7 +73,7 @@ function decide(
 
 test("empty_grants_compile_to_anchor_composite_permits_and_guardrail", () => {
   expect(compilePolicy([]).policies).toEqual(SEED); // byte-equal to Task 3's Git seed
-  expect(compilePolicy([]).policies).toHaveLength(7);
+  expect(compilePolicy([]).policies).toHaveLength(8);
   expect(CEDAR_ACTIONS).toEqual({
     call: "call_tool",
     read: "read_tool",
@@ -84,6 +86,7 @@ test("empty_grants_compile_to_anchor_composite_permits_and_guardrail", () => {
     "search_capabilities",
   ]);
   expect(AUTOMATION_GUARDRAIL_ID).toBe("automation-guardrail");
+  expect(SKILL_CANARY_ONLY_ID).toBe("skill-canary-only");
 });
 
 test("composite_helper_permits_always_present", () => {
@@ -128,6 +131,65 @@ test("org_skills_read_permit_always_present", async () => {
       p.startsWith('@id("org-skills-read")'),
     ),
   ).toHaveLength(1);
+});
+
+test("canary_principal_may_only_read_the_skill_index", () => {
+  const grants = [
+    g({ id: "all", subjectType: "all", subject: null, backend: "github" }),
+    g({ id: "eng", subject: "eng", backend: "linear" }),
+  ];
+  const { text, policies } = compilePolicy(grants);
+  expect(
+    policies.filter((p) => p.startsWith(`@id("${SKILL_CANARY_ONLY_ID}")`)),
+  ).toHaveLength(1);
+  const mcp = [{ type: "MCP", id: "tools" }];
+  /** ToolHive's entities for a resource read or a tool call, as dry-run.ts mirrors them. */
+  const ask = (
+    who: { sub: string; clientId: string; groups?: string[] },
+    action: "read_resource" | "call_tool",
+    id: string,
+    backend?: string,
+  ) => {
+    const resource =
+      action === "read_resource"
+        ? { type: "Resource", id }
+        : { type: "Tool", id };
+    const answer = isAuthorized({
+      principal: { type: "Client", id: who.sub },
+      action: { type: "Action", id: action },
+      resource,
+      context: {},
+      policies: { staticPolicies: text },
+      entities: [
+        {
+          uid: { type: "Client", id: who.sub },
+          attrs: { thv_client_id: who.clientId, claim_sub: who.sub },
+          parents: (who.groups ?? []).map((g) => ({ type: "THVGroup", id: g })),
+        },
+        {
+          uid: resource,
+          attrs: action === "read_resource" ? { uri: id } : {},
+          parents: backend ? [...mcp, { type: "Backend", id: backend }] : mcp,
+        },
+      ],
+    });
+    if (answer.type !== "success")
+      throw new Error(JSON.stringify(answer.errors));
+    return answer.response.decision;
+  };
+  const canary = { sub: "open-cowork-canary", clientId: "open-cowork-canary" };
+  expect(ask(canary, "read_resource", "skill://index.json")).toBe("allow");
+  expect(ask(canary, "read_resource", "skill://x/SKILL.md")).toBe("deny");
+  expect(ask(canary, "read_resource", "stub://probe.txt")).toBe("deny");
+  for (const t of COMPOSITE_TOOLS)
+    expect(ask(canary, "call_tool", t)).toBe("deny");
+  expect(ask(canary, "call_tool", "github_x", "github")).toBe("deny");
+  // Members are untouched by it.
+  const member = { sub: "u1", clientId: "openwork-desktop", groups: ["eng"] };
+  expect(ask(member, "read_resource", "skill://x/SKILL.md")).toBe("allow");
+  expect(ask(member, "call_tool", "get_skill")).toBe("allow");
+  expect(ask(member, "call_tool", "github_x", "github")).toBe("allow");
+  expect(ask(member, "call_tool", "linear_x", "linear")).toBe("allow");
 });
 
 test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", () => {
@@ -281,7 +343,7 @@ test("allowlist_entry_grants_nothing_by_itself", () => {
     }),
   ];
   const out = compilePolicy(allow);
-  expect(out.policies).toHaveLength(7);
+  expect(out.policies).toHaveLength(8);
   expect(out.policies.some((p) => p.includes("grant-"))).toBe(false);
   expect(
     decide(
@@ -350,7 +412,7 @@ test("compile_escapes_quotes_and_rejects_newlines", async () => {
     g({ subjectType: "group", subject: 'Domain "Admins"\\x' }),
   ]);
   expect((await validateCedar(out.text)).ok).toBe(true);
-  expect(out.policies).toHaveLength(8); // anchor, four composite permits, the skill read permit, the guardrail, the grant
+  expect(out.policies).toHaveLength(9); // anchor, four composite permits, the skill read permit, the canary forbid, the guardrail, the grant
   expect(out.policies[GUARD + 1]).toContain(
     'THVGroup::"Domain \\"Admins\\"\\\\x"',
   );

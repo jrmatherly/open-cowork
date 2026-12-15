@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import {
   capabilityOf,
   EMPTY_CATALOG,
@@ -7,7 +7,6 @@ import {
   type SkillCatalog,
   skillUrl,
 } from "../skills/catalog.js";
-import { seedUser, U3, U4 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { helperRpc } from "./helper-rpc.js";
 import { introspectionResponse } from "./introspect-route.js";
@@ -115,12 +114,6 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     return c;
   };
 
-  beforeAll(async () => {
-    await seedUser(db, U3, { groups: ["cowork_users", "cowork_admins"] });
-    // An admin who is no longer a member is skipped.
-    await seedUser(db, U4, { groups: ["cowork_admins"] });
-  });
-
   beforeEach(() => {
     ours = catalog(skill("alpha"), skill("beta"));
     served = ours;
@@ -141,7 +134,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     ).toBeUndefined();
   });
 
-  test("our_catalog_is_ours_read_as_a_member_admin_on_a_desktop_token", async () => {
+  test("our_catalog_is_ours_read_as_the_canary_principal", async () => {
     const c = make();
     expect(c.state()).toBeNull();
     const s = await c.check();
@@ -151,7 +144,9 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
       sortsBeforeHelper: [],
     });
     expect(c.state()).toEqual(s);
-    expect(reads).toEqual([{ client: "openwork-desktop", sub: U3 }]);
+    expect(reads).toEqual([
+      { client: "open-cowork-canary", sub: "open-cowork-canary" },
+    ]);
     expect(logs).toEqual([]);
   });
 
@@ -212,45 +207,36 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     );
   });
 
-  test("a_revoked_token_is_replaced_within_the_same_check", async () => {
+  test("the_canary_uses_no_user_and_writes_no_token_row", async () => {
+    const rows = () =>
+      db.kysely.selectFrom("app.mcp_tokens").select("id").execute();
+    const users = () =>
+      db.kysely.selectFrom("app.users").select("id").execute();
+    const before = { tokens: await rows(), users: await users() };
     const c = make();
-    await c.check();
-    await db.kysely
-      .updateTable("app.mcp_tokens")
-      .set({ revoked_at: new Date() })
-      .where("subject_ref", "=", "skill-canary")
-      .execute();
     expect((await c.check()).index).toBe("ours");
-    expect(reads).toHaveLength(2);
+    await c.check();
+    expect({ tokens: await rows(), users: await users() }).toEqual(before);
+    expect(reads.map((r) => r.sub)).toEqual([
+      "open-cowork-canary",
+      "open-cowork-canary",
+    ]);
   });
 
-  test("the_token_is_reused_between_checks", async () => {
-    const count = async () =>
-      (
-        await db.kysely
-          .selectFrom("app.mcp_tokens")
-          .select("id")
-          .where("subject_ref", "=", "skill-canary")
-          .execute()
-      ).length;
-    const before = await count();
-    const c = make();
-    await c.check();
-    await c.check();
-    expect(await count()).toBe(before + 1);
-  });
-
-  test("no_member_admin_is_unreachable", async () => {
+  test("a_token_vmcp_rejects_is_unreachable", async () => {
     const c = make({
       config: {
         ...deps.config,
         mcp,
-        pocketId: { ...deps.config.pocketId, adminsGroup: "nobody" },
+        keyring: {
+          current: "k9",
+          keys: new Map([["k9", Buffer.alloc(32, 9)]]),
+        },
       },
     });
     expect(await c.check()).toMatchObject({
       index: "unreachable",
-      detail: "no_admin",
+      detail: "initialize_http_401",
     });
     expect(reads).toEqual([]);
   });

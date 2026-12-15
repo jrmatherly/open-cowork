@@ -20,6 +20,12 @@ const TOKENS = {
   },
   "t-auto": { sub: "u-allow", client_id: "automation:a1", groups: member },
   "t-alice": { sub: "u-alice", client_id: "openwork-desktop", groups: member },
+  // The skill canary: no user, no groups.
+  "t-canary": {
+    sub: "open-cowork-canary",
+    client_id: "open-cowork-canary",
+    groups: [],
+  },
   "t-bob": {
     sub: "u-bob",
     client_id: "openwork-desktop",

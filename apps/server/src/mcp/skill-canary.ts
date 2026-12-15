@@ -1,9 +1,8 @@
 import type { ServerDeps } from "../deps.js";
-import { accessOf } from "../identity/access.js";
 import type { SkillCatalog } from "../skills/catalog.js";
 import type { PolicyCluster } from "./policy/k8s.js";
 import { sortsBeforeHelper } from "./policy/versions.js";
-import { MCP_TOOLS_URL, mintMcpToken } from "./tokens.js";
+import { canaryToken, MCP_TOOLS_URL } from "./tokens.js";
 
 export type CanaryIndex = "ours" | "other" | "missing" | "unreachable";
 export type SkillCanaryState = {
@@ -17,14 +16,12 @@ export type SkillCanaryState = {
 type Read =
   | { kind: "index"; skills: unknown[] }
   | { kind: "not_found" }
-  | { kind: "error"; detail: string; status?: number };
+  | { kind: "error"; detail: string };
 
 const EVERY_MS = 5 * 60_000;
 const TIMEOUT_MS = 10_000;
-/** Re-mint this long before the cached token expires. */
-const REMINT_MS = 60 * 60_000;
-/** One `subject_ref` for every canary token, so a new one bounds only older canary tokens. */
-const SUBJECT = "skill-canary";
+// Mint for the hour a minute ago, so a replica whose clock runs behind ours still accepts it at the turn of the hour.
+const SKEW_MS = 60_000;
 
 async function payloadOf(res: Response): Promise<unknown> {
   const raw = await res.text();
@@ -74,11 +71,7 @@ export async function readSkillIndex(
     });
     if (init.status !== 200) {
       await init.body?.cancel();
-      return {
-        kind: "error",
-        detail: `initialize_http_${init.status}`,
-        status: init.status,
-      };
+      return { kind: "error", detail: `initialize_http_${init.status}` };
     }
     await payloadOf(init);
     const session = init.headers.get("mcp-session-id");
@@ -179,7 +172,7 @@ const signature = (s: SkillCanaryState) =>
 
 type CanaryDeps = Pick<
   ServerDeps,
-  "config" | "db" | "log" | "now" | "fetch" | "policyCluster" | "skills"
+  "config" | "log" | "now" | "fetch" | "policyCluster" | "skills"
 >;
 
 export type SkillCanary = {
@@ -190,8 +183,9 @@ export type SkillCanary = {
 };
 
 /**
- * Reads the catalog through vMCP as a current admin, with a desktop token, so
- * it sees what the desktop sees. Undefined when MCP or the policy cluster is off.
+ * Reads the catalog through vMCP as the canary principal, which no user owns
+ * and the compiled policy limits to that one read. Undefined when MCP or the
+ * policy cluster is off.
  */
 export function skillCanary(deps: CanaryDeps): SkillCanary | undefined {
   const { policyCluster: cluster, skills } = deps;
@@ -205,55 +199,15 @@ function canaryOn(
   skills: { current(): SkillCatalog },
 ): SkillCanary {
   const url = MCP_TOOLS_URL(deps.config.publicUrl);
-  let token: { token: string; userId: string; expiresAt: number } | undefined;
   let last: SkillCanaryState | null = null;
-
-  /** The first admin by id who is still a member. */
-  async function reader(): Promise<string | null> {
-    const ids = await deps.db.kysely
-      .selectFrom("app.user_groups")
-      .select("user_id")
-      .where("group_name", "=", deps.config.pocketId.adminsGroup)
-      .orderBy("user_id")
-      .execute();
-    for (const { user_id } of ids) {
-      const a = await accessOf(deps.db, deps.config, user_id);
-      if (a?.isAdmin) return user_id;
-    }
-    return null;
-  }
-
-  async function bearer(now: number): Promise<string | null> {
-    if (token !== undefined && token.expiresAt - now > REMINT_MS)
-      return token.token;
-    const userId = await reader();
-    if (userId === null) return null;
-    const m = await mintMcpToken(deps.db, {
-      userId,
-      clientKind: "desktop",
-      subjectRef: SUBJECT,
-      scopes: ["mcp:read"],
-      now: new Date(now),
-    });
-    token = { token: m.token, userId, expiresAt: m.expiresAt.getTime() };
-    return m.token;
-  }
 
   async function check(): Promise<SkillCanaryState> {
     const now = deps.now();
+    const bearer = canaryToken(deps.config.keyring, now - SKEW_MS);
     const [judged, sorted] = await Promise.all([
-      (async () => {
-        let read: Read = { kind: "error", detail: "no_admin" };
-        // A second try with a fresh token when the cached one was revoked.
-        for (let i = 0; i < 2; i++) {
-          const b = await bearer(now);
-          if (b === null) break;
-          read = await readSkillIndex(url, b, deps.fetch ?? fetch);
-          if (read.kind !== "error" || read.status !== 401) break;
-          token = undefined;
-        }
-        return judgeIndex(skills.current(), read);
-      })(),
+      readSkillIndex(url, bearer, deps.fetch ?? fetch).then((read) =>
+        judgeIndex(skills.current(), read),
+      ),
       cluster.listBackends().then(
         (all) =>
           all
