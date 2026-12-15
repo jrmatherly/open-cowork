@@ -1,0 +1,429 @@
+import { randomUUID } from "node:crypto";
+import { accepts } from "@open-cowork/contract";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { createApp } from "../http/app.js";
+import { testAgents } from "../testing/agents.js";
+import {
+  auditCount,
+  createDesktopSessionRow,
+  lastAudit,
+  PUBLIC,
+  seedUser,
+  U1,
+  U2,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+
+// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+const json = async (r: Response): Promise<any> => r.json();
+
+const NEW_BRIEF =
+  "This agent has no job yet. The person will say what they want in the chat.";
+
+forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
+  let u1: string;
+  let u2: string;
+  beforeAll(async () => {
+    await seedUser(db, U1);
+    await seedUser(db, U2);
+    u1 = await createDesktopSessionRow(db, U1);
+    u2 = await createDesktopSessionRow(db, U2);
+  });
+  beforeEach(async () => {
+    await db.kysely.deleteFrom("app.automations").execute();
+    await db.kysely.deleteFrom("app.personal_agents").execute();
+  });
+
+  function setup(o: { agentLimitPerUser?: number; on?: boolean } = {}) {
+    const { deps, cluster } = testAgents({
+      db,
+      config,
+      now: clock.now,
+      agentLimitPerUser: o.agentLimitPerUser,
+    });
+    if (o.on === false) {
+      deps.agents = undefined;
+      deps.automations = undefined;
+    }
+    const app = createApp(deps);
+    const call = (method: string, path: string, body?: unknown, bearer = u1) =>
+      request(app, method, path, { host: PUBLIC, bearer, body });
+    const anon = (method: string, path: string, body?: unknown) =>
+      request(app, method, path, { host: PUBLIC, body });
+    const create = async (over: Record<string, unknown> = {}, bearer = u1) =>
+      json(
+        await call(
+          "POST",
+          "/v1/personal-agents",
+          { name: "New agent", brief: NEW_BRIEF, ...over },
+          bearer,
+        ),
+      );
+    return { deps, cluster, call, anon, create };
+  }
+
+  const rows = () =>
+    db.kysely.selectFrom("app.personal_agents").selectAll().execute();
+
+  test("create_returns_the_whole_detail", async () => {
+    const s = setup();
+    const r = await s.call("POST", "/v1/personal-agents", {
+      name: "New agent",
+      brief: NEW_BRIEF,
+      idempotencyKey: randomUUID(),
+    });
+    expect(r.status).toBe(201);
+    const body = await json(r);
+    expect(accepts.personalAgentDetail(body)).toBe(true);
+    expect(body.routines).toEqual([]);
+    expect(body.routineCount).toBe(0);
+    expect(body.openRequestCount).toBe(0);
+    expect(body.owner.memberId).toBe(U1);
+    const audit = await lastAudit(db);
+    expect(audit?.action).toBe("personal_agent.create");
+    expect(audit?.actorSub).toBe(U1);
+    expect(JSON.stringify(audit?.after)).not.toContain("brief");
+  });
+
+  test("create_with_the_same_key_returns_the_same_agent", async () => {
+    const s = setup();
+    const key = randomUUID();
+    const first = await s.create({ idempotencyKey: key });
+    const audits = await auditCount(db);
+    const r = await s.call("POST", "/v1/personal-agents", {
+      name: "Other",
+      brief: NEW_BRIEF,
+      idempotencyKey: key,
+    });
+    expect(r.status).toBe(200);
+    const body = await json(r);
+    expect(body.agent.id).toBe(first.agent.id);
+    expect(body.agent.name).toBe("New agent");
+    expect(await rows()).toHaveLength(1);
+    expect(await auditCount(db)).toBe(audits);
+  });
+
+  test("two_creates_racing_on_one_key", async () => {
+    const s = setup();
+    const key = randomUUID();
+    const [a, b] = await Promise.all([
+      s.create({ idempotencyKey: key }),
+      s.create({ idempotencyKey: key }),
+    ]);
+    expect(await rows()).toHaveLength(1);
+    expect(a.agent.id).toBe(b.agent.id);
+  });
+
+  test("create_takes_the_proposal_cards_body", async () => {
+    const s = setup();
+    const r = await s.call("POST", "/v1/personal-agents", {
+      name: "Notion helper",
+      brief: "Keep my notes tidy.",
+      never: [{ app: "Slack" }],
+      allow: [{ app: "Notion", action: "create pages" }],
+      connectorNames: ["Notion"],
+    });
+    expect(r.status).toBe(201);
+  });
+
+  test("create_refuses_a_bad_body", async () => {
+    const s = setup();
+    for (const body of [
+      { name: "A" },
+      { name: "x".repeat(121), brief: "b" },
+      { name: "A", brief: "b", extra: 1 },
+      { name: "A", brief: "b", defaultExecutionTarget: "desktop" },
+    ]) {
+      const r = await s.call("POST", "/v1/personal-agents", body);
+      expect(r.status).toBe(400);
+      const e = await json(r);
+      expect(e.error).toBe("invalid_request");
+      expect(typeof e.message).toBe("string");
+    }
+    expect(await rows()).toHaveLength(0);
+  });
+
+  test("list_returns_only_the_callers_live_agents", async () => {
+    const s = setup();
+    const keep = await s.create({ name: "Keep" });
+    const gone = await s.create({ name: "Gone" });
+    await s.call("DELETE", `/v1/personal-agents/${gone.agent.id}`);
+    await s.create({ name: "Theirs" }, u2);
+    const owner = vi.spyOn(s.cluster, "listOwnerJobs");
+    const perAutomation = vi.spyOn(s.cluster, "listJobs");
+    const r = await s.call("GET", "/v1/personal-agents?limit=100");
+    expect(r.status).toBe(200);
+    const body = await json(r);
+    expect(accepts.personalAgentList(body)).toBe(true);
+    expect(body.nextCursor).toBeNull();
+    expect(
+      body.items.map((d: { agent: { id: string } }) => d.agent.id),
+    ).toEqual([keep.agent.id]);
+    expect(owner).toHaveBeenCalledTimes(1);
+    expect(perAutomation).not.toHaveBeenCalled();
+  });
+
+  test("patch_edits_name_brief_policy_and_budget", async () => {
+    const s = setup();
+    const a = await s.create({ monthlyBudgetMicros: 7 });
+    const path = `/v1/personal-agents/${a.agent.id}`;
+    const patch = async (body: unknown) => {
+      clock.advance(1000);
+      const r = await s.call("PATCH", path, body);
+      expect(r.status).toBe(200);
+      const d = await json(r);
+      expect(accepts.personalAgentDetail(d)).toBe(true);
+      expect("request" in d).toBe(false);
+      expect(d.agent.updatedAt).toBe(new Date(clock.now()).toISOString());
+      return d;
+    };
+    const renamed = await patch({ name: "Renamed" });
+    expect(renamed.agent.name).toBe("Renamed");
+    expect(renamed.revision.id).toBe(a.revision.id);
+    const briefed = await patch({ brief: "New brief" });
+    expect(briefed.revision.brief).toBe("New brief");
+    expect(briefed.revision.id).not.toBe(a.revision.id);
+    const policy = await patch({
+      toolPolicy: { connections: { c1: "allow" } },
+    });
+    expect(policy.revision.toolPolicy).toEqual({
+      connections: { c1: "allow" },
+      tools: {},
+    });
+    const cleared = await patch({ monthlyBudgetMicros: null });
+    expect(cleared.revision.monthlyBudgetMicros).toBeNull();
+    expect(cleared.spend.ownerBudgetMicros).toBeNull();
+    const all = await patch({
+      name: "All",
+      brief: "All brief",
+      toolPolicy: { tools: { c1: { t: "ask" } } },
+      monthlyBudgetMicros: 9,
+    });
+    expect(all.agent.name).toBe("All");
+    expect(all.revision.toolPolicy).toEqual({
+      connections: {},
+      tools: { c1: { t: "ask" } },
+    });
+    expect(all.revision.monthlyBudgetMicros).toBe(9);
+    expect((await s.call("PATCH", path, {})).status).toBe(400);
+  });
+
+  test("delete_archives", async () => {
+    const s = setup();
+    const a = await s.create();
+    const path = `/v1/personal-agents/${a.agent.id}`;
+    const r = await s.call("DELETE", path);
+    expect(r.status).toBe(200);
+    const d = await json(r);
+    expect(accepts.personalAgentDetail(d)).toBe(true);
+    expect(d.agent.state).toBe("archived");
+    const list = await json(await s.call("GET", "/v1/personal-agents"));
+    expect(list.items).toEqual([]);
+    const again = await s.call("DELETE", path);
+    expect(again.status).toBe(200);
+    const archives = await db.kysely
+      .selectFrom("app.audit_log")
+      .select("seq")
+      .where("action", "=", "personal_agent.archive")
+      .where("target_id", "=", a.agent.id)
+      .execute();
+    expect(archives).toHaveLength(1);
+    const p = await s.call("PATCH", path, { name: "Back" });
+    expect(p.status).toBe(409);
+    const e = await json(p);
+    expect(e.error).toBe("personal_agent_archived");
+    expect(typeof e.message).toBe("string");
+  });
+
+  test("review_fixes_racing_deletes_target_only_patch_and_policy_bounds", async () => {
+    const s = setup();
+    const a = await s.create();
+    const path = `/v1/personal-agents/${a.agent.id}`;
+    const before = await auditCount(db);
+    const only = await s.call("PATCH", path, {
+      defaultExecutionTarget: "cloud",
+    });
+    expect(only.status).toBe(200);
+    expect(await auditCount(db)).toBe(before);
+    const blocks = Object.fromEntries(
+      Array.from({ length: 201 }, (_, i) => [`t${i}`, "block"]),
+    );
+    const tooMany = await s.call("PATCH", path, {
+      toolPolicy: { tools: { c1: blocks } },
+    });
+    expect(tooMany.status).toBe(400);
+    const lone = await s.call("PATCH", path, {
+      toolPolicy: { tools: { c1: { "a\uD800": "ask" } } },
+    });
+    expect(lone.status).toBe(400);
+    const [x, y, z] = await Promise.all([
+      s.call("DELETE", path),
+      s.call("DELETE", path),
+      s.call("PATCH", path, { name: "Late" }),
+    ]);
+    expect([x.status, y.status]).toEqual([200, 200]);
+    expect(z.status).toBe(409);
+    const archives = await db.kysely
+      .selectFrom("app.audit_log")
+      .select("seq")
+      .where("action", "=", "personal_agent.archive")
+      .where("target_id", "=", a.agent.id)
+      .execute();
+    expect(archives).toHaveLength(1);
+    expect((await rows())[0]?.name).toBe("New agent");
+  });
+
+  test("the_limit_refuses_the_next_create", async () => {
+    const s = setup({ agentLimitPerUser: 2 });
+    const a = await s.create();
+    await s.create();
+    const r = await s.call("POST", "/v1/personal-agents", {
+      name: "Third",
+      brief: "b",
+    });
+    expect(r.status).toBe(409);
+    const e = await json(r);
+    expect(e.error).toBe("personal_agent_limit_reached");
+    expect(e.message).toContain("limit of 2 agents");
+    expect(
+      (
+        await s.call(
+          "POST",
+          "/v1/personal-agents",
+          { name: "U2", brief: "b" },
+          u2,
+        )
+      ).status,
+    ).toBe(201);
+    await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`);
+    expect(
+      (
+        await s.call("POST", "/v1/personal-agents", {
+          name: "Third",
+          brief: "b",
+        })
+      ).status,
+    ).toBe(201);
+  });
+
+  test("the_total_cap_counts_archived_agents", async () => {
+    const s = setup({ agentLimitPerUser: 1 });
+    for (let i = 0; i < 2; i++) {
+      const a = await s.create();
+      await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`);
+    }
+    const r = await s.call("POST", "/v1/personal-agents", {
+      name: "A",
+      brief: "b",
+    });
+    expect(r.status).toBe(409);
+    expect((await json(r)).message).toContain("deleted agents");
+  });
+
+  test("a_limit_of_zero_says_agents_are_off", async () => {
+    const s = setup({ agentLimitPerUser: 0 });
+    const r = await s.call("POST", "/v1/personal-agents", {
+      name: "A",
+      brief: "b",
+    });
+    expect(r.status).toBe(409);
+    const e = await json(r);
+    expect(e.error).toBe("personal_agent_limit_reached");
+    expect(e.message).toBe("Creating agents is turned off on this server.");
+  });
+
+  test("two_creates_racing_at_the_limit", async () => {
+    const s = setup({ agentLimitPerUser: 1 });
+    const send = () =>
+      s.call("POST", "/v1/personal-agents", {
+        name: "A",
+        brief: "b",
+        idempotencyKey: randomUUID(),
+      });
+    const statuses = (await Promise.all([send(), send()])).map((r) => r.status);
+    expect(statuses.sort()).toEqual([201, 409]);
+  });
+
+  test("another_users_agent_is_404_on_every_route", async () => {
+    const s = setup();
+    const a = await s.create();
+    const audits = await auditCount(db);
+    const before = await rows();
+    for (const id of [a.agent.id, randomUUID(), "x"]) {
+      for (const [method, path, body] of [
+        ["PATCH", `/v1/personal-agents/${id}`, { name: "Mine" }],
+        ["DELETE", `/v1/personal-agents/${id}`],
+        [
+          "PUT",
+          `/v1/personal-agents/${id}/chat`,
+          { workspaceId: "w", sessionId: "s" },
+        ],
+        ["GET", `/v1/personal-agents/${id}/tools`],
+        ["GET", `/v1/personal-agents/${id}/memory`],
+      ] as const) {
+        const r = await s.call(method, path, body, u2);
+        expect([method, path, r.status]).toEqual([method, path, 404]);
+        expect(await r.text()).toBe('{"error":"not_found"}');
+      }
+    }
+    expect(await rows()).toEqual(before);
+    expect(await auditCount(db)).toBe(audits);
+  });
+
+  test("the_stub_answers_match_the_client", async () => {
+    const s = setup();
+    const a = await s.create();
+    const base = `/v1/personal-agents/${a.agent.id}`;
+    const chat = await s.call("PUT", `${base}/chat`, {
+      workspaceId: "ws1",
+      sessionId: "ses1",
+    });
+    expect(chat.status).toBe(200);
+    const c = await json(chat);
+    expect(accepts.personalAgentChat(c)).toBe(true);
+    expect(c.chat.agentId).toBe(a.agent.id);
+    const tools = await json(await s.call("GET", `${base}/tools`));
+    expect(accepts.personalAgentToolCatalog(tools)).toBe(true);
+    expect(tools).toEqual({ connections: [], skills: [] });
+    const memory = await json(await s.call("GET", `${base}/memory`));
+    expect(accepts.personalAgentMemory(memory)).toBe(true);
+    expect(memory).toEqual({
+      notes: "",
+      version: 0,
+      updatedAt: null,
+      updatedBy: null,
+      canEdit: false,
+      routines: [],
+    });
+    const empty = await s.call("PUT", `${base}/chat`, {
+      workspaceId: "ws1",
+      sessionId: "",
+    });
+    expect(empty.status).toBe(400);
+  });
+
+  test("routes_answer_503_when_agents_are_off", async () => {
+    const s = setup({ on: false });
+    const id = randomUUID();
+    const routes = [
+      ["GET", "/v1/personal-agents"],
+      ["POST", "/v1/personal-agents", { name: "A", brief: "b" }],
+      ["PATCH", `/v1/personal-agents/${id}`, { name: "A" }],
+      ["DELETE", `/v1/personal-agents/${id}`],
+      [
+        "PUT",
+        `/v1/personal-agents/${id}/chat`,
+        { workspaceId: "w", sessionId: "s" },
+      ],
+      ["GET", `/v1/personal-agents/${id}/tools`],
+      ["GET", `/v1/personal-agents/${id}/memory`],
+    ] as const;
+    for (const [method, path, body] of routes) {
+      const r = await s.call(method, path, body);
+      expect([method, path, r.status]).toEqual([method, path, 503]);
+      expect((await json(r)).error).toBe("automations_not_configured");
+      expect((await s.anon(method, path, body)).status).toBe(401);
+    }
+    expect(s.cluster.ops).toEqual([]);
+  });
+});

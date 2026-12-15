@@ -7,6 +7,7 @@ import {
 } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
 import { beforeAll, expect, test } from "vitest";
+import { AgentService } from "../agents/service.js";
 import { AutomationService } from "../automations/service.js";
 import type { AppEnv } from "../deps.js";
 import { recordLogin } from "../identity/login.js";
@@ -150,6 +151,16 @@ forEachServerEngine(
           offered: () => listOfferedModels(deps),
           now: clock.now,
           log: () => {},
+        }),
+      };
+      // Without it the sweep stops at agentsOn's 503 and never reaches an agent handler.
+      deps.agents = {
+        service: new AgentService({
+          db,
+          config,
+          now: clock.now,
+          log: () => {},
+          automations: deps.automations,
         }),
       };
       await seedProviders(db, config);

@@ -33,6 +33,7 @@ const row = (over: Partial<MemberRow> = {}): MemberRow => ({
   archived_at: null,
   created_at: T("2026-12-01T00:00:00Z"),
   updated_at: T("2026-12-02T00:00:00Z"),
+  agent_id: null,
   ...over,
 });
 

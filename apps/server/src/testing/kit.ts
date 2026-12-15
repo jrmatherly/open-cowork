@@ -1,4 +1,3 @@
-import type { Config, Db } from "@open-cowork/core";
 import {
   type EngineCtx,
   forEachEngine,
@@ -6,27 +5,13 @@ import {
 } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
 import { afterAll, beforeAll } from "vitest";
-import { createAuth } from "../auth/auth.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import type { PocketClaims } from "../identity/claims.js";
 import { ensureOrg, recordLogin } from "../identity/login.js";
-import { type PocketIdAdmin, PocketIdError } from "../identity/pocket-id.js";
 import { authMigrationsFor } from "../migrate-all.js";
+import { makeTestDeps } from "./deps.js";
 import { type MockIdp, type MockUser, startMockIdp } from "./mock-idp.js";
-
-const unreachable = async (): Promise<never> => {
-  throw new PocketIdError("timeout");
-};
-
-/** A Pocket ID whose every call times out. */
-export const unreachablePocket = (): PocketIdAdmin => ({
-  listUsers: unreachable,
-  listGroups: unreachable,
-  createUser: unreachable,
-  getUser: unreachable,
-  setUserGroups: unreachable,
-});
 
 export type FakeClock = { now(): number; advance(ms: number): void };
 
@@ -37,39 +22,6 @@ export type ServerCtx = EngineCtx & {
   /** The running mock Pocket ID, when the suite asked for one. */
   idp: MockIdp;
 };
-
-/**
- * Real Better Auth on `ctx.db`, a silent log, the real clock and a Pocket ID
- * that always times out, each overridable. Pocket ID sign-in is configured only when `onLogin` is given.
- */
-export function makeTestDeps(
-  ctx: { db: Db; config: Config },
-  overrides: Partial<ServerDeps> = {},
-  opts: { onLogin?: (c: PocketClaims) => Promise<unknown> } = {},
-): ServerDeps {
-  const { db, config } = ctx;
-  const { onLogin } = opts;
-  // Passed to Better Auth too, so its lines reach the test's log, not the console.
-  const log = overrides.log ?? (() => {});
-  return {
-    config,
-    db,
-    auth: createAuth({ config, db, baseURL: config.publicUrl, log, onLogin }),
-    adminAuth: createAuth({
-      config,
-      db,
-      baseURL: config.adminUrl,
-      cookiePrefix: "ocw-admin",
-      log,
-      onLogin,
-    }),
-    log,
-    now: Date.now,
-    accessRevoked: [],
-    pocketId: unreachablePocket(),
-    ...overrides,
-  };
-}
 
 /** Starts at the real time and moves only when told. */
 export function fakeClock(start = Date.now()): FakeClock {
@@ -164,6 +116,7 @@ export function forEachServerEngine(
   );
 }
 
+export { makeTestDeps, unreachablePocket } from "./deps.js";
 export { FakeAutomationCluster } from "./fake-cluster.js";
 export { type RequestInit, request } from "./http.js";
 export { fakeBilling, fakeCpa } from "./models.js";
