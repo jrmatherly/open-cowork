@@ -159,3 +159,5 @@ The server logs a line at startup for a feature that is configured but cannot ru
 ## Desktop users
 
 People in the organization install the OpenWork desktop app and point it at `PUBLIC_URL`. On a Mac, `scripts/install-macos.sh` does both; its header lists the variables for an unattended run.
+
+Connectors are enabled in the admin portal. Organization skills come from `WORKSPACE_SKILLS_REPO` and are available in workspaces, not in the desktop app. In the desktop, "Add connector" answers with a message that says where connectors are managed.

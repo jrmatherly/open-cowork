@@ -382,7 +382,7 @@ forEachServerEngine(
       [
         "POST",
         "/v1/plugins",
-        "Connectors, skills and plugins are managed in the admin portal.",
+        "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures and are available in workspaces. Org plugins aren't available on this server.",
       ],
       [
         "PUT",

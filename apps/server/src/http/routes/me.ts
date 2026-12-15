@@ -75,7 +75,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet.
   app.get("/v1/me/desktop-config", user, async (c) => {
-    // The desktop pushes this to its local server; absent, Connect shows "disabled by organization policy".
+    // The desktop pushes this to its local server and keeps it; only an explicit false turns Connect off again.
     const connectEnabled = true;
     const row = await getValidPublished(deps.db, config.org.id, {
       origin: config.publicUrl,
@@ -127,7 +127,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     throw new HttpError(
       404,
       "feature_disabled",
-      "Connectors, skills and plugins are managed in the admin portal.",
+      "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures and are available in workspaces. Org plugins aren't available on this server.",
     );
   });
 

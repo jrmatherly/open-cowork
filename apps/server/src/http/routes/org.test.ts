@@ -3,7 +3,6 @@ import { beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
 import { PUBLIC, seedUser, U1 } from "../../testing/identity.js";
 import { forEachServerEngine, request } from "../../testing/kit.js";
-import { ORG_FEATURES } from "./org.js";
 
 forEachServerEngine("v1 org", ({ deps, db, app }) => {
   let token: string;
@@ -28,7 +27,16 @@ forEachServerEngine("v1 org", ({ deps, db, app }) => {
     expect(r.status).toBe(200);
     const body = await r.json();
     expect(body).toEqual({
-      features: Object.fromEntries(ORG_FEATURES.map((k) => [k, true])),
+      features: {
+        sideQuestions: true,
+        parentSideChats: true,
+        sideChatActions: true,
+        singleSlotSidePane: true,
+        dictationPushToTalk: true,
+        composerPasteLinks: true,
+        unifiedFileActions: true,
+        assistantProseClipboard: true,
+      },
     });
     expect(accepts.orgFeatures(body)).toBe(true);
   });
