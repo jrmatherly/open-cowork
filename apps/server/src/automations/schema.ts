@@ -45,7 +45,7 @@ function fieldOk(field: string, index: number): boolean {
 }
 
 /** The 5-field form of a schedule Kubernetes accepts, or null. */
-function standardFields(schedule: string): string | null {
+export function standardFields(schedule: string): string | null {
   if (Object.hasOwn(DESCRIPTORS, schedule))
     return DESCRIPTORS[schedule] ?? null;
   const fields = schedule.trim().split(/\s+/);
@@ -160,20 +160,24 @@ function bareModel(model: string): string | null {
     : null;
 }
 
+/** Zod issues as `path: message; …`, each path behind `prefix`. */
+export function issuesMessage(error: z.ZodError, prefix = ""): string {
+  return error.issues
+    .map((i) =>
+      i.path.length > 0
+        ? `${prefix}${i.path.join(".")}: ${i.message}`
+        : i.message,
+    )
+    .join("; ");
+}
+
 /** Parses an automation create body; `offered` is the org's model list. */
 export function validateAutomation(
   input: unknown,
   offered: string[],
 ): Result<AutomationInput, InvalidRequest> {
   const parsed = AutomationInput.safeParse(input);
-  if (!parsed.success)
-    return invalid(
-      parsed.error.issues
-        .map((i) =>
-          i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
-        )
-        .join("; "),
-    );
+  if (!parsed.success) return invalid(issuesMessage(parsed.error));
   const value = parsed.data;
   const model = bareModel(value.model);
   if (model === null || !offered.includes(model))
