@@ -173,4 +173,26 @@ Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMI
 
 - The repository must be on a host that serves `<repo>/archive/<commit>.tar.gz`, such as GitHub or Gitea. GitLab is not supported.
 - The server pod must reach that host on port 443, and also the download host the archive URL redirects to.
-- Desktops get the skills only when workspaces are enabled, because the pin is part of the workspace settings.
+- Desktops get the skills only when workspaces and MCP tools are both on. The pin is part of the workspace settings, and the desktop reads skills only through the cloud tools. With MCP off, the desktop Library lists no organization skills.
+
+### Desktop text settings
+
+The org config, edited on the admin portal's Org config page, can carry an `ocw_desktop` object. The server reads it for the desktop app and strips it from the config that OpenCode loads. All three fields are optional:
+
+| Field | Limit | Use |
+|---|---|---|
+| `prompt` | A string of 1 to 20,000 characters, not all blank. | The organization's prompt, sent to every member's desktop. Workspaces do not get it. |
+| `onboardingPrompts` | 2 or 3 strings, each 1 to 500 characters. | The desktop's onboarding prompts, sent to desktops and workspaces. |
+| `onboardingPromptDescriptions` | 2 or 3 strings of at most 120 characters, one for each onboarding prompt. Needs `onboardingPrompts`. | A short description of each onboarding prompt, in the same order. |
+
+Any other key inside `ocw_desktop` is refused when the config is saved, and the org config's rules on strings apply to these fields too. For example:
+
+```json
+{
+  "ocw_desktop": {
+    "prompt": "You work for Example Org. Answer in plain English.",
+    "onboardingPrompts": ["Summarize my week", "Draft a status update"],
+    "onboardingPromptDescriptions": ["From your calendar", "For your team"]
+  }
+}
+```
