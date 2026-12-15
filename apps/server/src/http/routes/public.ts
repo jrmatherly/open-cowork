@@ -9,7 +9,7 @@ export const SVG_LOGO_CSP =
 const LOGO_MAX_BYTES = 256 * 1024;
 
 /** The file's bytes, or null when it is unreadable, empty or over the cap. */
-async function readLogo(path: string): Promise<Buffer | null> {
+export async function readLogo(path: string): Promise<Buffer | null> {
   try {
     const file = await open(path, "r");
     try {

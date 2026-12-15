@@ -12,7 +12,7 @@ import {
 } from "../../skills/catalog.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
-import { BRAND_LOGO_PATH } from "./public.js";
+import { BRAND_LOGO_PATH, readLogo } from "./public.js";
 
 const text = (raw: unknown, name: string): string | undefined => {
   if (typeof raw !== "object" || raw === null) return undefined;
@@ -28,6 +28,22 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   const { config } = deps;
   const app = new Hono<AppEnv>();
   const user = requireUser(deps);
+  // shortcut: one check per path, so a logo file fixed in place needs a restart before desktops get its URL.
+  const logoChecks = new Map<string, Promise<boolean>>();
+  const logoServed = (path: string) => {
+    let ok = logoChecks.get(path);
+    if (ok === undefined) {
+      ok = readLogo(path).then((bytes) => {
+        if (bytes === null)
+          deps.log(
+            "warn: DESKTOP_BRAND_LOGO_FILE is unreadable, empty or over 256 KiB; desktops get no logo",
+          );
+        return bytes !== null;
+      });
+      logoChecks.set(path, ok);
+    }
+    return ok;
+  };
 
   app.get("/v1/me", user, (c) => {
     const p = c.var.principal as Principal;
@@ -109,9 +125,10 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       onboardingPromptDescriptions,
       ...uploads,
       ...(brand?.brandAccent && { brandAccentColor: brand.brandAccent }),
-      ...(brand?.brandLogoFile && {
-        brandLogoUrl: `${config.publicUrl}${BRAND_LOGO_PATH}`,
-      }),
+      ...(brand?.brandLogoFile &&
+        (await logoServed(brand.brandLogoFile)) && {
+          brandLogoUrl: `${config.publicUrl}${BRAND_LOGO_PATH}`,
+        }),
     };
     const model = (row?.config as { model?: unknown } | null)?.model;
     const prefix = `${OCW_PROVIDER_ID}/`;

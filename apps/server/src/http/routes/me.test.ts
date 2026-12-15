@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { accepts, isSessionEnding } from "@open-cowork/contract";
 import { BRAND_ACCENTS, publish, saveDraft, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
@@ -16,6 +19,12 @@ import {
 } from "../../testing/identity.js";
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import { runLogin } from "../../testing/mock-idp.js";
+
+function logoFile(bytes: Buffer): string {
+  const path = join(mkdtempSync(join(tmpdir(), "cowork-logo-")), "logo.png");
+  writeFileSync(path, bytes);
+  return path;
+}
 
 /** The JSON body, untyped: tests read every shape. */
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
@@ -285,7 +294,7 @@ forEachServerEngine(
     test("desktop-config carries the brand accent and logo url", async () => {
       deps.config.desktop = {
         brandAccent: "teal",
-        brandLogoFile: "/etc/cowork-brand/logo.png",
+        brandLogoFile: logoFile(Buffer.from("png")),
       };
       try {
         const body = await json(
@@ -304,6 +313,38 @@ forEachServerEngine(
         expect(body).not.toHaveProperty("brandAppName");
         expect(body).not.toHaveProperty("brandIconUrl");
       } finally {
+        deps.config.desktop = undefined;
+      }
+    });
+
+    test("desktop-config sends no logo url when the logo file cannot be served", async () => {
+      const lines: string[] = [];
+      const log = deps.log;
+      deps.log = (l) => lines.push(l);
+      try {
+        for (const brandLogoFile of [
+          join(tmpdir(), "cowork-no-such-logo.png"),
+          logoFile(Buffer.alloc(0)),
+          logoFile(Buffer.alloc(256 * 1024 + 1)),
+        ]) {
+          deps.config.desktop = { brandAccent: "teal", brandLogoFile };
+          const body = await json(
+            request(app, "GET", "/v1/me/desktop-config", {
+              host: PUBLIC,
+              bearer: token,
+            }),
+          );
+          expect(body, brandLogoFile).toEqual({
+            connectEnabled: true,
+            brandAccentColor: "teal",
+            ...UPLOADS,
+          });
+        }
+        const warns = lines.filter((l) => l.startsWith("warn: "));
+        expect(warns).toHaveLength(3);
+        expect(warns[0]).toMatch(/^warn: DESKTOP_BRAND_LOGO_FILE /);
+      } finally {
+        deps.log = log;
         deps.config.desktop = undefined;
       }
     });
