@@ -8,7 +8,7 @@ import {
   KubeAutomationCluster,
   type PodLogApi,
 } from "./k8s.js";
-import { renderCronJob, renderSecret } from "./render.js";
+import { ownerLabel, renderCronJob, renderSecret } from "./render.js";
 import type { AutomationRow } from "./schema.js";
 
 const config: Config = { ...testConfig, automations: testAutomationsConfig };
@@ -160,6 +160,37 @@ test("listJobs selects by automation id; listManagedCronJobs by managed-by", asy
     "automations",
   ]);
   expect(calls[1]?.args[7]).toBe("app.kubernetes.io/managed-by=open-cowork");
+});
+
+test("listOwnerJobs lists by the owner label", async () => {
+  const { api, calls } = fakeApi(() => ({
+    items: [{ metadata: { name: "job-1" } }],
+  }));
+  expect(
+    (await cluster(api).listOwnerJobs("user-1")).map((j) => j.metadata?.name),
+  ).toEqual(["job-1"]);
+  expect(calls[0]?.args.slice(0, 3)).toEqual([
+    "batch/v1",
+    "Job",
+    "automations",
+  ]);
+  expect(calls[0]?.args[7]).toBe(
+    `open-cowork.dev/owner=${ownerLabel("user-1")}`,
+  );
+  expect(ownerLabel("user-1")).toMatch(/^[0-9a-f]{16}$/);
+});
+
+test("the fake lists an owner's Jobs by the same label", async () => {
+  const fake = new FakeAutomationCluster();
+  await fake.applyCronJob(renderCronJob(row, config));
+  const job = fake.runScheduled("auto-0f1e2d3c-daily-digest");
+  await fake.createJob({
+    metadata: { name: "other", labels: { "open-cowork.dev/owner": "x" } },
+  });
+  expect(
+    (await fake.listOwnerJobs("user-1")).map((j) => j.metadata?.name),
+  ).toEqual([job.metadata?.name]);
+  expect(await fake.listOwnerJobs("user-2")).toEqual([]);
 });
 
 test("readLog returns the last maxBytes of the newest pod's tailLines read", async () => {

@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { V1CronJob, V1Job, V1Secret } from "@kubernetes/client-node";
 import { type AutomationCluster, tailBytes } from "../automations/k8s.js";
+import { ownerLabel } from "../automations/render.js";
 
 const nameOf = (o: { metadata?: { name?: string } }) => o.metadata?.name ?? "";
 const idOf = (o: { metadata?: { labels?: Record<string, string> } }) =>
@@ -64,6 +65,15 @@ export class FakeAutomationCluster implements AutomationCluster {
   async listJobs(automationId: string) {
     return structuredClone(
       [...this.jobs.values()].filter((j) => idOf(j) === automationId),
+    );
+  }
+
+  async listOwnerJobs(userId: string) {
+    const owner = ownerLabel(userId);
+    return structuredClone(
+      [...this.jobs.values()].filter(
+        (j) => j.metadata?.labels?.["open-cowork.dev/owner"] === owner,
+      ),
     );
   }
 

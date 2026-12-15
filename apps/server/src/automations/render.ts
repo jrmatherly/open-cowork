@@ -25,10 +25,13 @@ function automationsOf(config: Config) {
   return config.automations;
 }
 
+/** The owner label's value: the user id stays out of the cluster. */
+export const ownerLabel = (userId: string) => sha256(userId).slice(0, 16);
+
 const labelsOf = (a: AutomationRow) => ({
   "app.kubernetes.io/managed-by": "open-cowork",
   "open-cowork.dev/automation-id": a.id,
-  "open-cowork.dev/owner": sha256(a.user_id).slice(0, 16),
+  "open-cowork.dev/owner": ownerLabel(a.user_id),
 });
 
 const GITIGNORE_KEY = "open-cowork.dev/opencode-gitignore";
@@ -221,7 +224,7 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
 }
 
 // shortcut: JSON.stringify, not sorted keys; the render builds keys in a fixed order, so only a code change reorders them, and that costs one re-apply.
-const hashOf = (v: unknown) => sha256(JSON.stringify(v));
+export const hashOf = (v: unknown) => sha256(JSON.stringify(v));
 
 /** Covers every CronJob render input, and any change to the render itself. */
 export const cronJobHash = (a: AutomationRow, config: Config) =>

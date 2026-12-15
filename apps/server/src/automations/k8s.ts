@@ -10,7 +10,7 @@ import {
 } from "@kubernetes/client-node";
 import { kubeApis } from "../k8s/client.js";
 import { type ObjectApi, unless } from "../workspaces/kube.js";
-import { CONTAINER } from "./render.js";
+import { CONTAINER, ownerLabel } from "./render.js";
 
 export interface AutomationCluster {
   /** Server-side apply of the whole Secret as `open-cowork`, forced. */
@@ -23,6 +23,8 @@ export interface AutomationCluster {
   listManagedCronJobs(): Promise<string[]>;
   createJob(j: V1Job): Promise<void>;
   listJobs(automationId: string): Promise<V1Job[]>;
+  /** Every Job of every automation `userId` owns: one list call. */
+  listOwnerJobs(userId: string): Promise<V1Job[]>;
   deleteJob(name: string): Promise<void>;
   /** The last `maxBytes` of the Job pod's `opencode` log; empty when no container has started. */
   readLog(jobName: string, maxBytes: number): Promise<string>;
@@ -134,6 +136,13 @@ export class KubeAutomationCluster implements AutomationCluster {
     return this.#list<V1Job>(
       JOB,
       `open-cowork.dev/automation-id=${automationId}`,
+    );
+  }
+
+  listOwnerJobs(userId: string) {
+    return this.#list<V1Job>(
+      JOB,
+      `open-cowork.dev/owner=${ownerLabel(userId)}`,
     );
   }
 

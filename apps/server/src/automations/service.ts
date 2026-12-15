@@ -80,7 +80,7 @@ export const withAutomationLock = <T>(id: string, fn: () => Promise<T>) =>
 const iso = (d: Date | undefined) => (d ? new Date(d).toISOString() : null);
 
 /** Only final conditions count: `FailureTarget` and `SuccessCriteriaMet` are still running. */
-function runView(j: V1Job): RunView {
+export function runView(j: V1Job): RunView {
   const final = j.status?.conditions?.find(
     (c) =>
       c.status === "True" && (c.type === "Complete" || c.type === "Failed"),

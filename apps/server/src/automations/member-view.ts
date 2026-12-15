@@ -1,0 +1,286 @@
+import type { V1Job } from "@kubernetes/client-node";
+import { OCW_DESKTOP_PROVIDER_ID } from "../models/offered.js";
+import { type ClientSchedule, scheduleOf } from "./member-schedule.js";
+import { hashOf } from "./render.js";
+import { type AutomationRow, nextRunAt } from "./schema.js";
+import { type RunView, runView } from "./service.js";
+
+/** The `app.automations` columns the desktop's view reads. */
+export type MemberRow = AutomationRow & {
+  org_id: string;
+  title: string | null;
+  archived_at: Date | null;
+  status_reason: string | null;
+  rendered_hash: string | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+type ErrorCode =
+  | "owner_membership_lost"
+  | "model_access_lost"
+  | "execution_runtime_unavailable"
+  | "execution_failed"
+  | "execution_timed_out"
+  | "cancelled";
+
+type Model = { providerId: string; modelId: string; variant: null };
+
+export type Run = {
+  id: string;
+  automationId: string;
+  revisionId: string;
+  trigger: "scheduled" | "manual";
+  scheduledFor: null;
+  idempotencyKey: string;
+  status: "running" | "succeeded" | "failed" | "cancelled";
+  leaseOwner: null;
+  leaseExpiresAt: null;
+  heartbeatAt: null;
+  attemptCount: 0 | 1;
+  executionTarget: "cloud";
+  executionThread: null;
+  providerId: string;
+  modelId: string;
+  modelVariant: null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  error: { code: ErrorCode; message: string; retryable: false } | null;
+  resultSummary: string | null;
+  usage: { inputTokens: null; outputTokens: null; costMicros: null };
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type Detail = {
+  automation: {
+    id: string;
+    organizationId: string;
+    ownerMemberId: string;
+    name: string;
+    state: "active" | "inactive" | "needs_attention" | "archived";
+    currentRevisionId: string;
+    nextDueAt: number | null;
+    latestRunAt: number | null;
+    needsAttentionReason: {
+      code: ErrorCode;
+      message: string;
+      occurredAt: number;
+    } | null;
+    createdAt: number;
+    updatedAt: number;
+    archivedAt: number | null;
+  };
+  revision: {
+    id: string;
+    automationId: string;
+    version: 1;
+    instructions: string;
+    schedule: ClientSchedule;
+    model: Model;
+    action: { kind: "agent"; instructions: string; model: Model };
+    executionTarget: "cloud";
+    maximumRuntimeMs: number;
+    digest: string;
+    createdAt: number;
+  };
+  latestRun: Run | null;
+};
+
+const MAX_RUNTIME_MS = 3_600_000;
+
+const ATTENTION: Record<
+  Exclude<AutomationRow["status"], "ok">,
+  { code: ErrorCode; message: string }
+> = {
+  invalid_model: {
+    code: "model_access_lost",
+    message:
+      "This automation's model is no longer offered. Pick another model.",
+  },
+  suspended_access: {
+    code: "owner_membership_lost",
+    message: "Your access to this organization has ended.",
+  },
+  suspended_no_key: {
+    code: "execution_runtime_unavailable",
+    message:
+      "Your model key is unavailable. It is restored automatically; ask an administrator if this lasts.",
+  },
+};
+
+const ms = (d: Date | undefined) => (d ? new Date(d).getTime() : null);
+
+export function revisionDigest(
+  a: Pick<
+    AutomationRow,
+    "prompt" | "cron" | "tz" | "model" | "active_deadline_seconds"
+  >,
+): string {
+  return hashOf([a.prompt, a.cron, a.tz, a.model, a.active_deadline_seconds]);
+}
+
+// The id changes exactly when the content does, so the editor re-seeds.
+const idOf = (digest: string) => `rev_${digest.slice(0, 24)}`;
+const revisionId = (a: MemberRow) => idOf(revisionDigest(a));
+
+const modelOf = (a: MemberRow): Model => ({
+  providerId: OCW_DESKTOP_PROVIDER_ID,
+  modelId: a.model,
+  variant: null,
+});
+
+const minutes = (seconds: number) => {
+  const n = Math.max(1, Math.round(seconds / 60));
+  return n === 1 ? "1 minute" : `${n} minutes`;
+};
+
+function errorOf(
+  status: RunView["status"] | "cancelled",
+  deadlineSeconds: number,
+): Run["error"] {
+  switch (status) {
+    case "failed":
+      return {
+        code: "execution_failed",
+        message: "The run stopped before it finished.",
+        retryable: false,
+      };
+    case "deadline_exceeded":
+      return {
+        code: "execution_timed_out",
+        message: `The run passed its time limit of ${minutes(deadlineSeconds)}.`,
+        retryable: false,
+      };
+    case "cancelled":
+      return {
+        code: "cancelled",
+        message: "The run was cancelled.",
+        retryable: false,
+      };
+    default:
+      return null;
+  }
+}
+
+/** One Job as the client's run; never throws. */
+export function runOf(a: MemberRow, job: V1Job): Run {
+  const v = runView(job);
+  // Only a run still going when its Job is deleted was cancelled; a finished Job being pruned keeps its outcome.
+  const deleted =
+    v.status === "running" ? ms(job.metadata?.deletionTimestamp) : null;
+  const raw = deleted !== null ? "cancelled" : v.status;
+  const startedAt = v.startedAt === null ? null : Date.parse(v.startedAt);
+  const finishedAt =
+    deleted ?? (v.finishedAt === null ? null : Date.parse(v.finishedAt));
+  const createdAt = ms(job.metadata?.creationTimestamp) ?? startedAt ?? 0;
+  return {
+    id: v.jobName,
+    automationId: a.id,
+    revisionId: revisionId(a),
+    trigger: v.trigger === "manual" ? "manual" : "scheduled",
+    scheduledFor: null,
+    idempotencyKey: v.jobName,
+    status: raw === "deadline_exceeded" ? "failed" : raw,
+    leaseOwner: null,
+    leaseExpiresAt: null,
+    heartbeatAt: null,
+    attemptCount: startedAt === null ? 0 : 1,
+    executionTarget: "cloud",
+    executionThread: null,
+    providerId: OCW_DESKTOP_PROVIDER_ID,
+    modelId: a.model,
+    modelVariant: null,
+    startedAt,
+    finishedAt,
+    error: errorOf(
+      raw,
+      // The Job's own deadline: the row's may have changed since it ran.
+      job.spec?.activeDeadlineSeconds ?? a.active_deadline_seconds,
+    ),
+    resultSummary: null,
+    usage: { inputTokens: null, outputTokens: null, costMicros: null },
+    createdAt,
+    updatedAt: finishedAt ?? startedAt ?? createdAt,
+  };
+}
+
+const sortKey = (j: V1Job) =>
+  ms(j.status?.startTime) ?? ms(j.metadata?.creationTimestamp) ?? 0;
+
+export function latestJob(jobs: V1Job[]): V1Job | undefined {
+  return jobs.reduce<V1Job | undefined>(
+    (best, j) => (best === undefined || sortKey(j) > sortKey(best) ? j : best),
+    undefined,
+  );
+}
+
+/** Null when the client cannot express the row (no schedule kind, blank prompt). */
+export function detailOf(
+  a: MemberRow,
+  jobs: V1Job[],
+  now: number,
+): Detail | null {
+  const schedule = scheduleOf(a.cron, a.tz);
+  if (schedule === null || a.prompt.trim() === "") return null;
+  const state =
+    a.archived_at !== null
+      ? "archived"
+      : a.status !== "ok"
+        ? "needs_attention"
+        : a.enabled
+          ? "active"
+          : "inactive";
+  const latest = latestJob(jobs);
+  const model = modelOf(a);
+  const digest = revisionDigest(a);
+  const id = idOf(digest);
+  return {
+    automation: {
+      id: a.id,
+      organizationId: a.org_id,
+      ownerMemberId: a.user_id,
+      name: a.title ?? a.name,
+      state,
+      currentRevisionId: id,
+      nextDueAt:
+        state === "active" && a.rendered_hash !== null
+          ? (nextRunAt(a.cron, a.tz, new Date(now))?.getTime() ?? null)
+          : null,
+      latestRunAt: ms(latest?.status?.startTime),
+      needsAttentionReason:
+        a.status === "ok"
+          ? null
+          : { ...ATTENTION[a.status], occurredAt: a.updated_at.getTime() },
+      createdAt: a.created_at.getTime(),
+      updatedAt: a.updated_at.getTime(),
+      archivedAt: a.archived_at?.getTime() ?? null,
+    },
+    revision: {
+      id,
+      automationId: a.id,
+      version: 1,
+      instructions: a.prompt,
+      schedule,
+      model,
+      action: { kind: "agent", instructions: a.prompt, model },
+      executionTarget: "cloud",
+      maximumRuntimeMs: Math.min(
+        a.active_deadline_seconds * 1000,
+        MAX_RUNTIME_MS,
+      ),
+      digest,
+      createdAt: a.updated_at.getTime(),
+    },
+    latestRun: latest === undefined ? null : runOf(a, latest),
+  };
+}
+
+/** Jobs by their open-cowork.dev/automation-id label. */
+export function jobsByAutomation(jobs: V1Job[]): Map<string, V1Job[]> {
+  // An unlabelled Job lands under "", which no automation id matches.
+  return Map.groupBy(
+    jobs,
+    (j) => j.metadata?.labels?.["open-cowork.dev/automation-id"] ?? "",
+  );
+}
