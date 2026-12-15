@@ -29,6 +29,7 @@ import {
   enrollChecks,
 } from "./openwork-client/device-login.js";
 import { deviceShareOptionsSchema } from "./openwork-client/device-provider-share.js";
+import { gatewayMemberUsageResponseSchema } from "./openwork-client/gateway-member-usage.js";
 import { gatewayUsageStatusSchema } from "./openwork-client/gateway-usage-limits.js";
 import {
   getDenExternalMcpConnections,
@@ -128,6 +129,8 @@ export const accepts = {
     deviceShareOptionsSchema.safeParse(body).success,
   gatewayUsageStatus: (body: unknown) =>
     gatewayUsageStatusSchema.safeParse(body).success,
+  gatewayMemberUsage: (body: unknown) =>
+    gatewayMemberUsageResponseSchema.safeParse(body).success,
   // remoteDeviceListResponseSchema imports two other @openwork/types modules, so like desktopConfig it isn't copied.
   remoteDevices: (body: unknown) =>
     isRecord(body) && Array.isArray(body.devices),

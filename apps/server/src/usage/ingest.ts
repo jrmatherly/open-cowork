@@ -70,7 +70,11 @@ const isRefresh = (v: unknown) =>
   ((v as { refresh?: unknown }).refresh === true ||
     (v as { support_refresh?: unknown }).support_refresh === true);
 
-async function priceAt(db: Db, model: string, at: Date): Promise<Price | null> {
+export async function priceAt(
+  db: Db,
+  model: string,
+  at: Date,
+): Promise<Price | null> {
   const row = await db.kysely
     .selectFrom("app.model_prices")
     .select([

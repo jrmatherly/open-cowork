@@ -12,7 +12,6 @@ const TOLERATED = new Set([
   "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
   "POST /v1/cloud/instance/retry", // lib/den.ts:3325, falls back to GET /v1/cloud/instance (unserved)
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3063, unobserved: returns the status only
-  "GET /v1/gateway/usage/me", // gateway-member-usage-section.tsx:45 -> null, section hidden
   "GET /v1/inference-providers/inventory/events", // opencode-plugin inventory-events.ts:225-226: a 404 not "organization_not_found" ends the stream; plugin.ts:491 still polls
   "GET /v1/me/activation", // lib/den.ts:3146 -> null
   "POST /v1/me/activation/events", // lib/den.ts:3155 -> null

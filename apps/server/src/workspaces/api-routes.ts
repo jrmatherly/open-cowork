@@ -22,6 +22,7 @@ export const WORKSPACE_ROUTES: readonly {
     "/v1/mcp-connections/presets",
     "/v1/me/budget",
     "/v1/gateway/usage-limits/me",
+    "/v1/gateway/usage/me",
     "/v1/marketplaces",
     "/v1/inference-providers",
     "/v1/inference-providers/device-share-options",

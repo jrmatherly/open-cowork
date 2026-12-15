@@ -271,6 +271,42 @@ const COPIES = [
     50,
     "skillIndexSchema",
   ],
+  // Cloud skills catalog, Task 8: the member's own usage, GET /v1/gateway/usage/me.
+  [
+    "gateway-member-usage.ts",
+    "packages/types/src/den/gateway-member-usage.ts",
+    1,
+    1,
+    "zod import",
+  ],
+  [
+    "gateway-member-usage.ts",
+    "packages/types/src/den/gateway-member-usage.ts",
+    14,
+    45,
+    "countSchema .. gatewayMemberUsageReportSchema",
+  ],
+  [
+    "gateway-member-usage.ts",
+    "packages/types/src/den/gateway-member-usage.ts",
+    52,
+    59,
+    "gatewayMemberTokenMixSchema",
+  ],
+  [
+    "gateway-member-usage.ts",
+    "packages/types/src/den/gateway-member-usage.ts",
+    62,
+    83,
+    "priceSchema .. gatewayMemberModelSchema",
+  ],
+  [
+    "gateway-member-usage.ts",
+    "packages/types/src/den/gateway-member-usage.ts",
+    86,
+    91,
+    "gatewayMemberUsageResponseSchema, GatewayMemberUsageResponse",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

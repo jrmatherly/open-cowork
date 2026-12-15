@@ -1,4 +1,5 @@
 import type {
+  GatewayMemberUsageResponse,
   GatewayUsageBucket,
   GatewayUsageStatus,
 } from "@open-cowork/contract";
@@ -10,6 +11,7 @@ import type { AppEnv, ServerDeps } from "../../deps.js";
 import type { KeyRow } from "../../models/key-billing-client.js";
 import { keyPreview } from "../../models/key-material.js";
 import { CONCURRENCY_DEFAULT } from "../../models/llm-keys.js";
+import { OCW_DESKTOP_PROVIDER_ID } from "../../models/offered.js";
 import {
   WEEKLY_RESET_DEFAULT,
   WEEKLY_RESET_PATTERN,
@@ -22,6 +24,7 @@ import {
   setDefaultBudget,
   setUserBudget,
 } from "../../models/plans.js";
+import { type Price, priceAt } from "../../usage/ingest.js";
 import { HttpError, readBody } from "../errors.js";
 import { type Principal, requireAdmin, requireUser } from "../principal.js";
 
@@ -35,6 +38,10 @@ export type BudgetStatus = {
 const WEEK_S = 604_800;
 const DAY_S = 86_400;
 const MAX_USAGE_DAYS = 92;
+const MEMBER_USAGE_DAYS = 30;
+// pruneUsageEvents keeps this many days of events; the daily rollup stays longer.
+const EVENT_DAYS = 90;
+const DAY_MS = 86_400_000;
 
 // `budgets.limit_usd` is numeric(12,2): a third decimal would be rounded silently.
 const amount = z
@@ -236,6 +243,130 @@ export function gatewayUsageOf(input: UsageInput): GatewayUsageStatus {
   );
 }
 
+const dateOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Midnight UTC of the first of the `days` UTC days that end today. */
+const windowStart = (now: Date, days: number) =>
+  Date.parse(`${dateOf(now.getTime())}T00:00:00Z`) - (days - 1) * DAY_MS;
+
+type MemberUsageInput = {
+  now: Date;
+  days: number;
+  daily: {
+    day: string;
+    model: string;
+    requests: number;
+    inTok: number;
+    outTok: number;
+    cacheTok: number;
+    costUsd: number | null;
+    unpricedRequests: number;
+  }[];
+  mix: {
+    model: string;
+    requests: number;
+    inTok: number;
+    outTok: number;
+    cacheReadTok: number;
+    cacheWriteTok: number;
+  }[];
+  models: { id: string; price: Price | null }[];
+};
+
+/** The desktop's My Usage: the caller's daily rollup by model over the window, zero-filled, in integer micro-USD. */
+export function memberUsageOf(
+  input: MemberUsageInput,
+): GatewayMemberUsageResponse {
+  const { now, days } = input;
+  const start = windowStart(now, days);
+  const daily = Array.from({ length: days }, (_, i) => ({
+    date: dateOf(start + i * DAY_MS),
+    totalTokens: 0,
+    values: {} as Record<string, number>,
+    totalCostMicroUsd: 0,
+    costValues: {} as Record<string, number | null>,
+  }));
+  const byDate = new Map(daily.map((d) => [d.date, d]));
+  const series = new Set<string>();
+  let totalTokens = 0;
+  let totalCostMicroUsd = 0;
+  let requestCount = 0;
+  let unpricedRequests = 0;
+  for (const r of input.daily) {
+    const d = byDate.get(r.day);
+    if (d === undefined) continue;
+    const tokens = r.inTok + r.outTok + r.cacheTok;
+    const cost =
+      r.costUsd === null || r.unpricedRequests >= r.requests
+        ? null
+        : micro(r.costUsd);
+    d.values[r.model] = tokens;
+    d.totalTokens += tokens;
+    d.costValues[r.model] = cost;
+    d.totalCostMicroUsd += cost ?? 0;
+    series.add(r.model);
+    totalTokens += tokens;
+    totalCostMicroUsd += cost ?? 0;
+    requestCount += r.requests;
+    unpricedRequests += r.unpricedRequests;
+  }
+  return {
+    usage: {
+      groupBy: "model",
+      days,
+      from: dateOf(start),
+      to: dateOf(now.getTime()),
+      timezone: "UTC",
+      requestCount,
+      totalTokens,
+      unreportedRequests: 0,
+      totalCostMicroUsd,
+      unpricedRequests,
+      series: [...series].sort().map((id) => ({ id, label: id })),
+      daily,
+      filterOptions: [],
+    },
+    tokenMix: input.mix.map((m) => ({
+      seriesId: m.model,
+      measuredRequests: m.requests,
+      uncachedInputTokens: m.inTok,
+      outputTokens: m.outTok,
+      cacheReadTokens: m.cacheReadTok,
+      cacheWriteTokens: m.cacheWriteTok,
+    })),
+    models: input.models.map(({ id, price }) => ({
+      id,
+      name: id,
+      providerName: "Open CoWork",
+      providerId: OCW_DESKTOP_PROVIDER_ID,
+      upstreamModelId: id,
+      seriesId: id,
+      price: price === null ? null : { ...price, contextTiers: [] },
+    })),
+  };
+}
+
+/** The models the caller's own key is offered, with listed prices; none without an active key. */
+async function memberModels(
+  d: ModelsDeps,
+  userId: string,
+  now: Date,
+): Promise<MemberUsageInput["models"]> {
+  // Without a key, offeredModels would answer for any live key, which may offer models this member isn't.
+  const key = await d.models.keys.getActiveKeyPlaintext(userId);
+  if (key === null) return [];
+  let ids: string[];
+  try {
+    ids = await d.models.offeredModels(key);
+  } catch {
+    d.log("warn: member usage without the model list");
+    return [];
+  }
+  return Promise.all(
+    ids.map(async (id) => ({ id, price: await priceAt(d.db, id, now) })),
+  );
+}
+
 /** The plugin's row for the caller's live key (undefined until its first use), or 404 no_model_key. */
 async function rowOf(
   d: ModelsDeps,
@@ -251,7 +382,7 @@ async function rowOf(
   return (await pluginRows(d)).get(key.caller_scope);
 }
 
-/** `GET /v1/me/budget` and the desktop's `GET /v1/gateway/usage-limits/me`: the caller's own windows. */
+/** `GET /v1/me/budget` and the desktop's `GET /v1/gateway/usage-limits/me` and `GET /v1/gateway/usage/me`: the caller's own windows and usage. */
 export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.get("/v1/me/budget", requireUser(deps), async (c) => {
@@ -287,6 +418,73 @@ export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
             { period: "week" as const, limitUsd: plan.week.limit },
           ];
     return c.json(gatewayUsageOf({ ...who, plans }));
+  });
+  app.get("/v1/gateway/usage/me", requireUser(deps), async (c) => {
+    const d = modelsOf(deps);
+    const p = c.var.principal as Principal;
+    const days = Number(c.req.query("days") ?? MEMBER_USAGE_DAYS);
+    if (!Number.isInteger(days) || days < 1 || days > MAX_USAGE_DAYS) {
+      throw new HttpError(400, "invalid_request", "days is 1 to 92");
+    }
+    const now = new Date(deps.now());
+    const from = dateOf(windowStart(now, days));
+    const to = dateOf(now.getTime());
+    const daily = await d.db.kysely
+      .selectFrom("app.usage_daily")
+      .select([
+        sql<string>`to_char(day, 'YYYY-MM-DD')`.as("day_text"),
+        "model",
+        "requests",
+        "in_tok",
+        "out_tok",
+        "cache_tok",
+        "cost_usd",
+        "unpriced_requests",
+      ])
+      .where("user_id", "=", p.userId)
+      .where(sql<boolean>`day between ${from}::date and ${to}::date`)
+      .execute();
+    // Events are pruned after EVENT_DAYS, so a longer window's mix covers only the last EVENT_DAYS days.
+    const mix = await d.db.kysely
+      .selectFrom("app.usage_events")
+      .select((eb) => [
+        "model",
+        eb.fn.countAll<string>().as("requests"),
+        eb.fn.sum<string>("in_tok").as("in_tok"),
+        eb.fn.sum<string>("out_tok").as("out_tok"),
+        eb.fn.sum<string>("cache_read_tok").as("cache_read_tok"),
+        eb.fn.sum<string>("cache_write_tok").as("cache_write_tok"),
+      ])
+      .where("user_id", "=", p.userId)
+      .where("ts", ">=", new Date(windowStart(now, Math.min(days, EVENT_DAYS))))
+      .groupBy("model")
+      .orderBy("model")
+      .execute();
+    return c.json(
+      memberUsageOf({
+        now,
+        days,
+        daily: daily.map((r) => ({
+          day: r.day_text,
+          model: r.model,
+          requests: r.requests,
+          inTok: Number(r.in_tok),
+          outTok: Number(r.out_tok),
+          cacheTok: Number(r.cache_tok),
+          costUsd: r.cost_usd === null ? null : Number(r.cost_usd),
+          unpricedRequests: r.unpriced_requests,
+        })),
+        mix: mix.map((m) => ({
+          model: m.model,
+          requests: Number(m.requests),
+          inTok: Number(m.in_tok),
+          outTok: Number(m.out_tok),
+          cacheReadTok: Number(m.cache_read_tok),
+          cacheWriteTok: Number(m.cache_write_tok),
+        })),
+        models: await memberModels(d, p.userId, now),
+      }),
+    );
   });
   return app;
 }

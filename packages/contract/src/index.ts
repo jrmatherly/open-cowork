@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 export { accepts, isSessionEnding, SESSION_ENDING_CODES } from "./accepts.js";
+export type { GatewayMemberUsageResponse } from "./openwork-client/gateway-member-usage.js";
 export type {
   GatewayUsageBucket,
   GatewayUsageStatus,

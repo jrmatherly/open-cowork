@@ -72,6 +72,11 @@ forEachServerEngine(
       expect((await den("GET", "/v1/me", { bearer: other })).status).toBe(401);
     });
 
+    test("the member's own usage is reachable", async () => {
+      const r = await den("GET", "/v1/gateway/usage/me", { bearer });
+      expect(await r.json()).not.toEqual({ error: "not_found" });
+    });
+
     test("unknown slug is 404", async () => {
       const r = await request(app, "GET", "/api/den/v1/me", {
         host: "ws-zzzzzzzzzz.test",

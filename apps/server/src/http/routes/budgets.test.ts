@@ -51,7 +51,7 @@ const window = (o: {
 
 forEachServerEngine(
   "budget routes",
-  ({ db, deps, app, idp }) => {
+  ({ db, deps, app, idp, clock }) => {
     let admin = "";
     let member = "";
     let bearer = "";
@@ -594,6 +594,262 @@ forEachServerEngine(
         expect(bad.status, q).toBe(400);
         expect((await json(bad)).error).toBe("invalid_request");
       }
+    });
+
+    describe("member usage", () => {
+      const NOW = Date.parse("2026-12-15T12:00:00Z");
+      const usageMe = async (q = "") =>
+        request(app, "GET", `/v1/gateway/usage/me${q}`, { bearer });
+      const day = (
+        d: string,
+        user_id: string,
+        model: string,
+        o: {
+          requests: number;
+          tok: number;
+          cost: string | null;
+          unpriced?: number;
+        },
+      ) => ({
+        day: d,
+        user_id,
+        model,
+        requests: o.requests,
+        in_tok: String(o.tok),
+        out_tok: String(o.tok),
+        cache_tok: String(o.tok),
+        cost_usd: o.cost,
+        unpriced_requests: o.unpriced ?? 0,
+      });
+      const event = (user_id: string, model: string, daysAgo: number) => ({
+        ts: new Date(NOW - daysAgo * 86_400_000),
+        user_id,
+        model,
+        provider: "cpa",
+        in_tok: "100",
+        out_tok: "50",
+        cache_read_tok: "10",
+        cache_write_tok: "5",
+        cost_usd: null,
+      });
+
+      beforeEach(async () => {
+        clock.advance(NOW - clock.now());
+        for (const t of ["app.usage_events", "app.model_prices"] as const)
+          await db.kysely.deleteFrom(t).execute();
+      });
+
+      test("member usage covers the caller's last 30 UTC days by model", async () => {
+        await db.kysely
+          .insertInto("app.usage_daily")
+          .values([
+            day("2026-12-14", U2, "b", { requests: 2, tok: 50, cost: "1.25" }),
+            day("2026-12-15", U2, "a", { requests: 1, tok: 5, cost: "0.5" }),
+            day("2026-12-15", U2, "b", { requests: 1, tok: 1, cost: "0" }),
+            day("2026-11-15", U2, "old", { requests: 1, tok: 1, cost: "1" }),
+            day("2026-12-15", U1, "other", { requests: 1, tok: 1, cost: "1" }),
+          ])
+          .execute();
+        const res = await usageMe();
+        expect(res.status).toBe(200);
+        const body = await json(res);
+        expect(accepts.gatewayMemberUsage(body)).toBe(true);
+        const u = body.usage;
+        expect(u).toMatchObject({
+          groupBy: "model",
+          timezone: "UTC",
+          from: "2026-11-16",
+          to: "2026-12-15",
+          days: 30,
+          totalTokens: 150 + 15 + 3,
+          totalCostMicroUsd: 1_750_000,
+          requestCount: 4,
+          unpricedRequests: 0,
+          unreportedRequests: 0,
+          filterOptions: [],
+          series: [
+            { id: "a", label: "a" },
+            { id: "b", label: "b" },
+          ],
+        });
+        expect(u.daily).toHaveLength(30);
+        expect(u.daily.at(-2)).toEqual({
+          date: "2026-12-14",
+          totalTokens: 150,
+          values: { b: 150 },
+          totalCostMicroUsd: 1_250_000,
+          costValues: { b: 1_250_000 },
+        });
+        expect(u.daily[0]).toMatchObject({
+          date: "2026-11-16",
+          totalTokens: 0,
+        });
+        expect(JSON.stringify(body)).not.toContain("other");
+        expect(JSON.stringify(body)).not.toContain("old");
+      });
+
+      test("a day with only unpriced requests has a null cost", async () => {
+        await db.kysely
+          .insertInto("app.usage_daily")
+          .values([
+            day("2026-12-15", U2, "m", {
+              requests: 2,
+              tok: 1,
+              cost: "0",
+              unpriced: 2,
+            }),
+            day("2026-12-14", U2, "m", {
+              requests: 1,
+              tok: 1,
+              cost: null,
+              unpriced: 0,
+            }),
+          ])
+          .execute();
+        const u = (await json(await usageMe())).usage;
+        expect(u.daily.at(-1).costValues).toEqual({ m: null });
+        expect(u.daily.at(-2).costValues).toEqual({ m: null });
+        expect(u.unpricedRequests).toBe(2);
+        expect(u.totalCostMicroUsd).toBe(0);
+      });
+
+      test("token mix comes from the caller's events", async () => {
+        await db.kysely
+          .insertInto("app.usage_events")
+          .values([
+            event(U2, "a", 0),
+            event(U2, "a", 3),
+            event(U1, "a", 0),
+            event(U2, "a", 31),
+          ])
+          .execute();
+        const body = await json(await usageMe());
+        expect(body.tokenMix).toEqual([
+          {
+            seriesId: "a",
+            measuredRequests: 2,
+            uncachedInputTokens: 200,
+            outputTokens: 100,
+            cacheReadTokens: 20,
+            cacheWriteTokens: 10,
+          },
+        ]);
+        // Events are kept 90 days, so a longer window reads no further back.
+        await db.kysely
+          .insertInto("app.usage_events")
+          .values([event(U2, "a", 89), event(U2, "a", 91)])
+          .execute();
+        const long = await json(await usageMe("?days=92"));
+        expect(accepts.gatewayMemberUsage(long)).toBe(true);
+        expect(long.usage.daily).toHaveLength(92);
+        expect(long.tokenMix[0].measuredRequests).toBe(4);
+      });
+
+      test("models are the ones the caller's key is offered", async () => {
+        const m = models();
+        const offered = m.offeredModels;
+        const seen: (string | undefined)[] = [];
+        m.offeredModels = async (k) => {
+          seen.push(k);
+          return offered(k);
+        };
+        const none = await json(await usageMe());
+        expect(none.models).toEqual([]);
+        expect(seen).toEqual([]);
+        await withDefault();
+        await m.keys.ensureKey(U2);
+        const key = await m.keys.getActiveKeyPlaintext(U2);
+        const body = await json(await usageMe());
+        expect(seen).toEqual([key]);
+        expect(accepts.gatewayMemberUsage(body)).toBe(true);
+        expect(body.models.map((x: { id: string }) => x.id)).toEqual(
+          await offered(key ?? ""),
+        );
+        expect(body.models[0]).toMatchObject({
+          name: body.models[0].id,
+          providerName: "Open CoWork",
+          providerId: OCW_DESKTOP_PROVIDER_ID,
+          upstreamModelId: body.models[0].id,
+          seriesId: body.models[0].id,
+        });
+      });
+
+      test("models carry listed prices per 1M tokens", async () => {
+        await withDefault();
+        await models().keys.ensureKey(U2);
+        await db.kysely
+          .insertInto("app.model_prices")
+          .values([
+            {
+              model: "claude-sonnet-5-5",
+              effective_from: new Date(NOW - 86_400_000),
+              input_per_mtok: "3",
+              output_per_mtok: "15",
+              cache_read_per_mtok: "0.3",
+              cache_write_per_mtok: "3.75",
+              source: "reference",
+            },
+          ])
+          .execute();
+        const body = await json(await usageMe());
+        expect(accepts.gatewayMemberUsage(body)).toBe(true);
+        const price = (id: string) =>
+          body.models.find((x: { id: string }) => x.id === id)?.price;
+        expect(price("claude-sonnet-5-5")).toEqual({
+          input: 3,
+          output: 15,
+          cacheRead: 0.3,
+          cacheWrite: 3.75,
+          contextTiers: [],
+        });
+        expect(price("claude-haiku-5-5")).toBeNull();
+      });
+
+      test("the model list throwing answers models: [] and warns", async () => {
+        await withDefault();
+        await models().keys.ensureKey(U2);
+        models().offeredModels = async () => {
+          throw new Error("cpa down");
+        };
+        const lines: string[] = [];
+        const log = deps.log;
+        deps.log = (l) => lines.push(l);
+        try {
+          const res = await usageMe();
+          expect(res.status).toBe(200);
+          expect((await json(res)).models).toEqual([]);
+        } finally {
+          deps.log = log;
+        }
+        expect(lines).toContain("warn: member usage without the model list");
+      });
+
+      test("no usage answers zeros", async () => {
+        const res = await usageMe();
+        expect(res.status).toBe(200);
+        const body = await json(res);
+        expect(accepts.gatewayMemberUsage(body)).toBe(true);
+        expect(body.usage.totalTokens).toBe(0);
+        expect(body.usage.daily).toHaveLength(30);
+        expect(body.tokenMix).toEqual([]);
+      });
+
+      test("usage needs a session, models and 1..92 days", async () => {
+        const anon = await request(app, "GET", "/v1/gateway/usage/me", {});
+        expect(anon.status).toBe(401);
+        for (const q of ["?days=0", "?days=93", "?days=1.5", "?days=x"]) {
+          const bad = await usageMe(q);
+          expect(bad.status, q).toBe(400);
+          expect((await json(bad)).error, q).toBe("invalid_request");
+        }
+        expect((await json(await usageMe("?days=1"))).usage.daily).toHaveLength(
+          1,
+        );
+        deps.models = undefined;
+        const off = await usageMe();
+        expect(off.status).toBe(503);
+        expect(await json(off)).toEqual({ error: "models_not_configured" });
+      });
     });
   },
   {
