@@ -159,7 +159,7 @@ spec:
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPServerEntry
-metadata: { name: openwork-helper, namespace: xchg }
+metadata: { name: 0-openwork-helper, namespace: xchg }
 spec:
   groupRef: { name: tools }
   transport: streamable-http
@@ -200,7 +200,7 @@ spec:
       conflictResolution: prefix
       conflictResolutionConfig: { prefixFormat: "{workload}_" }
       tools:
-        - { workload: openwork-helper, excludeAll: true }
+        - { workload: 0-openwork-helper, excludeAll: true }
     compositeTools:
       - name: search_capabilities
         description: Search the tools your organization granted you.
@@ -209,7 +209,7 @@ spec:
           properties: { query: { type: string }, intent: { type: string } }
         steps:
           - id: s
-            tool: openwork-helper.search_capabilities
+            tool: 0-openwork-helper.search_capabilities
             arguments:
               { query: "{{.params.query}}", intent: "{{.params.intent}}" }
       - name: execute_capability
@@ -220,7 +220,7 @@ spec:
           required: [name]
         steps:
           - id: e
-            tool: openwork-helper.execute_capability
+            tool: 0-openwork-helper.execute_capability
             arguments:
               {
                 name: "{{.params.name}}",

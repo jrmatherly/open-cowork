@@ -2,11 +2,16 @@
 //   node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
 // Prints one `ITEM=<name> PASS|FAIL <detail>` line per assertion; exits 1 if any fails.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { KubeConfig } from "@kubernetes/client-node";
 import { compilePolicy, type Grant } from "../../dist/mcp/cedar/compile.js";
 import { k8sPolicyCluster } from "../../dist/mcp/policy/k8s.js";
-import { replayDesktopProbe, replayStrictProbe } from "./probe-replay.ts";
+import {
+  replayDesktopProbe,
+  replaySkillCatalogRead,
+  replayStrictProbe,
+} from "./probe-replay.ts";
 
 const NS = "smoke";
 const HOST = "cowork.example.com";
@@ -259,7 +264,7 @@ function helperHealthy(): boolean {
   const vmcp = kjson("get", "virtualmcpserver", "tools");
   const backends: { name?: string; status?: string; health?: string }[] =
     vmcp.status?.discoveredBackends ?? vmcp.status?.backends ?? [];
-  const helper = backends.find((b) => b.name === "openwork-helper");
+  const helper = backends.find((b) => b.name === "0-openwork-helper");
   return (
     helper !== undefined &&
     /healthy|ready|running/i.test(
@@ -422,13 +427,13 @@ try {
       "search_capabilities",
       "execute_capability",
       "excludeAll",
-      "openwork-helper",
+      "0-openwork-helper",
     ]) {
       if (!maps.includes(needle)) return `rendered config lacks ${needle}`;
     }
     return helperHealthy()
       ? true
-      : "openwork-helper not healthy in VirtualMCPServer status";
+      : "0-openwork-helper not healthy in VirtualMCPServer status";
   });
 
   await check("desktop_probe_names", async () => {
@@ -519,7 +524,8 @@ try {
     return true;
   });
 
-  // --- The resources spike (Phase B Task 2). FIXTURE is live here; S3 adds the skill permit, S1/S4/S5 run under it. ---
+  // --- The resources spike (Phase B Task 2). FIXTURE is live here; S3 adds a stub:// permit, S1/S4/S5 run under it.
+  // The compiled policy itself permits skill://* since Task 5, so the spike's own reads use the stub's stub:// URI. ---
 
   const readUri = async (s: Session, uri: string, meta?: unknown) => {
     const { r } = await s.call("resources/read", {
@@ -546,7 +552,7 @@ try {
   await check("resource_read_default_denied", async () => {
     const got = await readUri(
       await opened(AGENT, "t-allow"),
-      "skill://index.json",
+      "stub://probe.txt",
     );
     return got.result?.contents === undefined
       ? true
@@ -594,19 +600,18 @@ try {
     await recordResourceLists("FIXTURE");
   }
 
-  const SKILL_PERMIT =
-    '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };';
+  const STUB_PERMIT =
+    '@id("spike-stub-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "stub://*" };';
   await check("resource_permit_by_uri_pattern", async () => {
     const applied = await applyAndWait([
       ...compilePolicy(FIXTURE).policies,
-      SKILL_PERMIT,
+      STUB_PERMIT,
     ]);
     if (applied !== true) return applied;
     const s = await opened(AGENT, "t-allow");
-    const skill = await readUri(s, "skill://index.json");
+    const stub = await readUri(s, "stub://probe.txt");
     const ui = await readUri(s, "ui://stub/app.html");
-    if (skill.result?.contents === undefined)
-      return `skill read ${skill.status}`;
+    if (stub.result?.contents === undefined) return `stub read ${stub.status}`;
     return ui.result?.contents === undefined
       ? true
       : `ui:// served: ${JSON.stringify(ui.result)}`;
@@ -615,12 +620,12 @@ try {
   await check("resources_pass_through", async () => {
     const got = await readUri(
       await opened(AGENT, "t-allow"),
-      "skill://index.json",
+      "stub://probe.txt",
     );
     const c = got.result?.contents?.[0];
     return got.status === 200 &&
-      c?.uri === "skill://index.json" &&
-      c.text === "STUB:skill://index.json"
+      c?.uri === "stub://probe.txt" &&
+      c.text === "STUB:stub://probe.txt"
       ? true
       : `${got.status} ${JSON.stringify(got.result)}`;
   });
@@ -628,7 +633,7 @@ try {
   await check("read_meta_tolerated", async () => {
     const got = await readUri(
       await opened(AGENT, "t-allow"),
-      "skill://index.json",
+      "stub://probe.txt",
       { "io.openwork/skills": { known: {} } },
     );
     console.log(`  backend saw _meta: ${JSON.stringify(got.result?._meta)}`);
@@ -649,19 +654,58 @@ try {
       : `${got.status} ${JSON.stringify(got.result)}`;
   });
 
-  await recordResourceLists("skill permit");
+  await recordResourceLists("stub permit");
 
   await check("restore_fixture", () =>
     applyAndWait(compilePolicy(FIXTURE).policies),
   );
 
+  // Task 5: the helper's catalog through vMCP under the compiled policy alone.
+  await check("helper_resources_through_vmcp", async () => {
+    for (const t of ["t-allow", "t-deny"]) {
+      const r = await replaySkillCatalogRead(
+        `http://${HOST}${AGENT}`,
+        t,
+        gatewayFetch,
+      );
+      if (!r.ok || r.skills !== 1) return `${t}: ${JSON.stringify(r)}`;
+    }
+    const s = await opened(AGENT, "t-allow");
+    const index = await readUri(s, "skill://index.json");
+    const entry = (
+      JSON.parse(index.result?.contents?.[0]?.text ?? "{}") as {
+        skills?: { url: string; digest: string }[];
+      }
+    ).skills?.[0];
+    if (entry === undefined) return `no index entry ${index.status}`;
+    const md = await readUri(s, entry.url);
+    const text = md.result?.contents?.[0]?.text ?? "";
+    const digest = `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+    return digest === entry.digest
+      ? true
+      : `served ${digest}, index says ${entry.digest}`;
+  });
+
+  // aa-stub lists its own skill://index.json. vMCP keeps the first backend by byte-sorted name, and 0-openwork-helper sorts before every letter-first name.
+  await check("skill_index_not_shadowed", async () => {
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "skill://index.json",
+    );
+    const text = got.result?.contents?.[0]?.text ?? "";
+    console.log(`RECORD skill_index_owner ${text.slice(0, 200)}`);
+    return text.includes("smoke-skill") && !text.includes("STUB:")
+      ? true
+      : `${got.status} ${text.slice(0, 200)}`;
+  });
+
   await check("helper_hidden", async () => {
     const s = await opened(AGENT, "t-allow");
     const names = await s.toolNames();
-    if (names.some((n) => n.startsWith("openwork-helper_")))
+    if (names.some((n) => n.startsWith("0-openwork-helper_")))
       return `listed ${names.join(",")}`;
     const call = await s.call("tools/call", {
-      name: "openwork-helper_search_capabilities",
+      name: "0-openwork-helper_search_capabilities",
       arguments: {},
     });
     return call.body?.result !== undefined &&
@@ -820,14 +864,14 @@ try {
 
   await check("helper_down_hides_composites", async () => {
     kubectl("scale", "deploy/smoke-helper", "--replicas=0");
-    await waitFor("openwork-helper unhealthy", async () => !helperHealthy());
+    await waitFor("0-openwork-helper unhealthy", async () => !helperHealthy());
     const down = await replayDesktopProbe(
       `http://${HOST}${AGENT}`,
       "t-allow",
       gatewayFetch,
     );
     kubectl("scale", "deploy/smoke-helper", "--replicas=1");
-    await waitFor("openwork-helper healthy", async () => helperHealthy());
+    await waitFor("0-openwork-helper healthy", async () => helperHealthy());
     const up = await replayDesktopProbe(
       `http://${HOST}${AGENT}`,
       "t-allow",

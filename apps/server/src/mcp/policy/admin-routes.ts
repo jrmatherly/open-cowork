@@ -14,6 +14,7 @@ import {
   listPolicyVersions,
   type PolicyVersionRow,
   type StartResult,
+  sortsBeforeHelper,
   startPolicyApply,
   syncMcpBackends,
   trackApply,
@@ -138,6 +139,7 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
         title: r.title,
         description: r.description,
         syncedAt: r.synced_at.toISOString(),
+        sortsBeforeHelper: sortsBeforeHelper(r.id),
       })),
     });
   });

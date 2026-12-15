@@ -233,6 +233,21 @@ const COPIES = [
     314,
     "bucket, provider usage and status schemas",
   ],
+  // Cloud skills catalog, Task 5: the skill index the desktop reads from skill://index.json.
+  [
+    "skill-catalog.ts",
+    "apps/server/src/connect-skill-catalog.ts",
+    17,
+    17,
+    "SKILL_INDEX_SCHEMA",
+  ],
+  [
+    "skill-catalog.ts",
+    "apps/server/src/connect-skill-catalog.ts",
+    28,
+    50,
+    "skillIndexSchema",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

@@ -14,6 +14,7 @@ import {
   ATLASSIAN_ENRICHED_FORBIDS,
   applyPolicyVersion,
   createPolicyVersion,
+  HELPER_BACKEND_ID,
   listPolicyVersions,
   markInterruptedApplies,
   startPolicyApply,
@@ -148,7 +149,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const r = await row(version);
     expect(r.status).toBe("applied");
     expect(r.applied_at).not.toBeNull();
-    expect(cluster.bodies[0]?.policies).toHaveLength(7);
+    expect(cluster.bodies[0]?.policies).toHaveLength(8);
   });
 
   test("apply_rolls_back_when_vmcp_rollout_fails", async () => {
@@ -361,6 +362,44 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     if (r.started) expect(await r.done).toBe("applied");
   });
 
+  test("apply_refuses_a_backend_that_sorts_before_the_helper", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const listed = (id: string): ClusterBackend => ({
+      id,
+      kind: "MCPServerEntry",
+      crName: id,
+      title: id,
+    });
+    const early = fakeCluster(undefined, [
+      listed(HELPER_BACKEND_ID),
+      listed("0-a"),
+      listed("context7"),
+    ]);
+    for (const req of [
+      { kind: "publish" as const, actorSub: "admin" },
+      { kind: "rollback" as const, version: v1, actorSub: "admin" },
+    ]) {
+      await expect(
+        startPolicyApply(db, early, req, fastTime()),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "backend_sorts_before_helper",
+      });
+    }
+    expect(early.bodies).toHaveLength(0);
+    expect((await row(v1)).status).toBe("draft");
+    // The helper itself and letter-first names are fine.
+    const r = await startPolicyApply(
+      db,
+      fakeCluster(undefined, [listed(HELPER_BACKEND_ID), listed("context7")]),
+      { kind: "rollback", version: v1, actorSub: "admin" },
+      fastTime(),
+    );
+    expect(r.started).toBe(true);
+    if (r.started) expect(await r.done).toBe("applied");
+  });
+
   test("start_publish_marks_pending_then_resolves_done", async () => {
     await grant("context7");
     const cluster = fakeCluster();
@@ -464,21 +503,21 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
   });
 
   test("sync_skips_openwork_helper", async () => {
-    await backend("openwork-helper");
+    await backend("0-openwork-helper");
     const cluster = fakeCluster(undefined, [
       {
-        id: "openwork-helper",
+        id: "0-openwork-helper",
         kind: "MCPServerEntry",
-        crName: "openwork-helper",
-        title: "openwork-helper",
+        crName: "0-openwork-helper",
+        title: "0-openwork-helper",
       },
     ]);
     await syncMcpBackends(db, cluster);
     const ids = (
       await db.kysely.selectFrom("app.mcp_backends").select("id").execute()
     ).map((r) => r.id);
-    expect(ids).not.toContain("openwork-helper");
-    await grant("openwork-helper");
+    expect(ids).not.toContain("0-openwork-helper");
+    await grant("0-openwork-helper");
     await expect(createPolicyVersion(db, "admin")).rejects.toMatchObject({
       status: 400,
       code: "unknown_backend",

@@ -149,7 +149,7 @@ forEachServerEngine(
       const res = await add({ ...GRANT, backend: "github" });
       expect(res.status).toBe(400);
       expect(await json(res)).toMatchObject({ error: "unknown_backend" });
-      const helper = await add({ ...GRANT, backend: "openwork-helper" });
+      const helper = await add({ ...GRANT, backend: "0-openwork-helper" });
       expect(helper.status).toBe(400);
       expect(
         await db.kysely.selectFrom("app.mcp_grants").select("id").execute(),

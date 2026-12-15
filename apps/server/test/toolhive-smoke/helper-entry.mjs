@@ -17,7 +17,7 @@ const CATALOG = {
       url: "skill://smoke-skill/SKILL.md",
       description: "The smoke test's skill.",
       markdown,
-      digest: createHash("sha256").update(bytes).digest("hex"),
+      digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
       size: bytes.length,
       files: [],
     },

@@ -357,14 +357,89 @@ export async function replayStrictProbe(
     : { ok: false, failure, toolCount, bytes, cleanup };
 }
 
+// The desktop's skill catalog read, from its observable steps in the MIT client (different-ai/openwork
+// apps/server/src/connect-skill-catalog.ts @ v0.18.79, readMcpSkillIndex): a session named
+// openwork-server-skill-catalog, then resources/read of skill://index.json with the sync `_meta`.
+export async function replaySkillCatalogRead(
+  url: string,
+  bearer: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; skills: number; failure?: string }> {
+  const base: Record<string, string> = {
+    accept: "application/json, text/event-stream",
+    authorization: `Bearer ${bearer}`,
+    "content-type": "application/json",
+  };
+  const post = (headers: Record<string, string>, body: unknown) =>
+    fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body) });
+  const fail = (failure: string) => ({ ok: false, skills: 0, failure });
+  const init = await post(base, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      capabilities: {},
+      clientInfo: { name: "openwork-server-skill-catalog", version: "1.0.0" },
+      protocolVersion: "2025-06-18",
+    },
+  });
+  if (init.status !== 200) return fail(`initialize_http_${init.status}`);
+  await payloadOf(init);
+  const session = init.headers.get("mcp-session-id");
+  const version = init.headers.get("mcp-protocol-version");
+  const headers = {
+    ...base,
+    ...(session ? { "mcp-session-id": session } : {}),
+    ...(version ? { "mcp-protocol-version": version } : {}),
+  };
+  const notice = await post(headers, {
+    jsonrpc: "2.0",
+    method: "notifications/initialized",
+  });
+  if (notice.status !== 202 || (await notice.text()) !== "")
+    return fail("initialized_not_202_empty");
+  const read = await post(headers, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "resources/read",
+    params: {
+      uri: "skill://index.json",
+      _meta: { "io.openwork/skills": { known: {} } },
+    },
+  });
+  if (read.status !== 200) return fail(`resources_read_http_${read.status}`);
+  const contents = resultOf(await payloadOf(read))?.contents;
+  const text = Array.isArray(contents)
+    ? (contents[0] as { text?: unknown } | undefined)?.text
+    : undefined;
+  if (typeof text !== "string") return fail("index_missing");
+  let index: unknown;
+  try {
+    index = JSON.parse(text);
+  } catch {
+    return fail("index_not_json");
+  }
+  const skills = (index as { skills?: unknown } | null)?.skills;
+  return Array.isArray(skills)
+    ? { ok: true, skills: skills.length }
+    : fail("index_not_json");
+}
+
 if (import.meta.main) {
   const [mode, target] = process.argv.slice(2);
   const bearer = process.env.PROBE_BEARER;
-  if (mode !== "strict" || !target || !bearer) {
+  if ((mode !== "strict" && mode !== "skills") || !target || !bearer) {
     console.error(
-      "usage: PROBE_BEARER=<token> node --experimental-strip-types probe-replay.ts strict <url>",
+      "usage: PROBE_BEARER=<token> node --experimental-strip-types probe-replay.ts strict|skills <url>",
     );
     process.exit(2);
+  }
+  if (mode === "skills") {
+    const r = await replaySkillCatalogRead(target, bearer);
+    console.log(
+      `SKILLS ok=${r.ok} skills=${r.skills} failure=${r.failure ?? "none"}`,
+    );
+    process.exit(r.ok ? 0 : 1);
   }
   const r = await replayStrictProbe(target, bearer);
   console.log(

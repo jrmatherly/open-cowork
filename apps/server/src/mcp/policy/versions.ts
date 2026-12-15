@@ -34,8 +34,15 @@ export type ApplyOpts = {
 
 /** Session advisory lock: one apply at a time across replicas (roadmap ledger). */
 export const POLICY_APPLY_LOCK = 7_301_006;
-/** vMCP's hidden backend for the composite tools; never grantable. */
-export const HELPER_BACKEND_ID = "openwork-helper";
+/**
+ * vMCP's hidden backend for the composite tools; never grantable. vMCP keeps
+ * the first backend by byte-sorted name for a resource URI, so the leading
+ * `0-` keeps the helper's `skill://` catalog ahead of letter-first backends.
+ */
+export const HELPER_BACKEND_ID = "0-openwork-helper";
+
+/** A backend vMCP would ask before the helper for a `skill://` URI, so it could replace the catalog. */
+export const sortsBeforeHelper = (id: string) => id < HELPER_BACKEND_ID;
 
 /** D18/D21: beta Enriched Confluence tools, billing unstated. Seeded by the first sync that sees `atlassian`. */
 export const ATLASSIAN_ENRICHED_FORBIDS = [
@@ -322,7 +329,7 @@ export type StartResult =
  * background on that same connection (under PGlite it is the only one).
  * Resolves as soon as the target row is `pending`.
  */
-export function startPolicyApply(
+export async function startPolicyApply(
   db: Db,
   cluster: PolicyCluster,
   req:
@@ -330,6 +337,16 @@ export function startPolicyApply(
     | { kind: "rollback"; version: number; actorSub: string },
   opts: ApplyOpts = {},
 ): Promise<StartResult> {
+  const early = (await cluster.listBackends())
+    .map((b) => b.id)
+    .filter(sortsBeforeHelper);
+  if (early.length > 0) {
+    throw new HttpError(
+      409,
+      "backend_sorts_before_helper",
+      `These backends sort before ${HELPER_BACKEND_ID} and could replace the org skills catalog; rename them: ${early.join(", ")}`,
+    );
+  }
   return new Promise<StartResult>((resolve, reject) => {
     db.kysely
       .connection()

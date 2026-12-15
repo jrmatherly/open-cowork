@@ -31,10 +31,13 @@ export const COMPOSITE_TOOLS = [
   "search_capabilities",
 ] as const;
 export const AUTOMATION_GUARDRAIL_ID = "automation-guardrail";
+export const ORG_SKILLS_READ_ID = "org-skills-read";
 
 const ANCHOR =
   '@id("default-deny-anchor") permit(principal, action, resource) when { false };';
 const BOTH_ACTIONS = `action in [Action::"${CEDAR_ACTIONS.call}", Action::"${CEDAR_ACTIONS.read}"]`;
+// The helper serves the org skills catalog to every member, so every principal may read it.
+const ORG_SKILLS_READ = `@id("${ORG_SKILLS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri like "skill://*" };`;
 const IS_AUTOMATION =
   'principal has thv_client_id && principal.thv_client_id like "automation:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
@@ -140,7 +143,8 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
 
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
- * composite permits, the automation guardrail (P8 R14), then the grants by id.
+ * composite permits, the org skills read permit, the automation guardrail
+ * (P8 R14), then the grants by id.
  * Automation allow-list entries compile into no permit of their own; they only
  * exempt tools from the guardrail and from `readOnlyOnly` forbids.
  */
@@ -169,6 +173,7 @@ export function compilePolicy(grants: Grant[]): {
       (t) =>
         `@id("composite-${t}") permit(principal, ${BOTH_ACTIONS}, resource == Tool::"${t}");`,
     ),
+    ORG_SKILLS_READ,
     `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
     ...sorted
       .filter((grant) => !isAllowListEntry(grant))

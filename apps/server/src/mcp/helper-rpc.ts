@@ -6,7 +6,8 @@ import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
  * health probe needs the names `search_capabilities` and `execute_capability`;
  * it never calls them. The org's real tools are already listed beside them, so
  * neither tool dispatches anything: each tells the model to call the listed tool.
- * `get_skill` and `list_skills` answer from the org skill catalog.
+ * `get_skill` and `list_skills` answer from the org skill catalog, which is
+ * also served as `skill://` resources for the desktop's native skill sync.
  */
 
 export const HELPER_PROTOCOL_VERSIONS = [
@@ -176,6 +177,63 @@ function executeCapability(
   );
 }
 
+const INDEX_URI = "skill://index.json";
+const INDEX_SCHEMA =
+  "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
+
+/** The client re-encodes served text and checks it against the digest of the raw bytes, so a BOM must survive. */
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function skillIndex(catalog: SkillCatalog): string {
+  return JSON.stringify({
+    $schema: INDEX_SCHEMA,
+    skills: catalog.skills.map((s) => ({
+      name: s.name,
+      type: "skill-md",
+      description: s.description,
+      url: s.url,
+      capability: s.capability,
+      digest: s.digest,
+      size: s.size,
+      pluginName: catalog.pluginName,
+      ...(s.files.length > 0 && {
+        files: s.files.map(({ path, digest, size }) => ({
+          path,
+          digest,
+          size,
+        })),
+      }),
+    })),
+  });
+}
+
+function listResources(catalog: SkillCatalog): object[] {
+  return [
+    { uri: INDEX_URI, name: "index.json", mimeType: "application/json" },
+    ...catalog.skills.flatMap((s) => [
+      { uri: s.url, name: s.name, mimeType: "text/markdown" },
+      ...s.files.map((f) => ({ uri: f.url, name: f.path })),
+    ]),
+  ];
+}
+
+function readResource(uri: unknown, catalog: SkillCatalog): object | null {
+  if (uri === INDEX_URI)
+    return { uri, mimeType: "application/json", text: skillIndex(catalog) };
+  for (const s of catalog.skills) {
+    if (uri === s.url)
+      return { uri, mimeType: "text/markdown", text: s.markdown };
+    const f = s.files.find((f) => f.url === uri);
+    if (f === undefined) continue;
+    try {
+      return { uri, mimeType: "text/plain", text: strictUtf8.decode(f.bytes) };
+    } catch {
+      return { uri, blob: Buffer.from(f.bytes).toString("base64") };
+    }
+  }
+  return null;
+}
+
 const ok = (id: Id, result: object): Reply => ({
   status: 200,
   body: { jsonrpc: "2.0", id, result },
@@ -207,7 +265,7 @@ export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
       const version = HELPER_PROTOCOL_VERSIONS.find((v) => v === asked);
       return ok(id, {
         protocolVersion: version ?? "2025-06-18",
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {} },
         serverInfo: { name: "openwork-helper", version: "1" },
       });
     }
@@ -215,6 +273,14 @@ export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
       return ok(id, {});
     case "tools/list":
       return ok(id, { tools: TOOLS });
+    case "resources/list":
+      return ok(id, { resources: listResources(catalog) });
+    case "resources/read": {
+      const content = readResource(params.uri, catalog);
+      return content === null
+        ? fail(id, -32002, "Resource not found")
+        : ok(id, { contents: [content] });
+    }
     case "tools/call":
       switch (params.name) {
         case "search_capabilities":

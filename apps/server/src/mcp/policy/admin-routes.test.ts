@@ -135,6 +135,53 @@ forEachServerEngine(
       expect((await lastAuditOf(db, "mcp.backends.synced"))?.actorSub).toBe(U1);
     });
 
+    test("a_backend_that_sorts_before_the_helper_blocks_publish_and_rollback", async () => {
+      deps.policyCluster = fakeCluster([
+        {
+          id: "context7",
+          kind: "MCPServerEntry",
+          crName: "context7",
+          title: "Context7",
+        },
+        {
+          id: "0-a",
+          kind: "MCPServerEntry",
+          crName: "0-a",
+          title: "Zero",
+        },
+      ]);
+      await call("POST", "/api/admin/mcp/backends/sync");
+      const list = await json(await call("GET", "/api/admin/mcp/backends"));
+      expect(
+        list.backends.map((b: { id: string; sortsBeforeHelper: boolean }) => [
+          b.id,
+          b.sortsBeforeHelper,
+        ]),
+      ).toEqual([
+        ["0-a", true],
+        ["context7", false],
+      ]);
+      await grant();
+      for (const path of [
+        "/api/admin/mcp/policy/publish",
+        "/api/admin/mcp/policy/versions/1/apply",
+      ]) {
+        const res = await call("POST", path);
+        expect(res.status).toBe(409);
+        expect(await json(res)).toMatchObject({
+          error: "backend_sorts_before_helper",
+          message: expect.stringContaining("0-a"),
+        });
+      }
+      // Refused before a version is drafted; versions.test.ts checks that nothing is applied.
+      expect(
+        await db.kysely
+          .selectFrom("app.mcp_policy_versions")
+          .select("version")
+          .execute(),
+      ).toEqual([]);
+    });
+
     test("publish_returns_202_pending_then_versions_show_applied", async ({
       skip,
     }) => {

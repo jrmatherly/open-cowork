@@ -162,7 +162,7 @@ test("list_backends_reads_group_status_and_title_annotations", async () => {
       metadata: { name: "tools", namespace: "mcp" },
       status: {
         servers: ["yardstick"],
-        entries: ["deepwiki", "openwork-helper"],
+        entries: ["deepwiki", "0-openwork-helper"],
         remoteProxies: ["rp"],
       },
     },
@@ -184,7 +184,7 @@ test("list_backends_reads_group_status_and_title_annotations", async () => {
     {
       apiVersion: "toolhive.stacklok.dev/v1beta1",
       kind: "MCPServerEntry",
-      metadata: { name: "openwork-helper" },
+      metadata: { name: "0-openwork-helper" },
     },
     {
       apiVersion: "toolhive.stacklok.dev/v1beta1",
@@ -212,10 +212,10 @@ test("list_backends_reads_group_status_and_title_annotations", async () => {
       phase: "Ready",
     },
     {
-      id: "openwork-helper",
+      id: "0-openwork-helper",
       kind: "MCPServerEntry",
-      crName: "openwork-helper",
-      title: "openwork-helper",
+      crName: "0-openwork-helper",
+      title: "0-openwork-helper",
     },
     { id: "rp", kind: "MCPRemoteProxy", crName: "rp", title: "rp" },
   ]);

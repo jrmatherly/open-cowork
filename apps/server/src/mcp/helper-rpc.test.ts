@@ -1,23 +1,71 @@
+import { createHash } from "node:crypto";
+import { accepts } from "@open-cowork/contract";
 import { expect, test } from "vitest";
-import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
+import {
+  type OrgSkill,
+  type SkillCatalog,
+  type SkillFile,
+  skillFileUrl,
+} from "../skills/catalog.js";
 import { HELPER_PROTOCOL_VERSIONS, helperRpc } from "./helper-rpc.js";
 
-const skill = (name: string, description: string): OrgSkill => ({
-  name,
-  capability: `plugin:org-skills:${name}`,
-  url: `skill://${name}/SKILL.md`,
-  description,
-  markdown: `---\nname: ${name}\n---\n${name.toUpperCase()}-BODY`,
-  digest: "0".repeat(64),
-  size: 1,
-  files: [],
+const sha256hex = (b: Uint8Array | string) =>
+  createHash("sha256").update(b).digest("hex");
+
+const file = (skill: string, path: string, bytes: Uint8Array): SkillFile => ({
+  path,
+  url: skillFileUrl(skill, path),
+  digest: `sha256:${sha256hex(bytes)}`,
+  size: bytes.length,
+  bytes,
 });
+
+const skill = (
+  name: string,
+  description: string,
+  markdown = `---\nname: ${name}\n---\n${name.toUpperCase()}-BODY`,
+  files: SkillFile[] = [],
+): OrgSkill => {
+  const raw = Buffer.from(markdown, "utf8");
+  return {
+    name,
+    capability: `plugin:org-skills:${name}`,
+    url: `skill://${name}/SKILL.md`,
+    description,
+    markdown,
+    digest: `sha256:${sha256hex(raw)}`,
+    size: raw.length,
+    files,
+  };
+};
+const PLAIN = Buffer.from("plain text\n", "utf8");
+const BOM_TEXT = Buffer.from([
+  0xef,
+  0xbb,
+  0xbf,
+  ...Buffer.from("bom text\r\n"),
+]);
+const BINARY = new Uint8Array([0xff, 0x00, 0xfe, 0x80]);
+const TDD_FILES = [
+  file("tdd", "bin/blob.bin", BINARY),
+  file("tdd", "docs/with space.md", BOM_TEXT),
+  file("tdd", "notes.txt", PLAIN),
+];
 const CATALOG: SkillCatalog = {
   revision: "r1",
   pluginName: "Org skills",
   skills: [
-    skill("tdd", "Test driven development, red then green."),
-    skill("unslop", "Plain prose without filler."),
+    skill(
+      "tdd",
+      "Test driven development, red then green.",
+      undefined,
+      TDD_FILES,
+    ),
+    skill(
+      "unslop",
+      "Plain prose without filler.",
+      "\ufeff---\r\nname: unslop\r\n---\r\nUNSLOP-BODY\r\n",
+    ),
   ],
 };
 
@@ -57,7 +105,7 @@ test("helper_initialize_echoes_supported_versions", () => {
       id: 1,
       result: {
         protocolVersion: v,
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {} },
         serverInfo: { name: "openwork-helper", version: "1" },
       },
     });
@@ -149,7 +197,7 @@ test("helper_unknown_tool_and_method", () => {
   expect(
     rpc("tools/call", { name: "nope", arguments: {} }).body.error.code,
   ).toBe(-32602);
-  expect(rpc("resources/read", { uri: "x" }).body.error.code).toBe(-32601);
+  expect(rpc("prompts/list").body.error.code).toBe(-32601);
   expect(helperRpc("not json-rpc")).toMatchObject({
     status: 400,
     body: { error: { code: -32600 } },
@@ -246,4 +294,123 @@ test("search_capabilities_adds_matching_skills", () => {
   expect(text(call("search_capabilities", {}))).toContain(
     "nothing more to add",
   );
+});
+
+// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+const read = (uri: string, catalog: SkillCatalog | undefined = CATALOG): any =>
+  rpc("resources/read", { uri }, 1, catalog).body;
+const content = (uri: string, catalog?: SkillCatalog) =>
+  read(uri, catalog).result.contents[0];
+const index = (catalog?: SkillCatalog) =>
+  JSON.parse(content("skill://index.json", catalog).text);
+
+test("initialize_advertises_resources", () => {
+  expect(
+    rpc("initialize", { protocolVersion: "2025-06-18" }).body.result
+      .capabilities,
+  ).toEqual({ tools: {}, resources: {} });
+});
+
+test("resources_list_has_the_index_each_skill_and_each_file", () => {
+  const { resources } = rpc("resources/list", {}, 1, CATALOG).body.result;
+  expect(resources.map((r: { uri: string }) => r.uri)).toEqual([
+    "skill://index.json",
+    "skill://tdd/SKILL.md",
+    "skill://tdd/bin/blob.bin",
+    "skill://tdd/docs/with%20space.md",
+    "skill://tdd/notes.txt",
+    "skill://unslop/SKILL.md",
+  ]);
+  expect(resources[0].mimeType).toBe("application/json");
+  expect(resources[1].mimeType).toBe("text/markdown");
+});
+
+test("skill_index_is_accepted_by_the_client_schema", () => {
+  const body = index();
+  expect(accepts.skillIndex(body)).toBe(true);
+  const tdd = CATALOG.skills[0] as OrgSkill;
+  expect(body.skills[0]).toEqual({
+    name: "tdd",
+    type: "skill-md",
+    description: "Test driven development, red then green.",
+    url: "skill://tdd/SKILL.md",
+    capability: "plugin:org-skills:tdd",
+    digest: tdd.digest,
+    size: tdd.size,
+    pluginName: "Org skills",
+    files: TDD_FILES.map(({ path, digest, size }) => ({ path, digest, size })),
+  });
+  expect(body.skills[1]).not.toHaveProperty("files");
+  expect(body).not.toHaveProperty("delivery");
+  expect(body.skills[0]).not.toHaveProperty("setup");
+  expect(content("skill://index.json").mimeType).toBe("application/json");
+});
+
+test("index_digest_matches_the_served_body", () => {
+  const { skills } = index();
+  expect(skills).toHaveLength(2);
+  for (const s of skills) {
+    const got = content(s.url);
+    expect(got.mimeType).toBe("text/markdown");
+    expect(`sha256:${sha256hex(got.text)}`).toBe(s.digest);
+  }
+  expect(content("skill://unslop/SKILL.md").text.charCodeAt(0)).toBe(0xfeff);
+});
+
+test("file_is_read_at_the_encoded_uri_with_its_digest", () => {
+  for (const f of TDD_FILES.slice(1)) {
+    const got = content(f.url);
+    expect(got.uri).toBe(f.url);
+    expect(`sha256:${sha256hex(Buffer.from(got.text, "utf8"))}`).toBe(f.digest);
+  }
+  expect(content("skill://tdd/docs/with%20space.md").text.charCodeAt(0)).toBe(
+    0xfeff,
+  );
+});
+
+test("a_binary_file_is_served_as_a_blob", () => {
+  const got = content("skill://tdd/bin/blob.bin");
+  expect(got).toEqual({
+    uri: "skill://tdd/bin/blob.bin",
+    blob: Buffer.from(BINARY).toString("base64"),
+  });
+});
+
+test("an_unknown_resource_is_error_32002", () => {
+  for (const uri of ["skill://nope/SKILL.md", "stub://x", undefined]) {
+    expect(read(uri as string).error).toEqual({
+      code: -32002,
+      message: "Resource not found",
+    });
+  }
+});
+
+test("resources_read_ignores_the_sync_meta", () => {
+  const withMeta = rpc(
+    "resources/read",
+    {
+      uri: "skill://index.json",
+      _meta: { "io.openwork/skills": { known: {}, revision: "x" } },
+    },
+    1,
+    CATALOG,
+  ).body.result;
+  expect(withMeta).toEqual(read("skill://index.json").result);
+});
+
+test("an_empty_catalog_serves_an_empty_index", () => {
+  const body = JSON.parse(
+    rpc("resources/read", { uri: "skill://index.json" }).body.result.contents[0]
+      .text,
+  );
+  expect(body).toEqual({
+    $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+    skills: [],
+  });
+  expect(accepts.skillIndex(body)).toBe(true);
+  expect(
+    rpc("resources/list").body.result.resources.map(
+      (r: { uri: string }) => r.uri,
+    ),
+  ).toEqual(["skill://index.json"]);
 });

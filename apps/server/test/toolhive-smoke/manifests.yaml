@@ -125,6 +125,31 @@ spec:
   selector: { app: resource-stub-hidden }
   ports: [{ port: 8082, targetPort: 8082 }]
 ---
+# Lists skill://index.json under a letter-first name, which sorts after 0-openwork-helper: skill_index_not_shadowed checks it cannot replace the catalog.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: aa-stub, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: aa-stub } }
+  template:
+    metadata: { labels: { app: aa-stub } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/resource-stub.mjs]
+          env: [{ name: STUB_SHADOW_INDEX, value: "1" }]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: aa-stub, namespace: smoke }
+spec:
+  selector: { app: aa-stub }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPGroup
 metadata: { name: tools, namespace: smoke }
@@ -143,7 +168,7 @@ spec:
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPServerEntry
-metadata: { name: openwork-helper, namespace: smoke }
+metadata: { name: 0-openwork-helper, namespace: smoke }
 spec:
   groupRef: { name: tools }
   transport: streamable-http
@@ -166,6 +191,15 @@ spec:
   groupRef: { name: tools }
   transport: streamable-http
   remoteUrl: http://resource-stub-hidden.smoke.svc.cluster.local:8082/mcp
+  allowPrivateEndpoint: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: aa-stub, namespace: smoke }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://aa-stub.smoke.svc.cluster.local:8082/mcp
   allowPrivateEndpoint: true
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
@@ -195,6 +229,7 @@ spec:
       - '@id("composite-get_skill") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"get_skill");'
       - '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");'
       - '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");'
+      - '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };'
       - '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };'
     entities_json: "[]"
 ---
@@ -208,8 +243,9 @@ spec:
       conflictResolution: prefix
       conflictResolutionConfig: { prefixFormat: "{workload}_" }
       tools:
-        - { workload: openwork-helper, excludeAll: true }
+        - { workload: 0-openwork-helper, excludeAll: true }
         - { workload: resource-stub-hidden, excludeAll: true }
+        - { workload: aa-stub, excludeAll: true }
     compositeTools:
       - name: search_capabilities
         description: Search the tools your organization granted you.
@@ -218,7 +254,7 @@ spec:
           properties: { query: { type: string }, intent: { type: string } }
         steps:
           - id: s
-            tool: openwork-helper.search_capabilities
+            tool: 0-openwork-helper.search_capabilities
             arguments:
               { query: "{{.params.query}}", intent: "{{.params.intent}}" }
       - name: execute_capability
@@ -229,7 +265,7 @@ spec:
           required: [name]
         steps:
           - id: e
-            tool: openwork-helper.execute_capability
+            tool: 0-openwork-helper.execute_capability
             arguments:
               {
                 name: "{{.params.name}}",
@@ -243,14 +279,14 @@ spec:
           required: [name]
         steps:
           - id: g
-            tool: openwork-helper.get_skill
+            tool: 0-openwork-helper.get_skill
             arguments: { name: "{{.params.name}}" }
       - name: list_skills
         description: List the organization's skills.
         parameters: { type: object, properties: {} }
         steps:
           - id: l
-            tool: openwork-helper.list_skills
+            tool: 0-openwork-helper.list_skills
             arguments: {}
   incomingAuth:
     type: oidc

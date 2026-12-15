@@ -29,11 +29,12 @@ const SEED = [
   '@id("composite-get_skill") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"get_skill");',
   '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");',
   '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");',
+  '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
   '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
 ];
 
-// The anchor and the composite permits come first, then the guardrail, then the grants.
-const GUARD = 1 + COMPOSITE_TOOLS.length;
+// The anchor, the composite permits and the skill read permit come first, then the guardrail, then the grants.
+const GUARD = 2 + COMPOSITE_TOOLS.length;
 
 /** Cedar's decision for a call to `tool` (parents MCP::"tools" and, unless null, Backend::"<backend>") by a client of `clientId`. */
 function decide(
@@ -70,7 +71,12 @@ function decide(
 
 test("empty_grants_compile_to_anchor_composite_permits_and_guardrail", () => {
   expect(compilePolicy([]).policies).toEqual(SEED); // byte-equal to Task 3's Git seed
-  expect(CEDAR_ACTIONS).toEqual({ call: "call_tool", read: "read_tool" });
+  expect(compilePolicy([]).policies).toHaveLength(7);
+  expect(CEDAR_ACTIONS).toEqual({
+    call: "call_tool",
+    read: "read_tool",
+    readResource: "read_resource",
+  });
   expect(COMPOSITE_TOOLS).toEqual([
     "execute_capability",
     "get_skill",
@@ -108,6 +114,20 @@ test("composite_helper_permits_always_present", () => {
       policies.filter((p) => p.includes(`composite-${name}`)),
     ).toHaveLength(1);
   }
+});
+
+test("org_skills_read_permit_always_present", async () => {
+  expect(CEDAR_ACTIONS.readResource).toBe("read_resource");
+  const empty = compilePolicy([]);
+  expect(empty.policies[1 + COMPOSITE_TOOLS.length]).toBe(
+    '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
+  );
+  expect((await validateCedar(empty.text)).ok).toBe(true);
+  expect(
+    compilePolicy([g()]).policies.filter((p) =>
+      p.startsWith('@id("org-skills-read")'),
+    ),
+  ).toHaveLength(1);
 });
 
 test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", () => {
@@ -261,7 +281,7 @@ test("allowlist_entry_grants_nothing_by_itself", () => {
     }),
   ];
   const out = compilePolicy(allow);
-  expect(out.policies).toHaveLength(6);
+  expect(out.policies).toHaveLength(7);
   expect(out.policies.some((p) => p.includes("grant-"))).toBe(false);
   expect(
     decide(
@@ -330,7 +350,7 @@ test("compile_escapes_quotes_and_rejects_newlines", async () => {
     g({ subjectType: "group", subject: 'Domain "Admins"\\x' }),
   ]);
   expect((await validateCedar(out.text)).ok).toBe(true);
-  expect(out.policies).toHaveLength(7); // anchor, four composite permits, the guardrail, the grant
+  expect(out.policies).toHaveLength(8); // anchor, four composite permits, the skill read permit, the guardrail, the grant
   expect(out.policies[GUARD + 1]).toContain(
     'THVGroup::"Domain \\"Admins\\"\\\\x"',
   );
