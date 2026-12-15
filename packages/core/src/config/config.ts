@@ -239,7 +239,7 @@ const schema = z
       .default("http://cliproxyapi.llms.svc.cluster.local:8317"),
     CPA_MANAGEMENT_KEY: nonEmpty.optional(),
     OCW_D7_DECISION: z.string().optional(),
-    CPA_USER_KEY_ROUTE: z.string().optional(),
+    CPA_USER_KEY_ROUTE: z.string().max(512).optional(),
     WORKSPACES_ENABLED: z.string().optional(),
     WORKSPACE_NAMESPACE: nonEmpty.default("workspaces"),
     WORKSPACE_IMAGE: nonEmpty.optional(),

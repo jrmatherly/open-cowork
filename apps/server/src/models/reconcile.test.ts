@@ -288,4 +288,18 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     expect(cpa.keys).not.toContain(key(U1));
     expect(r.readded).toBe(0);
   });
+
+  test("a live key whose route bind fails goes out of CPA", async () => {
+    const { deps, cpa, billing, key, scopeOf } = await setupWithUsers(
+      [U1, U2],
+      "r-api",
+    );
+    delete billing.routes[await scopeOf(U2)];
+    billing.bindRoute = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await reconcileOnce(deps);
+    expect(cpa.keys).toContain(key(U1));
+    expect(cpa.keys).not.toContain(key(U2));
+  });
 });

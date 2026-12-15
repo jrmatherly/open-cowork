@@ -320,6 +320,13 @@ test("empty CPA_USER_KEY_ROUTE is null; a value is kept", () => {
     loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m", CPA_USER_KEY_ROUTE: "r1" })
       .cpa?.userKeyRoute,
   ).toBe("r1");
+  expect(() =>
+    loadConfig({
+      ...base,
+      CPA_MANAGEMENT_KEY: "m",
+      CPA_USER_KEY_ROUTE: "r".repeat(513),
+    }),
+  ).toThrow(/CPA_USER_KEY_ROUTE/);
 });
 
 const ws = {
