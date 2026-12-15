@@ -32,6 +32,7 @@ export const testCpaConfig: NonNullable<Config["cpa"]> = {
   managementKey: "test-mgmt",
   d7Decision: null,
   userKeyRoute: null,
+  serviceKeyRoute: null,
 };
 
 /** A `workspaces` block for tests that turn workspaces on; `testConfig` keeps it absent. */

@@ -4,6 +4,7 @@ import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { withModels } from "../testing/models.js";
 import { UpstreamUnavailable } from "./errors.js";
+import { callerScope } from "./key-material.js";
 import { setDefaultBudget, setUserBudget } from "./plans.js";
 import { reconcileOnce } from "./reconcile.js";
 
@@ -16,7 +17,11 @@ const DEF = {
 };
 
 forEachServerEngine("model key reconciler", ({ db, config }) => {
-  async function setupWithUsers(users: string[], userKeyRoute?: string) {
+  async function setupWithUsers(
+    users: string[],
+    userKeyRoute?: string,
+    serviceKeyRoute?: string,
+  ) {
     for (const t of ["app.llm_keys", "app.budgets", "app.users"] as const)
       await db.kysely.deleteFrom(t).execute();
     for (const u of [U1, U2]) await seedUser(db, u);
@@ -24,9 +29,16 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
       makeTestDeps({
         db,
         config:
-          userKeyRoute === undefined
+          userKeyRoute === undefined && serviceKeyRoute === undefined
             ? config
-            : { ...config, cpa: { ...testCpaConfig, userKeyRoute } },
+            : {
+                ...config,
+                cpa: {
+                  ...testCpaConfig,
+                  userKeyRoute: userKeyRoute ?? null,
+                  serviceKeyRoute: serviceKeyRoute ?? null,
+                },
+              },
       }),
     );
     await setDefaultBudget(m.deps, DEF, SYSTEM);
@@ -333,5 +345,51 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     };
     await reconcileOnce(deps);
     expect(billing.routes[scope]).toEqual(["r-api"]);
+  });
+
+  test("with no service key route a service key gets no routes call", async () => {
+    const { deps, cpa, billing } = await setupWithUsers([U1]);
+    cpa.keys.push("svc-claude-code");
+    await reconcileOnce(deps);
+    expect(billing.routed).toEqual([]);
+  });
+
+  test("a service key the plugin has not seen is synced and bound to the service route", async () => {
+    const { deps, cpa, billing, scopeOf } = await setupWithUsers(
+      [U1],
+      undefined,
+      "r-deny",
+    );
+    cpa.keys.push("svc-claude-code");
+    await reconcileOnce(deps);
+    expect(billing.synced.at(-1)).toContain("svc-claude-code");
+    expect(billing.routed).toEqual(
+      ["svc-main", "svc-claude-code"].map((k) => ({
+        scope: callerScope(k),
+        routeId: "r-deny",
+      })),
+    );
+    expect(billing.routes[await scopeOf(U1)]).toBeUndefined();
+    await reconcileOnce(deps);
+    expect(billing.routed).toHaveLength(2);
+  });
+
+  test("a failed service bind is logged and the pass goes on", async () => {
+    const { deps, cpa, billing } = await setupWithUsers(
+      [U1],
+      "r-api",
+      "r-deny",
+    );
+    cpa.keys.push("svc-claude-code");
+    const bindRoute = billing.bindRoute;
+    billing.bindRoute = async (scope, routeId) => {
+      if (routeId === "r-deny") throw new UpstreamUnavailable();
+      return bindRoute(scope, routeId);
+    };
+    const lines: string[] = [];
+    await reconcileOnce({ ...deps, log: (l) => lines.push(l) });
+    const svc = callerScope("svc-claude-code").slice(0, 12);
+    expect(lines).toContain(`warn: service key ${svc} unrouted`);
+    expect(cpa.keys).toContain("svc-claude-code");
   });
 });

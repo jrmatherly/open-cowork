@@ -64,8 +64,38 @@ export async function reconcileOnce(
   const { db, models } = deps;
   const { keys, billing } = models;
   const { cpa, keyring, userKeyRoute: route } = keys.options;
+  const serviceRoute = keys.options.serviceKeyRoute;
   const unrouted = (k: KeyRow | undefined) =>
     route !== null && !k?.route_bindings?.route_ids?.includes(route);
+  /**
+   * Binds every CPA key that is not a model key (the owner's own and service keys) to the service route.
+   * The plugin learns keys only through a sync, and leaves an unbound key free to use any credential.
+   */
+  const routeServiceKeys = async (to: string) => {
+    const all = await cpa.listKeys();
+    const service = all
+      .filter((k) => parseToken("key", k) === null)
+      .map(callerScope);
+    if (service.length === 0) return;
+    const read = async () =>
+      new Map(
+        (await billing.listKeys())
+          .filter((k) => k.deleted_at === undefined)
+          .map((k) => [k.scope, k] as const),
+      );
+    let known = await read();
+    if (service.some((s) => !known.has(s))) {
+      await billing.syncKeys(all);
+      known = await read();
+    }
+    for (const scope of service) {
+      if (known.get(scope)?.route_bindings?.route_ids?.includes(to)) continue;
+      await billing.bindRoute(scope, to).catch((e: unknown) => {
+        if (e instanceof CpaAuthFailed) throw e;
+        deps.log(`warn: service key ${scope.slice(0, 12)} unrouted`);
+      });
+    }
+  };
   try {
     r.plansRecreated = (await ensurePlans(deps, { overrides: true })).recreated;
     const rows = await db.kysely
@@ -196,6 +226,7 @@ export async function reconcileOnce(
       if (unbound.length > 0) await cpa.removeKeys(unbound);
       r.readded = add.length - unbound.length;
     }
+    if (serviceRoute !== null) await routeServiceKeys(serviceRoute);
     if (bindFailure !== null) throw bindFailure;
   } catch (e) {
     if (e instanceof CpaAuthFailed)

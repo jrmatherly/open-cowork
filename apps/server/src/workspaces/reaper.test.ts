@@ -1061,6 +1061,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
         managementKey: "m",
         d7Decision: null,
         userKeyRoute: null,
+        serviceKeyRoute: null,
       },
       workspaces: testWorkspacesConfig,
     };

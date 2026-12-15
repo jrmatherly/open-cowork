@@ -81,6 +81,8 @@ export type LlmKeyServiceOptions = {
   d7Decision: string | null;
   /** The plugin route every key is bound to; null makes no routes call. */
   userKeyRoute: string | null;
+  /** The plugin route every CPA key that is not a model key is bound to; null makes no call. */
+  serviceKeyRoute: string | null;
 };
 
 /** Session-free transaction lock for the seat count; always taken before appendAudit's 7_301_003. */

@@ -260,6 +260,7 @@ forEachServerEngine("model budgets and plans", ({ db, config }) => {
         managementKey: "m",
         d7Decision: null,
         userKeyRoute: null,
+        serviceKeyRoute: null,
       },
     };
     const built = buildDeps(withCpa, db, () => {}, undefined);

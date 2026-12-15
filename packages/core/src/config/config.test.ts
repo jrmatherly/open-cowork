@@ -281,6 +281,7 @@ test("cpa reads defaults", () => {
     managementKey: "m",
     d7Decision: null,
     userKeyRoute: null,
+    serviceKeyRoute: null,
   });
 });
 
@@ -327,6 +328,14 @@ test("empty CPA_USER_KEY_ROUTE is null; a value is kept", () => {
       CPA_USER_KEY_ROUTE: "r".repeat(513),
     }),
   ).toThrow(/CPA_USER_KEY_ROUTE/);
+});
+
+test("empty CPA_SERVICE_KEY_ROUTE is null; a value is kept", () => {
+  const cpa = (v: string) =>
+    loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m", CPA_SERVICE_KEY_ROUTE: v })
+      .cpa?.serviceKeyRoute;
+  expect(cpa(" ")).toBeNull();
+  expect(cpa(" r-deny ")).toBe("r-deny");
 });
 
 const ws = {

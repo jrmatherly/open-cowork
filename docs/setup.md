@@ -113,6 +113,7 @@ Atlassian, Notion and Linear need no variables. An admin registers the server as
 | `CPA_BASE_URL` | No | CLIProxyAPI's in-cluster Service URL | CLIProxyAPI's base URL. Plain `http` is allowed. |
 | `OCW_D7_DECISION` | No | | While unset, at most five users can hold an active model key. Any value that is not blank lifts the cap. |
 | `CPA_USER_KEY_ROUTE` | No | | A cpa-key-billing route id. When set, every model key is bound to that route, and a key that cannot be bound is taken back out of CLIProxyAPI. A wrong or deleted route id takes every model key out until it is fixed or the variable is cleared; the log says `unrouted, removed`. Clear the variable before deleting the route. While unset, no key is bound to a route. |
+| `CPA_SERVICE_KEY_ROUTE` | No | | A cpa-key-billing route id for every CLIProxyAPI access key that is not a model key. The reconciler syncs such keys to the plugin and binds each one to the route, within one pass of a key being added. A key the plugin cannot bind is logged as `service key <scope> unrouted` and left in place. While unset, these keys are not bound. |
 
 The server labels each model key in the billing plugin with its owner's email, or with the user id when the email is blank or longer than 64 characters. The plugin's key list then shows whose key each one is. Those emails are stored by the plugin.
 

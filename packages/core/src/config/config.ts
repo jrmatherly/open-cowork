@@ -52,6 +52,8 @@ export type Config = {
     d7Decision: string | null;
     /** The cpa-key-billing route every model key is bound to; null binds none. */
     userKeyRoute: string | null;
+    /** The cpa-key-billing route every other CPA access key is bound to; null binds none. */
+    serviceKeyRoute: string | null;
   };
   /** Present only when WORKSPACES_ENABLED=true; absent turns per-user workspaces off. */
   workspaces?: {
@@ -240,6 +242,7 @@ const schema = z
     CPA_MANAGEMENT_KEY: nonEmpty.optional(),
     OCW_D7_DECISION: z.string().optional(),
     CPA_USER_KEY_ROUTE: z.string().trim().max(512).optional(),
+    CPA_SERVICE_KEY_ROUTE: z.string().trim().max(512).optional(),
     WORKSPACES_ENABLED: z.string().optional(),
     WORKSPACE_NAMESPACE: nonEmpty.default("workspaces"),
     WORKSPACE_IMAGE: nonEmpty.optional(),
@@ -460,6 +463,7 @@ export function loadConfig(
           managementKey: v.CPA_MANAGEMENT_KEY,
           d7Decision: v.OCW_D7_DECISION?.trim() || null,
           userKeyRoute: v.CPA_USER_KEY_ROUTE || null,
+          serviceKeyRoute: v.CPA_SERVICE_KEY_ROUTE || null,
         }
       : undefined,
     workspaces:

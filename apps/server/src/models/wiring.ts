@@ -26,6 +26,7 @@ export function buildModels(
     now: deps.now,
     d7Decision: deps.config.cpa?.d7Decision ?? null,
     userKeyRoute: deps.config.cpa?.userKeyRoute ?? null,
+    serviceKeyRoute: deps.config.cpa?.serviceKeyRoute ?? null,
   });
   const revokeModelKeyOnAccessEnd = (userId: string) =>
     keys.revoke(userId, { kind: "system" });

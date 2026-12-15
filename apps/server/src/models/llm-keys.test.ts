@@ -62,6 +62,7 @@ function service(
     now: Date.now,
     d7Decision: o.d7Decision ?? null,
     userKeyRoute: o.userKeyRoute ?? null,
+    serviceKeyRoute: null,
   });
   return { svc, cpa, billing, events, lines };
 }

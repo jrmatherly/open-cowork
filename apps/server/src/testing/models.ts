@@ -161,12 +161,17 @@ export function fakeBilling(): BillingClient & {
     async listKeys(): Promise<KeyRow[]> {
       call();
       if (state.keyRows !== null) return state.keyRows;
-      return Object.entries(state.bindings).map(([scope, b]) => ({
+      // A key with only a route (a service key) is listed too, with no plan.
+      const scopes = new Set([
+        ...Object.keys(state.bindings),
+        ...Object.keys(state.routes),
+      ]);
+      return [...scopes].map((scope) => ({
         scope,
         label: state.labels[scope],
         in_config: true,
-        plan_id: b.planId,
-        concurrency_limit: b.concurrency,
+        plan_id: state.bindings[scope]?.planId,
+        concurrency_limit: state.bindings[scope]?.concurrency ?? 0,
         current_concurrency: 0,
         blocked: false,
         unlimited: false,
