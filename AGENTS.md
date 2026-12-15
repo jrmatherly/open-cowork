@@ -89,3 +89,4 @@ Path-scoped details live in `.claude/rules/`. Claude Code loads each rule when a
 | `database.md` | migrations and schema |
 | `public-docs.md` | `docs/` outside `superpowers/` |
 | `deploy-ci.md` | `deploy/`, `.github/`, `images/` and `renovate.json` |
+| `models.md` | `apps/server/src/models`, its fakes and the cpa-key-billing plugin |
