@@ -24,7 +24,14 @@ type Grant = {
   subjectEmail?: string | null;
   createdByEmail?: string | null;
 };
-type Backend = { id: string; title: string };
+type Backend = { id: string; title: string; sortsBeforeHelper?: boolean };
+// The body of `GET /api/admin/mcp/skills/canary` (`SkillCanaryState` in `mcp/skill-canary.ts`).
+type Canary = {
+  checkedAt: string;
+  index: "ours" | "other" | "missing" | "unreachable";
+  sortsBeforeHelper: string[] | null;
+  detail?: string;
+};
 // The body of P4's `view` (`mcp/policy/admin-routes.ts`), which exports no type.
 type PolicyVersionView = {
   version: number;
@@ -64,7 +71,19 @@ const CLIENT_KINDS: ClientKind[] = [
   "workspace",
   "automation",
 ];
-const COMPOSITES = ["search_capabilities", "execute_capability"];
+// `COMPOSITE_TOOLS` in the server's `mcp/cedar/compile.ts`, which the browser bundle cannot import.
+const COMPOSITES = [
+  "execute_capability",
+  "get_skill",
+  "list_skills",
+  "search_capabilities",
+];
+const CANARY: Record<Canary["index"], string> = {
+  ours: "members get the org skill catalog",
+  other: "another backend answers the org skill catalog",
+  missing: "no backend serves the org skill catalog",
+  unreachable: "the org skill catalog could not be read",
+};
 
 const NOT_CONNECTED = "MCP is not connected to a cluster on this server";
 const TEXT: Record<string, string> = {
@@ -84,6 +103,20 @@ const UNKNOWN: Record<string, string> = {
 const isAllowListEntry = (g: Grant) =>
   g.effect === "permit" && g.conditions.clientKind === "automation";
 const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
+
+function canaryOf(c: Canary): Outcome {
+  const backends =
+    c.sortsBeforeHelper === null
+      ? " The backend list could not be read."
+      : c.sortsBeforeHelper.length > 0
+        ? ` Backends that sort before the skills helper: ${c.sortsBeforeHelper.join(", ")}.`
+        : "";
+  const bad = c.index !== "ours" || backends !== "";
+  return {
+    role: bad ? "alert" : "status",
+    text: `Checked ${when(c.checkedAt)}: ${CANARY[c.index]}${c.detail ? ` (${c.detail})` : ""}.${backends}`,
+  };
+}
 
 function outcomeOf(v: PolicyVersionView): Outcome {
   if (v.status === "applied") {
@@ -127,6 +160,9 @@ export function McpGrants() {
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [gone, setGone] = useState<Grant[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  // undefined: not loaded; null: not checked yet; "off": the server runs no canary.
+  const [canary, setCanary] = useState<Canary | null | "off">();
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -138,7 +174,7 @@ export function McpGrants() {
   const latest = useRef(0);
   const load = useCallback(async () => {
     const mine = ++latest.current;
-    const [g, b, v, u, gr, au] = await Promise.allSettled([
+    const [g, b, v, u, gr, au, ca] = await Promise.allSettled([
       api<{ grants: Grant[] }>("/api/admin/mcp/grants"),
       api<{ backends: Backend[] }>("/api/admin/mcp/backends"),
       api<{ versions: PolicyVersionView[] }>("/api/admin/mcp/policy/versions"),
@@ -149,6 +185,7 @@ export function McpGrants() {
       api<{ automations: { id: string; name: string }[] }>(
         "/api/admin/automations",
       ),
+      api<{ canary: Canary | null }>("/api/admin/mcp/skills/canary"),
     ]);
     if (mine !== latest.current) return;
     const failed = [g, b, v, u].flatMap((r) =>
@@ -165,6 +202,12 @@ export function McpGrants() {
     if (u.status === "fulfilled") setUsers(u.value.users);
     if (gr.status === "fulfilled") setGroups(gr.value.groups);
     if (au.status === "fulfilled") setAutomations(au.value.automations);
+    if (ca.status === "fulfilled") setCanary(ca.value.canary);
+    else if (
+      ca.reason instanceof ApiError &&
+      ca.reason.code === "canary_unavailable"
+    )
+      setCanary("off");
     if (v.status === "fulfilled") {
       setVersions(v.value.versions);
       const pending = v.value.versions.find((x) => x.status === "pending");
@@ -231,6 +274,7 @@ export function McpGrants() {
     setNotice(null);
     setFailure(null);
     setGone([]);
+    setWarnings([]);
     try {
       setNotice(await fn());
     } catch (e) {
@@ -271,7 +315,12 @@ export function McpGrants() {
 
   async function startApply(path: string) {
     try {
-      const r = await post<{ versionId: number; status: string }>(path, {});
+      const r = await post<{
+        versionId: number;
+        status: string;
+        warnings?: { code: string; message: string }[];
+      }>(path, {});
+      setWarnings(r.warnings?.map((w) => w.message) ?? []);
       if (r.status === "pending") {
         setRunning(r.versionId);
         return null;
@@ -382,7 +431,7 @@ export function McpGrants() {
     if ((backend === null) !== COMPOSITES.includes(tool)) {
       return refuseAt(
         "test",
-        "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.",
+        `Pick a backend for a backend tool; leave it empty only for ${COMPOSITES.slice(0, -1).join(", ")} or ${COMPOSITES.at(-1)}.`,
       );
     }
     const automationId = text(f, "automationId");
@@ -446,6 +495,13 @@ export function McpGrants() {
   const reapply = versions.find((v) => v.status === "applied")?.version;
   const noBackends = !backends?.length;
   const synced = new Set(backends?.map((b) => b.id));
+  const shadowing = backends?.filter((b) => b.sortsBeforeHelper) ?? [];
+  const canaryLine =
+    canary === null
+      ? { role: "status" as const, text: "Not checked yet." }
+      : canary === "off"
+        ? { role: "status" as const, text: "Not configured on this server." }
+        : canary && canaryOf(canary);
 
   return (
     <main className="wide">
@@ -469,6 +525,11 @@ export function McpGrants() {
           </ul>
         </div>
       )}
+      {warnings.map((m) => (
+        <p role="alert" key={m}>
+          {m}
+        </p>
+      ))}
       {notice !== null && <p role="status">{notice}</p>}
       {running !== null && <p role="status">Applying version {running}…</p>}
       {outcome !== null && <p role={outcome.role}>{outcome.text}</p>}
@@ -486,6 +547,19 @@ export function McpGrants() {
           >
             Sync backends
           </button>
+          {shadowing.length > 0 && (
+            <div role="alert">
+              <p>
+                These backends sort before the skills helper and could replace
+                the org skills catalog for every member. Rename them:
+              </p>
+              <ul aria-label="Backends that sort before the skills helper">
+                {shadowing.map((b) => (
+                  <li key={b.id}>{b.id}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {backends?.length === 0 && (
             <p className="hint">
               No backends are synced yet, so Add is disabled until a sync.
@@ -693,6 +767,12 @@ export function McpGrants() {
               </details>
             </section>
           )}
+          {canaryLine && (
+            <section aria-label="Skills catalog check">
+              <h2>Skills catalog check</h2>
+              <p role={canaryLine.role}>{canaryLine.text}</p>
+            </section>
+          )}
           <h2>Versions</h2>
           <ScrollTable label="Policy versions">
             <thead>
@@ -748,9 +828,9 @@ export function McpGrants() {
             <fieldset>
               <legend>Test as user</legend>
               <p className="hint">
-                Runs against the draft (the grants as listed).
-                search_capabilities and execute_capability are always allowed
-                for every member; test them with no backend.
+                Runs against the draft (the grants as listed).{" "}
+                {COMPOSITES.join(", ")} are always allowed for every member;
+                test them with no backend.
               </p>
               <label>
                 User

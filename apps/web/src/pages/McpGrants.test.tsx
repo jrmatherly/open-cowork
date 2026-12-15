@@ -250,6 +250,153 @@ it("publish 400 invalid_grant shows the server message", async () => {
   expect(alertText(c)).toContain("Grant g9: invalid tool");
 });
 
+const SHADOW = {
+  code: "backend_sorts_before_helper",
+  message:
+    "These backends sort before 0-openwork-helper and could replace the org skills catalog; rename them: 0-evil",
+  backends: ["0-evil"],
+};
+
+it("publish shows the server's warnings on both the pending and the unchanged answer", async () => {
+  vi.useFakeTimers();
+  let answer: () => Response = () =>
+    Response.json(
+      { versionId: 7, status: "pending", warnings: [SHADOW] },
+      { status: 202 },
+    );
+  page({
+    "POST /api/admin/mcp/policy/publish": () => answer(),
+    "GET /api/admin/mcp/policy/versions/7": statuses(["applied"]),
+  });
+  const c = await at("/admin/mcp");
+  await publish(c);
+  expect(alertText(c)).toEqual([SHADOW.message]);
+  await tick(2000);
+  expect(statusText(c)).toContain("Version 7 applied.");
+  expect(alertText(c)).toEqual([SHADOW.message]);
+
+  answer = () =>
+    Response.json({
+      versionId: 7,
+      status: "applied",
+      changed: false,
+      warnings: [SHADOW],
+    });
+  await publish(c);
+  expect(statusText(c)).toContain(
+    "Nothing changed; version 7 is already applied.",
+  );
+  expect(alertText(c)).toEqual([SHADOW.message]);
+});
+
+it("flags synced backends that sort before the helper", async () => {
+  page({
+    "GET /api/admin/mcp/backends": {
+      backends: [
+        { ...backend("0-evil"), sortsBeforeHelper: true },
+        { ...backend("context7"), sortsBeforeHelper: false },
+      ],
+    },
+  });
+  const c = await at("/admin/mcp");
+  const flagged = c.querySelector(
+    '[aria-label="Backends that sort before the skills helper"]',
+  );
+  expect(
+    [...(flagged?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
+  ).toEqual(["0-evil"]);
+});
+
+it("shows no flagged backends when none sort before the helper", async () => {
+  page();
+  const c = await at("/admin/mcp");
+  expect(
+    c.querySelector(
+      '[aria-label="Backends that sort before the skills helper"]',
+    ),
+  ).toBeNull();
+});
+
+const canaryText = (c: HTMLElement) =>
+  c.querySelector('[aria-label="Skills catalog check"] p')?.textContent;
+
+it("shows the skills canary state", async () => {
+  page({
+    "GET /api/admin/mcp/skills/canary": {
+      canary: {
+        checkedAt: "2026-12-10T12:00:00.000Z",
+        index: "other",
+        detail: "3 skills read, 2 ours",
+        sortsBeforeHelper: ["0-evil"],
+      },
+    },
+  });
+  const c = await at("/admin/mcp");
+  const text = canaryText(c);
+  expect(text).toContain("another backend answers the org skill catalog");
+  expect(text).toContain("3 skills read, 2 ours");
+  expect(text).toContain("0-evil");
+  expect(alertText(c)).toContain(text);
+});
+
+it("shows a healthy canary without an alert", async () => {
+  page({
+    "GET /api/admin/mcp/skills/canary": {
+      canary: {
+        checkedAt: "2026-12-10T12:00:00.000Z",
+        index: "ours",
+        sortsBeforeHelper: [],
+      },
+    },
+  });
+  const c = await at("/admin/mcp");
+  expect(canaryText(c)).toContain("members get the org skill catalog");
+  expect(alertText(c)).toEqual([]);
+});
+
+it("says the canary has not run yet, or is not configured", async () => {
+  page({ "GET /api/admin/mcp/skills/canary": { canary: null } });
+  let c = await at("/admin/mcp");
+  expect(canaryText(c)).toBe("Not checked yet.");
+  cleanup();
+
+  page({
+    "GET /api/admin/mcp/skills/canary": () => refuse(503, "canary_unavailable"),
+  });
+  c = await at("/admin/mcp");
+  expect(canaryText(c)).toBe("Not configured on this server.");
+  expect(alertText(c)).toEqual([]);
+});
+
+it("test-as-user accepts every composite tool without a backend", async () => {
+  const calls = page({
+    "POST /api/admin/mcp/policy/dry-run": { decision: "allow", policyIds: [] },
+  });
+  const c = await at("/admin/mcp");
+  for (const tool of [
+    "execute_capability",
+    "get_skill",
+    "list_skills",
+    "search_capabilities",
+  ]) {
+    field(c, "Test as user", "userId").value = "u2";
+    field(c, "Test as user", "tool").value = tool;
+    await act(async () => button(c, "Test").click());
+    expect(alertText(c)).toEqual([]);
+  }
+  const sent = await Promise.all(
+    calls
+      .filter((r) => r.url.endsWith("/dry-run"))
+      .map(async (r) => (await r.json()) as { backend: unknown; tool: string }),
+  );
+  expect(sent.map((b) => [b.tool, b.backend])).toEqual([
+    ["execute_capability", null],
+    ["get_skill", null],
+    ["list_skills", null],
+    ["search_capabilities", null],
+  ]);
+});
+
 it("user grants and creators show by email", async () => {
   const BEA = {
     ...ENG,
@@ -345,7 +492,7 @@ it("a form's error shows inside that form", async () => {
   expect(alertText(c)).toEqual(["Grant: unknown tool"]);
 
   const check =
-    "Pick a backend for a backend tool; leave it empty only for search_capabilities or execute_capability.";
+    "Pick a backend for a backend tool; leave it empty only for execute_capability, get_skill, list_skills or search_capabilities.";
   field(c, "Test as user", "tool").value = "resolve-library-id";
   await act(async () => form(c, "Test as user")?.requestSubmit());
   expect(alertText(form(c, "Test as user") as HTMLFormElement)).toEqual([
