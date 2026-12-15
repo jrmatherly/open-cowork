@@ -69,7 +69,11 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     }
     const backends = r.sortsBeforeHelper;
     let warnings = {};
-    if (backends.length > 0) {
+    if (backends === null) {
+      deps.log(
+        "warn: backend_sorts_before_helper not checked, backend list unreadable",
+      );
+    } else if (backends.length > 0) {
       deps.log(`warn: backend_sorts_before_helper ${backends.join(",")}`);
       const message = `These backends sort before ${HELPER_BACKEND_ID} and could replace the org skills catalog; rename them: ${backends.join(", ")}`;
       warnings = {

@@ -325,8 +325,11 @@ type Started =
   | { started: false; reason: "publish_in_progress" }
   | { started: false; reason: "unchanged"; versionId: number };
 
-/** `sortsBeforeHelper` lists backends that could replace the org skills catalog; a warning only, since publish and rollback revoke grants. */
-export type StartResult = Started & { sortsBeforeHelper: string[] };
+/**
+ * `sortsBeforeHelper` lists backends that could replace the org skills catalog, or is
+ * `null` when the list could not be read. A warning only, since publish and rollback revoke grants.
+ */
+export type StartResult = Started & { sortsBeforeHelper: string[] | null };
 
 /**
  * Takes the apply lock on one held connection and runs the apply in the
@@ -341,9 +344,10 @@ export async function startPolicyApply(
     | { kind: "rollback"; version: number; actorSub: string },
   opts: ApplyOpts = {},
 ): Promise<StartResult> {
-  const early = (await cluster.listBackends())
-    .map((b) => b.id)
-    .filter(sortsBeforeHelper);
+  const early = await cluster.listBackends().then(
+    (all) => all.map((b) => b.id).filter(sortsBeforeHelper),
+    () => null,
+  );
   const started = await new Promise<Started>((resolve, reject) => {
     db.kysely
       .connection()

@@ -403,6 +403,23 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     if (fine.started) expect(await fine.done).toBe("applied");
   });
 
+  test("apply_proceeds_when_the_backend_list_cannot_be_read", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster();
+    cluster.listBackends = () => Promise.reject(new Error("forbidden"));
+    const r = await startPolicyApply(
+      db,
+      cluster,
+      { kind: "rollback", version: v1, actorSub: "admin" },
+      fastTime(),
+    );
+    expect(r.sortsBeforeHelper).toBeNull();
+    expect(r.started).toBe(true);
+    if (r.started) expect(await r.done).toBe("applied");
+    expect((await row(v1)).status).toBe("applied");
+  });
+
   test("start_publish_marks_pending_then_resolves_done", async () => {
     await grant("context7");
     const cluster = fakeCluster();
