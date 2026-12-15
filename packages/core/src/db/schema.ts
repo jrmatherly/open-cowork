@@ -362,6 +362,8 @@ export type AutomationsTable = {
   mcp_token_id: string | null;
   rendered_hash: string | null;
   created_by: string | null;
+  title: string | null;
+  archived_at: Date | null;
 };
 
 /** At most one published version per org. */

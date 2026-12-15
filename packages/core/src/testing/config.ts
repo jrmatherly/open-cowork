@@ -50,4 +50,5 @@ export const testWorkspacesConfig: NonNullable<Config["workspaces"]> = {
 export const testAutomationsConfig: NonNullable<Config["automations"]> = {
   image: `ghcr.io/anomalyco/opencode:1.18.33@sha256:${"0".repeat(64)}`,
   namespace: "automations",
+  limitPerUser: 10,
 };

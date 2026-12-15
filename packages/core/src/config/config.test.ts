@@ -470,11 +470,33 @@ test("namespace defaults to automations", () => {
   expect(loadConfig(on).automations).toEqual({
     image: automationImage,
     namespace: "automations",
+    limitPerUser: 10,
   });
   expect(
     loadConfig({ ...on, OCW_AUTOMATION_NAMESPACE: "auto" }).automations
       ?.namespace,
   ).toBe("auto");
+});
+
+test("OCW_AUTOMATION_LIMIT_PER_USER defaults to 10 and reads a whole number from 0 to 1000", () => {
+  const on = { ...base, OCW_AUTOMATION_IMAGE: automationImage };
+  expect(loadConfig(on).automations?.limitPerUser).toBe(10);
+  expect(
+    loadConfig({ ...on, OCW_AUTOMATION_LIMIT_PER_USER: "3" }).automations
+      ?.limitPerUser,
+  ).toBe(3);
+  for (const limit of ["-1", "x", "1001", "2.5"]) {
+    const load = () =>
+      loadConfig({ ...on, OCW_AUTOMATION_LIMIT_PER_USER: limit });
+    expect(load).toThrow(ConfigError);
+    expect(load).toThrow(/OCW_AUTOMATION_LIMIT_PER_USER/);
+  }
+});
+
+test("the limit alone does not turn automations on", () => {
+  expect(
+    loadConfig({ ...base, OCW_AUTOMATION_LIMIT_PER_USER: "3" }).automations,
+  ).toBeUndefined();
 });
 
 const KEY = `phc_${"Ab".repeat(21)}C`;

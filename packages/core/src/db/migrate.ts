@@ -16,6 +16,7 @@ import * as providerScopeOverride from "./migrations/0012_provider_scope_overrid
 import * as upstreamRequestedScopes from "./migrations/0013_upstream_requested_scopes.js";
 import * as workspaceSessions from "./migrations/0014_workspace_sessions.js";
 import * as auditCleanup from "./migrations/0015_audit_cleanup.js";
+import * as automationsMember from "./migrations/0016_automations_member.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -46,6 +47,8 @@ export const migrations: readonly Migration[] = [
   // new code: P7 workspace sessions, and the audit-fix cleanup.
   ["0014_workspace_sessions", workspaceSessions.up],
   ["0015_audit_cleanup", auditCleanup.up],
+  // new code: C1 member cloud automations.
+  ["0016_automations_member", automationsMember.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

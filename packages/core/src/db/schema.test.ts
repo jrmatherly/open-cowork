@@ -663,5 +663,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0015_audit_cleanup");
+  expect(latestMigration).toBe("0016_automations_member");
 });

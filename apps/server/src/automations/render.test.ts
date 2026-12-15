@@ -271,7 +271,7 @@ test("a schedule-only change moves cronJobHash, not secretInputsHash", () => {
 test("a render change moves cronJobHash", () => {
   const other: Config = {
     ...config,
-    automations: { image: `${IMAGE.slice(0, -1)}1`, namespace: "automations" },
+    automations: { ...testAutomationsConfig, image: `${IMAGE.slice(0, -1)}1` },
   };
   expect(cronJobHash(row(), other)).not.toBe(cronJobHash(row(), config));
   expect(cronJobHash(row({ active_deadline_seconds: 600 }), config)).not.toBe(
