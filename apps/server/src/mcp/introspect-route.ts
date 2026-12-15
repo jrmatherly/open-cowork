@@ -3,6 +3,8 @@ import { type Config, type Db, withTx } from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
+import { SKILL_CANARY_ONLY } from "./cedar/compile.js";
+import { appliedCedar } from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
   CANARY_WINDOW_MS,
@@ -101,18 +103,20 @@ const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
 /**
  * The hour window of `token` when it is the canary's for this hour or the
- * previous one under any keyring key, so a rolling rotation keeps working.
- * Every candidate is compared, so the time says nothing about which was close.
+ * previous one under the current keyring key, so prepending a key revokes it.
+ * Both candidates are compared, so the time says nothing about which was close.
  */
 function canaryWindow(config: Config, token: string, now: Date): number | null {
   const w = Math.floor(now.getTime() / CANARY_WINDOW_MS);
   let found: number | null = null;
-  for (const key of config.keyring.keys.values()) {
-    for (const c of [w, w - 1])
-      if (same(canaryTokenFor(key, c), token)) found = c;
-  }
+  for (const c of [w, w - 1])
+    if (same(canaryTokenFor(config.keyring, c), token)) found = c;
   return found;
 }
+
+/** Whether the live policy holds the forbid; a rollback to an older version would not. */
+const forbidIsLive = async (db: Db) =>
+  (await appliedCedar(db)).split("\n").includes(SKILL_CANARY_ONLY);
 
 /** RFC 7662 answer for `token`, with live groups; inactive unless the owner is a current member or it is the canary's. */
 export async function introspectionResponse(
@@ -123,7 +127,8 @@ export async function introspectionResponse(
 ): Promise<IntrospectionActive | typeof INACTIVE> {
   const origin = new URL(config.publicUrl).origin;
   const window = canaryWindow(config, token, now);
-  if (window !== null) {
+  // Without the forbid in force the token falls through and reads as unknown.
+  if (window !== null && (await forbidIsLive(db))) {
     return {
       active: true,
       sub: CANARY_CLIENT_ID,

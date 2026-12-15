@@ -40,7 +40,7 @@ const BOTH_ACTIONS = `action in [Action::"${CEDAR_ACTIONS.call}", Action::"${CED
 // The helper serves the org skills catalog to every member, so every principal may read it.
 const ORG_SKILLS_READ = `@id("${ORG_SKILLS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri like "skill://*" };`;
 // The canary principal has no user and no groups; it may read the skill index and nothing else.
-const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "${CANARY_CLIENT_ID}" } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && resource has uri && resource.uri == "skill://index.json" };`;
+export const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "${CANARY_CLIENT_ID}" } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && resource has uri && resource.uri == "skill://index.json" };`;
 const IS_AUTOMATION =
   'principal has thv_client_id && principal.thv_client_id like "automation:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";

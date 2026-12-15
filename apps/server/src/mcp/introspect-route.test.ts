@@ -4,7 +4,9 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
 import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import { compilePolicy } from "./cedar/compile.js";
 import { introspectionResponse } from "./introspect-route.js";
+import { appliedCedar } from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
   canaryToken,
@@ -13,6 +15,11 @@ import {
   mintDesktopToken,
   mintMcpToken,
 } from "./tokens.js";
+
+vi.mock("./policy/versions.js", async (importOriginal) => {
+  const m = await importOriginal<typeof import("./policy/versions.js")>();
+  return { ...m, appliedCedar: vi.fn(m.appliedCedar) };
+});
 
 vi.mock("./tokens.js", async (importOriginal) => {
   const m = await importOriginal<typeof import("./tokens.js")>();
@@ -88,7 +95,9 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     await seedModelKey(db, U1);
     await seedUser(db, U2);
     await seedModelKey(db, U2);
+    await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
     vi.mocked(findActiveMcpToken).mockClear();
+    vi.mocked(appliedCedar).mockClear();
   });
 
   test("introspect_active_returns_spec_fields_and_live_groups", async () => {
@@ -204,7 +213,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     ).toEqual([]);
   });
 
-  test("canary_token_survives_a_keyring_rotation_and_nothing_else", async () => {
+  test("canary_token_dies_when_a_new_key_is_prepended", async () => {
     const old = cfg().keyring;
     const token = canaryToken(old, T0.getTime());
     const rotated = {
@@ -214,11 +223,14 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
         keys: new Map([["k2", Buffer.alloc(32, 2)], ...old.keys]),
       },
     };
-    expect((await introspectionResponse(db, rotated, token, T0)).active).toBe(
+    expect(await introspectionResponse(db, rotated, token, T0)).toEqual({
+      active: false,
+    });
+    const fresh = canaryToken(rotated.keyring, T0.getTime());
+    expect(fresh).not.toBe(token);
+    expect((await introspectionResponse(db, rotated, fresh, T0)).active).toBe(
       true,
     );
-    // The rotated ring mints under its new current key.
-    expect(canaryToken(rotated.keyring, T0.getTime())).not.toBe(token);
     const foreign = {
       ...cfg(),
       keyring: { current: "k9", keys: new Map([["k9", Buffer.alloc(32, 9)]]) },
@@ -237,6 +249,43 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
       .update(`skill-canary:${T0.getTime() / 3_600_000}`)
       .digest("base64url");
     expect(token).not.toBe(`ocw_m_${raw}`);
+  });
+
+  test("canary_token_needs_the_forbid_in_the_live_policy", async () => {
+    const token = canaryToken(cfg().keyring, T0.getTime());
+    const applied = (text: string, at: Date) =>
+      db.kysely
+        .insertInto("app.mcp_policy_versions")
+        .values({
+          cedar_text: text,
+          sha256: Buffer.alloc(32),
+          status: "applied",
+          applied_at: at,
+          created_by: "admin",
+        })
+        .execute();
+    const withoutForbid = compilePolicy([])
+      .policies.filter((p) => !p.startsWith('@id("skill-canary-only")'))
+      .join("\n");
+    // A rollback to a version published before the forbid existed.
+    await applied(withoutForbid, at(-MIN));
+    expect(await introspectionResponse(db, cfg(), token, T0)).toEqual({
+      active: false,
+    });
+    expect(findActiveMcpToken).toHaveBeenCalledTimes(1);
+    await applied(compilePolicy([]).text, T0);
+    expect((await introspectionResponse(db, cfg(), token, T0)).active).toBe(
+      true,
+    );
+  });
+
+  test("member_tokens_never_read_the_policy", async () => {
+    const { token } = await mintCliToken(db, U1);
+    expect((await introspect(token)).active).toBe(true);
+    expect(await introspect(`ocw_m_${"a".repeat(43)}`)).toEqual({
+      active: false,
+    });
+    expect(appliedCedar).not.toHaveBeenCalled();
   });
 
   test("canary_token_through_the_route", async () => {

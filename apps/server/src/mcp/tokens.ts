@@ -31,21 +31,32 @@ export type McpTokenRow = {
 export const CANARY_CLIENT_ID = "open-cowork-canary";
 export const CANARY_WINDOW_MS = 60 * 60_000;
 
-/** The canary's bearer for hour `window` under `key`. HKDF keeps the keyring key from doing a second job raw. */
-export function canaryTokenFor(key: Buffer, window: number): string {
-  const k = Buffer.from(
-    hkdfSync("sha256", key, Buffer.alloc(0), "open-cowork skill-canary v1", 32),
-  );
+const derived = new WeakMap<Buffer, Buffer>();
+
+/** The canary's bearer for hour `window` under the keyring's current key. HKDF keeps the keyring key from doing a second job raw. */
+export function canaryTokenFor(keyring: Keyring, window: number): string {
+  const key = keyring.keys.get(keyring.current);
+  if (key === undefined) throw new Error("The keyring has no current key");
+  let k = derived.get(key);
+  if (k === undefined) {
+    k = Buffer.from(
+      hkdfSync(
+        "sha256",
+        key,
+        Buffer.alloc(0),
+        "open-cowork skill-canary v1",
+        32,
+      ),
+    );
+    derived.set(key, k);
+  }
   const mac = createHmac("sha256", k).update(`skill-canary:${window}`);
   return `${TOKEN_PREFIX.mcp}${mac.digest("base64url")}`;
 }
 
-/** The canary's bearer for the hour holding `at`, under the keyring's current key. */
-export function canaryToken(keyring: Keyring, at: number): string {
-  const key = keyring.keys.get(keyring.current);
-  if (key === undefined) throw new Error("The keyring has no current key");
-  return canaryTokenFor(key, Math.floor(at / CANARY_WINDOW_MS));
-}
+/** The canary's bearer for the hour holding `at`. */
+export const canaryToken = (keyring: Keyring, at: number): string =>
+  canaryTokenFor(keyring, Math.floor(at / CANARY_WINDOW_MS));
 
 export type MintedToken = { token: string; tokenId: string; expiresAt: Date };
 

@@ -135,7 +135,7 @@ export async function readSkillIndex(
   }
 }
 
-/** Ours when every name and digest match ours and each entry names our plugin; not-found is ours only for an empty catalog. */
+/** Ours when each of our names appears once with our digest and each entry names our plugin; not-found is ours only for an empty catalog. */
 export function judgeIndex(
   ours: SkillCatalog,
   read: Read,
@@ -145,8 +145,10 @@ export function judgeIndex(
   if (read.kind === "not_found")
     return ours.skills.length === 0 ? { index: "ours" } : { index: "missing" };
   const want = new Map(ours.skills.map((s) => [s.name, s.digest]));
+  const names = read.skills.map((e) => (e as { name?: unknown })?.name);
   const same =
     read.skills.length === want.size &&
+    new Set(names).size === names.length &&
     read.skills.every((e) => {
       const s = e as { name?: unknown; digest?: unknown; pluginName?: unknown };
       return (

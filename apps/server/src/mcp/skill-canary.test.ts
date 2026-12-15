@@ -12,7 +12,7 @@ import { helperRpc } from "./helper-rpc.js";
 import { introspectionResponse } from "./introspect-route.js";
 import type { ClusterBackend, PolicyCluster } from "./policy/k8s.js";
 import { type SkillCanary, skillCanary } from "./skill-canary.js";
-import { MCP_TOOLS_URL } from "./tokens.js";
+import { canaryToken, MCP_TOOLS_URL } from "./tokens.js";
 
 const skill = (name: string, markdown = `---\nname: ${name}\n---\n`) => ({
   name,
@@ -179,6 +179,14 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     expect((await make().check()).index).toBe("other");
   });
 
+  test("a_duplicated_entry_is_other", async () => {
+    served = catalog(skill("alpha"), skill("alpha"));
+    expect(await make().check()).toMatchObject({
+      index: "other",
+      detail: "2 skills read, 2 ours",
+    });
+  });
+
   test("not_found_is_missing_unless_our_catalog_is_empty", async () => {
     served = null;
     expect((await make().check()).index).toBe("missing");
@@ -221,6 +229,23 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
       "open-cowork-canary",
       "open-cowork-canary",
     ]);
+  });
+
+  test("just_after_the_hour_it_presents_the_previous_hours_token", async () => {
+    const bearers: string[] = [];
+    // Records the bearer of the initialize and stops there.
+    const seen: typeof fetch = async (_input, init) => {
+      bearers.push(new Headers(init?.headers).get("authorization") ?? "");
+      return new Response(null, { status: 401 });
+    };
+    const hour = Date.UTC(2026, 11, 15, 13);
+    const ring = deps.config.keyring;
+    await make({ fetch: seen, now: () => hour + 30_000 }).check();
+    await make({ fetch: seen, now: () => hour + 90_000 }).check();
+    const previous = `Bearer ${canaryToken(ring, hour - 1)}`;
+    const current = `Bearer ${canaryToken(ring, hour)}`;
+    expect(previous).not.toBe(current);
+    expect(bearers).toEqual([previous, current]);
   });
 
   test("a_token_vmcp_rejects_is_unreachable", async () => {
