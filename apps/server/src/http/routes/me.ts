@@ -90,7 +90,23 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     });
     const { onboardingPrompts, onboardingPromptDescriptions } =
       desktopSettingsOf(row?.config ?? null);
-    const onboarding = { onboardingPrompts, onboardingPromptDescriptions };
+    const p = c.var.principal as Principal;
+    // The desktop keys remembered upload choices by this scope and refuses an upload whenever it cannot read it fresh.
+    const uploads =
+      p.via === "workspace"
+        ? {}
+        : {
+            browserUploadPermissions: {
+              enabled: true,
+              organizationId: p.orgId,
+              memberId: p.userId,
+            },
+          };
+    const extras = {
+      onboardingPrompts,
+      onboardingPromptDescriptions,
+      ...uploads,
+    };
     const model = (row?.config as { model?: unknown } | null)?.model;
     const prefix = `${OCW_PROVIDER_ID}/`;
     if (
@@ -98,9 +114,8 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       !model.startsWith(prefix) ||
       model.length === prefix.length
     )
-      return c.json({ connectEnabled, ...onboarding });
+      return c.json({ connectEnabled, ...extras });
     // The desktop keys our provider by its list id; a workspace's pod mounts it as ocw-llms.
-    const p = c.var.principal as Principal;
     return c.json({
       connectEnabled,
       defaultModel: {
@@ -109,7 +124,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
         modelID: model.slice(prefix.length),
         source: "organization",
       },
-      ...onboarding,
+      ...extras,
     });
   });
 

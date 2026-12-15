@@ -22,6 +22,15 @@ import { runLogin } from "../../testing/mock-idp.js";
 const json = async (r: Response | Promise<Response>): Promise<any> =>
   (await r).json();
 
+// What desktop-config sends a member's desktop session.
+const UPLOADS = {
+  browserUploadPermissions: {
+    enabled: true,
+    organizationId: "org_cowork",
+    memberId: U1,
+  },
+};
+
 const skill = (name: string, description: string) =>
   ({ name, description }) as OrgSkill;
 const catalog: SkillCatalog = {
@@ -220,7 +229,45 @@ forEachServerEngine(
         },
       });
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ connectEnabled: true });
+      expect(await r.json()).toEqual({ connectEnabled: true, ...UPLOADS });
+    });
+
+    test("browser upload scope is the session's active org and user", async () => {
+      const get = (path: string) =>
+        json(request(app, "GET", path, { host: PUBLIC, bearer: token }));
+      const body = await get("/v1/me/desktop-config");
+      expect(body.browserUploadPermissions).toEqual({
+        enabled: true,
+        organizationId: (await get("/v1/me/orgs")).activeOrgId,
+        memberId: (await get("/v1/me")).user.id,
+      });
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+    });
+
+    test("a workspace session gets no upload permissions", async () => {
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      const body = await json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer: ws.token,
+          env: { wsOwner: U1 },
+        }),
+      );
+      expect(body).not.toHaveProperty("browserUploadPermissions");
+    });
+
+    test("desktop-config never sends fileSendPermissions", async () => {
+      const body = await json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer: token,
+        }),
+      );
+      expect(body).not.toHaveProperty("fileSendPermissions");
     });
 
     test("desktop-config serves the published org model as the desktop's default", async () => {
@@ -244,11 +291,12 @@ forEachServerEngine(
           modelID: "claude-haiku-5-5",
           source: "organization",
         },
+        ...UPLOADS,
       });
       await publishConfig({ model: "ocw-llms/" });
-      expect(await get()).toEqual({ connectEnabled: true });
+      expect(await get()).toEqual({ connectEnabled: true, ...UPLOADS });
       await publishConfig({});
-      expect(await get()).toEqual({ connectEnabled: true });
+      expect(await get()).toEqual({ connectEnabled: true, ...UPLOADS });
     });
 
     test("desktop-config carries the published onboarding prompts", async () => {
@@ -285,10 +333,14 @@ forEachServerEngine(
           }),
         ),
       ];
-      for (const body of bodies) {
-        expect(body).toEqual({ connectEnabled: true, ...onboarding });
+      expect(bodies[0]).toEqual({
+        connectEnabled: true,
+        ...onboarding,
+        ...UPLOADS,
+      });
+      expect(bodies[1]).toEqual({ connectEnabled: true, ...onboarding });
+      for (const body of bodies)
         expect(accepts.desktopConfigFields(body)).toBe(true);
-      }
     });
 
     test("desktop-config drops onboarding prompts that fail the client's schema", async () => {
@@ -313,7 +365,7 @@ forEachServerEngine(
             bearer: token,
           }),
         ),
-      ).toEqual({ connectEnabled: true });
+      ).toEqual({ connectEnabled: true, ...UPLOADS });
     });
 
     test("prompts are empty with no published prompt", async () => {

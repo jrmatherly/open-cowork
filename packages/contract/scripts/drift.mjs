@@ -338,6 +338,14 @@ const COPIES = [
     210,
     "onboardingPromptsSchema, onboardingPromptDescriptionsSchema",
   ],
+  // Task 11: browser upload permissions in GET /v1/me/desktop-config.
+  [
+    "desktop-policies.ts",
+    "packages/types/src/den/desktop-policies.ts",
+    406,
+    410,
+    "desktopBrowserUploadPermissionsSchema",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

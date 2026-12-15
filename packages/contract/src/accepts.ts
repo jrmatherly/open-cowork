@@ -23,6 +23,7 @@ import {
   readRuntimeConfigDenApiUrl,
 } from "./openwork-client/den-parsers.js";
 import {
+  desktopBrowserUploadPermissionsSchema,
   onboardingPromptDescriptionsSchema,
   onboardingPromptsSchema,
 } from "./openwork-client/desktop-policies.js";
@@ -118,6 +119,10 @@ export const accepts = {
     (body.onboardingPromptDescriptions === undefined ||
       onboardingPromptDescriptionsSchema.safeParse(
         body.onboardingPromptDescriptions,
+      ).success) &&
+    (body.browserUploadPermissions === undefined ||
+      desktopBrowserUploadPermissionsSchema.safeParse(
+        body.browserUploadPermissions,
       ).success),
   // This reader throws on any bad provider, so it never drops one.
   gatewayProviders: (body: unknown) =>
