@@ -12,6 +12,7 @@ import {
 } from "../../skills/catalog.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
+import { BRAND_LOGO_PATH } from "./public.js";
 
 const text = (raw: unknown, name: string): string | undefined => {
   if (typeof raw !== "object" || raw === null) return undefined;
@@ -102,10 +103,15 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
               memberId: p.userId,
             },
           };
+    const brand = config.desktop;
     const extras = {
       onboardingPrompts,
       onboardingPromptDescriptions,
       ...uploads,
+      ...(brand?.brandAccent && { brandAccentColor: brand.brandAccent }),
+      ...(brand?.brandLogoFile && {
+        brandLogoUrl: `${config.publicUrl}${BRAND_LOGO_PATH}`,
+      }),
     };
     const model = (row?.config as { model?: unknown } | null)?.model;
     const prefix = `${OCW_PROVIDER_ID}/`;

@@ -38,6 +38,8 @@ const PUBLIC_V1 = new Set([
   "GET /v1/features",
   // The desktop's update check, which names only the tested desktop version.
   "GET /v1/app-version",
+  // The organization's logo, which the desktop loads with no session.
+  "GET /v1/brand/logo",
   // The handoff grant in the body is the credential.
   "POST /v1/auth/desktop-handoff/exchange",
 ]);

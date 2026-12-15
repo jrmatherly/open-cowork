@@ -28,7 +28,11 @@ import { healthRoutes } from "./routes/health.js";
 import { llmProvidersRoute } from "./routes/llm-providers.js";
 import { meRoutes } from "./routes/me.js";
 import { orgRoutes } from "./routes/org.js";
-import { publicRoutes } from "./routes/public.js";
+import {
+  BRAND_LOGO_PATH,
+  publicRoutes,
+  SVG_LOGO_CSP,
+} from "./routes/public.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -71,9 +75,13 @@ export function createApp(
     await next();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       // new code: a route may loosen only the referrer policy (/device's form needs a real Origin); an upstream CSP never replaces ours.
-      if (name !== "referrer-policy" || !c.res.headers.has(name)) {
-        c.header(name, value);
-      }
+      // new code: only the SVG logo's exact CSP, stricter than ours, may stand.
+      const kept =
+        name === "referrer-policy"
+          ? c.res.headers.has(name)
+          : name === "content-security-policy" &&
+            c.res.headers.get(name) === SVG_LOGO_CSP;
+      if (!kept) c.header(name, value);
     }
   });
 
@@ -89,7 +97,9 @@ export function createApp(
 
   app.use(async (c, next) => {
     await next();
-    if (NO_STORE.test(c.req.path)) c.header("cache-control", "no-store");
+    // new code: the logo is public and the same for everyone, so it may be cached.
+    if (NO_STORE.test(c.req.path) && c.req.path !== BRAND_LOGO_PATH)
+      c.header("cache-control", "no-store");
   });
 
   // new code: before anything that reads the request, so a wrong host learns nothing but 404.

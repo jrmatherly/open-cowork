@@ -23,6 +23,7 @@ import {
   readRuntimeConfigDenApiUrl,
 } from "./openwork-client/den-parsers.js";
 import {
+  desktopBrandFieldsSchema,
   desktopBrowserUploadPermissionsSchema,
   onboardingPromptDescriptionsSchema,
   onboardingPromptsSchema,
@@ -111,7 +112,7 @@ export const accepts = {
       Object.keys(body.features).length,
   // normalizeDesktopConfig isn't self-contained (zod plus ~15 schemas), so only the record check is copied.
   desktopConfig: (body: unknown) => isRecord(body),
-  // normalizeOnboardingPromptConfig drops a field that fails its schema, so each present one must pass.
+  // The client's normalizers drop a field that fails its schema, so each present one must pass.
   desktopConfigFields: (body: unknown) =>
     isRecord(body) &&
     (body.onboardingPrompts === undefined ||
@@ -123,7 +124,8 @@ export const accepts = {
     (body.browserUploadPermissions === undefined ||
       desktopBrowserUploadPermissionsSchema.safeParse(
         body.browserUploadPermissions,
-      ).success),
+      ).success) &&
+    desktopBrandFieldsSchema.safeParse(body).success,
   // This reader throws on any bad provider, so it never drops one.
   gatewayProviders: (body: unknown) =>
     passes(() => getDenOrgGatewayProviders(body)),

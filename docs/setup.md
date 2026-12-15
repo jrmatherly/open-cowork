@@ -140,6 +140,13 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `OCW_AUTOMATION_IMAGE` | Turns automations on | | The image each CronJob runs, pinned by digest (`…@sha256:<64 hex>`). |
 | `OCW_AUTOMATION_NAMESPACE` | No | `automations` | Namespace of the CronJobs. |
 
+### Desktop branding
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DESKTOP_BRAND_ACCENT` | No | | The desktop app's accent colour, one of `blue`, `crimson`, `cyan`, `gold`, `grass`, `green`, `indigo`, `iris`, `jade`, `lime`, `mint`, `orange`, `pink`, `plum`, `purple`, `red`, `ruby`, `sky`, `teal`, `tomato`, `violet` or `yellow`. Any other value refuses startup. |
+| `DESKTOP_BRAND_LOGO_FILE` | No | | Absolute path to the organization's logo, ending `.png` or `.svg`, at most 256 KiB. The server serves it at `${PUBLIC_URL}/v1/brand/logo` and the desktop app shows it. While the file is missing, unreadable or too large, that address answers 404. |
+
 ## Which features are on
 
 | Feature | Switched on by | Also needs |

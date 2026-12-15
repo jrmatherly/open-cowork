@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { ConfigError, isSecureUrl, parse } from "./env.js";
 
@@ -74,7 +75,35 @@ export type Config = {
   };
   /** Present only when OCW_AUTOMATION_IMAGE is set; absent turns automations off. */
   automations?: { image: string; namespace: string };
+  /** Present only when DESKTOP_BRAND_ACCENT or DESKTOP_BRAND_LOGO_FILE is set. */
+  desktop?: { brandAccent?: string; brandLogoFile?: string };
 };
+
+/** The desktop client's brandAccentColorValues; a server test checks the client accepts each. */
+export const BRAND_ACCENTS = [
+  "blue",
+  "crimson",
+  "cyan",
+  "gold",
+  "grass",
+  "green",
+  "indigo",
+  "iris",
+  "jade",
+  "lime",
+  "mint",
+  "orange",
+  "pink",
+  "plum",
+  "purple",
+  "red",
+  "ruby",
+  "sky",
+  "teal",
+  "tomato",
+  "violet",
+  "yellow",
+] as const;
 
 export type UpstreamClient = { clientId: string; clientSecret: string };
 export type UpstreamClients = {
@@ -297,6 +326,12 @@ const schema = z
       .regex(/@sha256:[0-9a-f]{64}$/)
       .optional(),
     OCW_AUTOMATION_NAMESPACE: nonEmpty.default("automations"),
+    DESKTOP_BRAND_ACCENT: z.enum(BRAND_ACCENTS).optional(),
+    // The extension picks the logo route's content type.
+    DESKTOP_BRAND_LOGO_FILE: z
+      .string()
+      .refine((p) => isAbsolute(p) && /\.(png|svg)$/.test(p))
+      .optional(),
   })
   .superRefine((v, ctx) => {
     // The same id would bind model keys to the route that denies them the API key.
@@ -510,5 +545,16 @@ export function loadConfig(
     automations: v.OCW_AUTOMATION_IMAGE
       ? { image: v.OCW_AUTOMATION_IMAGE, namespace: v.OCW_AUTOMATION_NAMESPACE }
       : undefined,
+    desktop:
+      v.DESKTOP_BRAND_ACCENT || v.DESKTOP_BRAND_LOGO_FILE
+        ? {
+            ...(v.DESKTOP_BRAND_ACCENT && {
+              brandAccent: v.DESKTOP_BRAND_ACCENT,
+            }),
+            ...(v.DESKTOP_BRAND_LOGO_FILE && {
+              brandLogoFile: v.DESKTOP_BRAND_LOGO_FILE,
+            }),
+          }
+        : undefined,
   };
 }

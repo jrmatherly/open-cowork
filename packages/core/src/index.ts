@@ -9,6 +9,7 @@ export {
 } from "./audit/audit.js";
 export {
   type AuthSecret,
+  BRAND_ACCENTS,
   type Config,
   ConfigError,
   type Keyring,

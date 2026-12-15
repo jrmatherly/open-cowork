@@ -1,5 +1,5 @@
 import { accepts, isSessionEnding } from "@open-cowork/contract";
-import { publish, saveDraft, withTx } from "@open-cowork/core";
+import { BRAND_ACCENTS, publish, saveDraft, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
@@ -268,6 +268,44 @@ forEachServerEngine(
         }),
       );
       expect(body).not.toHaveProperty("fileSendPermissions");
+    });
+
+    test("desktop-config carries the brand accent and logo url", async () => {
+      deps.config.desktop = {
+        brandAccent: "teal",
+        brandLogoFile: "/etc/cowork-brand/logo.png",
+      };
+      try {
+        const body = await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        );
+        expect(body).toEqual({
+          connectEnabled: true,
+          brandAccentColor: "teal",
+          brandLogoUrl: `${deps.config.publicUrl}/v1/brand/logo`,
+          ...UPLOADS,
+        });
+        expect(accepts.desktopConfigFields(body)).toBe(true);
+        expect(body).not.toHaveProperty("brandAppName");
+        expect(body).not.toHaveProperty("brandIconUrl");
+      } finally {
+        deps.config.desktop = undefined;
+      }
+    });
+
+    test("every accent the server takes is one the client takes", () => {
+      expect(BRAND_ACCENTS.length).toBe(22);
+      for (const brandAccentColor of BRAND_ACCENTS)
+        expect(accepts.desktopConfigFields({ brandAccentColor })).toBe(true);
+      expect(accepts.desktopConfigFields({ brandAccentColor: "mauve" })).toBe(
+        false,
+      );
+      expect(accepts.desktopConfigFields({ brandLogoUrl: "logo.png" })).toBe(
+        false,
+      );
     });
 
     test("desktop-config serves the published org model as the desktop's default", async () => {

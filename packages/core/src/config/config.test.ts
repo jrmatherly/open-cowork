@@ -668,3 +668,31 @@ test("the connect fence refuses an analytics host it cannot admit", () => {
     "https://[2001:db8::1]",
   );
 });
+
+test("desktop branding is off by default", () => {
+  expect(loadConfig(base).desktop).toBeUndefined();
+});
+
+test("a desktop brand accent from the client's list loads", () => {
+  expect(loadConfig({ ...base, DESKTOP_BRAND_ACCENT: "teal" }).desktop).toEqual(
+    { brandAccent: "teal" },
+  );
+});
+
+test("a desktop brand accent outside the client's list throws naming the variable", () => {
+  expect(() => loadConfig({ ...base, DESKTOP_BRAND_ACCENT: "mauve" })).toThrow(
+    /DESKTOP_BRAND_ACCENT/,
+  );
+});
+
+test("a desktop logo is an absolute .png or .svg path", () => {
+  expect(
+    loadConfig({ ...base, DESKTOP_BRAND_LOGO_FILE: "/etc/brand/logo.svg" })
+      .desktop,
+  ).toEqual({ brandLogoFile: "/etc/brand/logo.svg" });
+  for (const path of ["/etc/brand/logo.gif", "brand/logo.png"])
+    expect(
+      () => loadConfig({ ...base, DESKTOP_BRAND_LOGO_FILE: path }),
+      path,
+    ).toThrow(/DESKTOP_BRAND_LOGO_FILE/);
+});

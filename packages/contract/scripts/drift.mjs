@@ -346,6 +346,21 @@ const COPIES = [
     410,
     "desktopBrowserUploadPermissionsSchema",
   ],
+  // Task 12: the brand accent and logo in GET /v1/me/desktop-config.
+  [
+    "desktop-policies.ts",
+    "packages/types/src/den/desktop-policies.ts",
+    340,
+    363,
+    "brandAccentColorValues",
+  ],
+  [
+    "desktop-policies.ts",
+    "packages/types/src/den/desktop-policies.ts",
+    440,
+    442,
+    "brandLogoUrl, brandIconUrl, brandAccentColor",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;
