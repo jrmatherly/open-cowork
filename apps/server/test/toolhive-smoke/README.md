@@ -11,6 +11,6 @@ node --experimental-strip-types apps/server/test/toolhive-smoke/exchange/run.ts
 kind delete cluster --name thv-smoke
 ```
 
-`run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay` or `helper_down_hides_composites` blocks the ToolHive pin.
+`run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay`, `strict_probe_replay` or `helper_down_hides_composites` blocks the ToolHive pin.
 
 The exchange runner's results are recorded in `docs/decisions/2026-12-upstream-oauth-spike.md`.

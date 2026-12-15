@@ -6,7 +6,7 @@ import { request as httpRequest } from "node:http";
 import { KubeConfig } from "@kubernetes/client-node";
 import { compilePolicy, type Grant } from "../../dist/mcp/cedar/compile.js";
 import { k8sPolicyCluster } from "../../dist/mcp/policy/k8s.js";
-import { replayDesktopProbe } from "./probe-replay.ts";
+import { replayDesktopProbe, replayStrictProbe } from "./probe-replay.ts";
 
 const NS = "smoke";
 const HOST = "cowork.example.com";
@@ -448,6 +448,16 @@ try {
       if (!r.ok) return `${t}: ${r.failure} ${r.names.join(",")}`;
     }
     return true;
+  });
+
+  await check("strict_probe_replay", async () => {
+    const r = await replayStrictProbe(
+      `http://${HOST}${AGENT}`,
+      "t-allow",
+      gatewayFetch,
+    );
+    console.log(`  strict probe: tools=${r.toolCount} bytes=${r.bytes}`);
+    return r.ok ? true : `${r.failure} tools=${r.toolCount} bytes=${r.bytes}`;
   });
 
   await check("composite_call", async () => {
