@@ -135,7 +135,9 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
         throw new HttpError(
           409,
           "automation_limit",
-          `You have reached the limit of ${limit} automations. Archive one to ${then}.`,
+          limit === 0
+            ? "Automations from the desktop are turned off on this server."
+            : `You have reached the limit of ${limit} automations. Archive one to ${then}.`,
         );
       return fn();
     });
@@ -344,10 +346,11 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   // S9: `runtime: "headless"` would make the editor force the cloud default model.
+  // cloudComputer gives the agent's proposal card its one cloud choice; without it the card creates a desktop automation, which is refused.
   app.get("/v1/automation-runners", ...guard, (c) =>
     c.json({
       items: [
-        { kind: "cloud", available: true, runtime: null, cloudComputer: false },
+        { kind: "cloud", available: true, runtime: null, cloudComputer: true },
       ],
     }),
   );

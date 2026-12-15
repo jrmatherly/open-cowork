@@ -269,7 +269,7 @@ forEachServerEngine(
             kind: "cloud",
             available: true,
             runtime: null,
-            cloudComputer: false,
+            cloudComputer: true,
           },
         ],
       });
@@ -484,6 +484,17 @@ forEachServerEngine(
       expect(
         await messages(cloudBody(agent({ instructions: "x".repeat(16_001) }))),
       ).toBe("Instructions can be at most 16,000 characters.");
+    });
+
+    test("a_limit_of_zero_refuses_every_member_create", async () => {
+      const s = setup(true, 0);
+      const r = await s.call("POST", "/v1/cloud-automations", cloudBody());
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "automation_limit",
+        message: "Automations from the desktop are turned off on this server.",
+      });
+      expect((await s.service.listOwned(U1)).length).toBe(0);
     });
 
     test("the_limit_refuses_the_next_create", async () => {

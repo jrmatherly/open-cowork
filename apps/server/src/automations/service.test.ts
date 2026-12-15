@@ -454,6 +454,37 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     expect(await auditsOf("automation.restore", id)).toBe(1);
   });
 
+  test("archive revokes the row's MCP token and activate mints a new one", async () => {
+    const { id } = await svc.create(input(), admin);
+    const tokenId = (await rowOf(id)).mcp_token_id ?? "";
+    await svc.archive(id, admin);
+    const t = await db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select("revoked_at")
+      .where("id", "=", tokenId)
+      .executeTakeFirstOrThrow();
+    expect(t.revoked_at).not.toBeNull();
+    await svc.restore(id, admin);
+    await svc.update(id, { enabled: true }, admin);
+    expect((await rowOf(id)).mcp_token_id).not.toBe(tokenId);
+    expect(await secretHoldsRowToken(id)).toBe(true);
+  });
+
+  test("an archive whose cluster apply fails still answers, and a later apply with no key suspends the CronJob", async () => {
+    const { id } = await svc.create(input(), admin);
+    const name = await nameOf(id);
+    const apply = cluster.applyCronJob.bind(cluster);
+    cluster.applyCronJob = async () => {
+      throw new Error("apiserver down");
+    };
+    await expect(svc.archive(id, admin)).resolves.toBeUndefined();
+    expect((await rowOf(id)).archived_at).toBeInstanceOf(Date);
+    cluster.applyCronJob = apply;
+    // As reconcileOne does for a disabled row (reconcile.ts: key is null when !enabled).
+    await svc.apply(await svc.row(id), null);
+    expect(cluster.cronJobs.get(name)?.spec?.suspend).toBe(true);
+  });
+
   test("an_admin_enable_unarchives", async () => {
     const { id } = await svc.create(input(), admin);
     await svc.archive(id, admin);

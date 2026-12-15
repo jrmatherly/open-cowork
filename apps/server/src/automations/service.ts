@@ -226,8 +226,10 @@ export class AutomationService {
     return this.get(a.id);
   }
 
-  /** `name` and `ownerUserId` never change: a new name moves `objectName`, and a new owner would leave the old owner's tokens live. */
-  /** `refuseArchived` (member routes, S6): 409 automation_archived, checked under the lock so an archive cannot slip in between. */
+  /**
+   * `name` and `ownerUserId` never change: a new name moves `objectName`, and a new owner would leave the old owner's tokens live.
+   * `refuseArchived` (member routes, S6): 409 automation_archived, checked under the lock so an archive cannot slip in between.
+   */
   update(
     id: string,
     patch: Partial<AutomationInput>,
@@ -296,15 +298,26 @@ export class AutomationService {
         "automation.archive",
         id,
         { name: a.name },
-        (trx) =>
-          trx
+        async (trx) => {
+          // An archived row cannot run, so its Secret's MCP token goes now; activate mints a new one.
+          await revokeWorkloadTokens(
+            trx,
+            { kind: "automation", subjectRef: id },
+            now,
+          );
+          await trx
             .updateTable("app.automations")
             .set({ archived_at: now, enabled: false, updated_at: now })
             .where("id", "=", id)
-            .execute(),
+            .execute();
+        },
       );
-      // No model key: a disabled row needs only its CronJob suspended.
-      await this.applyLocked(a, null);
+      // The row has committed, so a 500 here would hide the archive; its stale rendered_hash makes reconcile suspend the CronJob.
+      await this.applyLocked(a, null).catch((e: unknown) =>
+        this.deps.log(
+          `warn: automation ${id} apply failed; reconcile retries ${e instanceof Error ? e.name : "unknown"}`,
+        ),
+      );
     });
   }
 
