@@ -298,8 +298,40 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     billing.bindRoute = async () => {
       throw new UpstreamUnavailable();
     };
-    await reconcileOnce(deps);
+    const lines: string[] = [];
+    await reconcileOnce({ ...deps, log: (l) => lines.push(l) });
     expect(cpa.keys).toContain(key(U1));
     expect(cpa.keys).not.toContain(key(U2));
+    expect(lines.some((l) => /unrouted, removed$/.test(l))).toBe(true);
+  });
+
+  test("a key pulled for a failed route bind comes back routed on a later pass", async () => {
+    const { deps, cpa, billing, key, scopeOf } = await setupWithUsers(
+      [U1],
+      "r-api",
+    );
+    delete billing.routes[await scopeOf(U1)];
+    const bindRoute = billing.bindRoute;
+    billing.bindRoute = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await reconcileOnce(deps);
+    expect(cpa.keys).not.toContain(key(U1));
+    billing.bindRoute = bindRoute;
+    await reconcileOnce(deps);
+    expect(cpa.keys).toContain(key(U1));
+    expect(billing.routes[await scopeOf(U1)]).toEqual(["r-api"]);
+  });
+
+  test("a failed plan bind still routes the key first", async () => {
+    const { deps, billing, scopeOf } = await setupWithUsers([U1], "r-api");
+    const scope = await scopeOf(U1);
+    delete billing.routes[scope];
+    delete billing.bindings[scope];
+    billing.bindPlan = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await reconcileOnce(deps);
+    expect(billing.routes[scope]).toEqual(["r-api"]);
   });
 });

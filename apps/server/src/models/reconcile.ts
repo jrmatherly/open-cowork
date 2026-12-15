@@ -156,18 +156,21 @@ export async function reconcileOnce(
         const reroute = unrouted(has) ? route : null;
         if (!bind && reroute === null && has?.label === w.label) continue;
         await perRow(row.id, async () => {
-          if (has?.plan_id !== w.planId)
-            await billing.bindPlan(scope, w.planId);
+          // First, so a failed plan bind cannot leave the key live and unrouted.
           if (reroute !== null)
             await billing.bindRoute(scope, reroute).catch(async (e) => {
               // An unrouted key runs on the owner's seats: out of CPA until a later pass re-adds it.
               const live = inCpa.get(Buffer.from(row.sha256).toString("hex"));
-              if (live !== undefined)
+              if (live !== undefined) {
                 await cpa
                   .removeKeys([live])
+                  .then(() => deps.log(`warn: key ${row.id} unrouted, removed`))
                   .catch(() => deps.log("warn: cpa_unrouted_key_left"));
+              }
               throw e;
             });
+          if (has?.plan_id !== w.planId)
+            await billing.bindPlan(scope, w.planId);
           if (has?.concurrency_limit !== w.concurrency)
             await billing.setConcurrency(scope, w.concurrency);
           if (bind) r.rebound += 1;
