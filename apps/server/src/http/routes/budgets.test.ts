@@ -753,25 +753,29 @@ forEachServerEngine(
           seen.push(k);
           return offered(k);
         };
-        const none = await json(await usageMe());
-        expect(none.models).toEqual([]);
-        expect(seen).toEqual([]);
-        await withDefault();
-        await m.keys.ensureKey(U2);
-        const key = await m.keys.getActiveKeyPlaintext(U2);
-        const body = await json(await usageMe());
-        expect(seen).toEqual([key]);
-        expect(accepts.gatewayMemberUsage(body)).toBe(true);
-        expect(body.models.map((x: { id: string }) => x.id)).toEqual(
-          await offered(key ?? ""),
-        );
-        expect(body.models[0]).toMatchObject({
-          name: body.models[0].id,
-          providerName: "Open CoWork",
-          providerId: OCW_DESKTOP_PROVIDER_ID,
-          upstreamModelId: body.models[0].id,
-          seriesId: body.models[0].id,
-        });
+        try {
+          const none = await json(await usageMe());
+          expect(none.models).toEqual([]);
+          expect(seen).toEqual([]);
+          await withDefault();
+          await m.keys.ensureKey(U2);
+          const key = await m.keys.getActiveKeyPlaintext(U2);
+          const body = await json(await usageMe());
+          expect(seen).toEqual([key]);
+          expect(accepts.gatewayMemberUsage(body)).toBe(true);
+          expect(body.models.map((x: { id: string }) => x.id)).toEqual(
+            await offered(key ?? ""),
+          );
+          expect(body.models[0]).toMatchObject({
+            name: body.models[0].id,
+            providerName: "Open CoWork",
+            providerId: OCW_DESKTOP_PROVIDER_ID,
+            upstreamModelId: body.models[0].id,
+            seriesId: body.models[0].id,
+          });
+        } finally {
+          m.offeredModels = offered;
+        }
       });
 
       test("models carry listed prices per 1M tokens", async () => {
@@ -808,7 +812,9 @@ forEachServerEngine(
       test("the model list throwing answers models: [] and warns", async () => {
         await withDefault();
         await models().keys.ensureKey(U2);
-        models().offeredModels = async () => {
+        const m = models();
+        const offered = m.offeredModels;
+        m.offeredModels = async () => {
           throw new Error("cpa down");
         };
         const lines: string[] = [];
@@ -820,12 +826,24 @@ forEachServerEngine(
           expect((await json(res)).models).toEqual([]);
         } finally {
           deps.log = log;
+          m.offeredModels = offered;
         }
         expect(lines).toContain("warn: member usage without the model list");
       });
 
       test("no usage answers zeros", async () => {
-        const res = await usageMe();
+        const lines: string[] = [];
+        const log = deps.log;
+        deps.log = (l) => lines.push(l);
+        let res: Response;
+        try {
+          res = await usageMe();
+        } finally {
+          deps.log = log;
+        }
+        expect(lines).not.toContain(
+          "warn: member usage without the model list",
+        );
         expect(res.status).toBe(200);
         const body = await json(res);
         expect(accepts.gatewayMemberUsage(body)).toBe(true);
@@ -845,10 +863,15 @@ forEachServerEngine(
         expect((await json(await usageMe("?days=1"))).usage.daily).toHaveLength(
           1,
         );
+        const saved = deps.models;
         deps.models = undefined;
-        const off = await usageMe();
-        expect(off.status).toBe(503);
-        expect(await json(off)).toEqual({ error: "models_not_configured" });
+        try {
+          const off = await usageMe();
+          expect(off.status).toBe(503);
+          expect(await json(off)).toEqual({ error: "models_not_configured" });
+        } finally {
+          deps.models = saved;
+        }
       });
     });
   },

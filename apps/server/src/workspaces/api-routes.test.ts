@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { mintGrant } from "../desktop/handoff.js";
@@ -74,7 +75,8 @@ forEachServerEngine(
 
     test("the member's own usage is reachable", async () => {
       const r = await den("GET", "/v1/gateway/usage/me", { bearer });
-      expect(await r.json()).not.toEqual({ error: "not_found" });
+      expect(r.status).toBe(200);
+      expect(accepts.gatewayMemberUsage(await r.json())).toBe(true);
     });
 
     test("unknown slug is 404", async () => {
