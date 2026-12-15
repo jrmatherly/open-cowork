@@ -126,14 +126,15 @@ test("deleteAll removes the CronJob with Foreground propagation and the Secret",
   expect(calls[0]?.args[5]).toBe("Foreground");
 });
 
-test("deleteJob passes propagationPolicy Background", async () => {
+test("deleteJob passes the propagation policy", async () => {
   const { api, calls } = fakeApi();
   await cluster(api).deleteJob("auto-x-m1");
+  await cluster(api).deleteJob("auto-x-m1", "Foreground");
   expect(calls[0]?.args[0]).toMatchObject({
     apiVersion: "batch/v1",
     kind: "Job",
   });
-  expect(calls[0]?.args[5]).toBe("Background");
+  expect(calls.map((c) => c.args[5])).toEqual(["Background", "Foreground"]);
 });
 
 test("listJobs selects by automation id; listManagedCronJobs by managed-by", async () => {

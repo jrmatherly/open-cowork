@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { V1Job } from "@kubernetes/client-node";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -8,7 +9,12 @@ import { type Principal, requireUser } from "../http/principal.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { automationsOn } from "./admin-routes.js";
 import { cronOf, scheduleOf } from "./member-schedule.js";
-import { detailOf, jobsByAutomation } from "./member-view.js";
+import {
+  detailOf,
+  jobsByAutomation,
+  type MemberRow,
+  runOf,
+} from "./member-view.js";
 import {
   type AutomationInput,
   issuesMessage,
@@ -20,6 +26,7 @@ import type { Actor } from "./service.js";
 const MIN_RUNTIME_MS = 60_000;
 const MAX_RUNTIME_MS = 7_200_000;
 const CREATE_DEADLINE_SECONDS = 900;
+const RESULT_SUMMARY_CHARS = 20_000;
 
 // The client's model and action shapes (automations.ts), parsed here: the contract package is a dev dependency.
 const Model = z.object({
@@ -111,6 +118,43 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     userId: caller(c),
     ip: clientIp(c, deps.config),
   });
+  /** D38: `fn` runs only while the caller has fewer live rows than the limit. */
+  const underLimit = <T>(
+    userId: string,
+    then: string,
+    fn: () => Promise<T>,
+  ) => {
+    const limit = deps.config.automations?.limitPerUser ?? 0;
+    // shortcut: a process-local lock, so two replicas could admit one automation over the limit; move to a session advisory lock if the server runs more than one replica.
+    return withUserLock(`automation-create:${userId}`, async () => {
+      // S13: archived and hidden rows do not count.
+      const live = (await on().service.listOwned(userId)).filter(
+        (a) => a.archived_at === null,
+      );
+      if (live.length >= limit)
+        throw new HttpError(
+          409,
+          "automation_limit",
+          `You have reached the limit of ${limit} automations. Archive one to ${then}.`,
+        );
+      return fn();
+    });
+  };
+  /** A run id is a Job name: found among the caller's own Jobs, then its row must be theirs and visible (D37, S13). */
+  const ownedRun = async (
+    c: Context<AppEnv>,
+  ): Promise<{ a: MemberRow; job: V1Job; jobs: V1Job[] }> => {
+    const { service, cluster } = on();
+    const userId = caller(c);
+    const name = c.req.param("id");
+    const all = await cluster.listOwnerJobs(userId);
+    const job = all.find((j) => j.metadata?.name === name);
+    const id = job?.metadata?.labels?.["open-cowork.dev/automation-id"];
+    if (job === undefined || id === undefined)
+      throw new HttpError(404, "not_found");
+    const a = await service.owned(id, userId);
+    return { a, job, jobs: jobsByAutomation(all).get(a.id) ?? [] };
+  };
   /** The caller's own row as the desktop's detail; after a write, a re-read. */
   const fresh = async (
     c: Context<AppEnv>,
@@ -154,23 +198,8 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       activeDeadlineSeconds: CREATE_DEADLINE_SECONDS,
       ownerUserId: userId,
     };
-    const limit = deps.config.automations?.limitPerUser ?? 0;
-    // shortcut: a process-local lock, so two replicas could admit one automation over the limit; move to a session advisory lock if the server runs more than one replica.
-    const created = await withUserLock(
-      `automation-create:${userId}`,
-      async () => {
-        // S13: archived and hidden rows do not count.
-        const live = (await service.listOwned(userId)).filter(
-          (a) => a.archived_at === null,
-        );
-        if (live.length >= limit)
-          throw new HttpError(
-            409,
-            "automation_limit",
-            `You have reached the limit of ${limit} automations. Archive one to create another.`,
-          );
-        return service.create(input, actor(c));
-      },
+    const created = await underLimit(userId, "create another", () =>
+      service.create(input, actor(c)),
     );
     return fresh(c, created.id, 201);
   });
@@ -225,7 +254,11 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.post("/v1/automations/:id/deactivate", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
-    if (a.archived_at !== null) await service.restore(a.id, actor(c));
+    // D38: a restored row counts toward the limit again.
+    if (a.archived_at !== null)
+      await underLimit(caller(c), "restore this one", () =>
+        service.restore(a.id, actor(c)),
+      );
     else await service.update(a.id, { enabled: false }, actor(c));
     return fresh(c, a.id);
   });
@@ -236,6 +269,78 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await service.owned(c.req.param("id"), caller(c));
     await service.archive(a.id, actor(c));
     return fresh(c, a.id);
+  });
+
+  app.post("/v1/automations/:id/run", ...guard, async (c) => {
+    const { service } = on();
+    const a = await service.owned(c.req.param("id"), caller(c));
+    // The body is optional (runAutomationNowSchema).
+    const body = await c.req.json().catch(() => null);
+    if (body?.executionTarget === "desktop")
+      throw refuse("Desktop automations aren't available on this server.");
+    const { job } = await service.runNow(a.id, actor(c), {
+      refuseArchived: true,
+    });
+    return c.json({ run: runOf(a, job) }, 202);
+  });
+
+  app.get("/v1/automations/:id/runs", ...guard, async (c) => {
+    const { service, cluster } = on();
+    const a = await service.owned(c.req.param("id"), caller(c));
+    // As service.history: not started first, then newest first.
+    const key = (r: { startedAt: number | null }) =>
+      r.startedAt ?? Number.MAX_SAFE_INTEGER;
+    const items = (await cluster.listJobs(a.id))
+      .map((j) => runOf(a, j))
+      .sort((x, y) => key(y) - key(x));
+    return c.json({ items, nextCursor: null });
+  });
+
+  app.get("/v1/automation-runs/:id", ...guard, async (c) => {
+    const { a, job, jobs } = await ownedRun(c);
+    // S10: the log tail; no log yet, or a Job gone since the list, gives null.
+    const log = await on()
+      .service.runLog(a.id, job.metadata?.name ?? "")
+      .catch((e: unknown) => {
+        // The log tail is an extra on the receipt: a failed read leaves it null.
+        if (!(e instanceof HttpError && e.status === 404))
+          deps.log(
+            `warn: automation run log ${e instanceof Error ? e.name : "error"}`,
+          );
+        return "";
+      });
+    // biome-ignore lint/style/noNonNullAssertion: owned() returns only rows detailOf can show.
+    const d = detailOf(a, jobs, deps.now())!;
+    return c.json({
+      run: {
+        ...runOf(a, job),
+        resultSummary: log.slice(-RESULT_SUMMARY_CHARS) || null,
+      },
+      automation: d.automation,
+      revision: d.revision,
+      events: [],
+    });
+  });
+
+  // S7: the fake removes the Job at once, so the answer is the Job as read before the delete.
+  app.post("/v1/automation-runs/:id/cancel", ...guard, async (c) => {
+    const { a, job } = await ownedRun(c);
+    const r = await on().service.cancelRun(
+      a.id,
+      job.metadata?.name ?? "",
+      actor(c),
+    );
+    const read = r.cancelled
+      ? {
+          ...r.job,
+          metadata: {
+            ...r.job.metadata,
+            deletionTimestamp:
+              r.job.metadata?.deletionTimestamp ?? new Date(deps.now()),
+          },
+        }
+      : r.job;
+    return c.json({ run: runOf(a, read) });
   });
 
   return app;

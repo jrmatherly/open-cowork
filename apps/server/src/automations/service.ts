@@ -71,6 +71,8 @@ const MANUAL = "cronjob.kubernetes.io/instantiate";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const notFound = () => new HttpError(404, "not_found");
+const archived = () =>
+  new HttpError(409, "automation_archived", "Restore this automation first.");
 
 const isUniqueViolation = (e: unknown) =>
   typeof e === "object" && e !== null && "code" in e && e.code === "23505";
@@ -234,12 +236,7 @@ export class AutomationService {
   ): Promise<AutomationView> {
     return withAutomationLock(id, async () => {
       const [a, archivedAt] = await this.#read(id);
-      if (opts.refuseArchived && archivedAt !== null)
-        throw new HttpError(
-          409,
-          "automation_archived",
-          "Restore this automation first.",
-        );
+      if (opts.refuseArchived && archivedAt !== null) throw archived();
       if (
         (patch.name !== undefined && patch.name !== a.name) ||
         (patch.ownerUserId !== undefined && patch.ownerUserId !== a.user_id)
@@ -372,27 +369,40 @@ export class AutomationService {
     });
   }
 
-  runNow(id: string, actor: Actor): Promise<{ jobName: string }> {
+  /** `refuseArchived` as in `update`. */
+  runNow(
+    id: string,
+    actor: Actor,
+    opts: { refuseArchived?: boolean } = {},
+  ): Promise<{ jobName: string; job: V1Job }> {
     const { cluster } = this.deps;
     return withAutomationLock(id, async () => {
-      const a = await this.row(id);
+      const [a, archivedAt] = await this.#read(id);
+      if (opts.refuseArchived && archivedAt !== null) throw archived();
       await this.#requireMember(a.user_id);
       if (a.status !== "ok")
-        throw new HttpError(409, "automation_not_runnable", undefined, {
-          status: a.status,
-        });
+        throw new HttpError(
+          409,
+          "automation_not_runnable",
+          "This automation is paused until its problem is fixed.",
+          { status: a.status },
+        );
       // The CronJob's Forbid does not cover manual Jobs.
       if (
         (await cluster.listJobs(id)).some(
           (j) => runView(j).status === "running",
         )
       )
-        throw new HttpError(409, "already_running");
+        throw new HttpError(
+          409,
+          "already_running",
+          "A run of this automation is still in progress.",
+        );
       await this.applyLocked(a, await this.#modelKey(a.user_id));
       const cj = await cluster.getCronJob(objectName(a));
       if (cj === null) throw notFound();
       const jobName = `${objectName(a)}-m${this.deps.now().toString(36)}`;
-      await cluster.createJob(manualJob(cj, jobName));
+      const job = await cluster.createJob(manualJob(cj, jobName));
       await this.#write(
         actor,
         "automation.run",
@@ -400,7 +410,35 @@ export class AutomationService {
         { jobName },
         async () => {},
       );
-      return { jobName };
+      return { jobName, job };
+    });
+  }
+
+  /** S7: deletes a running Job of this automation; a finished one is left alone. `job` is the Job as read before the delete. */
+  cancelRun(
+    id: string,
+    jobName: string,
+    actor: Actor,
+  ): Promise<{ job: V1Job; cancelled: boolean }> {
+    const { cluster } = this.deps;
+    return withAutomationLock(id, async () => {
+      await this.row(id);
+      const job = (await cluster.listJobs(id)).find(
+        (j) => j.metadata?.name === jobName,
+      );
+      if (job === undefined) throw notFound();
+      if (runView(job).status !== "running") return { job, cancelled: false };
+      // Already being deleted: a repeat cancel neither deletes nor audits again.
+      if (job.metadata?.deletionTimestamp) return { job, cancelled: true };
+      await cluster.deleteJob(jobName, "Foreground");
+      await this.#write(
+        actor,
+        "automation.run_cancel",
+        id,
+        { jobName },
+        async () => {},
+      );
+      return { job, cancelled: true };
     });
   }
 

@@ -70,9 +70,10 @@ export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.body(null, 204);
   });
 
-  app.post(`${BASE}/:id/run`, async (c) =>
-    c.json(await service().runNow(c.req.param("id"), actor(c)), 202),
-  );
+  app.post(`${BASE}/:id/run`, async (c) => {
+    const { jobName } = await service().runNow(c.req.param("id"), actor(c));
+    return c.json({ jobName }, 202);
+  });
 
   app.get(`${BASE}/:id/runs`, async (c) =>
     c.json({ runs: await service().history(c.req.param("id")) }),

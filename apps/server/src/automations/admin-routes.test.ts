@@ -153,7 +153,10 @@ forEachServerEngine(
       });
       const again = await s.call("POST", `${BASE}/${a.id}/run`, {});
       expect(again.status).toBe(409);
-      expect(await json(again)).toEqual({ error: "already_running" });
+      expect(await json(again)).toEqual({
+        error: "already_running",
+        message: "A run of this automation is still in progress.",
+      });
 
       const runs = await json(await s.call("GET", `${BASE}/${a.id}/runs`));
       expect(runs.runs).toEqual([
@@ -344,6 +347,7 @@ forEachServerEngine(
       expect(run.status).toBe(409);
       expect(await json(run)).toEqual({
         error: "automation_not_runnable",
+        message: "This automation is paused until its problem is fixed.",
         status: "suspended_no_key",
       });
     });

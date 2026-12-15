@@ -21,11 +21,15 @@ export interface AutomationCluster {
   deleteAll(name: string): Promise<void>;
   /** Names of every CronJob open-cowork manages in the namespace. */
   listManagedCronJobs(): Promise<string[]>;
-  createJob(j: V1Job): Promise<void>;
+  /** The Job as the API server stored it. */
+  createJob(j: V1Job): Promise<V1Job>;
   listJobs(automationId: string): Promise<V1Job[]>;
   /** Every Job of every automation `userId` owns: one list call. */
   listOwnerJobs(userId: string): Promise<V1Job[]>;
-  deleteJob(name: string): Promise<void>;
+  deleteJob(
+    name: string,
+    propagationPolicy?: "Background" | "Foreground",
+  ): Promise<void>;
   /** The last `maxBytes` of the Job pod's `opencode` log; empty when no container has started. */
   readLog(jobName: string, maxBytes: number): Promise<string>;
 }
@@ -129,7 +133,7 @@ export class KubeAutomationCluster implements AutomationCluster {
   }
 
   async createJob(j: V1Job) {
-    await this.#api.create(j as KubernetesObject);
+    return (await this.#api.create(j as KubernetesObject)) as V1Job;
   }
 
   listJobs(automationId: string) {
@@ -146,9 +150,12 @@ export class KubeAutomationCluster implements AutomationCluster {
     );
   }
 
-  async deleteJob(name: string) {
-    // batch/v1 orphans a Job's pods by default.
-    await this.#delete(JOB, name, "Background");
+  /** batch/v1 orphans a Job's pods by default; Foreground (a cancel) keeps the Job listed until its pod is gone. */
+  async deleteJob(
+    name: string,
+    propagationPolicy: "Background" | "Foreground" = "Background",
+  ) {
+    await this.#delete(JOB, name, propagationPolicy);
   }
 
   async readLog(jobName: string, maxBytes: number) {

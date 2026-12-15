@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { V1Job } from "@kubernetes/client-node";
 import {
   accepts,
   createCloudAutomationSchema,
@@ -7,6 +8,7 @@ import {
 import { testAutomationsConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
+import { HttpError } from "../http/errors.js";
 import {
   auditCount,
   createDesktopSessionRow,
@@ -173,6 +175,9 @@ forEachServerEngine(
         input({ schedule: "0 9 * * 1-5" }),
         admin,
       );
+      const hiddenJob =
+        s.cluster.runScheduled(objectName(await s.service.row(hidden.id)))
+          .metadata?.name ?? "";
       const body = await json(await s.get("/v1/automations", u1));
       expect(
         body.items.map((i: { automation: { id: string } }) => i.automation.id),
@@ -187,12 +192,18 @@ forEachServerEngine(
         ["POST", `/v1/automations/${hidden.id}/activate`],
         ["POST", `/v1/automations/${hidden.id}/deactivate`],
         ["DELETE", `/v1/automations/${hidden.id}`],
+        ["POST", `/v1/automations/${hidden.id}/run`, {}],
+        ["GET", `/v1/automations/${hidden.id}/runs`],
+        ["GET", `/v1/automation-runs/${hiddenJob}`],
+        ["POST", `/v1/automation-runs/${hiddenJob}/cancel`, {}],
       ] as const) {
         const r = await s.call(method, path, body);
         expect([method, path, r.status]).toEqual([method, path, 404]);
         expect(await json(r)).toEqual({ error: "not_found" });
       }
       expect((await s.row(hidden.id)).archived_at).toBeNull();
+      expect(s.cluster.jobs.has(hiddenJob)).toBe(true);
+      expect(s.cluster.ops.some((o) => o.startsWith("deleteJob"))).toBe(false);
     });
 
     test("get_returns_the_detail", async () => {
@@ -227,6 +238,10 @@ forEachServerEngine(
         ["POST", `/v1/automations/${id}/activate`],
         ["POST", `/v1/automations/${id}/deactivate`],
         ["DELETE", `/v1/automations/${id}`],
+        ["POST", `/v1/automations/${id}/run`, {}],
+        ["GET", `/v1/automations/${id}/runs`],
+        ["GET", "/v1/automation-runs/auto-x-m1"],
+        ["POST", "/v1/automation-runs/auto-x-m1/cancel", {}],
       ] as const) {
         const r = await s.call(method, path, body);
         expect([method, path, r.status]).toEqual([method, path, 503]);
@@ -665,6 +680,305 @@ forEachServerEngine(
         expect(await json(r)).toEqual({ error: "not_found" });
       }
       expect(await s.row(id)).toEqual(before);
+      expect(await auditCount(db)).toBe(audits);
+    });
+
+    test("restore_respects_the_limit", async () => {
+      const s = setup(true, 2);
+      const first = await createdId(s);
+      const second = await createdId(s);
+      await s.call("DELETE", `/v1/automations/${first}`);
+      await s.call("DELETE", `/v1/automations/${second}`);
+      await createdId(s);
+      const third = await createdId(s);
+      const r = await s.call("POST", `/v1/automations/${first}/deactivate`, {});
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "automation_limit",
+        message:
+          "You have reached the limit of 2 automations. Archive one to restore this one.",
+      });
+      expect((await s.row(first)).archived_at).not.toBeNull();
+      await s.call("DELETE", `/v1/automations/${third}`);
+      const ok = await s.call(
+        "POST",
+        `/v1/automations/${first}/deactivate`,
+        {},
+      );
+      expect(ok.status).toBe(200);
+      expect((await json(ok)).automation.state).toBe("inactive");
+    });
+
+    /** A member-created automation and the CronJob name its Jobs come from. */
+    const withCronJob = async (s: ReturnType<typeof setup>) => {
+      const id = await createdId(s);
+      return { id, name: objectName(await s.row(id)) };
+    };
+
+    const succeed = (job: V1Job) => {
+      const at = new Date(clock.now());
+      job.status = {
+        startTime: at,
+        completionTime: at,
+        conditions: [
+          { type: "Complete", status: "True", lastTransitionTime: at },
+        ],
+      };
+    };
+
+    test("run_now_returns_the_new_run", async () => {
+      const s = setup();
+      const { id } = await withCronJob(s);
+      const r = await s.call("POST", `/v1/automations/${id}/run`, {});
+      expect(r.status).toBe(202);
+      const body = await json(r);
+      expect(accepts.automationRun(body)).toBe(true);
+      expect(body.run).toMatchObject({
+        automationId: id,
+        trigger: "manual",
+        status: "running",
+      });
+      expect(s.cluster.jobs.has(body.run.id)).toBe(true);
+      expect(await lastAudit(db)).toMatchObject({
+        action: "automation.run",
+        actorSub: U1,
+        targetId: id,
+      });
+    });
+
+    test("run_now_refuses_the_desktop", async () => {
+      const s = setup();
+      const { id } = await withCronJob(s);
+      const r = await s.call("POST", `/v1/automations/${id}/run`, {
+        executionTarget: "desktop",
+      });
+      expect(r.status).toBe(400);
+      expect(await json(r)).toEqual({
+        error: "invalid_request",
+        message: "Desktop automations aren't available on this server.",
+      });
+      expect(s.cluster.jobs.size).toBe(0);
+    });
+
+    test("run_now_twice_is_409_with_a_message", async () => {
+      const s = setup();
+      const { id } = await withCronJob(s);
+      expect((await s.call("POST", `/v1/automations/${id}/run`)).status).toBe(
+        202,
+      );
+      const r = await s.call("POST", `/v1/automations/${id}/run`);
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "already_running",
+        message: "A run of this automation is still in progress.",
+      });
+      expect(s.cluster.jobs.size).toBe(1);
+    });
+
+    test("run_now_on_a_needs_attention_row_is_409_with_a_message", async () => {
+      const s = setup();
+      const { id } = await withCronJob(s);
+      await db.kysely
+        .updateTable("app.automations")
+        .set({ status: "suspended_no_key" })
+        .where("id", "=", id)
+        .execute();
+      const r = await s.call("POST", `/v1/automations/${id}/run`, {});
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "automation_not_runnable",
+        message: "This automation is paused until its problem is fixed.",
+        status: "suspended_no_key",
+      });
+      expect(s.cluster.jobs.size).toBe(0);
+    });
+
+    test("run_now_on_an_archived_row_is_409_automation_archived", async () => {
+      const s = setup();
+      const { id } = await withCronJob(s);
+      await s.call("DELETE", `/v1/automations/${id}`);
+      const r = await s.call("POST", `/v1/automations/${id}/run`, {});
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "automation_archived",
+        message: "Restore this automation first.",
+      });
+      expect(s.cluster.jobs.size).toBe(0);
+    });
+
+    test("runs_lists_newest_first", async () => {
+      const s = setup();
+      const { id, name } = await withCronJob(s);
+      succeed(s.cluster.runScheduled(name));
+      expect((await s.call("POST", `/v1/automations/${id}/run`)).status).toBe(
+        202,
+      );
+      const r = await s.get(`/v1/automations/${id}/runs?limit=100`, u1);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRunList(body)).toBe(true);
+      expect(
+        body.items.map((i: { status: string; trigger: string }) => [
+          i.status,
+          i.trigger,
+        ]),
+      ).toEqual([
+        ["running", "manual"],
+        ["succeeded", "scheduled"],
+      ]);
+    });
+
+    test("receipt_carries_the_log_tail", async () => {
+      const s = setup();
+      const { id, name } = await withCronJob(s);
+      const job = s.cluster.runScheduled(name);
+      succeed(job);
+      const jobName = job.metadata?.name ?? "";
+      const log = `${"a".repeat(10_000)}${"b".repeat(20_000)}`;
+      s.cluster.logs.set(jobName, log);
+      const r = await s.get(`/v1/automation-runs/${jobName}`, u1);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRunReceipt(body)).toBe(true);
+      expect(body.run.id).toBe(jobName);
+      expect(body.run.resultSummary).toBe(log.slice(-20_000));
+      expect(body.automation.id).toBe(id);
+      expect(body.events).toEqual([]);
+
+      s.cluster.logs.delete(jobName);
+      const empty = await json(
+        await s.get(`/v1/automation-runs/${jobName}`, u1),
+      );
+      expect(accepts.automationRunReceipt(empty)).toBe(true);
+      expect(empty.run.resultSummary).toBeNull();
+
+      // The Job went between the owner list and the log read.
+      vi.spyOn(s.service, "runLog").mockRejectedValueOnce(
+        new HttpError(404, "not_found"),
+      );
+      const gone = await json(
+        await s.get(`/v1/automation-runs/${jobName}`, u1),
+      );
+      expect(accepts.automationRunReceipt(gone)).toBe(true);
+      expect(gone.run.resultSummary).toBeNull();
+    });
+
+    test("cancel_deletes_a_running_job_with_foreground_propagation", async () => {
+      const s = setup();
+      const { id, name } = await withCronJob(s);
+      const jobName = s.cluster.runScheduled(name).metadata?.name ?? "";
+      const r = await s.call(
+        "POST",
+        `/v1/automation-runs/${jobName}/cancel`,
+        {},
+      );
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRun(body)).toBe(true);
+      expect(body.run).toMatchObject({
+        id: jobName,
+        status: "cancelled",
+        error: { code: "cancelled" },
+      });
+      expect(typeof body.run.finishedAt).toBe("number");
+      expect(s.cluster.ops.at(-1)).toBe(`deleteJob ${jobName} Foreground`);
+      expect(s.cluster.jobs.has(jobName)).toBe(false);
+      expect(await lastAudit(db)).toMatchObject({
+        action: "automation.run_cancel",
+        actorSub: U1,
+        targetId: id,
+      });
+    });
+
+    test("a_repeat_cancel_of_a_job_being_deleted_does_nothing_again", async () => {
+      const s = setup();
+      const { name } = await withCronJob(s);
+      const job = s.cluster.runScheduled(name);
+      const jobName = job.metadata?.name ?? "";
+      const at = new Date("2026-12-15T09:05:00Z");
+      // The pod is still stopping after an earlier cancel.
+      (s.cluster.jobs.get(jobName) as V1Job).metadata = {
+        ...s.cluster.jobs.get(jobName)?.metadata,
+        deletionTimestamp: at,
+      };
+      const ops = s.cluster.ops.length;
+      const audits = await auditCount(db);
+      const r = await s.call(
+        "POST",
+        `/v1/automation-runs/${jobName}/cancel`,
+        {},
+      );
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(body.run).toMatchObject({
+        status: "cancelled",
+        finishedAt: at.getTime(),
+      });
+      expect(s.cluster.ops.length).toBe(ops);
+      expect(await auditCount(db)).toBe(audits);
+    });
+
+    test("a_failed_log_read_leaves_the_receipt_without_a_summary", async () => {
+      const s = setup();
+      const { name } = await withCronJob(s);
+      const jobName = s.cluster.runScheduled(name).metadata?.name ?? "";
+      vi.spyOn(s.service, "runLog").mockRejectedValueOnce(new Error("boom"));
+      const r = await s.get(`/v1/automation-runs/${jobName}`, u1);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRunReceipt(body)).toBe(true);
+      expect(body.run.resultSummary).toBeNull();
+    });
+
+    test("cancel_of_a_finished_run_changes_nothing", async () => {
+      const s = setup();
+      const { name } = await withCronJob(s);
+      const job = s.cluster.runScheduled(name);
+      succeed(job);
+      const jobName = job.metadata?.name ?? "";
+      const audits = await auditCount(db);
+      const r = await s.call(
+        "POST",
+        `/v1/automation-runs/${jobName}/cancel`,
+        {},
+      );
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRun(body)).toBe(true);
+      expect(body.run.status).toBe("succeeded");
+      expect(s.cluster.ops.some((o) => o.startsWith("deleteJob"))).toBe(false);
+      expect(s.cluster.jobs.has(jobName)).toBe(true);
+      expect(await auditCount(db)).toBe(audits);
+    });
+
+    test("another_users_run_is_404", async () => {
+      const s = setup();
+      const { id, name } = await withCronJob(s);
+      const jobName = s.cluster.runScheduled(name).metadata?.name ?? "";
+      const audits = await auditCount(db);
+      for (const [method, path, bearer] of [
+        ["GET", `/v1/automation-runs/${jobName}`, u2],
+        ["POST", `/v1/automation-runs/${jobName}/cancel`, u2],
+        ["POST", `/v1/automations/${id}/run`, u2],
+        ["GET", `/v1/automations/${id}/runs`, u2],
+        ["GET", "/v1/automation-runs/no-such-job", u1],
+        ["POST", "/v1/automation-runs/no-such-job/cancel", u1],
+      ] as const) {
+        const r = await s.call(
+          method,
+          path,
+          method === "POST" ? {} : undefined,
+          bearer,
+        );
+        expect([method, path, r.status]).toEqual([method, path, 404]);
+        expect(await json(r)).toEqual({ error: "not_found" });
+      }
+      expect([...s.cluster.jobs.keys()]).toEqual([jobName]);
+      expect(
+        s.cluster.ops.some(
+          (o) => o.startsWith("deleteJob") || o.startsWith("createJob"),
+        ),
+      ).toBe(false);
       expect(await auditCount(db)).toBe(audits);
     });
   },

@@ -60,6 +60,7 @@ export class FakeAutomationCluster implements AutomationCluster {
   async createJob(j: V1Job) {
     this.ops.push(`createJob ${nameOf(j)}`);
     this.jobs.set(nameOf(j), structuredClone(j));
+    return structuredClone(j);
   }
 
   async listJobs(automationId: string) {
@@ -77,8 +78,11 @@ export class FakeAutomationCluster implements AutomationCluster {
     );
   }
 
-  async deleteJob(name: string) {
-    this.ops.push(`deleteJob ${name}`);
+  async deleteJob(
+    name: string,
+    propagationPolicy: "Background" | "Foreground" = "Background",
+  ) {
+    this.ops.push(`deleteJob ${name} ${propagationPolicy}`);
     this.jobs.delete(name);
   }
 

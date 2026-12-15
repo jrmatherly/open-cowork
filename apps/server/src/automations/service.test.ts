@@ -341,7 +341,11 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
       });
       expect(toErrorBody(err)).toEqual([
         409,
-        { error: "automation_not_runnable", status },
+        {
+          error: "automation_not_runnable",
+          message: "This automation is paused until its problem is fixed.",
+          status,
+        },
       ]);
       expect(keys.ensureKeyCalls).toBe(0);
     }
@@ -550,7 +554,10 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     const tokenId = (await rowOf(id)).mcp_token_id ?? "";
     cluster.ops = [];
     await svc.remove(id, admin);
-    expect(cluster.ops).toEqual([`deleteJob ${manual}`, `deleteAll ${name}`]);
+    expect(cluster.ops).toEqual([
+      `deleteJob ${manual} Background`,
+      `deleteAll ${name}`,
+    ]);
     expect(
       cluster.secrets.size + cluster.cronJobs.size + cluster.jobs.size,
     ).toBe(0);
