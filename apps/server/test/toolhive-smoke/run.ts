@@ -394,6 +394,16 @@ try {
     return true;
   });
 
+  await check("server_instructions", async () => {
+    const { r, body } = await new Session(AGENT, "t-allow").init();
+    const text = (body?.result as { instructions?: string } | undefined)
+      ?.instructions;
+    if (r.status !== 200) return `initialize ${r.status}`;
+    if (!text?.includes("get_skill") || !text.includes("search_capabilities"))
+      return `instructions ${JSON.stringify(text)}`;
+    return true;
+  });
+
   await check("connections_tools_path", async () => {
     const s = await opened(TOOLS, "t-allow");
     const names = await s.toolNames();

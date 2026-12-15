@@ -289,6 +289,11 @@ spec:
           - id: l
             tool: 0-openwork-helper.list_skills
             arguments: {}
+    instructions:
+      mode: append
+      value: |
+        Your organization's tools are listed on this server by name. Use search_capabilities to find one, then call it by its listed name. execute_capability does not run tools.
+        Organization skills are instructions your administrator published. Call list_skills to see them, and get_skill with {"name": "<capability>"} to read one in full before you follow it.
   incomingAuth:
     type: oidc
     oidcConfigRef:
