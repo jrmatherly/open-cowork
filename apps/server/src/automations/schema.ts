@@ -119,6 +119,10 @@ function validZone(tz: string): boolean {
   }
 }
 
+export const MAX_PROMPT_CHARS = 16_000;
+/** A member-facing name (the desktop's `name`), stored as `title`. */
+export const Title = z.string().trim().min(1).max(120);
+
 export const AutomationInput = z.strictObject({
   name: z
     .string()
@@ -134,11 +138,12 @@ export const AutomationInput = z.strictObject({
     .string()
     .refine(validZone, { message: "timeZone must be a time zone name" })
     .default(DEFAULT_TIME_ZONE),
-  prompt: z.string().min(1).max(16_000),
+  prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
   model: z.string().min(1),
   enabled: z.boolean(),
   activeDeadlineSeconds: z.int().min(60).max(MAX_ACTIVE_DEADLINE_SECONDS),
   ownerUserId: z.string().min(1),
+  title: Title.optional(),
 });
 export type AutomationInput = z.infer<typeof AutomationInput>;
 

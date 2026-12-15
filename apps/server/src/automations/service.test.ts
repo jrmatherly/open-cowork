@@ -1,5 +1,5 @@
 import type { V1Job, V1JobCondition } from "@kubernetes/client-node";
-import { hashToken } from "@open-cowork/core";
+import { hashToken, listAudit } from "@open-cowork/core";
 import { testAutomationsConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { HttpError, toErrorBody } from "../http/errors.js";
@@ -103,6 +103,11 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     const r = await rowOf(id);
     return `auto-${r.id.slice(0, 8)}-${r.name}`;
   };
+
+  const auditsOf = async (action: string, id: string) =>
+    (await listAudit(db, { limit: 200, action })).filter(
+      (r) => r.targetId === id,
+    ).length;
 
   const tokenCount = async () =>
     (await db.kysely.selectFrom("app.mcp_tokens").select("id").execute())
@@ -423,6 +428,37 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
         code: "not_found",
       });
     expect((await svc.listOwned(U1)).map((r) => r.id)).toEqual([id]);
+  });
+
+  test("archive suspends and restore clears archived_at; each is a no-op when repeated", async () => {
+    const { id } = await svc.create(input({ title: "Daily digest" }), admin);
+    expect((await rowOf(id)).title).toBe("Daily digest");
+    const name = await nameOf(id);
+    await svc.archive(id, admin);
+    await svc.archive(id, admin);
+    let row = await rowOf(id);
+    expect(row.archived_at).toBeInstanceOf(Date);
+    expect(row.enabled).toBe(false);
+    expect(cluster.cronJobs.get(name)?.spec?.suspend).toBe(true);
+    expect(cluster.secrets.has(name)).toBe(true);
+    expect(await auditsOf("automation.archive", id)).toBe(1);
+    await svc.restore(id, admin);
+    await svc.restore(id, admin);
+    row = await rowOf(id);
+    expect(row.archived_at).toBeNull();
+    expect(row.enabled).toBe(false);
+    expect(await auditsOf("automation.restore", id)).toBe(1);
+  });
+
+  test("an_admin_enable_unarchives", async () => {
+    const { id } = await svc.create(input(), admin);
+    await svc.archive(id, admin);
+    await svc.update(id, { prompt: "Still archived" }, admin);
+    expect((await rowOf(id)).archived_at).not.toBeNull();
+    await svc.update(id, { enabled: true }, admin);
+    const row = await rowOf(id);
+    expect(row.archived_at).toBeNull();
+    expect(row.enabled).toBe(true);
   });
 
   test("history and runLog answer 404 for an unknown automation", async () => {

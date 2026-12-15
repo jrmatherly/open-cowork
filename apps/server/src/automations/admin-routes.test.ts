@@ -83,7 +83,7 @@ forEachServerEngine(
         body?: unknown,
         cookie = admin,
       ) => request(app, method, path, { host: ADMIN, cookie, body });
-      return { app, call, cluster, p5 };
+      return { app, call, cluster, p5, service };
     }
 
     async function created(s: ReturnType<typeof setup>, over = {}) {
@@ -173,6 +173,17 @@ forEachServerEngine(
       expect(await lastAuditOf(db, "automation.remove")).toMatchObject({
         targetId: a.id,
       });
+      expect((await s.call("GET", `${BASE}/${a.id}`)).status).toBe(404);
+    });
+
+    test("the_portal_still_deletes", async () => {
+      const s = setup();
+      const a = await created(s);
+      await s.service.archive(a.id, { userId: U1 });
+      const cronJob = `auto-${a.id.slice(0, 8)}-${a.name}`;
+      expect(s.cluster.cronJobs.has(cronJob)).toBe(true);
+      expect((await s.call("DELETE", `${BASE}/${a.id}`)).status).toBe(204);
+      expect(s.cluster.cronJobs.has(cronJob)).toBe(false);
       expect((await s.call("GET", `${BASE}/${a.id}`)).status).toBe(404);
     });
 

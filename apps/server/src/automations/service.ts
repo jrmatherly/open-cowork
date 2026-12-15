@@ -203,6 +203,7 @@ export class AutomationService {
             .insertInto("app.automations")
             .values({
               ...a,
+              title: v.title ?? null,
               org_id: config.org.id,
               cronjob_name: objectName(a),
               created_by: actor.userId,
@@ -224,13 +225,21 @@ export class AutomationService {
   }
 
   /** `name` and `ownerUserId` never change: a new name moves `objectName`, and a new owner would leave the old owner's tokens live. */
+  /** `refuseArchived` (member routes, S6): 409 automation_archived, checked under the lock so an archive cannot slip in between. */
   update(
     id: string,
     patch: Partial<AutomationInput>,
     actor: Actor,
+    opts: { refuseArchived?: boolean } = {},
   ): Promise<AutomationView> {
     return withAutomationLock(id, async () => {
-      const a = await this.row(id);
+      const [a, archivedAt] = await this.#read(id);
+      if (opts.refuseArchived && archivedAt !== null)
+        throw new HttpError(
+          409,
+          "automation_archived",
+          "Restore this automation first.",
+        );
       if (
         (patch.name !== undefined && patch.name !== a.name) ||
         (patch.ownerUserId !== undefined && patch.ownerUserId !== a.user_id)
@@ -263,6 +272,9 @@ export class AutomationService {
               enabled: v.enabled,
               active_deadline_seconds: v.activeDeadlineSeconds,
               updated_at: new Date(this.deps.now()),
+              ...(v.title !== undefined ? { title: v.title } : {}),
+              // An enabled row is never archived (S6).
+              ...(v.enabled ? { archived_at: null } : {}),
               // Member, key and an offered model are checked above, so a new model resumes at once.
               ...(a.status === "invalid_model" && v.model !== a.model
                 ? { status: "ok" as const, status_reason: null }
@@ -273,6 +285,49 @@ export class AutomationService {
       );
       await this.applyLocked(a, modelKey);
       return this.get(id);
+    });
+  }
+
+  /** S6: suspends the CronJob and keeps the row, its Secret and its Jobs. A no-op when already archived. */
+  archive(id: string, actor: Actor): Promise<void> {
+    return withAutomationLock(id, async () => {
+      const [a, archivedAt] = await this.#read(id);
+      if (archivedAt !== null) return;
+      const now = new Date(this.deps.now());
+      await this.#write(
+        actor,
+        "automation.archive",
+        id,
+        { name: a.name },
+        (trx) =>
+          trx
+            .updateTable("app.automations")
+            .set({ archived_at: now, enabled: false, updated_at: now })
+            .where("id", "=", id)
+            .execute(),
+      );
+      // No model key: a disabled row needs only its CronJob suspended.
+      await this.applyLocked(a, null);
+    });
+  }
+
+  /** S6: clears `archived_at`; the row stays disabled. A no-op when not archived. */
+  restore(id: string, actor: Actor): Promise<void> {
+    return withAutomationLock(id, async () => {
+      const [a, archivedAt] = await this.#read(id);
+      if (archivedAt === null) return;
+      await this.#write(
+        actor,
+        "automation.restore",
+        id,
+        { name: a.name },
+        (trx) =>
+          trx
+            .updateTable("app.automations")
+            .set({ archived_at: null, updated_at: new Date(this.deps.now()) })
+            .where("id", "=", id)
+            .execute(),
+      );
     });
   }
 
@@ -424,10 +479,15 @@ export class AutomationService {
   }
 
   async row(id: string): Promise<AutomationRow> {
+    return (await this.#read(id))[0];
+  }
+
+  /** The row and its `archived_at`, in one read. */
+  async #read(id: string): Promise<[AutomationRow, Date | null]> {
     if (!UUID.test(id)) throw notFound();
-    const r = await this.#select(id).executeTakeFirst();
+    const r = await this.#select(id).select("archived_at").executeTakeFirst();
     if (r === undefined) throw notFound();
-    return toRow(r);
+    return [toRow(r), r.archived_at];
   }
 
   async get(id: string): Promise<AutomationDetail> {

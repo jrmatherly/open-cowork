@@ -1,8 +1,103 @@
+import { randomUUID } from "node:crypto";
 import { type Context, Hono } from "hono";
+import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { clientIp } from "../http/client-ip.js";
+import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import { withUserLock } from "../workspaces/lock.js";
 import { automationsOn } from "./admin-routes.js";
+import { cronOf, scheduleOf } from "./member-schedule.js";
 import { detailOf, jobsByAutomation } from "./member-view.js";
+import {
+  type AutomationInput,
+  issuesMessage,
+  MAX_PROMPT_CHARS,
+  Title,
+} from "./schema.js";
+import type { Actor } from "./service.js";
+
+const MIN_RUNTIME_MS = 60_000;
+const MAX_RUNTIME_MS = 7_200_000;
+const CREATE_DEADLINE_SECONDS = 900;
+
+// The client's model and action shapes (automations.ts), parsed here: the contract package is a dev dependency.
+const Model = z.object({
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+  variant: z.string().nullable().optional(),
+});
+const Agent = z.strictObject({
+  kind: z.literal("agent"),
+  instructions: z.string(),
+  model: Model,
+});
+const Create = z.strictObject({
+  name: Title,
+  schedule: z.unknown(),
+  action: z.unknown(),
+});
+const Patch = z
+  .strictObject({
+    maximumRuntimeMs: z.int().optional(),
+    name: Title.optional(),
+    instructions: z.string().optional(),
+    schedule: z.unknown().optional(),
+    model: Model.optional(),
+    action: z.unknown().optional(),
+    executionTarget: z.enum(["desktop", "cloud"]).optional(),
+    workspaceId: z.string().nullable().optional(),
+  })
+  .refine((b) => Object.keys(b).length > 0, {
+    message: "At least one behavior-changing field is required",
+  });
+
+const refuse = (message: string) =>
+  new HttpError(400, "invalid_request", message);
+
+/** The `name` slug for a member's title: always matches AutomationInput's name pattern. */
+export function memberName(title: string, suffix: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 31)
+    .replace(/-+$/, "");
+  return `${slug || "automation"}-${suffix}`;
+}
+
+/** An agent action's instructions and model as our prompt and model string. */
+function agentOf(action: unknown): { prompt: string; model: string } {
+  if ((action as { kind?: unknown } | null)?.kind === "saved_script")
+    throw refuse("Saved-script automations aren't available on this server.");
+  const r = Agent.safeParse(action);
+  if (!r.success) throw refuse(issuesMessage(r.error, "action."));
+  return {
+    prompt: instructionsOf(r.data.instructions),
+    model: modelOf(r.data.model),
+  };
+}
+
+function instructionsOf(text: string): string {
+  if (text.length > MAX_PROMPT_CHARS)
+    throw refuse("Instructions can be at most 16,000 characters.");
+  // A blank prompt would hide the row from its owner (S13).
+  if (text.trim() === "") throw refuse("Instructions can't be empty.");
+  return text;
+}
+
+// S9: the editor forces the cloud default model when it believes the runner is headless.
+function modelOf(m: z.infer<typeof Model>): string {
+  if (m.providerId === "openwork-cloud")
+    throw refuse("Pick a model for this automation.");
+  return `${m.providerId}/${m.modelId}`;
+}
+
+function scheduleFields(schedule: unknown) {
+  const s = cronOf(schedule);
+  if (!s.ok) throw refuse(s.message);
+  return { schedule: s.cron, timeZone: s.timeZone };
+}
 
 /** The desktop's Automations page (D37): each route answers only for the caller's own rows. */
 export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -12,6 +107,22 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const on = () => deps.automations!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+  const actor = (c: Context<AppEnv>): Actor => ({
+    userId: caller(c),
+    ip: clientIp(c, deps.config),
+  });
+  /** The caller's own row as the desktop's detail; after a write, a re-read. */
+  const fresh = async (
+    c: Context<AppEnv>,
+    id: string,
+    status: 200 | 201 = 200,
+  ) => {
+    const a = await on().service.owned(id, caller(c));
+    return c.json(
+      detailOf(a, await on().cluster.listJobs(a.id), deps.now()),
+      status,
+    );
+  };
 
   app.get("/v1/automations", ...guard, async (c) => {
     const { service, cluster } = on();
@@ -28,10 +139,103 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ items, nextCursor: null });
   });
 
-  app.get("/v1/automations/:id", ...guard, async (c) => {
-    const { service, cluster } = on();
+  app.get("/v1/automations/:id", ...guard, (c) => fresh(c, c.req.param("id")));
+
+  app.post("/v1/cloud-automations", ...guard, async (c) => {
+    const { service } = on();
+    const body = await readBody(c, Create);
+    const userId = caller(c);
+    const input: AutomationInput = {
+      name: memberName(body.name, randomUUID().slice(0, 6)),
+      title: body.name,
+      ...scheduleFields(body.schedule),
+      ...agentOf(body.action),
+      enabled: true,
+      activeDeadlineSeconds: CREATE_DEADLINE_SECONDS,
+      ownerUserId: userId,
+    };
+    const limit = deps.config.automations?.limitPerUser ?? 0;
+    // shortcut: a process-local lock, so two replicas could admit one automation over the limit; move to a session advisory lock if the server runs more than one replica.
+    const created = await withUserLock(
+      `automation-create:${userId}`,
+      async () => {
+        // S13: archived and hidden rows do not count.
+        const live = (await service.listOwned(userId)).filter(
+          (a) => a.archived_at === null,
+        );
+        if (live.length >= limit)
+          throw new HttpError(
+            409,
+            "automation_limit",
+            `You have reached the limit of ${limit} automations. Archive one to create another.`,
+          );
+        return service.create(input, actor(c));
+      },
+    );
+    return fresh(c, created.id, 201);
+  });
+
+  app.patch("/v1/automations/:id", ...guard, async (c) => {
+    const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
-    return c.json(detailOf(a, await cluster.listJobs(a.id), deps.now()));
+    const body = await readBody(c, Patch);
+    if (
+      body.executionTarget === "desktop" ||
+      typeof body.workspaceId === "string"
+    )
+      throw refuse("Desktop automations aren't available on this server.");
+    const patch: Partial<AutomationInput> = {};
+    if (body.name !== undefined) patch.title = body.name;
+    if (body.instructions !== undefined)
+      patch.prompt = instructionsOf(body.instructions);
+    if (body.model !== undefined) patch.model = modelOf(body.model);
+    if (body.action !== undefined) Object.assign(patch, agentOf(body.action));
+    if (body.schedule !== undefined) {
+      const next = scheduleFields(body.schedule);
+      // The editor sends the stored schedule back on every save; keep an admin's equivalent cron (`1-5`) as written.
+      const stored = cronOf(scheduleOf(a.cron, a.tz));
+      if (
+        !stored.ok ||
+        stored.cron !== next.schedule ||
+        stored.timeZone !== next.timeZone
+      )
+        Object.assign(patch, next);
+    }
+    if (body.maximumRuntimeMs !== undefined) {
+      if (body.maximumRuntimeMs < MIN_RUNTIME_MS)
+        throw refuse("The runtime limit must be at least 60 seconds.");
+      if (body.maximumRuntimeMs > MAX_RUNTIME_MS)
+        throw refuse("The runtime limit can be at most 120 minutes.");
+      patch.activeDeadlineSeconds = Math.ceil(body.maximumRuntimeMs / 1000);
+    }
+    await service.update(a.id, patch, actor(c), { refuseArchived: true });
+    return fresh(c, a.id);
+  });
+
+  app.post("/v1/automations/:id/activate", ...guard, async (c) => {
+    const { service } = on();
+    const a = await service.owned(c.req.param("id"), caller(c));
+    await service.update(a.id, { enabled: true }, actor(c), {
+      refuseArchived: true,
+    });
+    return fresh(c, a.id);
+  });
+
+  // S6: the desktop's Restore calls deactivate.
+  app.post("/v1/automations/:id/deactivate", ...guard, async (c) => {
+    const { service } = on();
+    const a = await service.owned(c.req.param("id"), caller(c));
+    if (a.archived_at !== null) await service.restore(a.id, actor(c));
+    else await service.update(a.id, { enabled: false }, actor(c));
+    return fresh(c, a.id);
+  });
+
+  // S6: a member's delete archives; only the portal removes a row.
+  app.delete("/v1/automations/:id", ...guard, async (c) => {
+    const { service } = on();
+    const a = await service.owned(c.req.param("id"), caller(c));
+    await service.archive(a.id, actor(c));
+    return fresh(c, a.id);
   });
 
   return app;

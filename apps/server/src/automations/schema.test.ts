@@ -166,6 +166,16 @@ describe("validateAutomation", () => {
     );
   });
 
+  test("title is optional, trimmed, and 1 to 120 characters", () => {
+    expect(ok({})).toBe(true);
+    expect(
+      validateAutomation(base({ title: "  Morning brief " }), offered),
+    ).toMatchObject({ ok: true, value: { title: "Morning brief" } });
+    for (const title of ["", "   ", "x".repeat(121)])
+      expect(ok({ title }), title).toBe(false);
+    expect(ok({ title: "x".repeat(120) })).toBe(true);
+  });
+
   test("rejects a non-object and unknown keys", () => {
     expect(validateAutomation(null, offered).ok).toBe(false);
     expect(ok({ extra: 1 })).toBe(false);
