@@ -197,6 +197,8 @@ const g = (o: Partial<Grant>): Grant => ({
 });
 const FIXTURE: Grant[] = [
   g({ id: "a-allow" }),
+  // Lists `resource-stub_show_app` for t-allow, so S6 tests `_meta` and not the grant.
+  g({ id: "c-stub", backend: "resource-stub", actions: ["read"] }),
   g({
     id: "b-auto",
     effect: "forbid",
@@ -479,6 +481,142 @@ try {
       ? true
       : `search_capabilities ${se.r.status} ${se.r.text.slice(0, 200)}`;
   });
+
+  // --- The resources spike (Phase B Task 2). FIXTURE is live here; S3 adds the skill permit, S1/S4/S5 run under it. ---
+
+  const readUri = async (s: Session, uri: string, meta?: unknown) => {
+    const { r } = await s.call("resources/read", {
+      uri,
+      ...(meta === undefined ? {} : { _meta: meta }),
+    });
+    const body = r.text.trim() === "" ? null : parse(r);
+    const result = body?.result as
+      | { contents?: { uri: string; text: string }[]; _meta?: unknown }
+      | undefined;
+    console.log(`  resources/read ${uri}: ${r.status} ${r.text.slice(0, 300)}`);
+    return { status: r.status, result };
+  };
+
+  const recordResourceLists = async (policy: string) => {
+    for (const t of ["t-allow", "t-deny"]) {
+      const { r } = await (await opened(AGENT, t)).call("resources/list");
+      console.log(
+        `RECORD resources_list_shape ${policy} ${t}: ${r.status} ${r.text.slice(0, 800)}`,
+      );
+    }
+  };
+
+  await check("resource_read_default_denied", async () => {
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "skill://index.json",
+    );
+    return got.result?.contents === undefined
+      ? true
+      : `served under FIXTURE: ${JSON.stringify(got.result)}`;
+  });
+
+  // S6. Asserts what 0.79.1 does: vMCP lists the tool but drops its `_meta`. See docs/superpowers/results/phase-b/vmcp-spike.md.
+  await check("tool_meta_dropped", async () => {
+    const { body } = await (await opened(AGENT, "t-allow")).call("tools/list");
+    const tools =
+      (body?.result as { tools?: { name: string; _meta?: unknown }[] })
+        ?.tools ?? [];
+    const show = tools.find((t) => t.name === "resource-stub_show_app");
+    console.log(`  resource-stub_show_app: ${JSON.stringify(show)}`);
+    if (show === undefined)
+      return `not listed: ${tools.map((t) => t.name).join(",")}`;
+    return show._meta === undefined
+      ? true
+      : `_meta now passes through: ${JSON.stringify(show._meta)}`;
+  });
+
+  // Record only.
+  {
+    const s = await opened(AGENT, "t-allow");
+    const ex = await s.call("tools/call", {
+      name: "execute_capability",
+      arguments: { name: "yardstick:x", arguments: {} },
+    });
+    const res = ex.body?.result as
+      | { content?: unknown; structuredContent?: unknown }
+      | undefined;
+    console.log(
+      `RECORD composite_text_shape content=${JSON.stringify(res?.content)}`,
+    );
+    console.log(
+      `RECORD composite_text_shape structuredContent=${JSON.stringify(res?.structuredContent)}`,
+    );
+    const se = await s.call("tools/call", {
+      name: "search_capabilities",
+      arguments: { query: "x" },
+    });
+    console.log(
+      `RECORD composite_text_shape search content=${JSON.stringify((se.body?.result as { content?: unknown } | undefined)?.content)}`,
+    );
+    await recordResourceLists("FIXTURE");
+  }
+
+  const SKILL_PERMIT =
+    '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };';
+  await check("resource_permit_by_uri_pattern", async () => {
+    const applied = await applyAndWait([
+      ...compilePolicy(FIXTURE).policies,
+      SKILL_PERMIT,
+    ]);
+    if (applied !== true) return applied;
+    const s = await opened(AGENT, "t-allow");
+    const skill = await readUri(s, "skill://index.json");
+    const ui = await readUri(s, "ui://stub/app.html");
+    if (skill.result?.contents === undefined)
+      return `skill read ${skill.status}`;
+    return ui.result?.contents === undefined
+      ? true
+      : `ui:// served: ${JSON.stringify(ui.result)}`;
+  });
+
+  await check("resources_pass_through", async () => {
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "skill://index.json",
+    );
+    const c = got.result?.contents?.[0];
+    return got.status === 200 &&
+      c?.uri === "skill://index.json" &&
+      c.text === "STUB:skill://index.json"
+      ? true
+      : `${got.status} ${JSON.stringify(got.result)}`;
+  });
+
+  await check("read_meta_tolerated", async () => {
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "skill://index.json",
+      { "io.openwork/skills": { known: {} } },
+    );
+    console.log(`  backend saw _meta: ${JSON.stringify(got.result?._meta)}`);
+    return got.status === 200 && got.result?.contents !== undefined
+      ? true
+      : `${got.status} ${JSON.stringify(got.result)}`;
+  });
+
+  await check("excluded_backend_resources_readable", async () => {
+    const s = await opened(AGENT, "t-allow");
+    const got = await readUri(s, "skill://hidden-stub/SKILL.md");
+    const names = await s.toolNames();
+    if (names.some((n) => n.startsWith("resource-stub-hidden_")))
+      return `hidden tools listed: ${names.join(",")}`;
+    return got.status === 200 &&
+      got.result?.contents?.[0]?.text === "STUB:skill://hidden-stub/SKILL.md"
+      ? true
+      : `${got.status} ${JSON.stringify(got.result)}`;
+  });
+
+  await recordResourceLists("skill permit");
+
+  await check("restore_fixture", () =>
+    applyAndWait(compilePolicy(FIXTURE).policies),
+  );
 
   await check("helper_hidden", async () => {
     const s = await opened(AGENT, "t-allow");

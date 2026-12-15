@@ -25,7 +25,8 @@ pnpm turbo run build --filter=@open-cowork/server
 kubectl create configmap smoke-helper -n smoke \
   --from-file=apps/server/dist/mcp/helper-rpc.js --from-file="$here/helper-entry.mjs"
 kubectl create configmap smoke-stubs -n smoke \
-  --from-file="$here/stub-introspect.mjs" --from-file="$here/echo.mjs"
+  --from-file="$here/stub-introspect.mjs" --from-file="$here/echo.mjs" \
+  --from-file="$here/resource-stub.mjs"
 kubectl wait --for=condition=Available deploy --all -n toolhive-system --timeout=300s
 kubectl apply -f "$here/manifests.yaml"
 # The operator creates the vMCP and yardstick Deployments after the CRs exist.

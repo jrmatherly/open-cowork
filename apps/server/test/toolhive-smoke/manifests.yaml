@@ -1,6 +1,6 @@
 # ToolHive policy and route smoke test (P4 Task 14). Namespace `smoke` must exist,
 # with ConfigMaps `smoke-helper` (helper-rpc.js, helper-entry.mjs) and
-# `smoke-stubs` (stub-introspect.mjs, echo.mjs); see README.md.
+# `smoke-stubs` (stub-introspect.mjs, echo.mjs, resource-stub.mjs); see README.md.
 apiVersion: v1
 kind: Secret
 metadata: { name: mcp-introspection, namespace: smoke }
@@ -77,6 +77,54 @@ spec:
   selector: { app: echo }
   ports: [{ port: 8080, targetPort: 8080 }]
 ---
+# The resources spike's backends (Phase B Task 2): one visible, one behind excludeAll.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: resource-stub, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: resource-stub } }
+  template:
+    metadata: { labels: { app: resource-stub } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/resource-stub.mjs]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: resource-stub, namespace: smoke }
+spec:
+  selector: { app: resource-stub }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: resource-stub-hidden, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: resource-stub-hidden } }
+  template:
+    metadata: { labels: { app: resource-stub-hidden } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/resource-stub.mjs]
+          env: [{ name: STUB_EXTRA_URI, value: "skill://hidden-stub/SKILL.md" }]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: resource-stub-hidden, namespace: smoke }
+spec:
+  selector: { app: resource-stub-hidden }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPGroup
 metadata: { name: tools, namespace: smoke }
@@ -100,6 +148,24 @@ spec:
   groupRef: { name: tools }
   transport: streamable-http
   remoteUrl: http://smoke-helper.smoke.svc.cluster.local:8081/mcp/helper
+  allowPrivateEndpoint: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: resource-stub, namespace: smoke }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://resource-stub.smoke.svc.cluster.local:8082/mcp
+  allowPrivateEndpoint: true
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServerEntry
+metadata: { name: resource-stub-hidden, namespace: smoke }
+spec:
+  groupRef: { name: tools }
+  transport: streamable-http
+  remoteUrl: http://resource-stub-hidden.smoke.svc.cluster.local:8082/mcp
   allowPrivateEndpoint: true
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
@@ -141,6 +207,7 @@ spec:
       conflictResolutionConfig: { prefixFormat: "{workload}_" }
       tools:
         - { workload: openwork-helper, excludeAll: true }
+        - { workload: resource-stub-hidden, excludeAll: true }
     compositeTools:
       - name: search_capabilities
         description: Search the tools your organization granted you.
