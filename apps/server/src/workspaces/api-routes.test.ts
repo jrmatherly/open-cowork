@@ -84,6 +84,8 @@ forEachServerEngine(
       for (const [method, path] of [
         ["POST", "/v1/mcp/token"],
         ["GET", "/v1/org"],
+        ["POST", "/v1/mcp-connections"],
+        ["POST", "/v1/plugins"],
         ["GET", "/v1/llm-providers/lpr_ocw_llms/connect"],
         ["GET", "/v1/mcp-connections/github/connect/start"],
         ["POST", "/v1/mcp-connections/github/disconnect-my-account"],

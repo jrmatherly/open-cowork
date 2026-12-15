@@ -152,7 +152,6 @@ const UNSERVED = new Set([
   "POST /v1/personal-agents/:p/standing-chat/stop",
   "GET /v1/personal-agents/:p/tools",
   "GET /v1/plugins",
-  "POST /v1/plugins",
   "GET /v1/plugins/:p/access",
   "POST /v1/plugins/:p/access",
   "DELETE /v1/plugins/:p/access/:p",

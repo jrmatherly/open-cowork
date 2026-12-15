@@ -377,8 +377,13 @@ forEachServerEngine(
       expect(body.canShare).toBe(false);
     });
 
-    // The desktop's device reporter stops retrying only on 404 with error feature_disabled.
+    // The desktop shows these messages; its device reporter also stops retrying only on 404 feature_disabled.
     test.each([
+      [
+        "POST",
+        "/v1/plugins",
+        "Connectors, skills and plugins are managed in the admin portal.",
+      ],
       [
         "PUT",
         "/v1/remote-devices/this-computer",

@@ -122,6 +122,15 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     }),
   );
 
+  // An admin's "Add connector" (and skill or plugin create) posts here; members post to /v1/mcp-connections.
+  app.post("/v1/plugins", user, () => {
+    throw new HttpError(
+      404,
+      "feature_disabled",
+      "Connectors, skills and plugins are managed in the admin portal.",
+    );
+  });
+
   // The desktop's device reporter stops retrying only on 404 feature_disabled.
   app.get("/v1/remote-devices", user, (c) => c.json({ devices: [] }));
   app.put("/v1/remote-devices/this-computer", user, () => {
