@@ -22,7 +22,7 @@ Infrastructure lives in a separate GitOps repo, `home-cluster`. It is deployed b
 Each rule names what enforces it. A rule that is only written down is a candidate for enforcement. `guard.sh` and `settings.json` bind Claude Code sessions only; other agents have no such hook and keep those rules by hand.
 
 1. **Clean room.** Never open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or clone of it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`) at tag `v0.18.79` (the desktop release in use; earlier copies were taken at `cd51d80`, identical there), its public docs, and the copied parsers in `packages/contract`. If you have seen `ee/` code, say so and don't write the matching server code. *Enforced by: `.claude/hooks/guard.sh`, plus the repo-rules test against `ee/` references in code.*
-2. **No licence workarounds.** We don't run, patch or reimplement OpenWork EE/Den, and we never bypass licence or plan checks.
+2. **No licence workarounds.** We don't run, patch or copy OpenWork EE/Den code, and we never bypass licence, plan or enterprise-activation checks. We build the org side of the MIT client's contract (spec D25).
 3. **AI-OS-MultiUser is read-only.** We copy MIT files from it with a header and a `NOTICE` row; we never edit it or run its scripts. *Enforced by: the `settings.json` deny rule, `guard.sh`, and the repo-rules NOTICE test.*
 4. **Secrets.** Agents never run `op read`, `op inject`, `op run`, `op item get` or `op document get`. Never print a token, key or secret value. Steps marked **Jason runs** belong to the owner. *Enforced by: `settings.json` deny rules and `guard.sh`.*
 5. **This repo is public; planning stays local.**
@@ -39,7 +39,7 @@ Each rule names what enforces it. A rule that is only written down is a candidat
 These files are only on the owner's machine and don't exist in a fresh clone:
 
 - `docs/superpowers/HANDOFF.md`: read it first.
-- `docs/superpowers/specs/2026-12-07-open-cowork-platform-design.md`: the authoritative design, with decisions D1–D22.
+- `docs/superpowers/specs/2026-12-07-open-cowork-platform-design.md`: the authoritative design, with decisions D1–D29.
 - `docs/superpowers/plans/2026-12-07-00-roadmap.md`: landing order P0–P8, re-review gates G1–G10, and the Consistency ledger (who produces and who consumes each interface).
 - `research/`: the evidence behind the spec. The spec wins over research.
 
