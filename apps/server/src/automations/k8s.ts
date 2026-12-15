@@ -1,4 +1,5 @@
 import {
+  ApiException,
   type CoreV1Api,
   type KubeConfig,
   type KubernetesObject,
@@ -32,6 +33,24 @@ export interface AutomationCluster {
   ): Promise<void>;
   /** The last `maxBytes` of the Job pod's `opencode` log; empty when no container has started. */
   readLog(jobName: string, maxBytes: number): Promise<string>;
+  /**
+   * Reads first, then creates and tolerates 409: quota admission runs before AlreadyExists.
+   * A 403 whose body says "exceeded quota" is thrown as `ClaimQuotaExceeded`; any other error passes through.
+   */
+  createClaim(claim: object): Promise<void>;
+  /** NotFound is fine. Claims are never listed: the Role has no list on them. */
+  deleteClaim(name: string): Promise<void>;
+  /** NotFound is fine. */
+  deleteSecret(name: string): Promise<void>;
+  /** Every turn Job in the namespace: one list call. A Job being deleted Foreground stays listed until its pod is gone. */
+  listTurnJobs(): Promise<V1Job[]>;
+}
+
+/** The storage quota refused a new claim. */
+export class ClaimQuotaExceeded extends Error {
+  constructor() {
+    super("the storage quota refused the claim");
+  }
 }
 
 export type AutomationObjectApi = ObjectApi & Pick<KubernetesObjectApi, "list">;
@@ -43,6 +62,7 @@ const MANAGER = "open-cowork";
 const CRONJOB = { apiVersion: "batch/v1", kind: "CronJob" };
 const JOB = { apiVersion: "batch/v1", kind: "Job" };
 const SECRET = { apiVersion: "v1", kind: "Secret" };
+const CLAIM = { apiVersion: "v1", kind: "PersistentVolumeClaim" };
 
 /** The last `n` bytes of `s`. */
 export function tailBytes(s: string, n: number): string {
@@ -189,6 +209,39 @@ export class KubeAutomationCluster implements AutomationCluster {
       ),
     );
     return tailBytes(log ?? "", maxBytes);
+  }
+
+  async createClaim(claim: object) {
+    if (
+      (await unless(
+        404,
+        this.#api.read(claim as Parameters<ObjectApi["read"]>[0]),
+      )) !== null
+    )
+      return;
+    try {
+      await unless(409, this.#api.create(claim as KubernetesObject));
+    } catch (e) {
+      if (
+        e instanceof ApiException &&
+        e.code === 403 &&
+        JSON.stringify(e.body).includes("exceeded quota")
+      )
+        throw new ClaimQuotaExceeded();
+      throw e;
+    }
+  }
+
+  async deleteClaim(name: string) {
+    await this.#delete(CLAIM, name);
+  }
+
+  async deleteSecret(name: string) {
+    await this.#delete(SECRET, name);
+  }
+
+  listTurnJobs() {
+    return this.#list<V1Job>(JOB, "open-cowork.dev/turn-id");
   }
 }
 

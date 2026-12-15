@@ -1,7 +1,11 @@
 // Vitest-free, like testing/models.ts.
 import { randomUUID } from "node:crypto";
 import type { V1CronJob, V1Job, V1Secret } from "@kubernetes/client-node";
-import { type AutomationCluster, tailBytes } from "../automations/k8s.js";
+import {
+  type AutomationCluster,
+  ClaimQuotaExceeded,
+  tailBytes,
+} from "../automations/k8s.js";
 import { ownerLabel } from "../automations/render.js";
 
 const nameOf = (o: { metadata?: { name?: string } }) => o.metadata?.name ?? "";
@@ -15,6 +19,9 @@ export class FakeAutomationCluster implements AutomationCluster {
   jobs = new Map<string, V1Job>();
   /** Log text by Job name. */
   logs = new Map<string, string>();
+  claims = new Map<string, object>();
+  /** When set, creating a new claim past this many rejects with `ClaimQuotaExceeded`. */
+  claimQuota?: number;
   ops: string[] = [];
   #runs = 0;
 
@@ -88,6 +95,33 @@ export class FakeAutomationCluster implements AutomationCluster {
 
   async readLog(jobName: string, maxBytes: number) {
     return tailBytes(this.logs.get(jobName) ?? "", maxBytes);
+  }
+
+  async createClaim(claim: object) {
+    const name = nameOf(claim);
+    this.ops.push(`createClaim ${name}`);
+    if (this.claims.has(name)) return;
+    if (this.claimQuota !== undefined && this.claims.size >= this.claimQuota)
+      throw new ClaimQuotaExceeded();
+    this.claims.set(name, structuredClone(claim));
+  }
+
+  async deleteClaim(name: string) {
+    this.ops.push(`deleteClaim ${name}`);
+    this.claims.delete(name);
+  }
+
+  async deleteSecret(name: string) {
+    this.ops.push(`deleteSecret ${name}`);
+    this.secrets.delete(name);
+  }
+
+  async listTurnJobs() {
+    return structuredClone(
+      [...this.jobs.values()].filter(
+        (j) => j.metadata?.labels?.["open-cowork.dev/turn-id"] !== undefined,
+      ),
+    );
   }
 
   /** What the CronJob controller does on a schedule: a Job it owns, with the template's labels and annotations. */

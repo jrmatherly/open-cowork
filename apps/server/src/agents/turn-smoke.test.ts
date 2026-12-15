@@ -1,0 +1,224 @@
+// Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.5.1 binary.
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { json } from "node:stream/consumers";
+import { promisify } from "node:util";
+import type { Config } from "@open-cowork/core";
+import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
+import { parseTurnOutput } from "./turn-output.js";
+import {
+  renderTurnJob,
+  renderTurnSecret,
+  type TurnInput,
+} from "./turn-render.js";
+
+const BIN = process.env.OPENCODE_BIN;
+const PORT = 10444; // the workload port renderOpencodeConfig puts on publicUrl's host
+
+type Msg = { role: string; content: unknown };
+type Seen = { system: string; tools: string[]; messages: Msg[] };
+
+const textOf = (m: Msg) =>
+  typeof m.content === "string"
+    ? m.content
+    : ((m.content as { text?: string }[] | null) ?? [])
+        .map((p) => p.text ?? "")
+        .join("");
+
+const seen: Seen[] = [];
+let stub: Server;
+let dir: string;
+
+/** An OpenAI-compatible stream: "make a routine" gets a propose_routine call, a tool result gets "Sent.". */
+function startStub() {
+  stub = createServer(async (req, res) => {
+    const body = (await json(req).catch(() => null)) as {
+      messages?: Msg[];
+      tools?: { function?: { name?: string } }[];
+    } | null;
+    if (req.method !== "POST" || req.url !== "/llm/v1/chat/completions") {
+      res.writeHead(404).end();
+      return;
+    }
+    const messages = body?.messages ?? [];
+    const tools = (body?.tools ?? []).flatMap((t) => t.function?.name ?? []);
+    seen.push({
+      system: messages
+        .filter((m) => m.role === "system")
+        .map(textOf)
+        .join("\n"),
+      tools,
+      messages,
+    });
+    const last = messages.filter((m) => m.role === "user").at(-1);
+    const target = tools.find((t) => t.endsWith("propose_routine"));
+    const toolResult = messages.some((m) => m.role === "tool");
+    const delta =
+      !toolResult && target && last && textOf(last).includes("make a routine")
+        ? {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_1",
+                type: "function",
+                function: {
+                  name: target,
+                  arguments: JSON.stringify({
+                    name: "Morning digest",
+                    instructions: "Summarise my inbox.",
+                    schedule: {
+                      kind: "daily",
+                      timezone: "UTC",
+                      hour: 9,
+                      minute: 0,
+                    },
+                  }),
+                },
+              },
+            ],
+          }
+        : { role: "assistant", content: toolResult ? "Sent." : "Hello." };
+    const chunk = (o: object) =>
+      `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m1", ...o })}\n\n`;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(chunk({ choices: [{ index: 0, delta, finish_reason: null }] }));
+    res.write(
+      chunk({
+        choices: [
+          {
+            index: 0,
+            delta: {},
+            finish_reason: "tool_calls" in delta ? "tool_calls" : "stop",
+          },
+        ],
+      }),
+    );
+    res.write(
+      chunk({
+        choices: [],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
+    );
+    res.end("data: [DONE]\n\n");
+  });
+  return new Promise<void>((ok) => stub.listen(PORT, "127.0.0.1", ok));
+}
+
+const config: Config = {
+  ...testConfig,
+  publicUrl: "http://127.0.0.1:8080",
+  automations: testAutomationsConfig,
+};
+
+const input = (message: string): TurnInput => ({
+  agent: {
+    id: "0f1e2d3c-4b5a-4968-8776-655443322110",
+    name: "Inbox helper",
+    brief: "Keep my inbox tidy.",
+  },
+  routines: [],
+  turnId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  message,
+  model: "m1",
+});
+
+/** One turn as the pod runs it, with the tools-server pieces left out. */
+async function runTurn(message: string) {
+  const i = input(message);
+  const secret = renderTurnSecret(i, config, "stub", "stub-token");
+  const data = (k: string) =>
+    Buffer.from(secret.data?.[k] ?? "", "base64").toString();
+  const oc = JSON.parse(data("OPENCODE_CONFIG_CONTENT"));
+  delete oc.mcp;
+  delete oc.websearch;
+  oc.plugins = [{ package: join(dir, "agent") }];
+  const c = renderTurnJob(i, config).spec?.template.spec?.containers[0];
+  const args = (c?.args ?? []).map((a) =>
+    a
+      .replace("$(OCW_TITLE)", data("OCW_TITLE"))
+      .replace("$(OCW_PROMPT)", data("OCW_PROMPT")),
+  );
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "",
+    ...Object.fromEntries((c?.env ?? []).map((e) => [e.name, e.value ?? ""])),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(oc),
+    TOKEN: "stub",
+    COWORK_MCP_TOKEN: "stub-token",
+    OPENCODE_DB: join(dir, "state", "opencode.db"),
+    HOME: join(dir, "home"),
+    XDG_CONFIG_HOME: join(dir, "xdg", "config"),
+    XDG_DATA_HOME: join(dir, "xdg", "data"),
+    XDG_CACHE_HOME: join(dir, "xdg", "cache"),
+    XDG_STATE_HOME: join(dir, "xdg", "state"),
+  };
+  const { stdout } = await promisify(execFile)(BIN as string, args, {
+    env,
+    cwd: join(dir, "work"),
+    timeout: 60_000,
+  });
+  const lines = stdout.split("\n").flatMap((l) => {
+    try {
+      return [JSON.parse(l)];
+    } catch {
+      return [];
+    }
+  });
+  return { lines, stdout };
+}
+
+beforeAll(async () => {
+  if (!BIN) return;
+  dir = await mkdtemp(join(tmpdir(), "turn-smoke-"));
+  for (const d of ["agent", "state", "home", "work"])
+    await mkdir(join(dir, d), { recursive: true });
+  await writeFile(join(dir, "agent", "server.js"), AGENT_PLUGIN_JS);
+  await startStub();
+});
+
+afterAll(async () => {
+  if (!BIN) return;
+  await new Promise((ok) => stub.close(ok));
+  await rm(dir, { recursive: true, force: true });
+});
+
+test.skipIf(!BIN)(
+  "a turn proposes a routine through the plugin and the next turn continues the session",
+  async () => {
+    const { lines: first, stdout } = await runTurn("please make a routine");
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.system.startsWith('You are "')).toBe(true);
+    for (const t of AGENT_TOOLS) expect(seen[0]?.tools).toContain(t);
+    const call = first.find((l) => l.type === "tool_use");
+    expect(call?.part?.tool).toBe("agent_propose_routine");
+    expect(call?.part?.state?.status).toBe("completed");
+    expect(
+      first.some((l) => l.type === "text" && l.part?.text === "Sent."),
+    ).toBe(true);
+    // Task 3's parser on real 2.5.1 output.
+    const out = parseTurnOutput(stdout);
+    expect(out.reply).toBe("Sent.");
+    expect(out.error).toBeNull();
+    expect(out.calls).toEqual([
+      expect.objectContaining({
+        tool: "agent_propose_routine",
+        input: expect.objectContaining({ name: "Morning digest" }),
+      }),
+    ]);
+
+    await runTurn("again");
+    expect(seen).toHaveLength(3);
+    expect(
+      seen[2]?.messages.some(
+        (m) => m.role === "user" && textOf(m).includes("please make a routine"),
+      ),
+    ).toBe(true);
+  },
+  120_000,
+);

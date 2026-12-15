@@ -78,8 +78,8 @@ exit 0
 export const WORKSPACE_CONTAINER = "workspace";
 
 // home-cluster contract (P7 Task 3 Step 3a): the dedicated workspace disk.
-const WORKSPACE_NODE = { "open-cowork.dev/workspace-node": "true" };
-const WORKSPACE_STORAGE_CLASS = "local-path-workspaces";
+export const WORKSPACE_NODE = { "open-cowork.dev/workspace-node": "true" };
+export const WORKSPACE_STORAGE_CLASS = "local-path-workspaces";
 
 /** The first 10 hex characters of sha256(userId): the user's name in every workspace object. */
 export function slugFor(userId: string): string {

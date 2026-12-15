@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { V1CronJob, V1Secret } from "@kubernetes/client-node";
+import type {
+  V1CronJob,
+  V1PodTemplateSpec,
+  V1Secret,
+} from "@kubernetes/client-node";
 import { type Config, renderRemoteConfig } from "@open-cowork/core";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
 import {
@@ -19,7 +23,7 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 export const objectName = (a: AutomationRow) =>
   `auto-${a.id.slice(0, 8)}-${a.name}`;
 
-function automationsOf(config: Config) {
+export function automationsOf(config: Config) {
   if (config.automations === undefined)
     throw new Error("automations are not configured");
   return config.automations;
@@ -40,7 +44,7 @@ const GITIGNORE =
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
 const WEBSEARCH_KEY = "open-cowork.dev/websearch-server-js";
-const OPENCODE_CONFIG_DIR = "/data/.config/opencode";
+export const OPENCODE_CONFIG_DIR = "/data/.config/opencode";
 
 const metadataOf = (a: AutomationRow, config: Config) => ({
   name: objectName(a),
@@ -48,10 +52,22 @@ const metadataOf = (a: AutomationRow, config: Config) => ({
   labels: labelsOf(a),
 });
 
-/** The OpenCode config for one run. It holds no secret: the key and token come from the pod env. */
-export function renderOpencodeConfig(a: AutomationRow, config: Config): string {
+/**
+ * The OpenCode config for one run. It holds no secret: the key and token come from the pod env.
+ * `extra.plugins` are appended to the web-search plugin; `extra.agent` becomes the `agent` key.
+ */
+export function renderOpencodeConfig(
+  a: Pick<AutomationRow, "model">,
+  config: Config,
+  extra: { plugins?: object[]; agent?: Record<string, unknown> } = {},
+): string {
   const origin = workloadOrigin(config.publicUrl);
   const mcpUrl = MCP_TOOLS_URL(origin);
+  const websearch = websearchConfig({
+    dir: `${OPENCODE_CONFIG_DIR}/websearch`,
+    mcpUrl,
+    token: { env: "COWORK_MCP_TOKEN" },
+  });
   return JSON.stringify({
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
@@ -66,13 +82,11 @@ export function renderOpencodeConfig(a: AutomationRow, config: Config): string {
       tools: { url: mcpUrl, token: "{env:COWORK_MCP_TOKEN}" },
     }),
     // A configured provider never fails over to a built-in one, so no policy is needed here.
-    ...websearchConfig({
-      dir: `${OPENCODE_CONFIG_DIR}/websearch`,
-      mcpUrl,
-      token: { env: "COWORK_MCP_TOKEN" },
-    }),
+    ...websearch,
+    plugins: [...websearch.plugins, ...(extra.plugins ?? [])],
     // `run` rejects every ask, and reading /data or /tmp from /work asks.
     permission: { external_directory: "allow" },
+    ...(extra.agent && { agent: extra.agent }),
   });
 }
 
@@ -82,16 +96,23 @@ export function renderSecret(
   modelKey: string,
   mcpToken: string,
 ): V1Secret {
-  const values: Record<string, string> = {
+  return opaqueSecret(metadataOf(a, config), {
     OPENCODE_CONFIG_CONTENT: renderOpencodeConfig(a, config),
     OCW_PROMPT: a.prompt,
     TOKEN: modelKey,
     COWORK_MCP_TOKEN: mcpToken,
-  };
+  });
+}
+
+/** A Secret whose `data` is `values`, base64-encoded. */
+export function opaqueSecret(
+  metadata: V1Secret["metadata"],
+  values: Record<string, string>,
+): V1Secret {
   return {
     apiVersion: "v1",
     kind: "Secret",
-    metadata: metadataOf(a, config),
+    metadata,
     type: "Opaque",
     data: Object.fromEntries(
       Object.entries(values).map(([k, v]) => [
@@ -123,102 +144,111 @@ export function renderCronJob(a: AutomationRow, config: Config): V1CronJob {
           backoffLimit: 0,
           activeDeadlineSeconds: a.active_deadline_seconds,
           // No ttlSecondsAfterFinished: it would delete Jobs before history reads them.
-          template: {
-            metadata: {
-              labels,
-              annotations: {
-                [GITIGNORE_KEY]: GITIGNORE,
-                [WEBSEARCH_KEY]: WEBSEARCH_PLUGIN_JS,
-              },
-            },
-            spec: {
-              runtimeClassName: "gvisor",
-              restartPolicy: "Never",
-              automountServiceAccountToken: false,
-              enableServiceLinks: false,
-              securityContext: {
-                runAsNonRoot: true,
-                runAsUser: 1000,
-                runAsGroup: 1000,
-                fsGroup: 1000,
-                seccompProfile: { type: "RuntimeDefault" },
-              },
-              containers: [
-                {
-                  name: CONTAINER,
-                  image: automationsOf(config).image,
-                  workingDir: "/work",
-                  // `--` keeps a prompt starting with `-` from being read as a flag.
-                  args: ["run", "--print-logs", "--", "$(OCW_PROMPT)"],
-                  env: [
-                    { name: "HOME", value: "/data" },
-                    { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
-                    { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
-                    // A file the run writes under /work never becomes config.
-                    { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
-                    // 2.x rejects `--log-level WARN` and 1.x `--log-level warn`; this env works on both.
-                    { name: "OPENCODE_LOG_LEVEL", value: "WARN" },
-                    { name: "OPENCODE_DISABLE_FILEWATCHER", value: "1" },
-                  ],
-                  // OPENCODE_CONFIG_CONTENT, OCW_PROMPT, TOKEN and COWORK_MCP_TOKEN.
-                  envFrom: [{ secretRef: { name: objectName(a) } }],
-                  securityContext: {
-                    readOnlyRootFilesystem: true,
-                    allowPrivilegeEscalation: false,
-                    capabilities: { drop: ["ALL"] },
-                  },
-                  // gVisor adds 32Mi per pod, so every container sets a memory limit.
-                  // OpenCode peaks near 630Mi (gVisor reads ~590Mi); three runs at 640Mi + 32Mi fit the 2Gi quota.
-                  resources: {
-                    requests: { cpu: "250m", memory: "640Mi" },
-                    limits: { memory: "1Gi" },
-                  },
-                  volumeMounts: [
-                    { name: "data", mountPath: "/data" },
-                    { name: "work", mountPath: "/work" },
-                    { name: "tmp", mountPath: "/tmp" },
-                    { name: "config", mountPath: "/data/.config" },
-                    {
-                      name: "opencode-config",
-                      mountPath: OPENCODE_CONFIG_DIR,
-                      readOnly: true,
-                    },
-                  ],
-                },
-              ],
-              volumes: [
-                { name: "data", emptyDir: { sizeLimit: "2Gi" } },
-                { name: "work", emptyDir: { sizeLimit: "1Gi" } },
-                { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
-                // Without it the runtime makes /data/.config root-owned for the mount below,
-                // and tools a prompt runs could not write ~/.config.
-                { name: "config", emptyDir: { sizeLimit: "256Mi" } },
-                // OpenCode skips its per-run plugin npm install only when its config
-                // folder is unwritable, and crashes unless .gitignore is already there.
-                {
-                  name: "opencode-config",
-                  downwardAPI: {
-                    items: [
-                      {
-                        path: ".gitignore",
-                        fieldRef: {
-                          fieldPath: `metadata.annotations['${GITIGNORE_KEY}']`,
-                        },
-                      },
-                      {
-                        path: "websearch/server.js",
-                        fieldRef: {
-                          fieldPath: `metadata.annotations['${WEBSEARCH_KEY}']`,
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
+          template: podTemplate(labels, objectName(a), config),
         },
       },
+    },
+  };
+}
+
+/** The run pod C1's CronJob template has always used; a turn Job starts from it. */
+export function podTemplate(
+  labels: Record<string, string>,
+  secretName: string,
+  config: Config,
+): V1PodTemplateSpec {
+  return {
+    metadata: {
+      labels,
+      annotations: {
+        [GITIGNORE_KEY]: GITIGNORE,
+        [WEBSEARCH_KEY]: WEBSEARCH_PLUGIN_JS,
+      },
+    },
+    spec: {
+      runtimeClassName: "gvisor",
+      restartPolicy: "Never",
+      automountServiceAccountToken: false,
+      enableServiceLinks: false,
+      securityContext: {
+        runAsNonRoot: true,
+        runAsUser: 1000,
+        runAsGroup: 1000,
+        fsGroup: 1000,
+        seccompProfile: { type: "RuntimeDefault" },
+      },
+      containers: [
+        {
+          name: CONTAINER,
+          image: automationsOf(config).image,
+          workingDir: "/work",
+          // `--` keeps a prompt starting with `-` from being read as a flag.
+          args: ["run", "--print-logs", "--", "$(OCW_PROMPT)"],
+          env: [
+            { name: "HOME", value: "/data" },
+            { name: "OPENCODE_DISABLE_MODELS_FETCH", value: "1" },
+            { name: "OPENCODE_DISABLE_AUTOUPDATE", value: "1" },
+            // A file the run writes under /work never becomes config.
+            { name: "OPENCODE_DISABLE_PROJECT_CONFIG", value: "1" },
+            // 2.x rejects `--log-level WARN` and 1.x `--log-level warn`; this env works on both.
+            { name: "OPENCODE_LOG_LEVEL", value: "WARN" },
+            { name: "OPENCODE_DISABLE_FILEWATCHER", value: "1" },
+          ],
+          // OPENCODE_CONFIG_CONTENT, OCW_PROMPT, TOKEN and COWORK_MCP_TOKEN.
+          envFrom: [{ secretRef: { name: secretName } }],
+          securityContext: {
+            readOnlyRootFilesystem: true,
+            allowPrivilegeEscalation: false,
+            capabilities: { drop: ["ALL"] },
+          },
+          // gVisor adds 32Mi per pod, so every container sets a memory limit.
+          // OpenCode peaks near 630Mi (gVisor reads ~590Mi); three runs at 640Mi + 32Mi fit the 2Gi quota.
+          resources: {
+            requests: { cpu: "250m", memory: "640Mi" },
+            limits: { memory: "1Gi" },
+          },
+          volumeMounts: [
+            { name: "data", mountPath: "/data" },
+            { name: "work", mountPath: "/work" },
+            { name: "tmp", mountPath: "/tmp" },
+            { name: "config", mountPath: "/data/.config" },
+            {
+              name: "opencode-config",
+              mountPath: OPENCODE_CONFIG_DIR,
+              readOnly: true,
+            },
+          ],
+        },
+      ],
+      volumes: [
+        { name: "data", emptyDir: { sizeLimit: "2Gi" } },
+        { name: "work", emptyDir: { sizeLimit: "1Gi" } },
+        { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
+        // Without it the runtime makes /data/.config root-owned for the mount below,
+        // and tools a prompt runs could not write ~/.config.
+        { name: "config", emptyDir: { sizeLimit: "256Mi" } },
+        // OpenCode skips its per-run plugin npm install only when its config
+        // folder is unwritable, and crashes unless .gitignore is already there.
+        {
+          name: "opencode-config",
+          downwardAPI: {
+            items: [
+              {
+                path: ".gitignore",
+                fieldRef: {
+                  fieldPath: `metadata.annotations['${GITIGNORE_KEY}']`,
+                },
+              },
+              {
+                path: "websearch/server.js",
+                fieldRef: {
+                  fieldPath: `metadata.annotations['${WEBSEARCH_KEY}']`,
+                },
+              },
+            ],
+          },
+        },
+      ],
     },
   };
 }

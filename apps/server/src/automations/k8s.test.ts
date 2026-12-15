@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { FakeAutomationCluster } from "../testing/fake-cluster.js";
 import {
   type AutomationObjectApi,
+  ClaimQuotaExceeded,
   KubeAutomationCluster,
   type PodLogApi,
 } from "./k8s.js";
@@ -277,5 +278,126 @@ test("the fake keeps a CronJob's uid and deletes only the Jobs it owns", async (
   await fake.deleteAll(name);
   expect((await fake.listJobs(ID)).map((j) => j.metadata?.name)).toEqual([
     "stray",
+  ]);
+});
+
+const CLAIM = {
+  apiVersion: "v1",
+  kind: "PersistentVolumeClaim",
+  metadata: { name: "agt-a", namespace: "automations" },
+};
+const refused = (message: string) =>
+  new ApiException(
+    403,
+    "Unsuccessful HTTP Request",
+    { kind: "Status", code: 403, message },
+    {},
+  );
+
+test("createClaim reads, then creates only when absent", async () => {
+  const absent = fakeApi((op) => (op === "read" ? fail(404) : {}));
+  await cluster(absent.api).createClaim(CLAIM);
+  expect(absent.calls.map((c) => c.op)).toEqual(["read", "create"]);
+  expect(absent.calls[1]?.args[0]).toEqual(CLAIM);
+  const present = fakeApi(() => ({ kind: "PersistentVolumeClaim" }));
+  await cluster(present.api).createClaim(CLAIM);
+  expect(present.calls.map((c) => c.op)).toEqual(["read"]);
+});
+
+test("createClaim tells a quota refusal from any other 403", async () => {
+  const quota = refused(
+    'persistentvolumeclaims "agt-a" is forbidden: exceeded quota: automations',
+  );
+  const rbac = refused(
+    'persistentvolumeclaims is forbidden: User "x" cannot create resource',
+  );
+  const q = fakeApi((op) => (op === "read" ? fail(404) : quota));
+  await expect(cluster(q.api).createClaim(CLAIM)).rejects.toBeInstanceOf(
+    ClaimQuotaExceeded,
+  );
+  const r = fakeApi((op) => (op === "read" ? fail(404) : rbac));
+  await expect(cluster(r.api).createClaim(CLAIM)).rejects.toBe(rbac);
+});
+
+test("createClaim tolerates a 409 on create", async () => {
+  const { api } = fakeApi((op) => (op === "read" ? fail(404) : fail(409)));
+  await expect(cluster(api).createClaim(CLAIM)).resolves.toBeUndefined();
+});
+
+test("no claim call lists", async () => {
+  const { api, calls } = fakeApi((op) => (op === "read" ? fail(404) : {}));
+  await cluster(api).createClaim(CLAIM);
+  await cluster(api).deleteClaim("agt-a");
+  expect(calls.filter((c) => c.op === "list")).toEqual([]);
+});
+
+test("deleteClaim and deleteSecret ignore a 404", async () => {
+  const { api, calls } = fakeApi(() => fail(404));
+  await cluster(api).deleteClaim("agt-a");
+  await cluster(api).deleteSecret("agt-a");
+  expect(calls.map((c) => [c.op, c.args[0]])).toEqual([
+    [
+      "delete",
+      {
+        apiVersion: "v1",
+        kind: "PersistentVolumeClaim",
+        metadata: { name: "agt-a", namespace: "automations" },
+      },
+    ],
+    [
+      "delete",
+      {
+        apiVersion: "v1",
+        kind: "Secret",
+        metadata: { name: "agt-a", namespace: "automations" },
+      },
+    ],
+  ]);
+  await expect(
+    cluster(fakeApi(() => fail(500)).api).deleteClaim("agt-a"),
+  ).rejects.toThrow();
+});
+
+test("listTurnJobs lists by the turn-id label", async () => {
+  const { api, calls } = fakeApi(() => ({
+    items: [{ metadata: { name: "turn-1" } }],
+  }));
+  expect(
+    (await cluster(api).listTurnJobs()).map((j) => j.metadata?.name),
+  ).toEqual(["turn-1"]);
+  expect(calls[0]?.args.slice(0, 3)).toEqual([
+    "batch/v1",
+    "Job",
+    "automations",
+  ]);
+  expect(calls[0]?.args[7]).toBe("open-cowork.dev/turn-id");
+});
+
+test("the fake keeps claims under its quota and lists only turn Jobs", async () => {
+  const fake = new FakeAutomationCluster();
+  fake.claimQuota = 1;
+  await fake.createClaim(CLAIM);
+  await fake.createClaim(CLAIM);
+  await expect(
+    fake.createClaim({ ...CLAIM, metadata: { name: "agt-b" } }),
+  ).rejects.toBeInstanceOf(ClaimQuotaExceeded);
+  await fake.deleteClaim("agt-a");
+  await fake.deleteSecret("agt-a");
+  expect([...fake.claims.keys()]).toEqual([]);
+  await fake.createJob({
+    metadata: { name: "turn-1", labels: { "open-cowork.dev/turn-id": "t" } },
+  });
+  await fake.createJob({ metadata: { name: "auto-1" } });
+  expect((await fake.listTurnJobs()).map((j) => j.metadata?.name)).toEqual([
+    "turn-1",
+  ]);
+  expect(fake.ops).toEqual([
+    "createClaim agt-a",
+    "createClaim agt-a",
+    "createClaim agt-b",
+    "deleteClaim agt-a",
+    "deleteSecret agt-a",
+    "createJob turn-1",
+    "createJob auto-1",
   ]);
 });
