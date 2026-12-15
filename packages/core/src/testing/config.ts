@@ -31,6 +31,7 @@ export const testCpaConfig: NonNullable<Config["cpa"]> = {
   baseUrl: "http://cpa.test",
   managementKey: "test-mgmt",
   d7Decision: null,
+  userKeyRoute: null,
 };
 
 /** A `workspaces` block for tests that turn workspaces on; `testConfig` keeps it absent. */

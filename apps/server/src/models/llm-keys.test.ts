@@ -43,7 +43,10 @@ async function seedDefaults(db: Db, planId = "plan-default", concurrency = 3) {
   }
 }
 
-function service(db: Db, o: { d7Decision?: string | null } = {}) {
+function service(
+  db: Db,
+  o: { d7Decision?: string | null; userKeyRoute?: string | null } = {},
+) {
   const cpa = fakeCpa();
   const billing = fakeBilling();
   const events = new EventEmitter();
@@ -58,13 +61,18 @@ function service(db: Db, o: { d7Decision?: string | null } = {}) {
     log: (l) => lines.push(l),
     now: Date.now,
     d7Decision: o.d7Decision ?? null,
+    userKeyRoute: o.userKeyRoute ?? null,
   });
   return { svc, cpa, billing, events, lines };
 }
 
 forEachServerEngine("llm key lifecycle", ({ db }) => {
   async function setup(
-    o: { defaults?: null; d7Decision?: string | null } = {},
+    o: {
+      defaults?: null;
+      d7Decision?: string | null;
+      userKeyRoute?: string | null;
+    } = {},
   ) {
     for (const t of ["app.llm_keys", "app.budgets"] as const)
       await db.kysely.deleteFrom(t).execute();
@@ -254,6 +262,34 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect(cpa.keys).toEqual([]);
     expect((await liveRows())[0]?.pushed_at).toBeNull();
     billing.fail = undefined;
+    await svc.ensureKey(U1);
+    expect(cpa.keys).toHaveLength(1);
+    expect((await liveRows())[0]?.pushed_at).not.toBeNull();
+  });
+
+  test("with no user key route a push makes no routes call", async () => {
+    const { svc, billing } = await setup();
+    await svc.ensureKey(U1);
+    expect(billing.routed).toEqual([]);
+  });
+
+  test("a pushed key's scope is bound to the user key route", async () => {
+    const { svc, billing } = await setup({ userKeyRoute: "r-api" });
+    await svc.ensureKey(U1);
+    const scope = (await liveRows())[0]?.caller_scope ?? "";
+    expect(billing.routed).toEqual([{ scope, routeId: "r-api" }]);
+  });
+
+  test("a failed route bind takes the key back out of CPA", async () => {
+    const { svc, cpa, billing } = await setup({ userKeyRoute: "r-api" });
+    const bindRoute = billing.bindRoute;
+    billing.bindRoute = async () => {
+      throw new UpstreamUnavailable();
+    };
+    await expect(svc.ensureKey(U1)).rejects.toMatchObject({ status: 503 });
+    expect(cpa.keys).toEqual([]);
+    expect((await liveRows())[0]?.pushed_at).toBeNull();
+    billing.bindRoute = bindRoute;
     await svc.ensureKey(U1);
     expect(cpa.keys).toHaveLength(1);
     expect((await liveRows())[0]?.pushed_at).not.toBeNull();

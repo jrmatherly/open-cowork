@@ -1056,7 +1056,12 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     });
     const withWs = {
       ...config,
-      cpa: { baseUrl: "http://cpa.test", managementKey: "m", d7Decision: null },
+      cpa: {
+        baseUrl: "http://cpa.test",
+        managementKey: "m",
+        d7Decision: null,
+        userKeyRoute: null,
+      },
       workspaces: testWorkspacesConfig,
     };
     const built = buildDeps(withWs, db, () => {}, kc);

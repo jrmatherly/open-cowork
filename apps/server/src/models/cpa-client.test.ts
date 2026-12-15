@@ -100,6 +100,19 @@ test("bind, unbind and concurrency bodies", async () => {
   expect(fake.lastBody("/keys/unbind")).toEqual({ scope: "s1" });
 });
 
+test("bindRoute puts the scope's whole bindings to /keys/routes", async () => {
+  const fake = fakeCpaHttp();
+  await new KeyBillingClient({ ...opts, fetch: fake.fetch }).bindRoute(
+    "s1",
+    "r1",
+  );
+  expect(fake.seen.at(-1)?.method).toBe("PUT");
+  expect(fake.lastBody("/keys/routes")).toEqual({
+    scope: "s1",
+    bindings: { route_ids: ["r1"] },
+  });
+});
+
 test("setLabel posts {scope, label} to /keys/label", async () => {
   const fake = fakeCpaHttp();
   await new KeyBillingClient({ ...opts, fetch: fake.fetch }).setLabel(

@@ -44,6 +44,7 @@ export type KeyBillingPort = {
   setConcurrency(scope: string, limit: number): Promise<void>;
   unbind(scope: string): Promise<void>;
   setLabel(scope: string, label: string): Promise<void>;
+  bindRoute(scope: string, routeId: string): Promise<void>;
 };
 
 /** The owner as the billing plugin shows a key: the email, or the user id when the email is blank or too long. */
@@ -78,6 +79,8 @@ export type LlmKeyServiceOptions = {
   now: () => number;
   /** The D7 decision record; null keeps the seat gate at 5 users. */
   d7Decision: string | null;
+  /** The plugin route every key is bound to; null makes no routes call. */
+  userKeyRoute: string | null;
 };
 
 /** Session-free transaction lock for the seat count; always taken before appendAudit's 7_301_003. */
@@ -317,7 +320,7 @@ export class LlmKeyService {
     llmKeyId: string,
     reason: "created" | "rotated",
   ): Promise<void> {
-    const { cpa, billing, log } = this.options;
+    const { cpa, billing, log, userKeyRoute } = this.options;
     const userId = await withTx(this.db, async (trx) => {
       // Another push of this key is in flight; it or the reconciler finishes the job.
       if (!(await lockPush(trx, llmKeyId, false))) return null;
@@ -342,6 +345,8 @@ export class LlmKeyService {
         if (!(await cpa.waitForKey(key))) log("warn: cpa_key_not_live");
         await billing.syncKeys(await cpa.listKeys());
         await billing.bindPlan(scope, plan.kb_plan_id);
+        // An unrouted key would schedule onto the owner's seats.
+        if (userKeyRoute !== null) await billing.bindRoute(scope, userKeyRoute);
         await billing.setConcurrency(
           scope,
           plan.concurrency ?? CONCURRENCY_DEFAULT,

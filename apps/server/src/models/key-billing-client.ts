@@ -54,6 +54,8 @@ export type KeyRow = {
   blocked: boolean;
   unlimited: boolean;
   retry_at?: string;
+  /** Null when the key was never bound to a route. */
+  route_bindings?: { route_ids: string[] | null };
   windows: KeyRowWindow[];
 };
 
@@ -117,6 +119,14 @@ export class KeyBillingClient implements KeyBillingPort {
     await this.send("POST", "/keys/concurrency", {
       scope,
       concurrency_limit: limit,
+    });
+  }
+
+  /** Replaces the scope's whole route bindings with this one route. */
+  async bindRoute(scope: string, routeId: string): Promise<void> {
+    await this.send("PUT", "/keys/routes", {
+      scope,
+      bindings: { route_ids: [routeId] },
     });
   }
 

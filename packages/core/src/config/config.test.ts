@@ -280,6 +280,7 @@ test("cpa reads defaults", () => {
     baseUrl: "http://cliproxyapi.llms.svc.cluster.local:8317",
     managementKey: "m",
     d7Decision: null,
+    userKeyRoute: null,
   });
 });
 
@@ -308,6 +309,17 @@ test("empty OCW_D7_DECISION is null; a value is kept", () => {
       OCW_D7_DECISION: "decisions/x.md",
     }).cpa?.d7Decision,
   ).toBe("decisions/x.md");
+});
+
+test("empty CPA_USER_KEY_ROUTE is null; a value is kept", () => {
+  expect(
+    loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m", CPA_USER_KEY_ROUTE: " " })
+      .cpa?.userKeyRoute,
+  ).toBeNull();
+  expect(
+    loadConfig({ ...base, CPA_MANAGEMENT_KEY: "m", CPA_USER_KEY_ROUTE: "r1" })
+      .cpa?.userKeyRoute,
+  ).toBe("r1");
 });
 
 const ws = {

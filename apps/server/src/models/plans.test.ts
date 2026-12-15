@@ -255,7 +255,12 @@ forEachServerEngine("model budgets and plans", ({ db, config }) => {
   test("buildDeps sets models and registers the key revoke only with config.cpa", () => {
     const withCpa = {
       ...config,
-      cpa: { baseUrl: "http://cpa.test", managementKey: "m", d7Decision: null },
+      cpa: {
+        baseUrl: "http://cpa.test",
+        managementKey: "m",
+        d7Decision: null,
+        userKeyRoute: null,
+      },
     };
     const built = buildDeps(withCpa, db, () => {}, undefined);
     expect(built.models).toBeDefined();

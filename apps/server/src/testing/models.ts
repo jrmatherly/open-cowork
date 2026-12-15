@@ -68,6 +68,10 @@ export function fakeCpa(): CpaKeysPort & {
 export function fakeBilling(): BillingClient & {
   bindings: Record<string, { planId: string; concurrency: number }>;
   labels: Record<string, string>;
+  /** Route ids bound to each caller scope. */
+  routes: Record<string, string[]>;
+  /** Every `bindRoute` call, in order. */
+  routed: { scope: string; routeId: string }[];
   plans: Record<string, PlanRow>;
   synced: string[][];
   unbound: string[];
@@ -83,6 +87,8 @@ export function fakeBilling(): BillingClient & {
   const state = {
     bindings: {} as Record<string, { planId: string; concurrency: number }>,
     labels: {} as Record<string, string>,
+    routes: {} as Record<string, string[]>,
+    routed: [] as { scope: string; routeId: string }[],
     plans: {} as Record<string, PlanRow>,
     synced: [] as string[][],
     unbound: [] as string[],
@@ -147,6 +153,11 @@ export function fakeBilling(): BillingClient & {
       call();
       state.labels[scope] = label;
     },
+    async bindRoute(scope: string, routeId: string) {
+      call();
+      state.routed.push({ scope, routeId });
+      state.routes[scope] = [routeId];
+    },
     async listKeys(): Promise<KeyRow[]> {
       call();
       if (state.keyRows !== null) return state.keyRows;
@@ -159,6 +170,7 @@ export function fakeBilling(): BillingClient & {
         current_concurrency: 0,
         blocked: false,
         unlimited: false,
+        route_bindings: { route_ids: state.routes[scope] ?? null },
         windows: [],
       }));
     },

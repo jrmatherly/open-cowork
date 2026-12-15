@@ -1,3 +1,4 @@
+import { testCpaConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
@@ -15,11 +16,19 @@ const DEF = {
 };
 
 forEachServerEngine("model key reconciler", ({ db, config }) => {
-  async function setupWithUsers(users: string[]) {
+  async function setupWithUsers(users: string[], userKeyRoute?: string) {
     for (const t of ["app.llm_keys", "app.budgets", "app.users"] as const)
       await db.kysely.deleteFrom(t).execute();
     for (const u of [U1, U2]) await seedUser(db, u);
-    const m = withModels(makeTestDeps({ db, config }));
+    const m = withModels(
+      makeTestDeps({
+        db,
+        config:
+          userKeyRoute === undefined
+            ? config
+            : { ...config, cpa: { ...testCpaConfig, userKeyRoute } },
+      }),
+    );
     await setDefaultBudget(m.deps, DEF, SYSTEM);
     const keys: Record<string, string> = {};
     for (const u of users) {
@@ -246,5 +255,37 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     const r = await reconcileOnce(deps);
     expect(billing.synced.length).toBe(syncs + 1);
     expect(r.rebound).toBe(2);
+  });
+
+  test("with no user key route the reconciler makes no routes call", async () => {
+    const { deps, cpa, billing } = await setupWithUsers([U1, U2]);
+    cpa.keys = ["svc-main"];
+    billing.bindings = {};
+    await reconcileOnce(deps);
+    expect(billing.routed).toEqual([]);
+  });
+
+  test("the reconciler routes a live key that lacks the user key route and leaves a routed one alone", async () => {
+    const { deps, billing, scopeOf } = await setupWithUsers([U1, U2], "r-api");
+    billing.routed = [];
+    delete billing.routes[await scopeOf(U2)];
+    await reconcileOnce(deps);
+    expect(billing.routed).toEqual([
+      { scope: await scopeOf(U2), routeId: "r-api" },
+    ]);
+    await reconcileOnce(deps);
+    expect(billing.routed).toHaveLength(1);
+  });
+
+  test("a re-added key the plugin cannot route goes back out of CPA", async () => {
+    const { deps, cpa, billing, key } = await setupWithUsers([U1], "r-api");
+    cpa.keys = ["svc-main"];
+    billing.routes = {};
+    billing.bindRoute = async () => {
+      throw new UpstreamUnavailable();
+    };
+    const r = await reconcileOnce(deps);
+    expect(cpa.keys).not.toContain(key(U1));
+    expect(r.readded).toBe(0);
   });
 });

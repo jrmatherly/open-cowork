@@ -63,7 +63,9 @@ export async function reconcileOnce(
   };
   const { db, models } = deps;
   const { keys, billing } = models;
-  const { cpa, keyring } = keys.options;
+  const { cpa, keyring, userKeyRoute: route } = keys.options;
+  const unrouted = (k: KeyRow | undefined) =>
+    route !== null && !k?.route_bindings?.route_ids?.includes(route);
   try {
     r.plansRecreated = (await ensurePlans(deps, { overrides: true })).recreated;
     const rows = await db.kysely
@@ -151,12 +153,14 @@ export async function reconcileOnce(
         const has = bound.get(scope);
         const bind =
           has?.plan_id !== w.planId || has?.concurrency_limit !== w.concurrency;
-        if (!bind && has?.label === w.label) continue;
+        const reroute = unrouted(has) ? route : null;
+        if (!bind && reroute === null && has?.label === w.label) continue;
         await perRow(row.id, async () => {
           if (has?.plan_id !== w.planId)
             await billing.bindPlan(scope, w.planId);
           if (has?.concurrency_limit !== w.concurrency)
             await billing.setConcurrency(scope, w.concurrency);
+          if (reroute !== null) await billing.bindRoute(scope, reroute);
           if (bind) r.rebound += 1;
           if (has?.label !== w.label)
             await billing.setLabel(scope, w.label).catch((e: unknown) => {
@@ -168,11 +172,14 @@ export async function reconcileOnce(
     } catch (e) {
       bindFailure = e;
     }
-    // The plugin leaves an unbound key unlimited: a re-added key with no plan goes back out until a later pass.
+    // The plugin leaves an unbound key unlimited, and an unrouted one on the owner's seats: a re-added key with no plan or route goes back out until a later pass.
     if (readded.size > 0) {
       const after = await readBound().catch(() => new Map<string, KeyRow>());
       const unbound = [...readded]
-        .filter(([scope]) => after.get(scope)?.plan_id == null)
+        .filter(
+          ([scope]) =>
+            after.get(scope)?.plan_id == null || unrouted(after.get(scope)),
+        )
         .map(([, k]) => k);
       if (unbound.length > 0) await cpa.removeKeys(unbound);
       r.readded = add.length - unbound.length;

@@ -46,7 +46,13 @@ export type Config = {
   /** One block per provider whose client id and secret are both set. */
   upstream?: UpstreamClients;
   /** Present only when CPA_MANAGEMENT_KEY is set; absent turns models and budgets off. */
-  cpa?: { baseUrl: string; managementKey: string; d7Decision: string | null };
+  cpa?: {
+    baseUrl: string;
+    managementKey: string;
+    d7Decision: string | null;
+    /** The cpa-key-billing route every model key is bound to; null binds none. */
+    userKeyRoute: string | null;
+  };
   /** Present only when WORKSPACES_ENABLED=true; absent turns per-user workspaces off. */
   workspaces?: {
     namespace: string;
@@ -233,6 +239,7 @@ const schema = z
       .default("http://cliproxyapi.llms.svc.cluster.local:8317"),
     CPA_MANAGEMENT_KEY: nonEmpty.optional(),
     OCW_D7_DECISION: z.string().optional(),
+    CPA_USER_KEY_ROUTE: z.string().optional(),
     WORKSPACES_ENABLED: z.string().optional(),
     WORKSPACE_NAMESPACE: nonEmpty.default("workspaces"),
     WORKSPACE_IMAGE: nonEmpty.optional(),
@@ -452,6 +459,7 @@ export function loadConfig(
           baseUrl: v.CPA_BASE_URL,
           managementKey: v.CPA_MANAGEMENT_KEY,
           d7Decision: v.OCW_D7_DECISION?.trim() || null,
+          userKeyRoute: v.CPA_USER_KEY_ROUTE?.trim() || null,
         }
       : undefined,
     workspaces:
