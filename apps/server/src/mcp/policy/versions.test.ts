@@ -332,7 +332,12 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       { kind: "publish", actorSub: "admin" },
       fastTime(),
     );
-    expect(r).toEqual({ started: false, reason: "unchanged", versionId: v1 });
+    expect(r).toEqual({
+      started: false,
+      reason: "unchanged",
+      versionId: v1,
+      sortsBeforeHelper: [],
+    });
   });
 
   test("publish_refuses_grant_for_unknown_backend", async () => {
@@ -362,7 +367,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     if (r.started) expect(await r.done).toBe("applied");
   });
 
-  test("apply_refuses_a_backend_that_sorts_before_the_helper", async () => {
+  test("apply_warns_but_proceeds_when_a_backend_sorts_before_the_helper", async () => {
     await grant("context7");
     const v1 = (await createPolicyVersion(db, "admin")).version;
     const listed = (id: string): ClusterBackend => ({
@@ -376,28 +381,26 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       listed("0-a"),
       listed("context7"),
     ]);
-    for (const req of [
-      { kind: "publish" as const, actorSub: "admin" },
-      { kind: "rollback" as const, version: v1, actorSub: "admin" },
-    ]) {
-      await expect(
-        startPolicyApply(db, early, req, fastTime()),
-      ).rejects.toMatchObject({
-        status: 409,
-        code: "backend_sorts_before_helper",
-      });
-    }
-    expect(early.bodies).toHaveLength(0);
-    expect((await row(v1)).status).toBe("draft");
-    // The helper itself and letter-first names are fine.
     const r = await startPolicyApply(
+      db,
+      early,
+      { kind: "rollback", version: v1, actorSub: "admin" },
+      fastTime(),
+    );
+    expect(r.sortsBeforeHelper).toEqual(["0-a"]);
+    expect(r.started).toBe(true);
+    if (r.started) expect(await r.done).toBe("applied");
+    expect((await row(v1)).status).toBe("applied");
+    // The helper itself and letter-first names are fine.
+    const fine = await startPolicyApply(
       db,
       fakeCluster(undefined, [listed(HELPER_BACKEND_ID), listed("context7")]),
       { kind: "rollback", version: v1, actorSub: "admin" },
       fastTime(),
     );
-    expect(r.started).toBe(true);
-    if (r.started) expect(await r.done).toBe("applied");
+    expect(fine.sortsBeforeHelper).toEqual([]);
+    expect(fine.started).toBe(true);
+    if (fine.started) expect(await fine.done).toBe("applied");
   });
 
   test("start_publish_marks_pending_then_resolves_done", async () => {
@@ -601,6 +604,7 @@ forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
     ).toEqual({
       started: false,
       reason: "publish_in_progress",
+      sortsBeforeHelper: [],
     });
     held.release();
     if (first.started) expect(await first.done).toBe("applied");

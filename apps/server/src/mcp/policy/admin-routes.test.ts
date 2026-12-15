@@ -135,7 +135,7 @@ forEachServerEngine(
       expect((await lastAuditOf(db, "mcp.backends.synced"))?.actorSub).toBe(U1);
     });
 
-    test("a_backend_that_sorts_before_the_helper_blocks_publish_and_rollback", async () => {
+    test("a_backend_that_sorts_before_the_helper_warns_on_publish_and_rollback", async () => {
       deps.policyCluster = fakeCluster([
         {
           id: "context7",
@@ -162,24 +162,42 @@ forEachServerEngine(
         ["context7", false],
       ]);
       await grant();
-      for (const path of [
-        "/api/admin/mcp/policy/publish",
-        "/api/admin/mcp/policy/versions/1/apply",
-      ]) {
-        const res = await call("POST", path);
-        expect(res.status).toBe(409);
-        expect(await json(res)).toMatchObject({
-          error: "backend_sorts_before_helper",
-          message: expect.stringContaining("0-a"),
+      const logs: string[] = [];
+      const log = deps.log;
+      deps.log = (line) => logs.push(line);
+      try {
+        const warnings = [
+          {
+            code: "backend_sorts_before_helper",
+            message: expect.stringContaining("0-a"),
+            backends: ["0-a"],
+          },
+        ];
+        const published = await retry("/api/admin/mcp/policy/publish");
+        expect(published.status).toBe(202);
+        const body = await json(published);
+        expect(body).toEqual({
+          versionId: expect.any(Number),
+          status: "pending",
+          warnings,
         });
+        expect((await settled(body.versionId)).status).toBe("applied");
+        const unchanged = await retry("/api/admin/mcp/policy/publish");
+        expect(unchanged.status).toBe(200);
+        expect(await json(unchanged)).toMatchObject({
+          changed: false,
+          warnings,
+        });
+        const rolledBack = await retry(
+          `/api/admin/mcp/policy/versions/${body.versionId}/apply`,
+        );
+        expect(rolledBack.status).toBe(202);
+        expect(await json(rolledBack)).toMatchObject({ warnings });
+        expect((await settled(body.versionId)).status).toBe("applied");
+        expect(logs).toContainEqual(expect.stringContaining("0-a"));
+      } finally {
+        deps.log = log;
       }
-      // Refused before a version is drafted; versions.test.ts checks that nothing is applied.
-      expect(
-        await db.kysely
-          .selectFrom("app.mcp_policy_versions")
-          .select("version")
-          .execute(),
-      ).toEqual([]);
     });
 
     test("publish_returns_202_pending_then_versions_show_applied", async ({

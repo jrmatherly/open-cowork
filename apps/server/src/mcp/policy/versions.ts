@@ -42,6 +42,7 @@ export const POLICY_APPLY_LOCK = 7_301_006;
 export const HELPER_BACKEND_ID = "0-openwork-helper";
 
 /** A backend vMCP would ask before the helper for a `skill://` URI, so it could replace the catalog. */
+// Backend IDs are Kubernetes names (ASCII), so JS `<` matches vMCP's byte order.
 export const sortsBeforeHelper = (id: string) => id < HELPER_BACKEND_ID;
 
 /** D18/D21: beta Enriched Confluence tools, billing unstated. Seeded by the first sync that sees `atlassian`. */
@@ -319,10 +320,13 @@ export function applyPolicyVersion(
   return applyVersion(db, cluster, version, actorSub, opts, "publish");
 }
 
-export type StartResult =
+type Started =
   | { started: true; versionId: number; done: Promise<PolicyStatus> }
   | { started: false; reason: "publish_in_progress" }
   | { started: false; reason: "unchanged"; versionId: number };
+
+/** `sortsBeforeHelper` lists backends that could replace the org skills catalog; a warning only, since publish and rollback revoke grants. */
+export type StartResult = Started & { sortsBeforeHelper: string[] };
 
 /**
  * Takes the apply lock on one held connection and runs the apply in the
@@ -340,14 +344,7 @@ export async function startPolicyApply(
   const early = (await cluster.listBackends())
     .map((b) => b.id)
     .filter(sortsBeforeHelper);
-  if (early.length > 0) {
-    throw new HttpError(
-      409,
-      "backend_sorts_before_helper",
-      `These backends sort before ${HELPER_BACKEND_ID} and could replace the org skills catalog; rename them: ${early.join(", ")}`,
-    );
-  }
-  return new Promise<StartResult>((resolve, reject) => {
+  const started = await new Promise<Started>((resolve, reject) => {
     db.kysely
       .connection()
       .execute(async (conn) => {
@@ -422,6 +419,7 @@ export async function startPolicyApply(
       })
       .catch(reject);
   });
+  return { ...started, sortsBeforeHelper: early };
 }
 
 /** At start-up, when no apply runs anywhere: `pending` rows left by a dead process become `unknown`. */

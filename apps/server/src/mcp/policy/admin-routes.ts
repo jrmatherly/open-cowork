@@ -11,6 +11,7 @@ import { dryRunAsUser } from "./dry-run.js";
 import type { PolicyCluster } from "./k8s.js";
 import {
   getPolicyVersion,
+  HELPER_BACKEND_ID,
   listPolicyVersions,
   type PolicyVersionRow,
   type StartResult,
@@ -63,13 +64,31 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
   };
 
   const answer = (c: Context<AppEnv>, r: StartResult) => {
+    if (!r.started && r.reason === "publish_in_progress") {
+      return c.json({ error: "publish_in_progress" }, 409);
+    }
+    const backends = r.sortsBeforeHelper;
+    let warnings = {};
+    if (backends.length > 0) {
+      deps.log(`warn: backend_sorts_before_helper ${backends.join(",")}`);
+      const message = `These backends sort before ${HELPER_BACKEND_ID} and could replace the org skills catalog; rename them: ${backends.join(", ")}`;
+      warnings = {
+        warnings: [{ code: "backend_sorts_before_helper", message, backends }],
+      };
+    }
     if (!r.started) {
-      return r.reason === "publish_in_progress"
-        ? c.json({ error: "publish_in_progress" }, 409)
-        : c.json({ versionId: r.versionId, status: "applied", changed: false });
+      return c.json({
+        versionId: r.versionId,
+        status: "applied",
+        changed: false,
+        ...warnings,
+      });
     }
     trackApply(r.done);
-    return c.json({ versionId: r.versionId, status: "pending" }, 202);
+    return c.json(
+      { versionId: r.versionId, status: "pending", ...warnings },
+      202,
+    );
   };
 
   app.get("/api/admin/mcp/policy/versions", admin, async (c) => {
