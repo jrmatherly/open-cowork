@@ -11,6 +11,7 @@ import { migrateAll } from "../migrate-all.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { createApp } from "./app.js";
 import { HttpError, readBody } from "./errors.js";
+import { SVG_LOGO_CSP } from "./routes/public.js";
 
 forEachServerEngine("app", (ctx) => {
   test("a sign-in that cannot reach Pocket ID redirects to /auth/error", async () => {
@@ -170,6 +171,17 @@ forEachServerEngine("app", (ctx) => {
       expect(r.headers.get("x-content-type-options")).toBe("nosniff");
       expect(r.headers.get("referrer-policy")).toBe("no-referrer");
     }
+  });
+
+  test("only the logo route keeps the SVG logo CSP", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.get("/probe", (c) =>
+      c.body("<svg/>", 200, { "content-security-policy": SVG_LOGO_CSP }),
+    );
+    const r = await request(app, "GET", "/probe");
+    expect(r.headers.get("content-security-policy")).toContain(
+      "default-src 'self'",
+    );
   });
 
   test("Better Auth answers under /api/auth", async () => {

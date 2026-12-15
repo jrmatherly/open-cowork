@@ -48,7 +48,7 @@ forEachServerEngine("v1 brand logo", ({ deps, app }) => {
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("image/svg+xml");
     expect(r.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'",
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     );
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await r.text()).toBe(SVG);

@@ -3,8 +3,9 @@ import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 
 export const BRAND_LOGO_PATH = "/v1/brand/logo";
-// No script, fetch or embed: an SVG opened on its own runs nothing.
-export const SVG_LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'";
+// No script, fetch, embed, framing, base URL or form: an SVG opened on its own runs nothing.
+export const SVG_LOGO_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const LOGO_MAX_BYTES = 256 * 1024;
 
 /** The file's bytes, or null when it is unreadable, empty or over the cap. */

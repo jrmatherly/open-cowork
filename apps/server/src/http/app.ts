@@ -74,12 +74,12 @@ export function createApp(
   app.use(async (c, next) => {
     await next();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-      // new code: a route may loosen only the referrer policy (/device's form needs a real Origin); an upstream CSP never replaces ours.
-      // new code: only the SVG logo's exact CSP, stricter than ours, may stand.
+      // new code: a route may set its own referrer policy (/device's form needs a real Origin). Any other CSP is replaced by ours, except the logo route's exact one, which allows inline SVG styles and nothing else.
       const kept =
         name === "referrer-policy"
           ? c.res.headers.has(name)
           : name === "content-security-policy" &&
+            c.req.path === BRAND_LOGO_PATH &&
             c.res.headers.get(name) === SVG_LOGO_CSP;
       if (!kept) c.header(name, value);
     }
