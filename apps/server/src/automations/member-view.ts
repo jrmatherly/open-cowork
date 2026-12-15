@@ -75,6 +75,7 @@ export type Detail = {
     createdAt: number;
     updatedAt: number;
     archivedAt: number | null;
+    agentId: string | null;
   };
   revision: {
     id: string;
@@ -260,6 +261,7 @@ export function detailOf(
       createdAt: a.created_at.getTime(),
       updatedAt: a.updated_at.getTime(),
       archivedAt: a.archived_at?.getTime() ?? null,
+      agentId: a.agent_id,
     },
     revision: {
       id,

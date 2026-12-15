@@ -331,7 +331,14 @@ export class AgentService {
       const { service } = this.deps.automations;
       for (const r of await service.listOwned(actor.userId))
         if (r.agent_id === id && r.archived_at === null)
-          await service.archive(r.id, actor);
+          // One failure does not undo the archive; a repeat DELETE retries the sweep.
+          await service
+            .archive(r.id, actor)
+            .catch((e: unknown) =>
+              this.deps.log(
+                `error: agent ${id} routine archive ${r.id} ${e instanceof Error ? e.name : "error"}`,
+              ),
+            );
       return this.owned(id, actor.userId);
     });
   }

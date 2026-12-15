@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { objectName } from "../automations/render.js";
 import { createApp } from "../http/app.js";
 import { publishModel, testAgents } from "../testing/agents.js";
 import {
@@ -16,6 +17,8 @@ import { forEachServerEngine, request } from "../testing/kit.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
+
+const DAILY_9 = { kind: "daily", timezone: "UTC", hour: 9, minute: 0 };
 
 const NEW_BRIEF =
   "This agent has no job yet. The person will say what they want in the chat.";
@@ -372,6 +375,19 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
           { clientMessageId: "c-1", message: "hi" },
         ],
         ["POST", `/v1/personal-agents/${id}/standing-chat/stop`],
+        [
+          "POST",
+          `/v1/personal-agents/${id}/routines`,
+          { name: "R", instructions: "I", schedule: DAILY_9 },
+        ],
+        [
+          "PATCH",
+          `/v1/personal-agents/${id}/routines/${randomUUID()}`,
+          { active: false },
+        ],
+        ["POST", `/v1/personal-agents/${id}/run`, {}],
+        ["GET", `/v1/personal-agents/${id}/runs`],
+        ["GET", `/v1/personal-agents/${id}/runs/run-1`],
       ] as const) {
         const r = await s.call(method, path, body, u2);
         expect([method, path, r.status]).toEqual([method, path, 404]);
@@ -410,6 +426,38 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       .executeTakeFirstOrThrow();
     expect(row).toEqual({ status: "failed", error: "stopped" });
     expect(s.cluster.ops).toContain(`deleteJob turn-${turn.id} Foreground`);
+  });
+
+  test("archiving_an_agent_archives_its_routines", async () => {
+    const s = setup();
+    await publishModel(s.deps, "ocw-llms/m1");
+    const a = await s.create();
+    const ids: string[] = [];
+    for (const name of ["One", "Two"]) {
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/routines`,
+        { name, instructions: "Do it.", schedule: DAILY_9 },
+      );
+      expect(r.status).toBe(201);
+      ids.push((await json(r)).automation.id);
+    }
+    expect(
+      (await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`)).status,
+    ).toBe(200);
+    const list = await json(await s.call("GET", "/v1/automations"));
+    for (const id of ids) {
+      const item = list.items.find(
+        (i: { automation: { id: string } }) => i.automation.id === id,
+      );
+      expect(item.automation.state).toBe("archived");
+      const row = await db.kysely
+        .selectFrom("app.automations")
+        .selectAll()
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+      expect(s.cluster.cronJobs.get(objectName(row))?.spec?.suspend).toBe(true);
+    }
   });
 
   test("the_stub_answers_match_the_client", async () => {
@@ -466,6 +514,19 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         { clientMessageId: "c-1", message: "hi" },
       ],
       ["POST", `/v1/personal-agents/${id}/standing-chat/stop`],
+      [
+        "POST",
+        `/v1/personal-agents/${id}/routines`,
+        { name: "R", instructions: "I", schedule: DAILY_9 },
+      ],
+      [
+        "PATCH",
+        `/v1/personal-agents/${id}/routines/${randomUUID()}`,
+        { active: false },
+      ],
+      ["POST", `/v1/personal-agents/${id}/run`, {}],
+      ["GET", `/v1/personal-agents/${id}/runs`],
+      ["GET", `/v1/personal-agents/${id}/runs/run-1`],
     ] as const;
     for (const [method, path, body] of routes) {
       const r = await s.call(method, path, body);

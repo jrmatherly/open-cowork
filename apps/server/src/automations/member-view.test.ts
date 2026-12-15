@@ -101,6 +101,12 @@ test("an_active_row_maps_to_a_valid_detail", () => {
   expect(d.latestRun).toBeNull();
 });
 
+test("an_agent_routine_carries_its_agent_id", () => {
+  const agentId = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  expect(detail(row({ agent_id: agentId })).automation.agentId).toBe(agentId);
+  expect(detail(row()).automation.agentId).toBeNull();
+});
+
 test("title_falls_back_to_the_slug", () => {
   expect(detail(row({ title: null })).automation.name).toBe("daily-digest");
 });

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { V1Job } from "@kubernetes/client-node";
-import { type Db, getValidPublished } from "@open-cowork/core";
+import type { Db } from "@open-cowork/core";
+import { orgDefaultModel } from "../automations/default-model.js";
 import { ClaimQuotaExceeded } from "../automations/k8s.js";
 import { detailOf } from "../automations/member-view.js";
 import { runView } from "../automations/service.js";
@@ -13,7 +14,6 @@ import {
 } from "../mcp/tokens.js";
 import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
 import type { LlmKeyService } from "../models/llm-keys.js";
-import { OCW_PROVIDER_ID } from "../models/offered.js";
 import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { type AgentDeps, agentById } from "./service.js";
@@ -154,7 +154,13 @@ export class TurnRunner {
       // Before any key call, so an owner who lost membership never reaches the seat or budget code.
       if ((await accessOf(db, config, agent.user_id))?.isMember !== true)
         return await refuse("key_unavailable");
-      const model = await this.#defaultModel();
+      const model = await orgDefaultModel(this.deps, this.deps.offered).catch(
+        (e: unknown) => {
+          if (e instanceof HttpError && e.code === "default_model_unset")
+            return null;
+          throw e;
+        },
+      );
       if (model === null) return await refuse("default_model_unset");
       let key: string | null = null;
       try {
@@ -229,25 +235,6 @@ export class TurnRunner {
       // Even when a Stop ended the turn first: a Job created before the throw may have a pod on the session.
       await this.#deleteJob(mine);
     }
-  }
-
-  /** D42: the published org model, bare, and only when it is offered. */
-  async #defaultModel(): Promise<string | null> {
-    const { db, config } = this.deps;
-    const published = await getValidPublished(db, config.org.id, {
-      origin: config.publicUrl,
-    });
-    const model = (published?.config as { model?: unknown } | null | undefined)
-      ?.model;
-    const prefix = `${OCW_PROVIDER_ID}/`;
-    if (
-      typeof model !== "string" ||
-      !model.startsWith(prefix) ||
-      model.length === prefix.length
-    )
-      return null;
-    const id = model.slice(prefix.length);
-    return (await this.deps.offered()).includes(id) ? id : null;
   }
 
   async #routines(agent: AgentRow) {

@@ -9,6 +9,7 @@ import { testAutomationsConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
 import { HttpError } from "../http/errors.js";
+import { publishModel } from "../testing/agents.js";
 import {
   auditCount,
   createDesktopSessionRow,
@@ -76,9 +77,11 @@ forEachServerEngine(
     });
     beforeEach(async () => {
       await db.kysely.deleteFrom("app.automations").execute();
+      await db.kysely.deleteFrom("app.personal_agents").execute();
+      await db.kysely.deleteFrom("app.org_config_versions").execute();
     });
 
-    function setup(on = true, limitPerUser = 10) {
+    function setup(on = true, limitPerUser = 10, offered = ["m1"]) {
       const cluster = new FakeAutomationCluster();
       const config = {
         ...kitDeps.config,
@@ -90,7 +93,7 @@ forEachServerEngine(
         config,
         cluster,
         keys: fakeModels().models.keys,
-        offered: async () => ["m1"],
+        offered: async () => offered,
         now: clock.now,
         log: () => {},
       });
@@ -363,7 +366,24 @@ forEachServerEngine(
       });
     });
 
-    test("the_cloud_default_model_is_refused", async () => {
+    test("the_cloud_default_model_maps_to_the_org_default", async () => {
+      const s = setup();
+      await publishModel({ db, config: kitDeps.config }, "ocw-llms/m1");
+      const r = await create(
+        s,
+        cloudBody({
+          action: {
+            kind: "agent",
+            instructions: "Summarise my inbox",
+            model: CLOUD_DEFAULT,
+          },
+        }),
+      );
+      expect(r.status).toBe(201);
+      expect((await s.row((await json(r)).automation.id)).model).toBe("m1");
+    });
+
+    test("the_cloud_default_with_no_org_default_is_409", async () => {
       const s = setup();
       const r = await create(
         s,
@@ -375,22 +395,84 @@ forEachServerEngine(
           },
         }),
       );
-      expect(r.status).toBe(400);
+      expect(r.status).toBe(409);
       expect(await json(r)).toEqual({
-        error: "invalid_request",
-        message: "Pick a model for this automation.",
+        error: "default_model_unset",
+        message: "Ask an administrator to set the default model in Org config.",
       });
       expect(await rowCount()).toBe(0);
       const id = await createdId(s);
       const p = await s.call("PATCH", `/v1/automations/${id}`, {
         model: CLOUD_DEFAULT,
       });
-      expect(p.status).toBe(400);
-      expect(await json(p)).toEqual({
-        error: "invalid_request",
-        message: "Pick a model for this automation.",
-      });
+      expect(p.status).toBe(409);
+      expect((await json(p)).error).toBe("default_model_unset");
       expect((await s.row(id)).model).toBe("m1");
+    });
+
+    test("a_patch_to_the_cloud_default_stores_the_org_default", async () => {
+      const s = setup(true, 10, ["m1", "m2"]);
+      await publishModel({ db, config: kitDeps.config }, "ocw-llms/m2");
+      const id = await createdId(s);
+      const p = await s.call("PATCH", `/v1/automations/${id}`, {
+        model: CLOUD_DEFAULT,
+      });
+      expect(p.status).toBe(200);
+      expect((await s.row(id)).model).toBe("m2");
+    });
+
+    test("a_routine_of_an_archived_agent_cannot_be_revived", async () => {
+      const s = setup();
+      const agentId = randomUUID();
+      await db.kysely
+        .insertInto("app.personal_agents")
+        .values({
+          id: agentId,
+          org_id: kitDeps.config.org.id,
+          user_id: U1,
+          name: "A",
+          brief: "B",
+        })
+        .execute();
+      const routine = await s.service.create(input({ agentId }), admin);
+      const other = await s.service.create(input(), admin);
+      await s.service.archive(routine.id, admin);
+      await s.service.archive(other.id, admin);
+      await db.kysely
+        .updateTable("app.personal_agents")
+        .set({ archived_at: new Date(clock.now()) })
+        .where("id", "=", agentId)
+        .execute();
+      for (const [method, path, sent] of [
+        ["POST", `/v1/automations/${routine.id}/activate`, {}],
+        ["POST", `/v1/automations/${routine.id}/deactivate`, {}],
+        ["PATCH", `/v1/automations/${routine.id}`, { name: "x" }],
+      ] as const) {
+        const r = await s.call(method, path, sent);
+        expect([method, path, r.status]).toEqual([method, path, 409]);
+        expect(await json(r)).toEqual({
+          error: "personal_agent_archived",
+          message: "This routine's agent was deleted.",
+        });
+      }
+      expect((await s.row(routine.id)).archived_at).not.toBeNull();
+      // A plain automation restores as before.
+      const restore = await s.call(
+        "POST",
+        `/v1/automations/${other.id}/deactivate`,
+        {},
+      );
+      expect(restore.status).toBe(200);
+      expect((await s.row(other.id)).archived_at).toBeNull();
+      // A live routine the agent's archive missed can still be paused.
+      const missed = await s.service.create(input({ agentId }), admin);
+      const pause = await s.call(
+        "POST",
+        `/v1/automations/${missed.id}/deactivate`,
+        {},
+      );
+      expect(pause.status).toBe(200);
+      expect((await s.row(missed.id)).enabled).toBe(false);
     });
 
     test("create_accepts_any_title", async () => {

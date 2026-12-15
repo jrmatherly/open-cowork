@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { V1Job } from "@kubernetes/client-node";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { agentById } from "../agents/service.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { automationsOn } from "./admin-routes.js";
+import { orgDefaultModel } from "./default-model.js";
 import { cronOf, scheduleOf } from "./member-schedule.js";
 import {
   detailOf,
@@ -23,13 +25,17 @@ import {
 } from "./schema.js";
 import type { Actor } from "./service.js";
 
+type Automations = NonNullable<ServerDeps["automations"]>;
+// biome-ignore lint/style/noNonNullAssertion: every caller sits behind automationsOn or agentsOn.
+const on = (deps: ServerDeps): Automations => deps.automations!;
+
 const MIN_RUNTIME_MS = 60_000;
 const MAX_RUNTIME_MS = 7_200_000;
 const CREATE_DEADLINE_SECONDS = 900;
 const RESULT_SUMMARY_CHARS = 20_000;
 
 // The client's model and action shapes (automations.ts), parsed here: the contract package is a dev dependency.
-const Model = z.object({
+export const Model = z.object({
   providerId: z.string().min(1),
   modelId: z.string().min(1),
   variant: z.string().nullable().optional(),
@@ -74,18 +80,21 @@ export function memberName(title: string, suffix: string): string {
 }
 
 /** An agent action's instructions and model as our prompt and model string. */
-function agentOf(action: unknown): { prompt: string; model: string } {
+async function agentOf(
+  deps: ServerDeps,
+  action: unknown,
+): Promise<{ prompt: string; model: string }> {
   if ((action as { kind?: unknown } | null)?.kind === "saved_script")
     throw refuse("Saved-script automations aren't available on this server.");
   const r = Agent.safeParse(action);
   if (!r.success) throw refuse(issuesMessage(r.error, "action."));
   return {
     prompt: instructionsOf(r.data.instructions),
-    model: modelOf(r.data.model),
+    model: await modelOf(deps, r.data.model),
   };
 }
 
-function instructionsOf(text: string): string {
+export function instructionsOf(text: string): string {
   if (text.length > MAX_PROMPT_CHARS)
     throw refuse("Instructions can be at most 16,000 characters.");
   // A blank prompt would hide the row from its owner (S13).
@@ -93,17 +102,122 @@ function instructionsOf(text: string): string {
   return text;
 }
 
-// S9: the editor forces the cloud default model when it believes the runner is headless.
-function modelOf(m: z.infer<typeof Model>): string {
+// S9: the editor forces the cloud default model when it believes the runner is headless; D42 maps it to the org default.
+export function modelOf(
+  deps: ServerDeps,
+  m: z.infer<typeof Model>,
+): Promise<string> {
   if (m.providerId === "openwork-cloud")
-    throw refuse("Pick a model for this automation.");
-  return `${m.providerId}/${m.modelId}`;
+    return orgDefaultModel(deps, () => on(deps).service.offered());
+  return Promise.resolve(`${m.providerId}/${m.modelId}`);
 }
 
-function scheduleFields(schedule: unknown) {
+export function scheduleFields(schedule: unknown) {
   const s = cronOf(schedule);
   if (!s.ok) throw refuse(s.message);
   return { schedule: s.cron, timeZone: s.timeZone };
+}
+
+/** A PATCH's schedule fields, or none when it equals the stored one. */
+export function scheduleChange(a: MemberRow, schedule: unknown) {
+  const next = scheduleFields(schedule);
+  // The editor sends the stored schedule back on every save; keep an admin's equivalent cron (`1-5`) as written.
+  const stored = cronOf(scheduleOf(a.cron, a.tz));
+  return stored.ok &&
+    stored.cron === next.schedule &&
+    stored.timeZone === next.timeZone
+    ? {}
+    : next;
+}
+
+/** D38: `fn` runs only while the owner has fewer live rows than the limit, and on create fewer than twice the limit in all. */
+export function underLimit<T>(
+  deps: ServerDeps,
+  userId: string,
+  action: "create" | "restore",
+  fn: () => Promise<T>,
+): Promise<T> {
+  const limit = deps.config.automations?.limitPerUser ?? 0;
+  // shortcut: a process-local lock, so two replicas could admit one automation over the limit; move to a session advisory lock if the server runs more than one replica.
+  return withUserLock(`automation-create:${userId}`, async () => {
+    // S13: hidden rows do not count; archived rows count only toward the total.
+    const all = await on(deps).service.listOwned(userId);
+    const live = all.filter((a) => a.archived_at === null).length;
+    if (live >= limit)
+      throw new HttpError(
+        409,
+        "automation_limit",
+        limit === 0
+          ? "Automations from the desktop are turned off on this server."
+          : `You have reached the limit of ${limit} automations. Archive one to ${action === "create" ? "create another" : "restore this one"}.`,
+      );
+    // A restore leaves the total unchanged, so only a create checks it.
+    if (action === "create" && all.length >= 2 * limit)
+      throw new HttpError(
+        409,
+        "automation_limit",
+        `You have ${all.length - live} archived automations. Ask an administrator to delete some in the portal before you create another.`,
+      );
+    return fn();
+  });
+}
+
+/** A run id is a Job name: found among the owner's own Jobs, then its row must be theirs and visible (D37, S13). */
+export async function ownedRun(
+  deps: ServerDeps,
+  userId: string,
+  jobName: string,
+): Promise<{ a: MemberRow; job: V1Job; jobs: V1Job[] }> {
+  const { service, cluster } = on(deps);
+  const all = await cluster.listOwnerJobs(userId);
+  const job = all.find((j) => j.metadata?.name === jobName);
+  const id = job?.metadata?.labels?.["open-cowork.dev/automation-id"];
+  if (job === undefined || id === undefined)
+    throw new HttpError(404, "not_found");
+  const a = await service.owned(id, userId);
+  return { a, job, jobs: jobsByAutomation(all).get(a.id) ?? [] };
+}
+
+/** The body of GET /v1/automation-runs/:id. */
+export async function receiptOf(
+  deps: ServerDeps,
+  a: MemberRow,
+  job: V1Job,
+  jobs: V1Job[],
+) {
+  // S10: the log tail; no log yet, or a Job gone since the list, gives null.
+  const log = await on(deps)
+    .service.runLog(a.id, job.metadata?.name ?? "")
+    .catch((e: unknown) => {
+      // The log tail is an extra on the receipt: a failed read leaves it null.
+      if (!(e instanceof HttpError && e.status === 404))
+        deps.log(
+          `warn: automation run log ${e instanceof Error ? e.name : "error"}`,
+        );
+      return "";
+    });
+  // biome-ignore lint/style/noNonNullAssertion: owned() returns only rows detailOf can show.
+  const d = detailOf(a, jobs, deps.now())!;
+  return {
+    run: {
+      ...runOf(a, job),
+      resultSummary: log.slice(-RESULT_SUMMARY_CHARS) || null,
+    },
+    automation: d.automation,
+    revision: d.revision,
+    events: [],
+  };
+}
+
+/** S11: a routine whose agent was deleted is not brought back from the Automations page. */
+async function agentLive(deps: ServerDeps, a: MemberRow): Promise<void> {
+  if (a.agent_id === null) return;
+  if ((await agentById(deps.db, a.agent_id))?.archived_at)
+    throw new HttpError(
+      409,
+      "personal_agent_archived",
+      "This routine's agent was deleted.",
+    );
 }
 
 /** The desktop's Automations page (D37): each route answers only for the caller's own rows. */
@@ -111,58 +225,12 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
   const guard = [requireUser(deps), automationsOn(deps)] as const;
-  // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
-  const on = () => deps.automations!;
+  const on = () => deps.automations as Automations;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
   const actor = (c: Context<AppEnv>): Actor => ({
     userId: caller(c),
     ip: clientIp(c, deps.config),
   });
-  /** D38: `fn` runs only while the caller has fewer live rows than the limit, and on create fewer than twice the limit in all. */
-  const underLimit = <T>(
-    userId: string,
-    action: "create" | "restore",
-    fn: () => Promise<T>,
-  ) => {
-    const limit = deps.config.automations?.limitPerUser ?? 0;
-    // shortcut: a process-local lock, so two replicas could admit one automation over the limit; move to a session advisory lock if the server runs more than one replica.
-    return withUserLock(`automation-create:${userId}`, async () => {
-      // S13: hidden rows do not count; archived rows count only toward the total.
-      const all = await on().service.listOwned(userId);
-      const live = all.filter((a) => a.archived_at === null).length;
-      if (live >= limit)
-        throw new HttpError(
-          409,
-          "automation_limit",
-          limit === 0
-            ? "Automations from the desktop are turned off on this server."
-            : `You have reached the limit of ${limit} automations. Archive one to ${action === "create" ? "create another" : "restore this one"}.`,
-        );
-      // A restore leaves the total unchanged, so only a create checks it.
-      if (action === "create" && all.length >= 2 * limit)
-        throw new HttpError(
-          409,
-          "automation_limit",
-          `You have ${all.length - live} archived automations. Ask an administrator to delete some in the portal before you create another.`,
-        );
-      return fn();
-    });
-  };
-  /** A run id is a Job name: found among the caller's own Jobs, then its row must be theirs and visible (D37, S13). */
-  const ownedRun = async (
-    c: Context<AppEnv>,
-  ): Promise<{ a: MemberRow; job: V1Job; jobs: V1Job[] }> => {
-    const { service, cluster } = on();
-    const userId = caller(c);
-    const name = c.req.param("id");
-    const all = await cluster.listOwnerJobs(userId);
-    const job = all.find((j) => j.metadata?.name === name);
-    const id = job?.metadata?.labels?.["open-cowork.dev/automation-id"];
-    if (job === undefined || id === undefined)
-      throw new HttpError(404, "not_found");
-    const a = await service.owned(id, userId);
-    return { a, job, jobs: jobsByAutomation(all).get(a.id) ?? [] };
-  };
   /** The caller's own row as the desktop's detail; after a write, a re-read. */
   const fresh = async (
     c: Context<AppEnv>,
@@ -201,12 +269,12 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       name: memberName(body.name, randomUUID().slice(0, 6)),
       title: body.name,
       ...scheduleFields(body.schedule),
-      ...agentOf(body.action),
+      ...(await agentOf(deps, body.action)),
       enabled: true,
       activeDeadlineSeconds: CREATE_DEADLINE_SECONDS,
       ownerUserId: userId,
     };
-    const created = await underLimit(userId, "create", () =>
+    const created = await underLimit(deps, userId, "create", () =>
       service.create(input, actor(c)),
     );
     return fresh(c, created.id, 201);
@@ -215,6 +283,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.patch("/v1/automations/:id", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
+    await agentLive(deps, a);
     const body = await readBody(c, Patch);
     if (
       body.executionTarget === "desktop" ||
@@ -225,19 +294,11 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (body.name !== undefined) patch.title = body.name;
     if (body.instructions !== undefined)
       patch.prompt = instructionsOf(body.instructions);
-    if (body.model !== undefined) patch.model = modelOf(body.model);
-    if (body.action !== undefined) Object.assign(patch, agentOf(body.action));
-    if (body.schedule !== undefined) {
-      const next = scheduleFields(body.schedule);
-      // The editor sends the stored schedule back on every save; keep an admin's equivalent cron (`1-5`) as written.
-      const stored = cronOf(scheduleOf(a.cron, a.tz));
-      if (
-        !stored.ok ||
-        stored.cron !== next.schedule ||
-        stored.timeZone !== next.timeZone
-      )
-        Object.assign(patch, next);
-    }
+    if (body.model !== undefined) patch.model = await modelOf(deps, body.model);
+    if (body.action !== undefined)
+      Object.assign(patch, await agentOf(deps, body.action));
+    if (body.schedule !== undefined)
+      Object.assign(patch, scheduleChange(a, body.schedule));
     if (body.maximumRuntimeMs !== undefined) {
       if (body.maximumRuntimeMs < MIN_RUNTIME_MS)
         throw refuse("The runtime limit must be at least 60 seconds.");
@@ -252,6 +313,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.post("/v1/automations/:id/activate", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
+    await agentLive(deps, a);
     await service.update(a.id, { enabled: true }, actor(c), {
       refuseArchived: true,
     });
@@ -263,10 +325,18 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
     // D38: a restored row counts toward the limit again.
-    if (a.archived_at !== null)
-      await underLimit(caller(c), "restore", () =>
-        service.restore(a.id, actor(c)),
-      );
+    if (a.archived_at !== null) {
+      const restore = async () => {
+        await agentLive(deps, a);
+        await underLimit(deps, caller(c), "restore", () =>
+          service.restore(a.id, actor(c)),
+        );
+      };
+      // Under the agent's lock, so its archive sweep cannot run between the check and the restore.
+      if (a.agent_id === null) await restore();
+      else await withUserLock(`agent:${a.agent_id}`, restore);
+    }
+    // Pausing a routine is always allowed, even one an agent archive failed to sweep.
     else await service.update(a.id, { enabled: false }, actor(c));
     return fresh(c, a.id);
   });
@@ -305,34 +375,13 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   app.get("/v1/automation-runs/:id", ...guard, async (c) => {
-    const { a, job, jobs } = await ownedRun(c);
-    // S10: the log tail; no log yet, or a Job gone since the list, gives null.
-    const log = await on()
-      .service.runLog(a.id, job.metadata?.name ?? "")
-      .catch((e: unknown) => {
-        // The log tail is an extra on the receipt: a failed read leaves it null.
-        if (!(e instanceof HttpError && e.status === 404))
-          deps.log(
-            `warn: automation run log ${e instanceof Error ? e.name : "error"}`,
-          );
-        return "";
-      });
-    // biome-ignore lint/style/noNonNullAssertion: owned() returns only rows detailOf can show.
-    const d = detailOf(a, jobs, deps.now())!;
-    return c.json({
-      run: {
-        ...runOf(a, job),
-        resultSummary: log.slice(-RESULT_SUMMARY_CHARS) || null,
-      },
-      automation: d.automation,
-      revision: d.revision,
-      events: [],
-    });
+    const { a, job, jobs } = await ownedRun(deps, caller(c), c.req.param("id"));
+    return c.json(await receiptOf(deps, a, job, jobs));
   });
 
   // S7: the fake removes the Job at once, so the answer is the Job as read before the delete.
   app.post("/v1/automation-runs/:id/cancel", ...guard, async (c) => {
-    const { a, job } = await ownedRun(c);
+    const { a, job } = await ownedRun(deps, caller(c), c.req.param("id"));
     const r = await on().service.cancelRun(
       a.id,
       job.metadata?.name ?? "",

@@ -165,6 +165,11 @@ const inputOf = (a: AutomationRow): AutomationInput => ({
 export class AutomationService {
   constructor(private readonly deps: AutomationDeps) {}
 
+  /** The org's offered model ids, as this service validates them. */
+  offered(): Promise<string[]> {
+    return this.deps.offered();
+  }
+
   async create(input: AutomationInput, actor: Actor): Promise<AutomationView> {
     const { db, config } = this.deps;
     await this.#requireMember(input.ownerUserId);
@@ -202,6 +207,7 @@ export class AutomationService {
             .values({
               ...a,
               title: v.title ?? null,
+              agent_id: v.agentId ?? null,
               org_id: config.org.id,
               cronjob_name: objectName(a),
               created_by: actor.userId,

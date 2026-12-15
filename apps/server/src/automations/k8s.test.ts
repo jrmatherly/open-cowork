@@ -358,6 +358,21 @@ test("deleteClaim and deleteSecret ignore a 404", async () => {
   ).rejects.toThrow();
 });
 
+test("listManagedJobs lists by the managed-by label", async () => {
+  const { api, calls } = fakeApi(() => ({
+    items: [{ metadata: { name: "turn-1" } }, { metadata: { name: "a-1" } }],
+  }));
+  expect(
+    (await cluster(api).listManagedJobs()).map((j) => j.metadata?.name),
+  ).toEqual(["turn-1", "a-1"]);
+  expect(calls[0]?.args.slice(0, 3)).toEqual([
+    "batch/v1",
+    "Job",
+    "automations",
+  ]);
+  expect(calls[0]?.args[7]).toBe("app.kubernetes.io/managed-by=open-cowork");
+});
+
 test("listTurnJobs lists by the turn-id label", async () => {
   const { api, calls } = fakeApi(() => ({
     items: [{ metadata: { name: "turn-1" } }],

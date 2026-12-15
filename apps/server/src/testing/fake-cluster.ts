@@ -138,6 +138,17 @@ export class FakeAutomationCluster implements AutomationCluster {
     this.secrets.delete(name);
   }
 
+  async listManagedJobs() {
+    this.reads++;
+    return structuredClone(
+      [...this.jobs.values()].filter(
+        (j) =>
+          j.metadata?.labels?.["app.kubernetes.io/managed-by"] ===
+          "open-cowork",
+      ),
+    );
+  }
+
   async listTurnJobs() {
     this.reads++;
     return structuredClone(

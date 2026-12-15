@@ -42,6 +42,8 @@ export interface AutomationCluster {
   deleteClaim(name: string): Promise<void>;
   /** NotFound is fine. */
   deleteSecret(name: string): Promise<void>;
+  /** Every Job open-cowork manages in the namespace (automation runs and turns): one list call. */
+  listManagedJobs(): Promise<V1Job[]>;
   /** Every turn Job in the namespace: one list call. A Job being deleted Foreground stays listed until its pod is gone. */
   listTurnJobs(): Promise<V1Job[]>;
 }
@@ -238,6 +240,10 @@ export class KubeAutomationCluster implements AutomationCluster {
 
   async deleteSecret(name: string) {
     await this.#delete(SECRET, name);
+  }
+
+  listManagedJobs() {
+    return this.#list<V1Job>(JOB, `app.kubernetes.io/managed-by=${MANAGER}`);
   }
 
   listTurnJobs() {

@@ -144,6 +144,8 @@ export const AutomationInput = z.strictObject({
   activeDeadlineSeconds: z.int().min(60).max(MAX_ACTIVE_DEADLINE_SECONDS),
   ownerUserId: z.string().min(1),
   title: Title.optional(),
+  // new code: C2's routines. Stored on create; update never changes it.
+  agentId: z.uuid().optional(),
 });
 export type AutomationInput = z.infer<typeof AutomationInput>;
 

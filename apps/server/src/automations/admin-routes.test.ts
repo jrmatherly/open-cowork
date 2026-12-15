@@ -210,7 +210,12 @@ forEachServerEngine(
 
     test("invalid body returns 400 invalid_request with a message", async () => {
       const s = setup();
-      for (const body of [{ name: "Bad Name" }, input({ prompt: "" })]) {
+      for (const body of [
+        { name: "Bad Name" },
+        input({ prompt: "" }),
+        // Agent routines come only from the agent's routes.
+        input({ agentId: "00000000-0000-4000-8000-000000000000" }),
+      ]) {
         const r = await s.call("POST", BASE, body);
         expect(r.status).toBe(400);
         const b = await json(r);
@@ -223,6 +228,7 @@ forEachServerEngine(
         { ownerUserId: U3 },
         { enabled: "yes" },
         { unknown: 1 },
+        { agentId: "00000000-0000-4000-8000-000000000000" },
       ]) {
         const r = await s.call("PATCH", `${BASE}/${a.id}`, body);
         expect([body, r.status]).toEqual([body, 400]);

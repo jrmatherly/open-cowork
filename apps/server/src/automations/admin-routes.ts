@@ -15,7 +15,9 @@ import { AutomationInput } from "./schema.js";
 import type { Actor } from "./service.js";
 
 // Without the default, an absent timeZone would reset the stored zone; the service validates the merged input.
-const Patch = AutomationInput.partial().extend({
+// Agent routines are made only through the agent's own routes, which check the agent.
+const AdminInput = AutomationInput.omit({ agentId: true });
+const Patch = AdminInput.partial().extend({
   timeZone: z.string().optional(),
 });
 const OptIn = z.strictObject({ allowAutomations: z.boolean() });
@@ -52,7 +54,7 @@ export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get(BASE, async (c) => c.json({ automations: await service().list() }));
 
   app.post(BASE, async (c) => {
-    const body = await readBody(c, AutomationInput);
+    const body = await readBody(c, AdminInput);
     return c.json(await service().create(body, actor(c)), 201);
   });
 
