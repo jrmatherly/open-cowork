@@ -23,6 +23,10 @@ import {
   readRuntimeConfigDenApiUrl,
 } from "./openwork-client/den-parsers.js";
 import {
+  onboardingPromptDescriptionsSchema,
+  onboardingPromptsSchema,
+} from "./openwork-client/desktop-policies.js";
+import {
   deviceCodeChecks,
   deviceLoginEnabled,
   deviceTokenApproved,
@@ -106,6 +110,15 @@ export const accepts = {
       Object.keys(body.features).length,
   // normalizeDesktopConfig isn't self-contained (zod plus ~15 schemas), so only the record check is copied.
   desktopConfig: (body: unknown) => isRecord(body),
+  // normalizeOnboardingPromptConfig drops a field that fails its schema, so each present one must pass.
+  desktopConfigFields: (body: unknown) =>
+    isRecord(body) &&
+    (body.onboardingPrompts === undefined ||
+      onboardingPromptsSchema.safeParse(body.onboardingPrompts).success) &&
+    (body.onboardingPromptDescriptions === undefined ||
+      onboardingPromptDescriptionsSchema.safeParse(
+        body.onboardingPromptDescriptions,
+      ).success),
   // This reader throws on any bad provider, so it never drops one.
   gatewayProviders: (body: unknown) =>
     passes(() => getDenOrgGatewayProviders(body)),

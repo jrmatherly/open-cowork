@@ -323,6 +323,21 @@ const COPIES = [
     87,
     "ORG_PROMPT_SOURCES .. memberPromptsSchema, MemberPrompts",
   ],
+  // Cloud skills catalog, Task 10: onboarding prompts in GET /v1/me/desktop-config.
+  [
+    "desktop-policies.ts",
+    "packages/types/src/den/desktop-policies.ts",
+    1,
+    1,
+    "zod import",
+  ],
+  [
+    "desktop-policies.ts",
+    "packages/types/src/den/desktop-policies.ts",
+    202,
+    210,
+    "onboardingPromptsSchema, onboardingPromptDescriptionsSchema",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

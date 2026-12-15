@@ -176,6 +176,24 @@ const THEME_COLORS = [
   "info",
 ];
 
+/** The desktop's onboarding lists: 2 or 3 strings, each `min` to `max` characters after trimming. */
+const twoOrThree = (min: number, max: number): Check =>
+  is(
+    (v) =>
+      Array.isArray(v) &&
+      v.length >= 2 &&
+      v.length <= 3 &&
+      v.every(
+        (s) =>
+          typeof s === "string" &&
+          s.trim().length >= min &&
+          s.trim().length <= max,
+      ),
+    min === 0
+      ? `must be 2 or 3 strings of at most ${max} characters`
+      : `must be 2 or 3 strings of ${min} to ${max} characters`,
+  );
+
 const PLUGIN = refuse("plugins run code on the user's machine");
 const LOCAL_COMMAND = refuse("runs a local command on the user's machine");
 const PROMPT_SOURCE = refuse(
@@ -302,12 +320,28 @@ const rootRules = (origin: string): Check =>
     agents: refuse("OpenCode v2 key; use agent"),
     mode: refuse("the old name of agent; use agent"),
     // Read by the server for the desktop (D33); renderRemoteConfig strips it.
-    ocw_desktop: fields({
-      prompt: is(
-        (v) => typeof v === "string" && v.length <= 20_000 && v.trim() !== "",
-        "must be a string of 1 to 20,000 characters, not all blank",
-      ),
-    }),
+    ocw_desktop: (v, path, fail) => {
+      fields({
+        prompt: is(
+          (v) => typeof v === "string" && v.length <= 20_000 && v.trim() !== "",
+          "must be a string of 1 to 20,000 characters, not all blank",
+        ),
+        onboardingPrompts: twoOrThree(1, 500),
+        onboardingPromptDescriptions: twoOrThree(0, 120),
+      })(v, path, fail);
+      if (!isObj(v) || !Object.hasOwn(v, "onboardingPromptDescriptions"))
+        return;
+      const at = `${path}.onboardingPromptDescriptions`;
+      const prompts = v.onboardingPrompts;
+      const descriptions = v.onboardingPromptDescriptions;
+      if (!Array.isArray(prompts)) fail(at, "needs onboardingPrompts");
+      // The client drops descriptions whose count differs from the prompts'.
+      else if (
+        Array.isArray(descriptions) &&
+        descriptions.length !== prompts.length
+      )
+        fail(at, "must have one description per onboarding prompt");
+    },
   });
 
 /**

@@ -637,3 +637,61 @@ test("ocw_desktop prompt still refuses {env:}", () => {
     { path: "$.ocw_desktop.prompt", message: ENV },
   ]);
 });
+
+const PROMPTS = "must be 2 or 3 strings of 1 to 500 characters";
+const DESCRIPTIONS = "must be 2 or 3 strings of at most 120 characters";
+
+test("onboarding prompts need two or three entries", () => {
+  for (const n of [2, 3]) {
+    const onboardingPrompts = Array.from({ length: n }, (_, i) => `p${i}`);
+    expect(errorsOf({ ocw_desktop: { onboardingPrompts } })).toEqual([]);
+  }
+  for (const onboardingPrompts of [["a"], ["a", "b", "c", "d"], "a", [1, 2]]) {
+    expect(errorsOf({ ocw_desktop: { onboardingPrompts } })).toEqual([
+      { path: "$.ocw_desktop.onboardingPrompts", message: PROMPTS },
+    ]);
+  }
+});
+
+test("an onboarding prompt is at most 500 characters", () => {
+  const ok = { onboardingPrompts: ["x".repeat(500), ` ${"y".repeat(500)} `] };
+  expect(errorsOf({ ocw_desktop: ok })).toEqual([]);
+  for (const bad of ["x".repeat(501), "  "]) {
+    expect(
+      errorsOf({ ocw_desktop: { onboardingPrompts: ["a", bad] } }),
+    ).toEqual([{ path: "$.ocw_desktop.onboardingPrompts", message: PROMPTS }]);
+  }
+});
+
+test("descriptions need prompts", () => {
+  const at = "$.ocw_desktop.onboardingPromptDescriptions";
+  expect(
+    errorsOf({
+      ocw_desktop: {
+        onboardingPrompts: ["a", "b"],
+        onboardingPromptDescriptions: ["", "x".repeat(120)],
+      },
+    }),
+  ).toEqual([]);
+  expect(
+    errorsOf({ ocw_desktop: { onboardingPromptDescriptions: ["a", "b"] } }),
+  ).toEqual([{ path: at, message: "needs onboardingPrompts" }]);
+  expect(
+    errorsOf({
+      ocw_desktop: {
+        onboardingPrompts: ["a", "b"],
+        onboardingPromptDescriptions: ["a", "x".repeat(121)],
+      },
+    }),
+  ).toEqual([{ path: at, message: DESCRIPTIONS }]);
+  expect(
+    errorsOf({
+      ocw_desktop: {
+        onboardingPrompts: ["a", "b"],
+        onboardingPromptDescriptions: ["a", "b", "c"],
+      },
+    }),
+  ).toEqual([
+    { path: at, message: "must have one description per onboarding prompt" },
+  ]);
+});

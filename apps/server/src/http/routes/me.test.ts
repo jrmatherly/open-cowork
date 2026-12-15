@@ -251,6 +251,71 @@ forEachServerEngine(
       expect(await get()).toEqual({ connectEnabled: true });
     });
 
+    test("desktop-config carries the published onboarding prompts", async () => {
+      const onboarding = {
+        onboardingPrompts: ["Summarise my inbox", "Draft a status update"],
+        onboardingPromptDescriptions: ["Email", "Weekly"],
+      };
+      await withTx(db, async (t) => {
+        const { version } = await saveDraft(
+          t,
+          deps.config.org.id,
+          { ocw_desktop: onboarding },
+          U1,
+        );
+        await publish(t, deps.config.org.id, version, U1);
+      });
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      const bodies = [
+        await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        ),
+        await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: ws.token,
+            env: { wsOwner: U1 },
+          }),
+        ),
+      ];
+      for (const body of bodies) {
+        expect(body).toEqual({ connectEnabled: true, ...onboarding });
+        expect(accepts.desktopConfigFields(body)).toBe(true);
+      }
+    });
+
+    test("desktop-config drops onboarding prompts that fail the client's schema", async () => {
+      // saveDraft doesn't validate, so this stores a row the validator would refuse.
+      await withTx(db, async (t) => {
+        const { version } = await saveDraft(
+          t,
+          deps.config.org.id,
+          {
+            model: "ocw-llms/claude-haiku-5-5",
+            ocw_desktop: { onboardingPrompts: ["only one"] },
+          },
+          U1,
+        );
+        await publish(t, deps.config.org.id, version, U1);
+      });
+      // getValidPublished withholds the whole invalid config, so defaultModel goes too.
+      expect(
+        await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        ),
+      ).toEqual({ connectEnabled: true });
+    });
+
     test("prompts are empty with no published prompt", async () => {
       const r = await request(app, "GET", "/v1/me/prompts", {
         host: PUBLIC,
