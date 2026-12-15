@@ -44,10 +44,8 @@ const UNSERVED = new Set([
   "POST /v1/automation-runs/:p/complete",
   "POST /v1/automation-runs/:p/events",
   "POST /v1/automation-runs/:p/heartbeat",
-  "GET /v1/automations", // throws: automations-page.tsx:288-296 shows an error with Retry (lib/den.ts:3446 has no 404 fallback)
   "POST /v1/automations",
   "DELETE /v1/automations/:p",
-  "GET /v1/automations/:p",
   "PATCH /v1/automations/:p",
   "POST /v1/automations/:p/activate",
   "POST /v1/automations/:p/deactivate",
@@ -207,5 +205,17 @@ forEachServerEngine("client paths", (ctx) => {
       nowServed: listed.filter((c) => served.has(c)),
       noLongerCalled: listed.filter((c) => !clientCalls.has(c)),
     }).toEqual({ unanswered: [], nowServed: [], noLongerCalled: [] });
+  });
+
+  test("the runner-only run paths stay unserved", async () => {
+    const app = createApp(ctx.deps);
+    app.notFound((c) =>
+      c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
+    );
+    for (const op of ["claim", "complete", "events", "heartbeat"]) {
+      expect(UNSERVED.has(`POST /v1/automation-runs/:p/${op}`)).toBe(true);
+      const r = await request(app, "POST", `/v1/automation-runs/x/${op}`);
+      expect(r.headers.get("x-unrouted")).toBe("1");
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { type Context, Hono } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { adminWrite } from "../admin/audit-write.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -22,15 +22,20 @@ const OptIn = z.strictObject({ allowAutomations: z.boolean() });
 
 const BASE = "/api/admin/automations";
 
+/** 503 automations_not_configured unless OCW_AUTOMATION_IMAGE is set; place it after the auth check. */
+export const automationsOn =
+  (deps: ServerDeps): MiddlewareHandler<AppEnv> =>
+  async (_c, next) => {
+    if (deps.automations === undefined)
+      throw new HttpError(503, "automations_not_configured");
+    await next();
+  };
+
 /** The Automations page API. The service writes the audit rows; only the opt-in PUT and the log read audit here. */
 export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // The admin check first, so a non-admin gets 403 even with automations off.
-  app.use(`${BASE}/*`, requireAdmin(deps), async (_c, next) => {
-    if (deps.automations === undefined)
-      throw new HttpError(503, "automations_not_configured");
-    await next();
-  });
+  app.use(`${BASE}/*`, requireAdmin(deps), automationsOn(deps));
   // biome-ignore lint/style/noNonNullAssertion: the middleware above has checked it.
   const service = () => deps.automations!.service;
 

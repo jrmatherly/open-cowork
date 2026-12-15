@@ -406,6 +406,25 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     );
   });
 
+  test("owned returns the caller's row and throws not_found for another owner and for a row with no schedule kind", async () => {
+    const { id } = await svc.create(input(), admin);
+    expect((await svc.owned(id, U1)).id).toBe(id);
+    const hidden = await svc.create(
+      input({ name: "half-hourly", schedule: "*/30 9-17 * * 1-5" }),
+      admin,
+    );
+    for (const [aid, user] of [
+      [id, U2],
+      [hidden.id, U1],
+      ["nope", U1],
+    ] as const)
+      await expect(svc.owned(aid, user)).rejects.toMatchObject({
+        status: 404,
+        code: "not_found",
+      });
+    expect((await svc.listOwned(U1)).map((r) => r.id)).toEqual([id]);
+  });
+
   test("history and runLog answer 404 for an unknown automation", async () => {
     for (const id of ["00000000-0000-4000-8000-000000000000", "nope"]) {
       await expect(svc.history(id)).rejects.toMatchObject({

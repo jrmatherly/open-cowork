@@ -1,6 +1,10 @@
 import type { V1Job } from "@kubernetes/client-node";
 import { OCW_DESKTOP_PROVIDER_ID } from "../models/offered.js";
-import { type ClientSchedule, scheduleOf } from "./member-schedule.js";
+import {
+  type ClientSchedule,
+  expressible,
+  scheduleOf,
+} from "./member-schedule.js";
 import { hashOf } from "./render.js";
 import { type AutomationRow, nextRunAt } from "./schema.js";
 import { type RunView, runView } from "./service.js";
@@ -221,8 +225,8 @@ export function detailOf(
   jobs: V1Job[],
   now: number,
 ): Detail | null {
-  const schedule = scheduleOf(a.cron, a.tz);
-  if (schedule === null || a.prompt.trim() === "") return null;
+  const schedule = expressible(a) ? scheduleOf(a.cron, a.tz) : null;
+  if (schedule === null) return null;
   const state =
     a.archived_at !== null
       ? "archived"

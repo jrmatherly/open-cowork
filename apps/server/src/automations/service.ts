@@ -9,6 +9,8 @@ import { UpstreamUnavailable } from "../models/errors.js";
 import type { LlmKeyService } from "../models/llm-keys.js";
 import { withUserLock } from "../workspaces/lock.js";
 import type { AutomationCluster } from "./k8s.js";
+import { expressible } from "./member-schedule.js";
+import type { MemberRow } from "./member-view.js";
 import {
   cronJobHash,
   objectName,
@@ -439,6 +441,28 @@ export class AutomationService {
     return (await this.#views().orderBy("a.name").execute()).map((r) =>
       this.#view(r),
     );
+  }
+
+  /** D37, S13: the caller's own row, or 404 not_found (also for a row the desktop cannot show). */
+  async owned(id: string, userId: string): Promise<MemberRow> {
+    if (!UUID.test(id)) throw notFound();
+    const r = await this.#views()
+      .where("a.id", "=", id)
+      .where("a.user_id", "=", userId)
+      .executeTakeFirst();
+    if (r === undefined || !expressible(r)) throw notFound();
+    return r;
+  }
+
+  /** Expressible rows only, archived included. */
+  async listOwned(userId: string): Promise<MemberRow[]> {
+    return (
+      await this.#views()
+        .where("a.user_id", "=", userId)
+        .orderBy("a.created_at")
+        .orderBy("a.id")
+        .execute()
+    ).filter(expressible);
   }
 
   #select(id: string) {

@@ -139,3 +139,7 @@ export function scheduleOf(cron: string, tz: string): ClientSchedule | null {
   const parsed = Schedule.safeParse(candidate);
   return parsed.success ? parsed.data : null;
 }
+
+/** S13: whether the desktop can show a row at all (a schedule kind and a non-blank prompt). */
+export const expressible = (a: { cron: string; tz: string; prompt: string }) =>
+  scheduleOf(a.cron, a.tz) !== null && a.prompt.trim() !== "";

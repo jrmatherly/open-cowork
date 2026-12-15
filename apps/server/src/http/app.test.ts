@@ -39,7 +39,7 @@ forEachServerEngine("app", (ctx) => {
     const r = await request(
       createApp(makeTestDeps(ctx)),
       "GET",
-      "/v1/automations",
+      "/v1/no-such-route",
     );
     expect(r.status).toBe(404);
     expect(await r.json()).toEqual({ error: "not_found" });
