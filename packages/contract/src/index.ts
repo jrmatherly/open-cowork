@@ -1,6 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 export { accepts, isSessionEnding, SESSION_ENDING_CODES } from "./accepts.js";
+export {
+  createCloudAutomationSchema,
+  runAutomationNowSchema,
+  updateAutomationSchema,
+} from "./openwork-client/automations.js";
 export type { GatewayMemberUsageResponse } from "./openwork-client/gateway-member-usage.js";
 export type {
   GatewayUsageBucket,

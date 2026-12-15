@@ -207,3 +207,143 @@ test("usage status needs integer money and Z timestamps", () => {
     ),
   ).toBe(false);
 });
+
+const T = 1_765_900_000_000;
+const automation = {
+  id: "aut_1",
+  organizationId: "org_cowork",
+  ownerMemberId: "mem_1",
+  name: "Daily digest",
+  state: "active",
+  currentRevisionId: "rev_1",
+  nextDueAt: T,
+  latestRunAt: null,
+  needsAttentionReason: null,
+  createdAt: T,
+  updatedAt: T,
+  archivedAt: null,
+};
+const revision = {
+  id: "rev_1",
+  automationId: "aut_1",
+  version: 1,
+  instructions: "Summarize yesterday's mail.",
+  schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+  model: { providerId: "lpr_1", modelId: "model-1" },
+  maximumRuntimeMs: 600_000,
+  digest: "0123456789abcdef",
+  createdAt: T,
+};
+const failedRun = {
+  id: "run_1",
+  automationId: "aut_1",
+  revisionId: "rev_1",
+  trigger: "scheduled",
+  scheduledFor: T,
+  idempotencyKey: "aut_1:1",
+  status: "failed",
+  leaseOwner: null,
+  leaseExpiresAt: null,
+  heartbeatAt: null,
+  attemptCount: 1,
+  executionTarget: "cloud",
+  executionThread: null,
+  providerId: "lpr_1",
+  modelId: "model-1",
+  modelVariant: null,
+  startedAt: T,
+  finishedAt: T + 1_000,
+  error: { code: "execution_failed", message: "Exit 1", retryable: false },
+  resultSummary: null,
+  usage: { inputTokens: null, outputTokens: null, costMicros: null },
+  createdAt: T,
+  updatedAt: T,
+};
+const listOf = (item: object) => ({ items: [item], nextCursor: null });
+
+test("automation answers the client accepts", () => {
+  expect(
+    accepts.automationList(listOf({ automation, revision, latestRun: null })),
+  ).toBe(true);
+  expect(
+    accepts.automationList(
+      listOf({
+        automation: { ...automation, state: "archived", archivedAt: T },
+        revision,
+        latestRun: null,
+      }),
+    ),
+  ).toBe(true);
+  expect(
+    accepts.automationDetail({
+      automation,
+      revision: {
+        ...revision,
+        schedule: { kind: "interval", timezone: "UTC", everyHours: 3 },
+      },
+      latestRun: failedRun,
+    }),
+  ).toBe(true);
+  expect(accepts.automationRun({ run: failedRun })).toBe(true);
+  expect(accepts.automationRunList(listOf(failedRun))).toBe(true);
+  expect(
+    accepts.automationRunReceipt({
+      run: failedRun,
+      automation,
+      revision,
+      events: [],
+    }),
+  ).toBe(true);
+  expect(
+    accepts.automationRunners({
+      items: [
+        { kind: "cloud", available: true, runtime: null, cloudComputer: false },
+      ],
+    }),
+  ).toBe(true);
+  expect(
+    accepts.automationSharing({ orgWide: false, memberIds: [], teamIds: [] }),
+  ).toBe(true);
+  expect(accepts.sharedAutomationList({ items: [], nextCursor: null })).toBe(
+    true,
+  );
+});
+
+test("automation answers the client refuses", () => {
+  expect(
+    accepts.automationList(
+      listOf({
+        automation,
+        revision: { ...revision, schedule: { kind: "cron" } },
+        latestRun: null,
+      }),
+    ),
+  ).toBe(false);
+  expect(
+    accepts.automationRun({
+      run: { ...failedRun, status: "deadline_exceeded" },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.automationDetail({
+      automation,
+      revision: { ...revision, maximumRuntimeMs: 7_200_000 },
+      latestRun: null,
+    }),
+  ).toBe(false);
+  expect(
+    accepts.automationRunners({
+      items: [
+        {
+          kind: "cloud",
+          available: true,
+          runtime: "k8s",
+          cloudComputer: false,
+        },
+      ],
+    }),
+  ).toBe(false);
+  expect(
+    accepts.automationRunList({ items: [failedRun], nextCursor: "c" }),
+  ).toBe(false);
+});

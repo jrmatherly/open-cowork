@@ -1,3 +1,12 @@
+import {
+  automationCloudTargetSchema,
+  automationDetailSchema,
+  automationListSchema,
+  automationRunReceiptSchema,
+  automationRunSchema,
+  automationSharingSchema,
+  sharedAutomationListSchema,
+} from "./openwork-client/automations.js";
 import { skillTrigger } from "./openwork-client/capability-inventory.js";
 import {
   parseProviderConnection,
@@ -61,6 +70,14 @@ const keepsEveryItem =
     isRecord(body) &&
     Array.isArray(body.items) &&
     read(body).length === body.items.length;
+
+const everyItemParses = (
+  body: unknown,
+  schema: { safeParse: (item: unknown) => { success: boolean } },
+): body is Record<string, unknown> =>
+  isRecord(body) &&
+  Array.isArray(body.items) &&
+  body.items.every((item) => schema.safeParse(item).success);
 
 /** Would the stock OpenWork desktop client accept this response body? One function per endpoint. */
 export const accepts = {
@@ -157,6 +174,24 @@ export const accepts = {
   remoteDevices: (body: unknown) =>
     isRecord(body) && Array.isArray(body.devices),
   skillIndex: (body: unknown) => skillIndexSchema.safeParse(body).success,
+  automationList: (body: unknown) =>
+    automationListSchema.safeParse(body).success,
+  automationDetail: (body: unknown) =>
+    automationDetailSchema.safeParse(body).success,
+  automationRun: (body: unknown) =>
+    isRecord(body) && automationRunSchema.safeParse(body.run).success,
+  // A run history is one page: we never send a cursor.
+  automationRunList: (body: unknown) =>
+    everyItemParses(body, automationRunSchema) && body.nextCursor === null,
+  // Only the cloud target is copied: we never send a desktop item.
+  automationRunners: (body: unknown) =>
+    everyItemParses(body, automationCloudTargetSchema),
+  automationRunReceipt: (body: unknown) =>
+    automationRunReceiptSchema.safeParse(body).success,
+  automationSharing: (body: unknown) =>
+    automationSharingSchema.safeParse(body).success,
+  sharedAutomationList: (body: unknown) =>
+    sharedAutomationListSchema.safeParse(body).success,
 };
 
 export const SESSION_ENDING_CODES: readonly string[] = [
