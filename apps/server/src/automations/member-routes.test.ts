@@ -196,6 +196,7 @@ forEachServerEngine(
         ["GET", `/v1/automations/${hidden.id}/runs`],
         ["GET", `/v1/automation-runs/${hiddenJob}`],
         ["POST", `/v1/automation-runs/${hiddenJob}/cancel`, {}],
+        ["GET", `/v1/automations/${hidden.id}/sharing`],
       ] as const) {
         const r = await s.call(method, path, body);
         expect([method, path, r.status]).toEqual([method, path, 404]);
@@ -242,12 +243,80 @@ forEachServerEngine(
         ["GET", `/v1/automations/${id}/runs`],
         ["GET", "/v1/automation-runs/auto-x-m1"],
         ["POST", "/v1/automation-runs/auto-x-m1/cancel", {}],
+        ["GET", "/v1/automation-runners"],
+        ["GET", "/v1/shared-automations"],
+        ["GET", `/v1/automations/${id}/sharing`],
+        ["PUT", `/v1/automations/${id}/sharing`, { orgWide: true }],
+        ["POST", `/v1/shared-automations/${id}/copy`, {}],
+        ["POST", "/v1/automations", cloudBody()],
       ] as const) {
         const r = await s.call(method, path, body);
         expect([method, path, r.status]).toEqual([method, path, 503]);
         expect(await json(r)).toEqual({ error: "automations_not_configured" });
         expect((await s.anon(method, path, body)).status).toBe(401);
       }
+    });
+
+    test("runners_offer_one_cloud_target_with_no_runtime", async () => {
+      const s = setup();
+      const r = await s.get("/v1/automation-runners", u1);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRunners(body)).toBe(true);
+      expect(body).toEqual({
+        items: [
+          {
+            kind: "cloud",
+            available: true,
+            runtime: null,
+            cloudComputer: false,
+          },
+        ],
+      });
+    });
+
+    test("sharing_reads_are_empty_and_writes_are_refused", async () => {
+      const s = setup();
+      const v = await s.service.create(input(), admin);
+      const shared = await s.get("/v1/shared-automations", u1);
+      expect(shared.status).toBe(200);
+      const list = await json(shared);
+      expect(accepts.sharedAutomationList(list)).toBe(true);
+      expect(list).toEqual({ items: [], nextCursor: null });
+      const read = await s.get(`/v1/automations/${v.id}/sharing`, u1);
+      expect(read.status).toBe(200);
+      const sharing = await json(read);
+      expect(accepts.automationSharing(sharing)).toBe(true);
+      expect(sharing).toEqual({ orgWide: false, memberIds: [], teamIds: [] });
+      for (const [method, path, body] of [
+        ["PUT", `/v1/automations/${v.id}/sharing`, { orgWide: true }],
+        ["POST", `/v1/shared-automations/${v.id}/copy`, {}],
+      ] as const) {
+        const r = await s.call(method, path, body);
+        expect([method, path, r.status]).toEqual([method, path, 404]);
+        expect(await json(r)).toEqual({
+          error: "feature_disabled",
+          message: "Sharing automations isn't available on this server.",
+        });
+      }
+      const other = await s.get(`/v1/automations/${v.id}/sharing`, u2);
+      expect(other.status).toBe(404);
+      expect(await json(other)).toEqual({ error: "not_found" });
+    });
+
+    test("a_desktop_create_is_refused_with_a_message", async () => {
+      const s = setup();
+      const r = await s.call("POST", "/v1/automations", {
+        ...cloudBody(),
+        executionTarget: "desktop",
+      });
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "automation_desktop_disabled",
+        message:
+          "Desktop automations aren't available on this server. Reload, then create it as a cloud automation.",
+      });
+      expect(await rowCount()).toBe(0);
     });
 
     const create = async (

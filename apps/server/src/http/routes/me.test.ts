@@ -31,6 +31,9 @@ function logoFile(bytes: Buffer): string {
 const json = async (r: Response | Promise<Response>): Promise<any> =>
   (await r).json();
 
+// What desktop-config sends every session.
+const BASE = { connectEnabled: true, desktopAutomationsEnabled: false };
+
 // What desktop-config sends a member's desktop session.
 const UPLOADS = {
   browserUploadPermissions: {
@@ -250,7 +253,10 @@ forEachServerEngine(
         },
       });
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ connectEnabled: true, ...UPLOADS });
+      expect(await r.json()).toEqual({
+        ...BASE,
+        ...UPLOADS,
+      });
     });
 
     test("browser upload scope is the session's active org and user", async () => {
@@ -291,6 +297,44 @@ forEachServerEngine(
       expect(body).not.toHaveProperty("fileSendPermissions");
     });
 
+    test("desktop-config turns automations on only when they are configured", async () => {
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      const desktop = () =>
+        json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        );
+      const off = await desktop();
+      // Only its presence matters to desktop-config.
+      const prev = deps.automations;
+      deps.automations = {} as NonNullable<typeof deps.automations>;
+      try {
+        const on = await desktop();
+        const pod = await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: ws.token,
+            env: { wsOwner: U1 },
+          }),
+        );
+        expect(on.automationsEnabled).toBe(true);
+        expect(off).not.toHaveProperty("automationsEnabled");
+        expect(pod).not.toHaveProperty("automationsEnabled");
+        for (const body of [off, on, pod]) {
+          expect(body.desktopAutomationsEnabled).toBe(false);
+          expect(accepts.desktopConfigFields(body)).toBe(true);
+        }
+      } finally {
+        deps.automations = prev;
+      }
+    });
+
     test("desktop-config carries the brand accent and logo url", async () => {
       deps.config.desktop = {
         brandAccent: "teal",
@@ -304,7 +348,7 @@ forEachServerEngine(
           }),
         );
         expect(body).toEqual({
-          connectEnabled: true,
+          ...BASE,
           brandAccentColor: "teal",
           brandLogoUrl: `${deps.config.publicUrl}/v1/brand/logo`,
           ...UPLOADS,
@@ -335,7 +379,7 @@ forEachServerEngine(
             }),
           );
           expect(body, brandLogoFile).toEqual({
-            connectEnabled: true,
+            ...BASE,
             brandAccentColor: "teal",
             ...UPLOADS,
           });
@@ -376,7 +420,7 @@ forEachServerEngine(
         );
       await publishConfig({ model: "ocw-llms/claude-haiku-5-5" });
       expect(await get()).toEqual({
-        connectEnabled: true,
+        ...BASE,
         defaultModel: {
           providerID: "lpr_ocw_llms",
           modelID: "claude-haiku-5-5",
@@ -385,9 +429,15 @@ forEachServerEngine(
         ...UPLOADS,
       });
       await publishConfig({ model: "ocw-llms/" });
-      expect(await get()).toEqual({ connectEnabled: true, ...UPLOADS });
+      expect(await get()).toEqual({
+        ...BASE,
+        ...UPLOADS,
+      });
       await publishConfig({});
-      expect(await get()).toEqual({ connectEnabled: true, ...UPLOADS });
+      expect(await get()).toEqual({
+        ...BASE,
+        ...UPLOADS,
+      });
     });
 
     test("desktop-config carries the published onboarding prompts", async () => {
@@ -425,11 +475,14 @@ forEachServerEngine(
         ),
       ];
       expect(bodies[0]).toEqual({
-        connectEnabled: true,
+        ...BASE,
         ...onboarding,
         ...UPLOADS,
       });
-      expect(bodies[1]).toEqual({ connectEnabled: true, ...onboarding });
+      expect(bodies[1]).toEqual({
+        ...BASE,
+        ...onboarding,
+      });
       for (const body of bodies)
         expect(accepts.desktopConfigFields(body)).toBe(true);
     });
@@ -456,7 +509,10 @@ forEachServerEngine(
             bearer: token,
           }),
         ),
-      ).toEqual({ connectEnabled: true, ...UPLOADS });
+      ).toEqual({
+        ...BASE,
+        ...UPLOADS,
+      });
     });
 
     test("prompts are empty with no published prompt", async () => {
@@ -539,7 +595,7 @@ forEachServerEngine(
         env: { wsOwner: U1 },
       });
       expect(await r.json()).toEqual({
-        connectEnabled: true,
+        ...BASE,
         defaultModel: {
           providerID: "ocw-llms",
           modelID: "claude-haiku-5-5",

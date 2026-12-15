@@ -7,7 +7,6 @@ const clientCalls = readClientCalls();
 
 // The client handles a 404 from these, at v0.18.79 (MIT client source).
 const TOLERATED = new Set([
-  "GET /v1/automation-runners", // lib/den.ts:3485 -> null
   "GET /v1/automation-runners/presence", // lib/den.ts:3471 -> null
   "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
   "POST /v1/cloud/instance/retry", // lib/den.ts:3325, falls back to GET /v1/cloud/instance (unserved)
@@ -42,9 +41,6 @@ const UNSERVED = new Set([
   "POST /v1/automation-runs/:p/complete",
   "POST /v1/automation-runs/:p/events",
   "POST /v1/automation-runs/:p/heartbeat",
-  "POST /v1/automations",
-  "GET /v1/automations/:p/sharing",
-  "PUT /v1/automations/:p/sharing",
   "GET /v1/billing/web",
   "GET /v1/cloud-coding",
   "POST /v1/cloud-coding/admin-requests",
@@ -163,8 +159,6 @@ const UNSERVED = new Set([
   "GET /v1/remote-sessions/tail/:p",
   "PUT /v1/session-runners/sessions",
   "GET /v1/sessions",
-  "GET /v1/shared-automations",
-  "POST /v1/shared-automations/:p/copy",
   "GET /v1/tool-approvals",
   "POST /v1/tool-approvals/:p/decision",
   "POST /v1/telemetry/ingest",

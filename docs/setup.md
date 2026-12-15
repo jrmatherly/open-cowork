@@ -141,6 +141,10 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `OCW_AUTOMATION_NAMESPACE` | No | `automations` | Namespace of the CronJobs. |
 | `OCW_AUTOMATION_LIMIT_PER_USER` | No | `10` | The most automations one member may own before a create from the desktop is refused. Automations an administrator creates are not limited. |
 
+When automations are on, members manage their own automations from the desktop app. A schedule runs daily, weekly or every few hours. Archiving an automation in the desktop pauses it. An administrator deletes it in the portal.
+
+To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules running.
+
 ### Desktop branding
 
 | Variable | Required | Default | Meaning |

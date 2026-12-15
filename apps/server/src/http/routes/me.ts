@@ -121,6 +121,10 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
           };
     const brand = config.desktop;
     const extras = {
+      // S11: a workspace serves no automation routes. The desktop runner stays off.
+      ...(deps.automations !== undefined &&
+        p.via !== "workspace" && { automationsEnabled: true }),
+      desktopAutomationsEnabled: false,
       onboardingPrompts,
       onboardingPromptDescriptions,
       ...uploads,

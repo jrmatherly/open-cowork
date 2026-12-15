@@ -343,5 +343,43 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ run: runOf(a, read) });
   });
 
+  // S9: `runtime: "headless"` would make the editor force the cloud default model.
+  app.get("/v1/automation-runners", ...guard, (c) =>
+    c.json({
+      items: [
+        { kind: "cloud", available: true, runtime: null, cloudComputer: false },
+      ],
+    }),
+  );
+
+  // The desktop falls back to this create when it gets no runner answer.
+  app.post("/v1/automations", ...guard, () => {
+    throw new HttpError(
+      409,
+      "automation_desktop_disabled",
+      "Desktop automations aren't available on this server. Reload, then create it as a cloud automation.",
+    );
+  });
+
+  app.get("/v1/shared-automations", ...guard, (c) =>
+    c.json({ items: [], nextCursor: null }),
+  );
+
+  app.get("/v1/automations/:id/sharing", ...guard, async (c) => {
+    await on().service.owned(c.req.param("id"), caller(c));
+    return c.json({ orgWide: false, memberIds: [], teamIds: [] });
+  });
+
+  // S5: the client's sharing code names this 404 code.
+  const noSharing = () => {
+    throw new HttpError(
+      404,
+      "feature_disabled",
+      "Sharing automations isn't available on this server.",
+    );
+  };
+  app.put("/v1/automations/:id/sharing", ...guard, noSharing);
+  app.post("/v1/shared-automations/:id/copy", ...guard, noSharing);
+
   return app;
 }
