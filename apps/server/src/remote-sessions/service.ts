@@ -574,9 +574,16 @@ export class RemoteSessions {
         pending,
       };
     else if (!(await ctx.active()).has(cur.id)) {
+      // D45: a helper's result can wake the root long after delivery; its grace starts then.
+      const newest = page[0]?.time?.created;
       const live =
         cur.delivered_at !== null &&
-        now.getTime() - cur.delivered_at.getTime() >= LIVENESS;
+        now.getTime() -
+          Math.max(
+            cur.delivered_at.getTime(),
+            typeof newest === "number" ? newest : 0,
+          ) >=
+          LIVENESS;
       // S16: idle only on an idle message newer than our prompt.
       let end: Awaited<ReturnType<typeof turnEnd>> | "restarted" =
         await turnEnd(e, cur, page);
@@ -608,7 +615,9 @@ export class RemoteSessions {
       } else if (
         end !== undefined &&
         jobs !== null &&
-        (await workDone(e, cur.id, jobs))
+        (await workDone(e, cur.id, jobs)) &&
+        // Read again for the same reason: a helper's result may have woken the root.
+        (await turnEnd(e, cur, await e.messages(cur.id, 10))) !== undefined
       )
         next = { ...running, state: "idle" };
     }
@@ -901,16 +910,23 @@ async function turnEnd(
   }
   if (i < 0) {
     const since = (row.delivered_at?.getTime() ?? Infinity) - CLOCK_SKEW;
-    const late = msgs.find(
+    const late = msgs.some(
       (m) =>
         m?.type === "idle" &&
         typeof m.time?.created === "number" &&
         m.time.created >= since,
     );
-    return late?.type === "idle" ? late : "lost";
+    return late ? ended(msgs) : "lost";
   }
-  const idle = msgs.slice(0, i).find((m) => m?.type === "idle");
-  return idle?.type === "idle" ? idle : undefined;
+  return ended(msgs.slice(0, i));
+}
+
+/** D45: an assistant message newer than the idle is the root that a helper's result woke. */
+function ended(newestFirst: EngineMessage[]): { outcome?: string } | undefined {
+  const m = newestFirst.find(
+    (m) => m?.type === "idle" || m?.type === "assistant",
+  );
+  return m?.type === "idle" ? m : undefined;
 }
 
 /**

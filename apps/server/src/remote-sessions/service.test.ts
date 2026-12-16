@@ -1343,6 +1343,100 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
   });
 
+  const continuing = () => ({
+    ...said("msg_w", "Merging the helper's findings."),
+    time: { created: clock.now() },
+  });
+
+  /** D45: the root went idle, then its finished helper's result woke it. Nothing is in `active`. */
+  const wokenByHelper = async () => {
+    const r = await idleWithHelper();
+    pod().active.add("ses_child");
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+    clock.advance(10 * MIN);
+    pod().active.delete("ses_child");
+    pod().jobs.set(r.id, []);
+    pod().messages.get(r.id)?.push(continuing());
+    return r;
+  };
+
+  test("a_woken_root_that_stops_is_interrupted_not_completed", async () => {
+    const r = await wokenByHelper();
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+    clock.advance(2 * MIN - 1000);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+    clock.advance(1000);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      error_message: RESTARTED,
+    });
+  });
+
+  test("a_woken_root_that_finishes_reads_idle", async () => {
+    const r = await wokenByHelper();
+    pod().messages.get(r.id)?.push(idleMsg("msg_j"));
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "idle",
+      error_code: null,
+      preview: "Merging the helper's findings.",
+    });
+  });
+
+  test("a_just_woken_root_keeps_its_grace_and_is_not_swept", async () => {
+    const r = await wokenByHelper();
+    await svc.pass();
+    pod().active.add(r.id);
+    await svc.pass();
+    expect(interrupts()).toEqual([]);
+    expect(pod().active.has(r.id)).toBe(true);
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("a_root_woken_during_the_check_stays_running", async () => {
+    const r = await idleWithHelper();
+    // The page shows the idle; the root wakes before workDone's fresh `active` read.
+    let reads = 0;
+    onFetch = async (_method, path) => {
+      if (path.endsWith("/session/active") && ++reads === 2)
+        pod().messages.get(r.id)?.push(continuing());
+    };
+    await svc.pass();
+    expect(reads).toBe(2);
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_long_turn_woken_after_its_idle_stays_running", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    const steps = Array.from({ length: 101 }, (_, i) => said(`msg_s${i}`, "…"));
+    pod()
+      .messages.get(r.id)
+      ?.push(...steps, {
+        type: "idle",
+        id: "msg_end",
+        time: { created: clock.now() },
+      });
+    clock.advance(10 * MIN);
+    pod().messages.get(r.id)?.push(continuing());
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
   test("pass_bumps_version_only_on_visible_change", async () => {
     ws.set(U1, "ready");
     const r = await delivered();
