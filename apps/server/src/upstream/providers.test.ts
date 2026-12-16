@@ -99,12 +99,12 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
     );
   });
 
-  test("google_extra_params_are_offline_and_consent", async () => {
+  test("google_extra_params_are_offline_consent_and_account_choice", async () => {
     await seedProviders(db, config);
     const r = await row("google");
     expect(r.extra_auth_params).toEqual({
       access_type: "offline",
-      prompt: "consent",
+      prompt: "consent select_account",
     });
     expect(r.vmcp_backends).toEqual([
       "google-gmail",
@@ -139,6 +139,7 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
     );
     expect(r.issuer).toBe(`https://login.microsoftonline.com/${TENANT}/v2.0`);
     expect(r.scopes).toContain("profile");
+    expect(r.extra_auth_params).toEqual({ prompt: "select_account" });
   });
 
   test("atlassian_scopes_are_the_nine_and_no_rovo", async () => {

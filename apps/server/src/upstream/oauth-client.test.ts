@@ -41,14 +41,14 @@ test("slack_authorize_has_no_code_challenge", () => {
   expect(u.searchParams.get("scope")).toContain("chat:write");
 });
 
-test("google_authorize_adds_access_type_offline_and_prompt_consent", () => {
+test("google_authorize_adds_access_type_offline_consent_and_account_choice", () => {
   const u = buildAuthorizeUrl(providerRow("google"), {
     state: "st",
     codeChallenge: "ch",
     redirectUri: REDIRECT,
   });
   expect(u.searchParams.get("access_type")).toBe("offline");
-  expect(u.searchParams.get("prompt")).toBe("consent");
+  expect(u.searchParams.get("prompt")).toBe("consent select_account");
 });
 
 test("dcr_authorize_and_token_send_resource", async () => {
