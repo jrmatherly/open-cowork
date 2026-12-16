@@ -200,21 +200,60 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     expect(perAutomation).not.toHaveBeenCalled();
   });
 
-  test("patch_edits_name_brief_policy_and_budget", async () => {
+  test("patch_accepts_budget", async () => {
     const s = setup();
-    const BUDGET_OFF =
-      "Agent budgets are not available on this server. Your own model budget applies.";
-    const refused = await s.call("POST", "/v1/personal-agents", {
+    const r = await s.call("POST", "/v1/personal-agents", {
       name: "N",
       brief: "B",
-      monthlyBudgetMicros: 7,
+      monthlyBudgetMicros: 7_000_000,
     });
-    expect(refused.status).toBe(400);
-    expect(await json(refused)).toEqual({
-      error: "invalid_request",
-      message: BUDGET_OFF,
+    expect(r.status).toBe(201);
+    const a = await json(r);
+    expect(accepts.personalAgentDetail(a)).toBe(true);
+    expect(a.revision.monthlyBudgetMicros).toBe(7_000_000);
+    expect(a.spend).toMatchObject({
+      monthMicros: 0,
+      budgetMicros: 7_000_000,
+      overBudget: false,
     });
-    expect(await rows()).toHaveLength(0);
+    await db.kysely
+      .insertInto("app.usage_events")
+      .values({
+        ts: new Date(clock.now()),
+        user_id: U1,
+        model: "m",
+        provider: "p",
+        cost_usd: "2.5",
+        agent_id: a.agent.id,
+      })
+      .execute();
+    const path = `/v1/personal-agents/${a.agent.id}`;
+    const lowered = await s.call("PATCH", path, {
+      monthlyBudgetMicros: 2_000_000,
+    });
+    expect(lowered.status).toBe(200);
+    const d = await json(lowered);
+    expect(accepts.personalAgentDetail(d)).toBe(true);
+    expect(d.revision.monthlyBudgetMicros).toBe(2_000_000);
+    expect(d.revision.id).not.toBe(a.revision.id);
+    expect(d.spend).toEqual({
+      monthMicros: 2_500_000,
+      unpricedTokens: 0,
+      budgetMicros: 2_000_000,
+      ownerBudgetMicros: 2_000_000,
+      adminBudgetMicros: null,
+      overBudget: true,
+    });
+    const stored = await db.kysely
+      .selectFrom("app.personal_agents")
+      .select("monthly_budget_micros")
+      .where("id", "=", a.agent.id)
+      .executeTakeFirstOrThrow();
+    expect(Number(stored.monthly_budget_micros)).toBe(2_000_000);
+  });
+
+  test("patch_edits_name_brief_policy_and_budget", async () => {
+    const s = setup();
     const a = await s.create({ monthlyBudgetMicros: null });
     expect(a.revision.monthlyBudgetMicros).toBeNull();
     expect(a.spend.budgetMicros).toBeNull();
@@ -257,12 +296,6 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       tools: { c1: { t: "ask" } },
     });
     expect(all.revision.monthlyBudgetMicros).toBeNull();
-    const budget = await s.call("PATCH", path, { monthlyBudgetMicros: 9 });
-    expect(budget.status).toBe(400);
-    expect(await json(budget)).toEqual({
-      error: "invalid_request",
-      message: BUDGET_OFF,
-    });
     expect((await s.call("PATCH", path, {})).status).toBe(400);
     for (const body of [
       { name: "A\u0000B" },

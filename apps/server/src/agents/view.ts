@@ -1,6 +1,7 @@
 import type { ClientSchedule } from "../automations/member-schedule.js";
 import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
+import { type AgentSpend, isOverBudget } from "./spend.js";
 import type { TurnPart } from "./turn-output.js";
 
 export type ToolPolicy = {
@@ -90,6 +91,7 @@ export function agentDetailOf(
   owner: Person,
   routines: RoutineSummary[],
   openRequestCount: number,
+  spend: AgentSpend,
 ) {
   const digest = agentRevisionDigest(a);
   const revisionId = `rev_${digest.slice(0, 24)}`;
@@ -123,13 +125,13 @@ export function agentDetailOf(
     owner,
     sharedWith: [],
     routines,
+    // B2: the owner's budget is the only one, so it is also the limit that applies.
     spend: {
-      monthMicros: 0,
-      unpricedTokens: 0,
-      budgetMicros: null,
+      ...spend,
+      budgetMicros: a.monthly_budget_micros,
       ownerBudgetMicros: a.monthly_budget_micros,
       adminBudgetMicros: null,
-      overBudget: false,
+      overBudget: isOverBudget(a, spend),
     },
     openRequestCount,
     audience: { organization: false, autoAddOrganization: false, teams: [] },

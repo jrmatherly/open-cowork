@@ -107,16 +107,6 @@ const cloudOnly = (target: string | undefined) => {
     );
 };
 
-/** S10 as reversed: a budget the desktop offers but nothing here would enforce. */
-const noBudget = (budget: number | null | undefined) => {
-  if (budget !== undefined && budget !== null)
-    throw new HttpError(
-      400,
-      "invalid_request",
-      "Agent budgets are not available on this server. Your own model budget applies.",
-    );
-};
-
 /** The proposal card's "never" list, kept as the brief's last line so the model reads it. */
 const briefOf = (
   brief: string,
@@ -158,7 +148,6 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.post(BASE, ...guard, async (c) => {
     const body = await readBody(c, Create);
     cloudOnly(body.defaultExecutionTarget);
-    noBudget(body.monthlyBudgetMicros);
     const { agent, created } = await svc().create(
       { ...body, brief: briefOf(body.brief, body.never) },
       actor(c),
@@ -170,7 +159,6 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await svc().live(c.req.param("id"), caller(c));
     const { defaultExecutionTarget, ...patch } = await readBody(c, Patch);
     cloudOnly(defaultExecutionTarget);
-    noBudget(patch.monthlyBudgetMicros);
     // Only defaultExecutionTarget: nothing to store, so no write and no audit row.
     if (Object.keys(patch).length === 0) return c.json(await svc().detail(a));
     return c.json(

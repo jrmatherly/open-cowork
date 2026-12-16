@@ -7,6 +7,7 @@ import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { withUserLock } from "../workspaces/lock.js";
+import { agentMonthSpend } from "./spend.js";
 import { agentObjectName } from "./turn-render.js";
 import {
   type AgentDetail,
@@ -142,8 +143,9 @@ export class AgentService {
     if (agents.length === 0) return [];
     const { service, cluster } = this.deps.automations;
     const ids = agents.map((a) => a.id);
+    const now = this.deps.now();
     // Together is safe: the Job list is by the caller's own label and kept only under the caller's row ids.
-    const [automations, jobs, owner, pending] = await Promise.all([
+    const [automations, jobs, owner, pending, spends] = await Promise.all([
       service.listOwned(userId),
       // A cluster failure costs only the routines' latest runs, never the answer.
       cluster.listOwnerJobs(userId).catch((e: unknown) => {
@@ -160,18 +162,27 @@ export class AgentService {
         .where("status", "=", "pending")
         .groupBy("agent_id")
         .execute(),
+      Promise.all(
+        ids.map((id) => agentMonthSpend(this.deps.db, id, new Date(now))),
+      ),
     ]);
     const byJob = jobsByAutomation(jobs);
-    const now = this.deps.now();
     const counts = new Map(pending.map((p) => [p.agent_id, Number(p.n)]));
-    return agents.map((a) => {
+    return agents.map((a, i) => {
       const routines = automations
         .filter((r) => r.agent_id === a.id)
         .flatMap((r) => {
           const d = detailOf(r, byJob.get(r.id) ?? [], now);
           return d === null ? [] : [routineSummaryOf(d)];
         });
-      return agentDetailOf(a, owner, routines, counts.get(a.id) ?? 0);
+      return agentDetailOf(
+        a,
+        owner,
+        routines,
+        counts.get(a.id) ?? 0,
+        // biome-ignore lint/style/noNonNullAssertion: one spend per agent.
+        spends[i]!,
+      );
     });
   }
 
