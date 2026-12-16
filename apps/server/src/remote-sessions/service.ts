@@ -188,6 +188,17 @@ export class RemoteSessions {
     return (r as RemoteSessionRow | undefined) ?? null;
   }
 
+  /** The caller's rows among `ids`, in one query. */
+  async rows(userId: string, ids: string[]): Promise<RemoteSessionRow[]> {
+    if (ids.length === 0) return [];
+    return (await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .selectAll()
+      .where("id", "in", ids)
+      .where("user_id", "=", userId)
+      .execute()) as RemoteSessionRow[];
+  }
+
   async list(userId: string, limit: number): Promise<RemoteSessionRow[]> {
     return (await this.deps.db.kysely
       .selectFrom("app.remote_sessions")

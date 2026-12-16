@@ -1,0 +1,174 @@
+import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { z } from "zod";
+import type { AppEnv, ServerDeps } from "../deps.js";
+import { HttpError, readBody } from "../http/errors.js";
+import { type Principal, requireDesktop } from "../http/principal.js";
+import type { RemoteSessions } from "./service.js";
+import { type RemoteSessionRow, threadOf, unknownThread } from "./view.js";
+
+/** 503 after the session check when C3 is not wired. */
+export const remoteSessionsOn =
+  (deps: ServerDeps): MiddlewareHandler<AppEnv> =>
+  async (_c, next) => {
+    if (deps.remoteSessions === undefined)
+      throw new HttpError(503, "remote_sessions_not_configured");
+    await next();
+  };
+
+// The client's shapes (automations.ts), parsed here: the contract package is a dev dependency.
+const Status = z.object({
+  threads: z
+    .array(
+      z
+        .object({
+          commandId: z.string().trim().min(1).max(160).optional(),
+          sessionId: z.string().trim().min(1).max(240).optional(),
+          version: z.string().trim().min(1).max(64).optional(),
+        })
+        .refine(
+          (t) => (t.commandId === undefined) !== (t.sessionId === undefined),
+        ),
+    )
+    .min(1)
+    .max(10),
+  waitMs: z.int().min(0).max(20_000).optional(),
+  includePendingDetail: z.boolean().optional(),
+});
+const SessionId = z.string().regex(/^ses_[A-Za-z0-9]{1,236}$/);
+const RequestId = z.string().trim().min(1).max(240);
+const ACTIONS = {
+  read: z.object({
+    sessionId: SessionId,
+    limit: z.int().min(1).max(100).optional(),
+    // Accepted and ignored: the newest page is always the answer.
+    from: z.enum(["start", "end"]).optional(),
+    cursor: z.string().nullable().optional(),
+  }),
+  send: z.object({
+    sessionId: SessionId,
+    prompt: z.string().min(1).max(100_000),
+    messageId: z
+      .string()
+      .max(160)
+      .regex(/^msg_[a-zA-Z0-9]+$/),
+  }),
+  stop: z.object({
+    sessionId: SessionId,
+    messageId: z.string().max(160).optional(),
+  }),
+  answer: z.discriminatedUnion("kind", [
+    z.object({
+      sessionId: SessionId,
+      kind: z.literal("question"),
+      requestId: RequestId,
+      answers: z
+        .array(z.array(z.string().trim().min(1).max(2000)).max(50))
+        .min(1)
+        .max(10),
+    }),
+    z.object({
+      sessionId: SessionId,
+      kind: z.literal("permission"),
+      requestId: RequestId,
+      decision: z.enum(["once", "reject"]),
+    }),
+    z.object({
+      sessionId: SessionId,
+      kind: z.literal("dismiss"),
+      requestId: RequestId,
+    }),
+  ]),
+};
+
+const POLL_MS = 1_000;
+const realSleep = (ms: number) =>
+  new Promise<void>((r) => setTimeout(r, ms).unref());
+
+/** The desktop's two remote-session routes (C3); status never calls a pod. */
+export function remoteSessionRoutes(
+  deps: ServerDeps,
+  opts: { sleep?: (ms: number) => Promise<void> } = {},
+): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  const sleep = opts.sleep ?? realSleep;
+  // Per route, not on a prefix, so only served paths count as served.
+  const guard = [requireDesktop(deps), remoteSessionsOn(deps)] as const;
+  // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
+  const svc = (): RemoteSessions => deps.remoteSessions!;
+  const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+
+  app.post("/v1/remote-sessions/status", ...guard, async (c) => {
+    const body = await readBody(c, Status);
+    const userId = caller(c);
+    // S8: an id that can't be a session is simply not found.
+    const ids = body.threads.flatMap((t) =>
+      t.sessionId !== undefined && SessionId.safeParse(t.sessionId).success
+        ? [t.sessionId]
+        : [],
+    );
+    const load = async () =>
+      new Map((await svc().rows(userId, ids)).map((r) => [r.id, r] as const));
+    // Unchanged only when the client named the row's current version.
+    const same = (rows: Map<string, RemoteSessionRow>) =>
+      body.threads.map((t) => {
+        const r = t.sessionId === undefined ? undefined : rows.get(t.sessionId);
+        return r !== undefined && t.version === String(r.version);
+      });
+    let rows = await load();
+    const wait = body.waitMs ?? 0;
+    // Counted polls, not the clock, so a fake clock neither spins nor hangs.
+    for (let i = 0; i * POLL_MS < wait && same(rows).every(Boolean); i++) {
+      await sleep(Math.min(POLL_MS, wait - i * POLL_MS));
+      rows = await load();
+    }
+    const unchanged = same(rows);
+    return c.json({
+      threads: body.threads.map((t, i) => {
+        const ref = (t.sessionId ?? t.commandId) as string;
+        const r = rows.get(ref);
+        if (t.sessionId === undefined || r === undefined)
+          return unknownThread(ref);
+        return unchanged[i]
+          ? { ref, changed: false, version: String(r.version) }
+          : threadOf(r, body.includePendingDetail === true);
+      }),
+      retryAfterMs: null,
+    });
+  });
+
+  app.post("/v1/remote-sessions/:action", ...guard, async (c) => {
+    const action = c.req.param("action");
+    const userId = caller(c);
+    const owned = async (sessionId: string) => {
+      const r = await svc().owned(userId, sessionId);
+      if (r === null) throw new HttpError(404, "not_found");
+      return r;
+    };
+    switch (action) {
+      case "read": {
+        const b = await readBody(c, ACTIONS.read);
+        return c.json(
+          await svc().read(await owned(b.sessionId), b.limit ?? 30),
+        );
+      }
+      case "send": {
+        const b = await readBody(c, ACTIONS.send);
+        return c.json(
+          await svc().send(await owned(b.sessionId), b.prompt, b.messageId),
+        );
+      }
+      case "stop": {
+        const b = await readBody(c, ACTIONS.stop);
+        return c.json(await svc().stop(await owned(b.sessionId)));
+      }
+      case "answer": {
+        const { sessionId, ...answer } = await readBody(c, ACTIONS.answer);
+        return c.json(await svc().answer(await owned(sessionId), answer));
+      }
+      default:
+        throw new HttpError(404, "not_found");
+    }
+  });
+
+  return app;
+}

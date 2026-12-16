@@ -13,7 +13,10 @@ import { AutomationService } from "../automations/service.js";
 import type { AppEnv } from "../deps.js";
 import { recordLogin } from "../identity/login.js";
 import { listOfferedModels } from "../models/offered.js";
+import { RemoteSessions } from "../remote-sessions/service.js";
 import { fakePolicyCluster } from "../testing/e2e-server.js";
+import { fakeEngine } from "../testing/fake-engine.js";
+import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import {
   ADMIN,
   createDesktopSessionRow,
@@ -170,6 +173,12 @@ forEachServerEngine(
           offered: () => listOfferedModels(deps),
         }),
       };
+      // Without it the sweep stops at remoteSessionsOn's 503.
+      deps.remoteSessions = new RemoteSessions({
+        ...deps,
+        fetch: fakeEngine().fetch,
+        workspaces: fakeWorkspaces(),
+      });
       await seedProviders(db, config);
       app = createApp(deps);
       routes = routesOf(app);

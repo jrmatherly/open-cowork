@@ -15,6 +15,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
 import { tokenRoute } from "../mcp/token-route.js";
+import { remoteSessionRoutes } from "../remote-sessions/routes.js";
 import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
@@ -198,6 +199,8 @@ export function createApp(
   app.route("/", agentChatRoutes(deps));
   app.route("/", agentRoutineRoutes(deps));
   app.route("/", agentRequestRoutes(deps));
+  // new code: C3's remote sessions.
+  app.route("/", remoteSessionRoutes(deps));
   // new code: P6's OpenCode CLI origin, on the public host only.
   app.route("/", wellknownRoutes(deps));
   // P6: the rest of admin, each behind requireAdmin.
