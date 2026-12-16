@@ -18,6 +18,7 @@ import { startPassLoop } from "../pass-loop.js";
 import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { type AgentDeps, agentById } from "./service.js";
+import { agentMonthSpend, isOverBudget } from "./spend.js";
 import {
   parseTurnOutput,
   type ToolCall,
@@ -55,6 +56,8 @@ const REFUSALS = {
   default_model_unset:
     "I can't reply yet. Ask an administrator to set the default model in Org config.",
   key_unavailable: "I can't reply right now. Your model key is unavailable.",
+  over_budget:
+    "I've reached my monthly budget. I'll be back on the 1st, or raise my budget in Settings.",
   storage_quota:
     "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.",
 } as const;
@@ -163,6 +166,7 @@ export class TurnRunner {
       // Before any key call, so an owner who lost membership never reaches the seat or budget code.
       if ((await accessOf(db, config, agent.user_id))?.isMember !== true)
         return await refuse("key_unavailable");
+      if (await this.#overBudget(agent)) return await refuse("over_budget");
       const model = await orgDefaultModel(this.deps, this.deps.offered).catch(
         (e: unknown) => {
           if (e instanceof HttpError && e.code === "default_model_unset")
@@ -258,6 +262,15 @@ export class TurnRunner {
       });
   }
 
+  async #overBudget(agent: AgentRow): Promise<boolean> {
+    if (agent.monthly_budget_micros === null) return false;
+    const now = new Date(this.deps.now());
+    return isOverBudget(
+      agent,
+      await agentMonthSpend(this.deps.db, agent.id, now),
+    );
+  }
+
   /** Every turn-Job delete is Foreground: the Job stays listed until its pod is gone, and a listed Job holds back the agent's next Start. */
   async #deleteJob(name: string): Promise<void> {
     try {
@@ -341,6 +354,14 @@ export class TurnRunner {
 
   async #read(t: TurnRow, job: V1Job | undefined): Promise<boolean> {
     const { db, fileRequests } = this.deps;
+    const agent = await agentById(db, t.agent_id);
+    // B3: a budget lowered, or spend that grew, while the turn runs stops it here.
+    if (agent !== undefined && (await this.#overBudget(agent)))
+      return this.#end(
+        t.id,
+        { error: "over_budget", reply: REFUSALS.over_budget },
+        true,
+      );
     const age = this.deps.now() - new Date(t.created_at).getTime();
     if (job === undefined) {
       if (age > GRACE_MS)
@@ -386,7 +407,6 @@ export class TurnRunner {
     }
     if (fileRequests !== undefined)
       try {
-        const agent = await agentById(db, t.agent_id);
         if (agent !== undefined) await fileRequests(agent, t, out.calls);
       } catch (e) {
         this.deps.log(`error: agents requests ${t.id} ${errName(e)}`);

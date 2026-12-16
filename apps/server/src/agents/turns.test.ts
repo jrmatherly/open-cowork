@@ -12,6 +12,8 @@ import { stopTurnsOnAccessEnd, TurnRunner } from "./turns.js";
 const DEFAULT_MODEL_REPLY =
   "I can't reply yet. Ask an administrator to set the default model in Org config.";
 const KEY_REPLY = "I can't reply right now. Your model key is unavailable.";
+const BUDGET_REPLY =
+  "I've reached my monthly budget. I'll be back on the 1st, or raise my budget in Settings.";
 const QUOTA_REPLY =
   "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.";
 
@@ -43,6 +45,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     await seedUser(db, U2);
   });
   beforeEach(async () => {
+    await db.kysely.deleteFrom("app.usage_events").execute();
     await db.kysely.deleteFrom("app.mcp_tokens").execute();
     await db.kysely.deleteFrom("app.org_config_versions").execute();
     await db.kysely.deleteFrom("app.automations").execute();
@@ -1064,5 +1067,81 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     await stopTurnsOnAccessEnd(db, s.turns, (l) => lines.push(l))(U1);
     expect((await s.row(b.turn.id)).error).toBe("stopped");
     expect(lines).toEqual([`error: agents access end ${s.agent.id} Error`]);
+  });
+
+  const budget = (agentId: string, micros: number | null) =>
+    db.kysely
+      .updateTable("app.personal_agents")
+      .set({ monthly_budget_micros: micros })
+      .where("id", "=", agentId)
+      .execute();
+  const spend = (agentId: string, cost: string) =>
+    db.kysely
+      .insertInto("app.usage_events")
+      .values({
+        ts: new Date(clock.now()),
+        user_id: U1,
+        model: "m",
+        provider: "p",
+        in_tok: 1,
+        out_tok: 1,
+        cache_read_tok: 0,
+        cache_write_tok: 0,
+        cost_usd: cost,
+        agent_id: agentId,
+      })
+      .execute();
+
+  test("over_budget_turn_is_refused_with_reply", async () => {
+    const s = await setup();
+    await budget(s.agent.id, 1_000_000);
+    await spend(s.agent.id, "1");
+    const { turn, started } = await s.send();
+    await started;
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "over_budget",
+      reply: BUDGET_REPLY,
+      token_id: null,
+    });
+    expect(s.cluster.ops).toEqual([]);
+    expect(s.models.ensured).toBe(0);
+  });
+
+  test("lowered_budget_stops_running_turn", async () => {
+    const s = await setup();
+    await spend(s.agent.id, "2");
+    const a = await s.send("a");
+    await a.started;
+    expect(s.createdJobs()).toEqual([`createJob turn-${a.turn.id}`]);
+    expect(await s.turns.pass()).toBe(0);
+    await budget(s.agent.id, 1_500_000);
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(a.turn.id)).toMatchObject({
+      status: "failed",
+      error: "over_budget",
+      reply: BUDGET_REPLY,
+    });
+    expect(s.cluster.ops.at(-1)).toBe(`deleteJob turn-${a.turn.id} Foreground`);
+    expect(await s.liveTokens()).toEqual([]);
+    s.cluster.reap(`turn-${a.turn.id}`);
+    const b = await s.send("b");
+    await b.started;
+    expect(await s.row(b.turn.id)).toMatchObject({
+      status: "failed",
+      error: "over_budget",
+      reply: BUDGET_REPLY,
+    });
+    expect(s.createdJobs()).toEqual([`createJob turn-${a.turn.id}`]);
+  });
+
+  test("no_budget_never_refuses", async () => {
+    const s = await setup();
+    await spend(s.agent.id, "1000");
+    const { turn, started } = await s.send();
+    await started;
+    expect(s.createdJobs()).toEqual([`createJob turn-${turn.id}`]);
+    await s.turns.pass();
+    expect((await s.row(turn.id)).status).toBe("running");
   });
 });
