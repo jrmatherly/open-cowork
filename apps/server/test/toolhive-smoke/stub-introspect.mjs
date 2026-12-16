@@ -19,6 +19,19 @@ const TOKENS = {
     groups: ["cowork_users"],
   },
   "t-auto": { sub: "u-allow", client_id: "automation:a1", groups: member },
+  // D47 block scopes, as introspection adds them to an agent's token.
+  "t-block-tool": {
+    sub: "u-allow",
+    client_id: "automation:a1",
+    groups: member,
+    scope: "mcp:read mcp:write resource-stub_show_app",
+  },
+  "t-block-backend": {
+    sub: "u-allow",
+    client_id: "openwork-desktop",
+    groups: member,
+    scope: "mcp:read mcp:write block-backend:resource-stub",
+  },
   "t-alice": { sub: "u-alice", client_id: "openwork-desktop", groups: member },
   // The skill canary: no user, no groups.
   "t-canary": {

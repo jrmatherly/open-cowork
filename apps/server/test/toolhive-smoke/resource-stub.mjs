@@ -48,6 +48,12 @@ function rpc(body) {
             annotations: { readOnlyHint: true },
             _meta: { ui: { resourceUri: "ui://stub/app.html" } },
           },
+          {
+            name: "show_note",
+            description: "Shows a note.",
+            inputSchema: { type: "object", properties: {} },
+            annotations: { readOnlyHint: true },
+          },
         ],
       });
     case "tools/call":

@@ -200,10 +200,12 @@ const g = (o: Partial<Grant>): Grant => ({
   conditions: {},
   ...o,
 });
+// The visible backends, so compilePolicy emits an agent-block-backend forbid for each.
+const BACKENDS = ["resource-stub", "yardstick"];
 const FIXTURE: Grant[] = [
   g({ id: "a-allow" }),
-  // Lists `resource-stub_show_app` for t-allow, so S6 tests `_meta` and not the grant.
-  g({ id: "c-stub", backend: "resource-stub", actions: ["read"] }),
+  // Lists `resource-stub_show_app` for t-allow, so S6 tests `_meta` and not the grant; `call` is for the block checks.
+  g({ id: "c-stub", backend: "resource-stub", actions: ["call", "read"] }),
   g({
     id: "b-auto",
     effect: "forbid",
@@ -345,7 +347,7 @@ try {
   });
 
   await check("apply_waits_for_rollout", () =>
-    applyAndWait(compilePolicy(FIXTURE, []).policies),
+    applyAndWait(compilePolicy(FIXTURE, BACKENDS).policies),
   );
 
   await check("agent_endpoint", async () => {
@@ -643,7 +645,7 @@ try {
     '@id("spike-stub-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "stub://*" };';
   await check("resource_permit_by_uri_pattern", async () => {
     const applied = await applyAndWait([
-      ...compilePolicy(FIXTURE, []).policies,
+      ...compilePolicy(FIXTURE, BACKENDS).policies,
       STUB_PERMIT,
     ]);
     if (applied !== true) return applied;
@@ -696,7 +698,7 @@ try {
   await recordResourceLists("stub permit");
 
   await check("restore_fixture", () =>
-    applyAndWait(compilePolicy(FIXTURE, []).policies),
+    applyAndWait(compilePolicy(FIXTURE, BACKENDS).policies),
   );
 
   // Task 5: the helper's catalog through vMCP under the compiled policy alone.
@@ -836,6 +838,66 @@ try {
       : `tools/call ${call.status} ${call.text.slice(0, 200)}`;
   });
 
+  // D47: an owner's blocks ride the agent token's scope; vMCP enforces them with compilePolicy's static forbids.
+  const callStatus = async (token: string, name: string) => {
+    const s = await opened(AGENT, token);
+    const { r, body } = await s.call("tools/call", { name, arguments: {} });
+    return r.status === 200 && body?.result === undefined ? 0 : r.status;
+  };
+  const expectCalls = async (
+    token: string,
+    want: Record<string, number>,
+  ): Promise<string | true> => {
+    const bad: string[] = [];
+    for (const [name, status] of Object.entries(want)) {
+      const got = await callStatus(token, name);
+      if (got !== status) bad.push(`${name} ${got}, want ${status}`);
+    }
+    return bad.length === 0 ? true : `${token}: ${bad.join("; ")}`;
+  };
+
+  await check("block_forbids_live", async () => {
+    const live: string[] = kjson("get", "mcpauthzconfig", "mcp-policy").spec
+      .config.policies;
+    const missing = [
+      "agent-block-tool",
+      ...BACKENDS.map((b) => `agent-block-backend-${b}`),
+    ].filter((id) => !live.some((p) => p.startsWith(`@id("${id}")`)));
+    return missing.length === 0 ? true : `missing ${missing.join(",")}`;
+  });
+
+  await check("block_tool_scope", async () => {
+    const names = await (await opened(AGENT, "t-block-tool")).toolNames();
+    if (names.includes("resource-stub_show_app"))
+      return `blocked tool listed: ${names.join(",")}`;
+    return expectCalls("t-block-tool", {
+      "resource-stub_show_app": 403,
+      "resource-stub_show_note": 200,
+    });
+  });
+
+  // A desktop principal, so yardstick_echo (not read-only) isn't also refused by the automation guardrail.
+  await check("block_backend_scope", () =>
+    expectCalls("t-block-backend", {
+      "resource-stub_show_app": 403,
+      "resource-stub_show_note": 403,
+      yardstick_echo: 200,
+    }),
+  );
+
+  await check("row_scopes_not_blocked", async () => {
+    const auto = await expectCalls("t-auto", {
+      "resource-stub_show_app": 200,
+      "resource-stub_show_note": 200,
+    });
+    if (auto !== true) return auto;
+    return expectCalls("t-allow", {
+      "resource-stub_show_app": 200,
+      "resource-stub_show_note": 200,
+      yardstick_echo: 200,
+    });
+  });
+
   await check("unauthenticated", async () => {
     const body = JSON.stringify({
       jsonrpc: "2.0",
@@ -882,7 +944,7 @@ try {
     const s = await opened(AGENT, "t-allow");
     const changed = compilePolicy(
       [...FIXTURE, g({ id: "c-extra", subject: "smoke-extra" })],
-      [],
+      BACKENDS,
     ).policies;
     const applied = await applyAndWait(changed);
     if (applied !== true) return applied;
@@ -900,7 +962,7 @@ try {
   });
 
   await check("action_names_negative", async () => {
-    const wrong = compilePolicy(FIXTURE, []).policies.map((p) =>
+    const wrong = compilePolicy(FIXTURE, BACKENDS).policies.map((p) =>
       p
         .replaceAll('"call_tool"', '"tools/call"')
         .replaceAll('"read_tool"', '"tools/list"'),
@@ -922,7 +984,9 @@ try {
         params: { name: "yardstick_echo", arguments: {} },
       }),
     );
-    const restored = await applyAndWait(compilePolicy(FIXTURE, []).policies);
+    const restored = await applyAndWait(
+      compilePolicy(FIXTURE, BACKENDS).policies,
+    );
     if (restored !== true) return `restore: ${restored}`;
     return names.length === 0 && call.status === 403
       ? true
