@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
-test("0017 is the latest migration", () => {
+test("0018 is the latest migration", () => {
   expect(latestMigration).toBe("0018_remote_sessions");
 });
 
