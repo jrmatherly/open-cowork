@@ -393,6 +393,16 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(logs).toEqual(["remote-sessions: workspace - 503"]);
   });
 
+  test("no_workspaces_config_is_workspace_unavailable", async () => {
+    const d = { ...deps(), config: { ...config, workspaces: undefined } };
+    expect(await errorOf(engineFor(d, U1, SLUG))).toMatchObject({
+      status: 503,
+      code: "workspace_unavailable",
+    });
+    expect(fake.calls).toEqual([]);
+    expect(logs).toEqual(["remote-sessions: workspace - 503"]);
+  });
+
   test("another_slug_than_the_row_is_workspace_unavailable", async () => {
     expect(await errorOf(engineFor(deps(), U1, "9999999999"))).toMatchObject({
       status: 503,

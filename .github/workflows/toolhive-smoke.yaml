@@ -19,6 +19,7 @@ on:
       - apps/server/src/mcp/session.ts
       - apps/server/src/mcp/skill-canary.ts
       - apps/server/src/mcp/tokens.ts
+      - apps/server/src/k8s/client.ts
       - apps/server/test/toolhive-smoke/**
       - .github/workflows/toolhive-smoke.yaml
   push:
@@ -30,6 +31,7 @@ on:
       - apps/server/src/mcp/session.ts
       - apps/server/src/mcp/skill-canary.ts
       - apps/server/src/mcp/tokens.ts
+      - apps/server/src/k8s/client.ts
       - apps/server/test/toolhive-smoke/**
       - .github/workflows/toolhive-smoke.yaml
 
