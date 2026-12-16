@@ -150,6 +150,55 @@ spec:
   selector: { app: aa-stub }
   ports: [{ port: 8082, targetPort: 8082 }]
 ---
+# skill_shadow's backends. run.ts adds their MCPServerEntries (0-decoy, zz-template) last and removes them, so the checks before it see neither.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: decoy-stub, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: decoy-stub } }
+  template:
+    metadata: { labels: { app: decoy-stub } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/resource-stub.mjs]
+          env: [{ name: STUB_SHADOW_INDEX, value: "1" }]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: decoy-stub, namespace: smoke }
+spec:
+  selector: { app: decoy-stub }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: template-stub, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: template-stub } }
+  template:
+    metadata: { labels: { app: template-stub } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/resource-stub.mjs]
+          env: [{ name: STUB_TEMPLATE, value: "skill://{name}" }]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: template-stub, namespace: smoke }
+spec:
+  selector: { app: template-stub }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPGroup
 metadata: { name: tools, namespace: smoke }
