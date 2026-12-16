@@ -183,7 +183,7 @@ forEachServerEngine("engine client", ({ db, config }) => {
       status: 502,
       code: "engine_error",
     });
-    expect(logs).toEqual([]);
+    expect(logs).toEqual([`remote-sessions: jobs ${SID} parse`]);
   });
 
   test("a_missing_jobs_route_is_a_failed_read", async () => {
@@ -213,6 +213,29 @@ forEachServerEngine("engine client", ({ db, config }) => {
       status: 502,
       code: "engine_error",
     });
+    expect(logs).toEqual([`remote-sessions: inbox ${SID} parse`]);
+  });
+
+  test("missing_data_field_logs_parse", async () => {
+    const e = await engine();
+    fake.pod(SLUG).answer = () => new Response(JSON.stringify({}));
+    expect(await errorOf(e.messages(SID, 10))).toMatchObject({
+      status: 502,
+      code: "engine_error",
+    });
+    expect(logs).toEqual([`remote-sessions: messages ${SID} parse`]);
+  });
+
+  test("unparseable_workspaces_list_logs_parse", async () => {
+    fake.pod(SLUG).answer = (_m, path) =>
+      path === "/workspaces"
+        ? new Response(JSON.stringify({ items: [] }))
+        : undefined;
+    expect(await errorOf(engine())).toMatchObject({
+      status: 502,
+      code: "engine_error",
+    });
+    expect(logs).toEqual(["remote-sessions: workspaces - parse"]);
   });
 
   test("pending_permission_ids_lists_pod_wide", async () => {
@@ -239,7 +262,10 @@ forEachServerEngine("engine client", ({ db, config }) => {
     });
     fake.pod(SLUG).answer = () => new Response(null, { status: 503 });
     await errorOf(e.pendingPermissionIds());
-    expect(logs).toEqual(["remote-sessions: permission-requests - 503"]);
+    expect(logs).toEqual([
+      "remote-sessions: permission-requests - parse",
+      "remote-sessions: permission-requests - 503",
+    ]);
   });
 
   test("reply_on_wrong_session_is_404", async () => {

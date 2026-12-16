@@ -674,7 +674,7 @@ export class RemoteSessions {
     for (const d of [...declined, interrupted])
       if (d?.status === "rejected") {
         const err: unknown = d.reason;
-        // The engine already logged its own failures as `<op> <sid> <status|name>`.
+        // The engine already logged its own failures as `<op> <sid> <status|name|parse>`.
         if (!(err instanceof EngineError))
           this.deps.log(`remote-sessions: expire ${cur.id} ${errName(err)}`);
         else if (err.code === "timeout" || err.code === "pod_unreachable")

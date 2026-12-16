@@ -198,7 +198,10 @@ export async function engineFor(
   const ws = activeWorkspace.safeParse(
     await call("workspaces", "-", "GET", "/workspaces"),
   );
-  if (!ws.success) throw new EngineError(502, "engine_error");
+  if (!ws.success) {
+    deps.log("remote-sessions: workspaces - parse");
+    throw new EngineError(502, "engine_error");
+  }
   const base = `/workspace/${encodeURIComponent(ws.data.activeId)}/opencode2/api/session`;
   const api = base.slice(0, -"/session".length);
   const at = (sid: string, ...rest: string[]) =>
@@ -208,13 +211,22 @@ export async function engineFor(
 
   async function data<T>(op: string, sid: string, path: string): Promise<T> {
     const b = (await call(op, sid, "GET", path)) as { data?: T } | undefined;
-    if (b?.data === undefined) throw new EngineError(502, "engine_error");
+    if (b?.data === undefined) unparsed(op, sid);
     return b.data;
   }
-  function parsed<T>(schema: z.ZodType<T>, v: unknown): T {
+  function parsed<T>(
+    op: string,
+    sid: string,
+    schema: z.ZodType<T>,
+    v: unknown,
+  ): T {
     const r = schema.safeParse(v);
-    if (!r.success) throw new EngineError(502, "engine_error");
+    if (!r.success) unparsed(op, sid);
     return r.data;
+  }
+  function unparsed(op: string, sid: string): never {
+    deps.log(`remote-sessions: ${op} ${sid} parse`);
+    throw new EngineError(502, "engine_error");
   }
   /** A 409 is a form already replied to or rejected. */
   const settle = (p: Promise<unknown>): Promise<"ok" | "settled"> =>
@@ -283,12 +295,14 @@ export async function engineFor(
         `${api}/experimental/job?sessionID=${encodeURIComponent(sid)}&descendants=true&status=running`,
       );
       // shortcut: jobs without a childSessionID (background shell, codemode) are dropped as unmeasured; count them once their shape is measured.
-      return parsed(jobList, list)
+      return parsed("jobs", sid, jobList, list)
         .filter((j) => HELPER_ID.test(j.childSessionID ?? ""))
         .slice(0, JOBS_MAX);
     },
     async inbox(sid) {
       return parsed(
+        "inbox",
+        sid,
         z.array(z.unknown()),
         await data("inbox", sid, at(sid, "inbox")),
       ).length;
@@ -299,7 +313,11 @@ export async function engineFor(
         "-",
         `${api}/permission/request`,
       );
-      return new Set(parsed(permissionList, list).map((p) => p.id));
+      return new Set(
+        parsed("permission-requests", "-", permissionList, list).map(
+          (p) => p.id,
+        ),
+      );
     },
   };
 }
