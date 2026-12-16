@@ -86,6 +86,7 @@ export function renderTurnSecret(
     OPENCODE_CONFIG_CONTENT: renderOpencodeConfig({ model: i.model }, config, {
       plugins: [{ package: `${OPENCODE_CONFIG_DIR}/agent` }],
       agent: { personal: { mode: "primary", prompt: systemPromptOf(i) } },
+      agentId: i.agent.id,
     }),
     OCW_PROMPT: i.message,
     OCW_TITLE: i.agent.name,

@@ -18,7 +18,6 @@ export type MemberRow = AutomationRow & {
   rendered_hash: string | null;
   created_at: Date;
   updated_at: Date;
-  agent_id: string | null;
 };
 
 type ErrorCode =

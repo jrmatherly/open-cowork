@@ -1,6 +1,7 @@
 import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
+import { AGENT_TAG_PLUGIN_JS } from "../agents/tag-plugin.js";
 import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 import {
   cronJobHash,
@@ -28,6 +29,7 @@ const row = (over: Partial<AutomationRow> = {}): AutomationRow => ({
   active_deadline_seconds: 1800,
   status: "ok",
   mcp_token_id: "11111111-2222-4333-8444-555555555555",
+  agent_id: null,
   ...over,
 });
 
@@ -124,6 +126,13 @@ test("cronjob is hardened and forbids overlap", () => {
                 "metadata.annotations['open-cowork.dev/websearch-server-js']",
             },
           },
+          {
+            path: "tag/server.js",
+            fieldRef: {
+              fieldPath:
+                "metadata.annotations['open-cowork.dev/agent-tag-server-js']",
+            },
+          },
         ],
       },
     },
@@ -178,6 +187,62 @@ test("config searches the web through the cowork plugin with the env token", () 
     },
   ]);
   expect(c.websearch).toEqual({ provider: "cowork" });
+});
+
+const AGENT = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const TAG = {
+  package: "/data/.config/opencode/tag",
+  options: { agentId: AGENT },
+};
+const pluginsOf = (a: AutomationRow) =>
+  JSON.parse(
+    decoded(renderSecret(a, config, "k", "t")).OPENCODE_CONFIG_CONTENT ?? "",
+  ).plugins;
+
+test("agent_routine_config_loads_agent_tag_plugin", () => {
+  expect(pluginsOf(row({ agent_id: AGENT }))).toContainEqual(TAG);
+});
+
+test("plain_automation_has_no_tag", () => {
+  const plugins: { package: string }[] = pluginsOf(row());
+  expect(plugins.map((p) => p.package)).not.toContain(TAG.package);
+});
+
+test("pod_mounts_tag_plugin", () => {
+  const tpl = renderCronJob(row(), config).spec?.jobTemplate.spec?.template;
+  const item = tpl?.spec?.volumes
+    ?.find((v) => v.name === "opencode-config")
+    ?.downwardAPI?.items?.find((i) => i.path === "tag/server.js");
+  const key = item?.fieldRef?.fieldPath.match(/\['(.+)'\]/)?.[1] ?? "";
+  expect(tpl?.metadata?.annotations?.[key]).toBe(AGENT_TAG_PLUGIN_JS);
+});
+
+type Hook = (evt: { headers: Record<string, string> }) => void;
+async function setupTag(options: object) {
+  const mod = await import(
+    `data:text/javascript;base64,${Buffer.from(AGENT_TAG_PLUGIN_JS).toString("base64")}`
+  );
+  const hooks: [string, Hook, unknown][] = [];
+  await mod.default.setup({
+    options,
+    session: {
+      hook: async (n: string, cb: Hook, o: unknown) => hooks.push([n, cb, o]),
+    },
+  });
+  return hooks;
+}
+
+test("tag_plugin_replaces_user_agent_on_ocw_llms", async () => {
+  expect(await setupTag({})).toEqual([]);
+  const [[name, cb, opts] = []] = await setupTag({ agentId: AGENT });
+  expect(name).toBe("model.request");
+  expect(opts).toEqual({ providerID: "ocw-llms" });
+  const evt = { headers: { "user-agent": "opencode/2.5.1", "X-Other": "1" } };
+  (cb as Hook)(evt);
+  expect(evt.headers).toEqual({
+    "X-Other": "1",
+    "User-Agent": `ocw-agent/${AGENT}`,
+  });
 });
 
 // The namespace quota counts both: a container missing either is refused (FailedCreate on the Job only).
@@ -313,9 +378,9 @@ test("rendering without automations configured throws", () => {
   );
 });
 
-test("the CronJob render is unchanged by the pod template move", () => {
+test("the CronJob and config renders are pinned", () => {
   expect(cronJobHash(row(), config)).toBe(
-    "c1e7e1a4c1b32b9c77094304567ba26614e8d97ea24a736a9677c998aab3c607",
+    "aedafe0ec887eeeac08e362416a703fd24ecb5049ad6efe726009495097eef75",
   );
   expect(renderOpencodeConfig(row(), config)).toBe(
     '{"$schema":"https://opencode.ai/config.json","autoupdate":false,"share":"disabled","model":"ocw-llms/claude-sonnet-5-5","provider":{"ocw-llms":{"name":"Open CoWork","models":{"claude-sonnet-5-5":{}},"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://cowork.test:10444/llm/v1","apiKey":"{env:TOKEN}"}}},"enabled_providers":["ocw-llms"],"mcp":{"tools":{"type":"remote","enabled":true,"url":"https://cowork.test:10444/mcp/agent/connections/tools","headers":{"Authorization":"Bearer {env:COWORK_MCP_TOKEN}"},"oauth":false}},"plugins":[{"package":"/data/.config/opencode/websearch","options":{"mcpUrl":"https://cowork.test:10444/mcp/agent/connections/tools","token":{"env":"COWORK_MCP_TOKEN"},"tools":["firecrawl_firecrawl_search","exa_web_search_exa"]}}],"websearch":{"provider":"cowork"},"permission":{"external_directory":"allow"}}',

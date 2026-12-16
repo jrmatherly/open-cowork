@@ -210,4 +210,6 @@ export type AutomationRow = {
   active_deadline_seconds: number;
   status: AutomationStatus;
   mcp_token_id: string | null;
+  /** Set for a personal agent's routine. */
+  agent_id: string | null;
 };

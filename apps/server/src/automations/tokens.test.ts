@@ -47,6 +47,7 @@ forEachServerEngine("automation tokens", ({ db, config }) => {
       active_deadline_seconds: 1800,
       status: "ok",
       mcp_token_id: null,
+      agent_id: null,
     };
     await db.kysely
       .insertInto("app.automations")

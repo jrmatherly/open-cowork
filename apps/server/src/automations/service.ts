@@ -149,6 +149,7 @@ const toRow = (r: AutomationRow): AutomationRow => ({
   active_deadline_seconds: r.active_deadline_seconds,
   status: r.status,
   mcp_token_id: r.mcp_token_id,
+  agent_id: r.agent_id,
 });
 
 const inputOf = (a: AutomationRow): AutomationInput => ({
@@ -193,6 +194,7 @@ export class AutomationService {
       active_deadline_seconds: v.activeDeadlineSeconds,
       status: "ok",
       mcp_token_id: null,
+      agent_id: v.agentId ?? null,
     };
     await withAutomationLock(a.id, async () => {
       const modelKey = await this.#modelKey(v.ownerUserId);
@@ -207,7 +209,6 @@ export class AutomationService {
             .values({
               ...a,
               title: v.title ?? null,
-              agent_id: v.agentId ?? null,
               org_id: config.org.id,
               cronjob_name: objectName(a),
               created_by: actor.userId,
@@ -593,6 +594,7 @@ export class AutomationService {
         "active_deadline_seconds",
         "status",
         "mcp_token_id",
+        "agent_id",
       ])
       .where("id", "=", id);
   }

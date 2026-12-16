@@ -114,6 +114,7 @@ test("the_turn_pod_is_pinned_to_the_workspace_node", () => {
     active_deadline_seconds: 1800,
     status: "ok",
     mcp_token_id: null,
+    agent_id: null,
   };
   expect(
     renderCronJob(row, config).spec?.jobTemplate.spec?.template.spec
@@ -155,13 +156,29 @@ test("the_config_names_the_agent_and_both_plugins", () => {
   expect(text).not.toContain("SECRETTOKEN");
   const c = JSON.parse(text);
   expect(c.model).toBe("ocw-llms/m1");
-  expect(c.plugins).toHaveLength(2);
+  expect(c.plugins).toHaveLength(3);
   expect(c.plugins[1].package).toMatch(/\/opencode\/agent$/);
   expect(c.agent.personal.mode).toBe("primary");
   const prompt: string = c.agent.personal.prompt;
   expect(prompt).toContain("Keep my inbox tidy.");
   expect(prompt).toContain('"Inbox helper"');
   for (const t of AGENT_TOOLS) expect(prompt).toContain(t);
+});
+
+test("turn_config_loads_agent_tag_plugin", () => {
+  const c = JSON.parse(
+    decoded(renderTurnSecret(input(), config, "k", "t"))
+      .OPENCODE_CONFIG_CONTENT as string,
+  );
+  expect(c.plugins).toContainEqual({
+    package: "/data/.config/opencode/tag",
+    options: { agentId: AGENT },
+  });
+  expect(
+    podOf()
+      ?.volumes?.find((v) => v.name === "opencode-config")
+      ?.downwardAPI?.items?.map((i) => i.path),
+  ).toContain("tag/server.js");
 });
 
 test("the_secret_carries_the_message_and_title", () => {

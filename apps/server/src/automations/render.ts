@@ -5,6 +5,7 @@ import type {
   V1Secret,
 } from "@kubernetes/client-node";
 import { type Config, renderRemoteConfig } from "@open-cowork/core";
+import { AGENT_TAG_PLUGIN_JS } from "../agents/tag-plugin.js";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
 import {
   OCW_LLM_PUBLIC_PATH,
@@ -44,6 +45,7 @@ const GITIGNORE =
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
 const WEBSEARCH_KEY = "open-cowork.dev/websearch-server-js";
+const AGENT_TAG_KEY = "open-cowork.dev/agent-tag-server-js";
 export const OPENCODE_CONFIG_DIR = "/data/.config/opencode";
 
 const metadataOf = (a: AutomationRow, config: Config) => ({
@@ -55,11 +57,16 @@ const metadataOf = (a: AutomationRow, config: Config) => ({
 /**
  * The OpenCode config for one run. It holds no secret: the key and token come from the pod env.
  * `extra.plugins` are appended to the web-search plugin; `extra.agent` becomes the `agent` key.
+ * `extra.agentId` loads the tag plugin, so the agent's model requests are billed to it.
  */
 export function renderOpencodeConfig(
   a: Pick<AutomationRow, "model">,
   config: Config,
-  extra: { plugins?: object[]; agent?: Record<string, unknown> } = {},
+  extra: {
+    plugins?: object[];
+    agent?: Record<string, unknown>;
+    agentId?: string;
+  } = {},
 ): string {
   const origin = workloadOrigin(config.publicUrl);
   const mcpUrl = MCP_TOOLS_URL(origin);
@@ -83,7 +90,18 @@ export function renderOpencodeConfig(
     }),
     // A configured provider never fails over to a built-in one, so no policy is needed here.
     ...websearch,
-    plugins: [...websearch.plugins, ...(extra.plugins ?? [])],
+    plugins: [
+      ...websearch.plugins,
+      ...(extra.plugins ?? []),
+      ...(extra.agentId === undefined
+        ? []
+        : [
+            {
+              package: `${OPENCODE_CONFIG_DIR}/tag`,
+              options: { agentId: extra.agentId },
+            },
+          ]),
+    ],
     // `run` rejects every ask, and reading /data or /tmp from /work asks.
     permission: { external_directory: "allow" },
     ...(extra.agent && { agent: extra.agent }),
@@ -97,7 +115,9 @@ export function renderSecret(
   mcpToken: string,
 ): V1Secret {
   return opaqueSecret(metadataOf(a, config), {
-    OPENCODE_CONFIG_CONTENT: renderOpencodeConfig(a, config),
+    OPENCODE_CONFIG_CONTENT: renderOpencodeConfig(a, config, {
+      agentId: a.agent_id ?? undefined,
+    }),
     OCW_PROMPT: a.prompt,
     TOKEN: modelKey,
     COWORK_MCP_TOKEN: mcpToken,
@@ -163,6 +183,7 @@ export function podTemplate(
       annotations: {
         [GITIGNORE_KEY]: GITIGNORE,
         [WEBSEARCH_KEY]: WEBSEARCH_PLUGIN_JS,
+        [AGENT_TAG_KEY]: AGENT_TAG_PLUGIN_JS,
       },
     },
     spec: {
@@ -243,6 +264,12 @@ export function podTemplate(
                 path: "websearch/server.js",
                 fieldRef: {
                   fieldPath: `metadata.annotations['${WEBSEARCH_KEY}']`,
+                },
+              },
+              {
+                path: "tag/server.js",
+                fieldRef: {
+                  fieldPath: `metadata.annotations['${AGENT_TAG_KEY}']`,
                 },
               },
             ],

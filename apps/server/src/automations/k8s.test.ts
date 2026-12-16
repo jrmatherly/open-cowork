@@ -26,6 +26,7 @@ const row: AutomationRow = {
   active_deadline_seconds: 1800,
   status: "ok",
   mcp_token_id: null,
+  agent_id: null,
 };
 
 // biome-ignore lint/suspicious/noExplicitAny: Kubernetes objects are read field by field.
