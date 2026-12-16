@@ -89,10 +89,11 @@ export async function mintMcpToken(
     subjectRef: string | null;
     scopes: McpScope[];
     now?: Date;
+    ttlMs?: number;
   },
 ): Promise<MintedToken> {
   const now = input.now ?? new Date();
-  const expiresAt = new Date(now.getTime() + MCP_TOKEN_TTL_MS);
+  const expiresAt = new Date(now.getTime() + (input.ttlMs ?? MCP_TOKEN_TTL_MS));
   const { token, sha256 } = mintToken("mcp");
   const row = await ("kysely" in db ? db.kysely : db)
     .insertInto("app.mcp_tokens")

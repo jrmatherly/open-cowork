@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
-import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { objectName } from "../automations/render.js";
 import { createApp } from "../http/app.js";
+import { introspectionResponse } from "../mcp/introspect-route.js";
 import { publishModel, testAgents } from "../testing/agents.js";
 import {
   auditCount,
@@ -23,6 +24,20 @@ const DAILY_9 = { kind: "daily", timezone: "UTC", hour: 9, minute: 0 };
 const NEW_BRIEF =
   "This agent has no job yet. The person will say what they want in the chat.";
 
+const MCP = {
+  introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
+  namespace: "mcp",
+  policyName: "mcp-policy",
+  vmcpName: "tools",
+  internalPort: 8081,
+};
+const LISTED = [
+  { name: "context7_query-docs", annotations: { readOnlyHint: true } },
+  { name: "context7_resolve", annotations: { readOnlyHint: true } },
+  { name: "GitHub_create_issue" },
+  { name: "search_capabilities" },
+];
+
 forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
   let u1: string;
   let u2: string;
@@ -38,7 +53,9 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     await db.kysely.deleteFrom("app.personal_agents").execute();
   });
 
-  function setup(o: { agentLimitPerUser?: number; on?: boolean } = {}) {
+  function setup(
+    o: { agentLimitPerUser?: number; on?: boolean; vmcp?: typeof fetch } = {},
+  ) {
     const { deps, cluster } = testAgents({
       db,
       config,
@@ -48,6 +65,10 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     if (o.on === false) {
       deps.agents = undefined;
       deps.automations = undefined;
+    }
+    if (o.vmcp !== undefined) {
+      deps.config = { ...deps.config, mcp: MCP };
+      deps.fetch = o.vmcp;
     }
     const app = createApp(deps);
     const call = (method: string, path: string, body?: unknown, bearer = u1) =>
@@ -667,6 +688,151 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       sessionId: "",
     });
     expect(empty.status).toBe(400);
+  });
+
+  describe("tool catalogue", () => {
+    type Seen = { bearer: string; client: string; scope: string };
+    /** vMCP: introspects the bearer as the real one does, then lists `LISTED`. */
+    const fakeVmcp =
+      (seen: Seen[]): typeof fetch =>
+      async (_input, init) => {
+        if (init?.method === "DELETE") return new Response(null);
+        const bearer =
+          new Headers(init?.headers)
+            .get("authorization")
+            ?.replace(/^Bearer /, "") ?? "";
+        const who = await introspectionResponse(
+          db,
+          config,
+          bearer,
+          new Date(clock.now()),
+        );
+        if (!who.active) return new Response(null, { status: 401 });
+        const body = JSON.parse(String(init?.body));
+        if (body.method === "notifications/initialized")
+          return new Response(null, { status: 202 });
+        if (body.method === "initialize")
+          return Response.json(
+            { jsonrpc: "2.0", id: body.id, result: {} },
+            { headers: { "mcp-session-id": "s1" } },
+          );
+        seen.push({ bearer, client: who.client_id, scope: who.scope });
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: { tools: LISTED },
+        });
+      };
+    const catalogueTokens = () =>
+      db.kysely
+        .selectFrom("app.mcp_tokens")
+        .select(["created_at", "expires_at", "revoked_at"])
+        .where("subject_ref", "=", `catalogue:${U1}`)
+        .execute();
+    // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+    const summary = (body: any) =>
+      body.connections.map(
+        // biome-ignore lint/suspicious/noExplicitAny: as above.
+        (c: any) => [
+          c.connectionId,
+          c.blocked,
+          // biome-ignore lint/suspicious/noExplicitAny: as above.
+          c.tools.map((t: any) => [t.name, t.access, t.chosen, t.write]),
+        ],
+      );
+
+    beforeEach(async () => {
+      await db.kysely.deleteFrom("app.mcp_backends").execute();
+      await db.kysely
+        .insertInto("app.mcp_backends")
+        .values([
+          { id: "context7", kind: "entry", cr_name: "c", title: "C" },
+          { id: "GitHub", kind: "entry", cr_name: "g", title: "G" },
+        ])
+        .execute();
+      await db.kysely
+        .deleteFrom("app.mcp_tokens")
+        .where("subject_ref", "=", `catalogue:${U1}`)
+        .execute();
+    });
+
+    test("catalogue_route_lists_tools_through_a_revoked_token", async () => {
+      const seen: Seen[] = [];
+      const s = setup({ vmcp: fakeVmcp(seen) });
+      const a = await s.create({
+        toolPolicy: { tools: { context7: { "query-docs": "block" } } },
+      });
+      const r = await s.call("GET", `/v1/personal-agents/${a.agent.id}/tools`);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.personalAgentToolCatalog(body)).toBe(true);
+      expect(summary(body)).toEqual([
+        ["GitHub", false, [["create_issue", "allow", null, true]]],
+        [
+          "context7",
+          false,
+          [
+            ["query-docs", "block", "block", false],
+            ["resolve", "allow", null, false],
+          ],
+        ],
+      ]);
+      // Not the agent's own principal, so its blocks don't hide the tools the owner may unblock.
+      expect(seen.map((x) => [x.client, x.scope])).toEqual([
+        [`automation:catalogue:${U1}`, "mcp:read mcp:write"],
+      ]);
+      const dead = await introspectionResponse(
+        db,
+        config,
+        seen[0]?.bearer ?? "",
+        new Date(clock.now()),
+      );
+      expect(dead.active).toBe(false);
+      const [row, ...more] = await catalogueTokens();
+      expect(more).toEqual([]);
+      expect(row?.revoked_at).toBeInstanceOf(Date);
+      expect(
+        Number(row?.expires_at) - Number(row?.created_at),
+      ).toBeLessThanOrEqual(60_000);
+    });
+
+    test("catalogue_route_caches_the_list_but_not_the_policy", async () => {
+      const seen: Seen[] = [];
+      const s = setup({ vmcp: fakeVmcp(seen) });
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}`;
+      await s.call("GET", `${path}/tools`);
+      await s.call("PATCH", path, {
+        toolPolicy: { connections: { GitHub: "block" } },
+      });
+      const after = await json(await s.call("GET", `${path}/tools`));
+      expect(seen).toHaveLength(1);
+      expect(summary(after)[0]).toEqual([
+        "GitHub",
+        true,
+        [["create_issue", "block", null, true]],
+      ]);
+      clock.advance(61_000);
+      await s.call("GET", `${path}/tools`);
+      expect(seen).toHaveLength(2);
+    });
+
+    test("catalogue_route_answers_empty_when_vmcp_is_down", async () => {
+      const s = setup({
+        vmcp: async () => {
+          throw new TypeError("fetch failed");
+        },
+      });
+      const a = await s.create();
+      const r = await s.call("GET", `/v1/personal-agents/${a.agent.id}/tools`);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.personalAgentToolCatalog(body)).toBe(true);
+      expect(body).toEqual({ connections: [], skills: [] });
+      const rows = await catalogueTokens();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.revoked_at).toBeInstanceOf(Date);
+    });
   });
 
   test("routes_answer_503_when_agents_are_off", async () => {

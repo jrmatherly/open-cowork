@@ -5,6 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import { agentToolCatalogue } from "./catalogue.js";
 import { iso, storable } from "./view.js";
 
 /** S2: agents need automations; 503 after the session check, with no cluster call. */
@@ -140,6 +141,7 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     ip: clientIp(c, deps.config),
   });
   const BASE = "/v1/personal-agents";
+  const catalogue = agentToolCatalogue(deps);
 
   app.get(BASE, ...guard, async (c) =>
     c.json({ items: await svc().list(caller(c)), nextCursor: null }),
@@ -184,11 +186,10 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     });
   });
 
-  // An empty catalogue keeps the computer, skills and logins UI off.
-  app.get(`${BASE}/:id/tools`, ...guard, async (c) => {
-    await svc().owned(c.req.param("id"), caller(c));
-    return c.json({ connections: [], skills: [] });
-  });
+  // No skills and no shared logins keep that UI off.
+  app.get(`${BASE}/:id/tools`, ...guard, async (c) =>
+    c.json(await catalogue(await svc().owned(c.req.param("id"), caller(c)))),
+  );
 
   app.get(`${BASE}/:id/memory`, ...guard, async (c) => {
     await svc().owned(c.req.param("id"), caller(c));
