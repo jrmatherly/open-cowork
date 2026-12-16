@@ -400,16 +400,27 @@ export class AutomationService {
       if (opts.refuseArchived && archivedAt !== null) throw archived();
       await this.#requireMember(a.user_id);
       // The budget is checked live: the stored status waits for the next reconcile pass.
-      const status =
-        a.status === "ok" &&
+      let status = a.status;
+      if (
         a.agent_id !== null &&
-        (await agentOverBudget(
+        (status === "ok" || status === "suspended_over_budget")
+      ) {
+        const over = await agentOverBudget(
           this.deps.db,
           a.agent_id,
           new Date(this.deps.now()),
-        ))
-          ? "suspended_over_budget"
-          : a.status;
+        );
+        if (over) status = "suspended_over_budget";
+        else if (status === "suspended_over_budget") {
+          // Reconcile checks the budget last, so this row passed every other check: resume it as the next pass would.
+          await this.deps.db.kysely
+            .updateTable("app.automations")
+            .set({ status: "ok", status_reason: null })
+            .where("id", "=", id)
+            .execute();
+          status = "ok";
+        }
+      }
       if (status !== "ok")
         throw new HttpError(
           409,

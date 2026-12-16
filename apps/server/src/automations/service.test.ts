@@ -404,6 +404,34 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
     expect(cluster.jobs.size).toBe(1);
   });
 
+  test("run_now_resumes_a_routine_whose_budget_was_raised", async () => {
+    const agentId = randomUUID();
+    await db.kysely
+      .insertInto("app.personal_agents")
+      .values({
+        id: agentId,
+        org_id: base.org.id,
+        user_id: U1,
+        name: "A",
+        brief: "B",
+        monthly_budget_micros: 5_000_000,
+      })
+      .execute();
+    const { id } = await svc.create(input({ agentId }), admin);
+    // As the reconciler left it while the budget was lower.
+    await db.kysely
+      .updateTable("app.automations")
+      .set({ status: "suspended_over_budget" })
+      .where("id", "=", id)
+      .execute();
+    await svc.apply(await svc.row(id), null);
+    expect(cluster.cronJobs.get(await nameOf(id))?.spec?.suspend).toBe(true);
+    await svc.runNow(id, admin);
+    expect(cluster.jobs.size).toBe(1);
+    expect((await svc.row(id)).status).toBe("ok");
+    expect(cluster.cronJobs.get(await nameOf(id))?.spec?.suspend).toBe(false);
+  });
+
   test("run-now applies the Secret before the Job", async () => {
     const { id } = await svc.create(input(), admin);
     const name = await nameOf(id);
