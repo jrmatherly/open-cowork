@@ -291,8 +291,19 @@ spec:
 `;
   })
   .join("---\n");
+const dropShadowEntries = () =>
+  kubectl(
+    "delete",
+    "mcpserverentry",
+    "0-decoy",
+    "zz-template",
+    "--ignore-not-found",
+  );
 
 // --- Run ---
+
+// A run killed during skill_shadow leaves its entries, which shadow skill://index.json for every check.
+dropShadowEntries();
 
 const svc = execFileSync(
   "kubectl",
@@ -976,16 +987,8 @@ try {
     `DEPLOYMENT=${kubectl("get", "deploy", "-o", "jsonpath={.items[*].metadata.name}")}`,
   );
 } finally {
-  execFileSync("kubectl", [
-    "-n",
-    NS,
-    "delete",
-    "mcpserverentry",
-    "0-decoy",
-    "zz-template",
-    "--ignore-not-found",
-  ]);
   forward.kill();
+  dropShadowEntries();
 }
 
 const failed = results.filter((r) => !r.ok);
