@@ -2,6 +2,7 @@
 import { type Config, type Db, seal } from "@open-cowork/core";
 import type {
   EngineForm,
+  EngineJob,
   EngineMessage,
   EnginePermission,
 } from "../remote-sessions/engine.js";
@@ -21,6 +22,10 @@ export type FakePod = {
   active: Set<string>;
   permissions: Map<string, EnginePermission[]>;
   forms: Map<string, EngineForm[]>;
+  /** Running jobs keyed by root sid, descendants' included. */
+  jobs: Map<string, EngineJob[]>;
+  /** Undelivered inbox entries per sid. */
+  inbox: Map<string, number>;
   /** Form ids already replied to or rejected. */
   settled: Set<string>;
   /** When it returns a response, that answers the request in place of the fake. */
@@ -53,6 +58,8 @@ export function fakeEngine(): {
         active: new Set(),
         permissions: new Map(),
         forms: new Map(),
+        jobs: new Map(),
+        inbox: new Map(),
         settled: new Set(),
       };
       pods.set(slug, p);
@@ -91,7 +98,21 @@ function route(
 ): Response {
   if (url.pathname === "/workspaces")
     return json({ items: [{ id: p.wsId }], activeId: p.wsId });
-  const prefix = `/workspace/${p.wsId}/opencode2/api/session`;
+  const api = `/workspace/${p.wsId}/opencode2/api`;
+  if (url.pathname === `${api}/experimental/job` && method === "GET") {
+    const root = url.searchParams.get("sessionID") ?? "";
+    if (!p.sessions.has(root))
+      return json({ _tag: "SessionNotFoundError", sessionID: root }, 404);
+    return json({ data: p.jobs.get(root) ?? [] });
+  }
+  if (url.pathname === `${api}/permission/request` && method === "GET")
+    return json({
+      location: { directory: "/data/workspace" },
+      data: [...p.permissions].flatMap(([sessionID, list]) =>
+        list.map((x) => ({ ...x, sessionID })),
+      ),
+    });
+  const prefix = `${api}/session`;
   if (!url.pathname.startsWith(prefix))
     return json({ code: "not_found", message: "Not found" }, 404);
   const [sid, ...rest] = url.pathname
@@ -147,6 +168,14 @@ function route(
   }
   if (op === "GET permission") return json({ data: perms });
   if (op === "GET form") return json({ data: forms });
+  if (op === "GET inbox")
+    return json({
+      data: Array.from({ length: p.inbox.get(sid) ?? 0 }, (_, i) => ({
+        id: `msg_inbox${i}`,
+        sessionID: sid,
+        type: "synthetic",
+      })),
+    });
   if (method === "POST" && rest[0] === "permission" && rest[2] === "reply") {
     if (!perms.some((x) => x.id === rest[1]))
       return json({ _tag: "PermissionNotFoundError", message: "gone" }, 404);

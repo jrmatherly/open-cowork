@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
 import { activeWorkspace } from "../workspaces/activity.js";
 import { podOrigin } from "../workspaces/render.js";
@@ -34,6 +35,18 @@ export type EnginePermission = {
   resources: string[];
 };
 export type EngineForm = { id: string; title: string; fields: EngineField[] };
+/** A job's own sessionID is the root; a subagent's helper session is childSessionID. */
+export type EngineJob = { id: string; kind: string; childSessionID?: string };
+
+const JOBS_MAX = 8;
+const jobList = z.array(
+  z.object({
+    id: z.string(),
+    kind: z.string(),
+    childSessionID: z.string().optional(),
+  }),
+);
+const permissionList = z.array(z.object({ id: z.string() }));
 
 export class EngineError extends Error {
   override readonly name = "EngineError";
@@ -83,6 +96,12 @@ export interface Engine {
     answer: Record<string, unknown>,
   ): Promise<"ok" | "settled">;
   rejectForm(sid: string, frmId: string): Promise<"ok" | "settled">;
+  /** Running jobs of sid and its descendants, at most 8. */
+  runningJobs(sid: string): Promise<EngineJob[]>;
+  /** Entries waiting to be delivered to sid. */
+  inbox(sid: string): Promise<number>;
+  /** Every pending permission on the pod, children's included. */
+  pendingPermissionIds(): Promise<Set<string>>;
 }
 
 const hexId = () => randomUUID().replaceAll("-", "");
@@ -179,6 +198,7 @@ export async function engineFor(
   );
   if (!ws.success) throw new EngineError(502, "engine_error");
   const base = `/workspace/${encodeURIComponent(ws.data.activeId)}/opencode2/api/session`;
+  const api = base.slice(0, -"/session".length);
   const at = (sid: string, ...rest: string[]) =>
     [base, sid, ...rest]
       .map((s, i) => (i === 0 ? s : encodeURIComponent(s)))
@@ -188,6 +208,11 @@ export async function engineFor(
     const b = (await call(op, sid, "GET", path)) as { data?: T } | undefined;
     if (b?.data === undefined) throw new EngineError(502, "engine_error");
     return b.data;
+  }
+  function parsed<T>(schema: z.ZodType<T>, v: unknown): T {
+    const r = schema.safeParse(v);
+    if (!r.success) throw new EngineError(502, "engine_error");
+    return r.data;
   }
   /** A 409 is a form already replied to or rejected. */
   const settle = (p: Promise<unknown>): Promise<"ok" | "settled"> =>
@@ -249,5 +274,30 @@ export async function engineFor(
       ),
     rejectForm: (sid, frmId) =>
       settle(call("form-reject", sid, "DELETE", at(sid, "form", frmId))),
+    async runningJobs(sid) {
+      const list = await data<unknown>(
+        "jobs",
+        sid,
+        `${api}/experimental/job?sessionID=${encodeURIComponent(sid)}&descendants=true&status=running`,
+      );
+      return parsed(
+        jobList,
+        Array.isArray(list) ? list.slice(0, JOBS_MAX) : list,
+      );
+    },
+    async inbox(sid) {
+      return parsed(
+        z.array(z.unknown()),
+        await data("inbox", sid, at(sid, "inbox")),
+      ).length;
+    },
+    async pendingPermissionIds() {
+      const list = await data(
+        "permission-requests",
+        "-",
+        `${api}/permission/request`,
+      );
+      return new Set(parsed(permissionList, list).map((p) => p.id));
+    },
   };
 }

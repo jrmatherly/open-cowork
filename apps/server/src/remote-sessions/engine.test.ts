@@ -156,6 +156,102 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(await e.permissions(SID)).toEqual([]);
   });
 
+  test("running_jobs_reads_descendant_jobs", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const jobs = Array.from({ length: 10 }, (_, i) => ({
+      id: `ses_c${i}`,
+      kind: "subagent",
+      childSessionID: `ses_c${i}`,
+    }));
+    fake.pod(SLUG).jobs.set(SID, [{ id: "job_s", kind: "shell" }, ...jobs]);
+    const got = await e.runningJobs(SID);
+    expect(fake.calls.at(-1)).toBe(
+      `GET /workspace/wrk_7/opencode2/api/experimental/job?sessionID=${SID}&descendants=true&status=running`,
+    );
+    expect(got).toEqual([{ id: "job_s", kind: "shell" }, ...jobs.slice(0, 7)]);
+
+    fake.pod(SLUG).answer = () =>
+      new Response(JSON.stringify({ data: [{ id: 1 }] }));
+    expect(await errorOf(e.runningJobs(SID))).toMatchObject({
+      status: 502,
+      code: "engine_error",
+    });
+    expect(logs).toEqual([]);
+  });
+
+  test("a_missing_jobs_route_is_a_failed_read", async () => {
+    const e = await engine();
+    fake.pod(SLUG).answer = () => new Response(null, { status: 404 });
+    expect(await errorOf(e.runningJobs("a b"))).toMatchObject({
+      status: 404,
+      code: "engine_error",
+    });
+    expect(fake.calls.at(-1)).toBe(
+      "GET /workspace/wrk_7/opencode2/api/experimental/job?sessionID=a%20b&descendants=true&status=running",
+    );
+    expect(logs).toEqual(["remote-sessions: jobs a b 404"]);
+  });
+
+  test("inbox_counts_undelivered", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    expect(await e.inbox(SID)).toBe(0);
+    fake.pod(SLUG).inbox.set(SID, 2);
+    expect(await e.inbox(SID)).toBe(2);
+    expect(fake.calls.at(-1)).toBe(
+      `GET /workspace/wrk_7/opencode2/api/session/${SID}/inbox`,
+    );
+    fake.pod(SLUG).answer = () => new Response(JSON.stringify({ data: {} }));
+    expect(await errorOf(e.inbox(SID))).toMatchObject({
+      status: 502,
+      code: "engine_error",
+    });
+  });
+
+  test("pending_permission_ids_lists_pod_wide", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).sessions.set("ses_child", { title: "c" });
+    fake
+      .pod(SLUG)
+      .permissions.set(SID, [{ id: "per_1", action: "shell", resources: [] }]);
+    fake
+      .pod(SLUG)
+      .permissions.set("ses_child", [
+        { id: "per_2", action: "shell", resources: [] },
+      ]);
+    expect(await e.pendingPermissionIds()).toEqual(new Set(["per_1", "per_2"]));
+    expect(fake.calls.at(-1)).toBe(
+      "GET /workspace/wrk_7/opencode2/api/permission/request",
+    );
+    fake.pod(SLUG).answer = () =>
+      new Response(JSON.stringify({ data: [{ sessionID: "x" }] }));
+    expect(await errorOf(e.pendingPermissionIds())).toMatchObject({
+      status: 502,
+      code: "engine_error",
+    });
+    fake.pod(SLUG).answer = () => new Response(null, { status: 503 });
+    await errorOf(e.pendingPermissionIds());
+    expect(logs).toEqual(["remote-sessions: permission-requests - 503"]);
+  });
+
+  test("reply_on_wrong_session_is_404", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).sessions.set("ses_child", { title: "c" });
+    fake
+      .pod(SLUG)
+      .permissions.set("ses_child", [
+        { id: "per_2", action: "shell", resources: [] },
+      ]);
+    expect(
+      await errorOf(e.replyPermission(SID, "per_2", "once")),
+    ).toMatchObject({ status: 404, code: "PermissionNotFoundError" });
+    await e.replyPermission("ses_child", "per_2", "once");
+    expect(await e.pendingPermissionIds()).toEqual(new Set());
+  });
+
   test("a_settled_form_is_settled_not_an_error", async () => {
     const e = await engine();
     await e.createSession(SID, "t");
