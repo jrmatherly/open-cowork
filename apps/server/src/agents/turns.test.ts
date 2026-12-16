@@ -326,7 +326,8 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     vi.spyOn(s.cluster, "deleteJob").mockRejectedValueOnce(
       new Error("apiserver 500"),
     );
-    await expect(s.turns.stop(s.agent.id)).rejects.toThrow();
+    // The row ended, so Stop answers success; the sweep retries the delete.
+    await expect(s.turns.stop(s.agent.id)).resolves.toBeUndefined();
     expect((await s.row(a.turn.id)).status).toBe("failed");
     // With nothing running, the next pass still deletes the orphan.
     await s.turns.pass();
@@ -822,6 +823,59 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       error: "deadline_exceeded",
     });
     expect(s.cluster.ops.at(-1)).toBe(`deleteJob turn-${turn.id} Foreground`);
+  });
+
+  test("a_turn_past_its_deadline_keeps_its_progress_when_the_pod_is_gone", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    s.cluster.logs.set(`turn-${turn.id}`, text("Partial research so far"));
+    await s.turns.pass();
+    // The pod was evicted: its log is gone.
+    s.cluster.logs.delete(`turn-${turn.id}`);
+    clock.advance(1_021_000);
+    expect(await s.turns.pass()).toBe(1);
+    const r = await s.row(turn.id);
+    expect(r).toMatchObject({
+      status: "failed",
+      error: "deadline_exceeded",
+      reply: "Partial research so far",
+    });
+    expect(r.parts).toHaveLength(1);
+  });
+
+  test("a_log_read_that_throws_still_ends_the_turn_at_its_deadline", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    s.cluster.logs.set(`turn-${turn.id}`, text("Partial research so far"));
+    await s.turns.pass();
+    vi.spyOn(s.cluster, "readLog").mockRejectedValue(
+      new Error("apiserver 500"),
+    );
+    clock.advance(1_021_000);
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "deadline_exceeded",
+      reply: "Partial research so far",
+    });
+  });
+
+  test("a_revoke_that_throws_still_deletes_the_job", async () => {
+    const s = await setup();
+    const { turn, started } = await s.send();
+    await started;
+    const tokens = await import("../mcp/tokens.js");
+    const spy = vi
+      .spyOn(tokens, "revokeMcpToken")
+      .mockRejectedValueOnce(new Error("db down"));
+    await s.turns.stop(s.agent.id).catch(() => {});
+    spy.mockRestore();
+    expect((await s.row(turn.id)).status).toBe("failed");
+    expect(
+      s.cluster.jobs.get(`turn-${turn.id}`)?.metadata?.deletionTimestamp,
+    ).toBeDefined();
   });
 
   test("pass_with_nothing_running_makes_no_cluster_call", async () => {

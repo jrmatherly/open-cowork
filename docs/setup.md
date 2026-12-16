@@ -154,7 +154,12 @@ Personal agents are on whenever automations are. The desktop shows its Agents se
 - Each agent keeps its conversation on its own small volume in the automations namespace. The volume needs the workspace storage class, and the server's role there must be allowed to create, read and delete volume claims.
 - An agent cannot change itself. It proposes a new routine, a paused routine or a new job description, and its owner approves or denies each proposal in the chat.
 - Agents use the default model set in Org config. With none set, or one the organization does not offer, an agent says so in its reply.
-- Images in the chat, agent memory, sharing an agent, and the agent's own computer are not available.
+- Images in the chat, agent memory, sharing an agent, duplicating an agent, and the agent's own computer are not available.
+
+In two places the desktop shows something other than what the server does:
+
+- The desktop offers a monthly budget per agent. The server refuses one, and the member's own model budget covers their agents.
+- The agent's tools panel lists no connectors. An agent's replies still get the same tools as the member's automations.
 
 Deleting an agent in the desktop keeps its volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
 

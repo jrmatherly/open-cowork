@@ -9,15 +9,18 @@ import { AGENT_TOOLS } from "./plugin.js";
 import { createRoutine } from "./routine-routes.js";
 import type { AgentDeps } from "./service.js";
 import type { ToolCall } from "./turn-output.js";
-import type { AgentRow, Change, RequestRow, TurnRow } from "./view.js";
+import {
+  type AgentRow,
+  type Change,
+  type RequestRow,
+  storable,
+  type TurnRow,
+} from "./view.js";
 
 /** S8. */
 const MAX_PER_TURN = 5;
 const MAX_PENDING = 20;
 const MAX_SUMMARY = 500;
-
-// PostgreSQL refuses U+0000 in text and jsonb, and lone surrogates in jsonb: such a call could never be filed.
-const storable = (s: string) => s.isWellFormed() && !s.includes("\u0000");
 
 // D41: the plugin's schemas are loose on purpose; these are the ones that count.
 const Propose = z.strictObject({

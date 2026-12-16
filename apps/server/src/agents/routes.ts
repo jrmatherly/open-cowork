@@ -5,7 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
-import { iso } from "./view.js";
+import { iso, storable } from "./view.js";
 
 /** S2: agents need automations; 503 after the session check, with no cluster call. */
 export const agentsOn =
@@ -57,16 +57,25 @@ const ToolPolicy = z
     },
     { message: "A tool policy names or blocks too many connections or tools." },
   );
-const Name = z.string().trim().min(1).max(120);
-const Brief = z.string().trim().min(1).max(20_000);
+const Name = z.string().trim().min(1).max(120).refine(storable);
+const BRIEF_MAX = 20_000;
+const Brief = z.string().trim().min(1).max(BRIEF_MAX).refine(storable);
 const Budget = z.int().min(0).max(1_000_000_000_000).nullable();
 const Target = z.enum(["desktop", "cloud"]);
 const Create = z.strictObject({
   name: Name,
   brief: Brief,
   toolPolicy: ToolPolicy.optional(),
-  // The proposal card sends these; nothing here acts on them.
-  never: z.array(z.unknown()).max(20).optional(),
+  // The proposal card sends these; only `never` is kept, in the brief.
+  never: z
+    .array(
+      z.strictObject({
+        app: z.string().trim().min(1).max(80).refine(storable),
+        action: z.string().trim().min(1).max(120).refine(storable).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
   allow: z.array(z.unknown()).max(20).optional(),
   connectorNames: z.array(z.string()).max(50).optional(),
   defaultExecutionTarget: Target.optional(),
@@ -98,6 +107,35 @@ const cloudOnly = (target: string | undefined) => {
     );
 };
 
+/** S10 as reversed: a budget the desktop offers but nothing here would enforce. */
+const noBudget = (budget: number | null | undefined) => {
+  if (budget !== undefined && budget !== null)
+    throw new HttpError(
+      400,
+      "invalid_request",
+      "Agent budgets are not available on this server. Your own model budget applies.",
+    );
+};
+
+/** The proposal card's "never" list, kept as the brief's last line so the model reads it. */
+const briefOf = (
+  brief: string,
+  never: { app: string; action?: string }[] = [],
+) => {
+  if (never.length === 0) return brief;
+  const line = never
+    .map((n) => (n.action === undefined ? n.app : `${n.app} ${n.action}`))
+    .join("; ");
+  const all = `${brief}\nNever: ${line}`;
+  if (all.length > BRIEF_MAX)
+    throw new HttpError(
+      400,
+      "invalid_request",
+      "The brief and its list of things to never do can be at most 20,000 characters.",
+    );
+  return all;
+};
+
 /** The desktop's personal agents (D37): each route answers only for the caller's own agents. */
 export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -120,7 +158,11 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.post(BASE, ...guard, async (c) => {
     const body = await readBody(c, Create);
     cloudOnly(body.defaultExecutionTarget);
-    const { agent, created } = await svc().create(body, actor(c));
+    noBudget(body.monthlyBudgetMicros);
+    const { agent, created } = await svc().create(
+      { ...body, brief: briefOf(body.brief, body.never) },
+      actor(c),
+    );
     return c.json(await svc().detail(agent), created ? 201 : 200);
   });
 
@@ -128,6 +170,7 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await svc().live(c.req.param("id"), caller(c));
     const { defaultExecutionTarget, ...patch } = await readBody(c, Patch);
     cloudOnly(defaultExecutionTarget);
+    noBudget(patch.monthlyBudgetMicros);
     // Only defaultExecutionTarget: nothing to store, so no write and no audit row.
     if (Object.keys(patch).length === 0) return c.json(await svc().detail(a));
     return c.json(

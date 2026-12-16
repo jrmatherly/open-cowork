@@ -4,7 +4,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
 import { agentsOn } from "./routes.js";
-import { turnOf } from "./view.js";
+import { storable, turnOf } from "./view.js";
 
 // The client's sendPersonalAgentChatMessageSchema (personal-agents.ts), with our own limits.
 const Send = z.strictObject({
@@ -12,7 +12,7 @@ const Send = z.strictObject({
     .string()
     .regex(/^[A-Za-z0-9_-]{1,128}$/)
     .transform((s) => s.toLowerCase()),
-  message: z.string().trim().max(16_000),
+  message: z.string().trim().max(16_000).refine(storable),
   attachments: z.array(z.unknown()).optional(),
   // Accepted and ignored (S9).
   references: z.unknown().optional(),

@@ -126,9 +126,8 @@ export function renderTurnJob(
     "personal",
     "--session",
     sessionIdOf(id),
-    // Names the session, which also skips OpenCode's title request.
-    "--title",
-    "$(OCW_TITLE)",
+    // Names the session, which also skips OpenCode's title request. One arg, so a name starting with "-" stays a value.
+    "--title=$(OCW_TITLE)",
     "--format",
     "json",
     "--",

@@ -280,8 +280,15 @@ export class TurnRunner {
       .returning("token_id")
       .executeTakeFirst();
     if (r === undefined) return false;
-    if (r.token_id !== null) await revokeMcpToken(db, r.token_id, now);
-    if (job) await this.#deleteJob(turnJobName(id));
+    try {
+      if (r.token_id !== null) await revokeMcpToken(db, r.token_id, now);
+    } finally {
+      // The row has ended, so a failed delete is left to the sweep (`#deleteJob` set `#unswept`), and Stop still answers success.
+      if (job)
+        await this.#deleteJob(turnJobName(id)).catch((e: unknown) =>
+          this.deps.log(`error: agents delete ${id} ${errName(e)}`),
+        );
+    }
     return true;
   }
 
@@ -334,12 +341,31 @@ export class TurnRunner {
       return false;
     }
     // shortcut: readLog returns the last 500 lines, so a turn with more output loses its earliest text; give turns their own log read if that shows up.
-    const out = parseTurnOutput(
-      await this.deps.automations.cluster.readLog(turnJobName(t.id), 1 << 20),
-    );
+    let log: string;
+    try {
+      log = await this.deps.automations.cluster.readLog(
+        turnJobName(t.id),
+        1 << 20,
+      );
+    } catch (e) {
+      this.deps.log(`error: agents read ${t.id} ${errName(e)}`);
+      // The next pass reads again, so a passing failure never finishes a turn without its text; only the deadline ends it.
+      return age > OVERDUE_MS
+        ? this.#end(t.id, { error: "deadline_exceeded" }, true)
+        : false;
+    }
+    const out = parseTurnOutput(log);
+    // An empty log (the pod is gone) keeps the stored progress (S5).
+    const kept =
+      out.reply === null && out.parts.length === 0
+        ? {}
+        : { reply: out.reply, parts: out.parts };
     // Neither progress nor filing may keep the turn from its deadline or its finish below.
     try {
-      if (out.reply !== t.reply || !isDeepStrictEqual(out.parts, t.parts ?? []))
+      if (
+        "reply" in kept &&
+        (out.reply !== t.reply || !isDeepStrictEqual(out.parts, t.parts ?? []))
+      )
         await db.kysely
           .updateTable("app.agent_turns")
           .set({ reply: out.reply, parts: partsJson(out.parts) })
@@ -372,8 +398,7 @@ export class TurnRunner {
             (view.status === "deadline_exceeded"
               ? "deadline_exceeded"
               : "execution_failed")),
-        reply: out.reply,
-        parts: out.parts,
+        ...kept,
       },
       true,
     );

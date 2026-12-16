@@ -55,6 +55,10 @@ export function agentRevisionId(a: Content): string {
 /** Ends in `Z`, which the client's turn timestamps require. */
 export const iso = (d: Date) => new Date(d).toISOString();
 
+/** PostgreSQL refuses U+0000 in text and jsonb, and lone surrogates in jsonb. */
+export const storable = (s: string) =>
+  s.isWellFormed() && !s.includes("\u0000");
+
 const isoMs = (ms: number | null) => (ms === null ? null : iso(new Date(ms)));
 
 /** C1's detail (epoch ms) as the agent's routine summary (ISO strings). */

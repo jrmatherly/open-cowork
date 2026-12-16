@@ -147,6 +147,8 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       [{ clientMessageId: "c-1", message: "x".repeat(16_001) }, undefined],
       [{ clientMessageId: "c 1", message: "hi" }, undefined],
       [{ clientMessageId: "c-1", message: "hi", extra: 1 }, undefined],
+      [{ clientMessageId: "c-1", message: "a\u0000b" }, undefined],
+      [{ clientMessageId: "c-1", message: "a\uD800b" }, undefined],
       [
         {
           clientMessageId: "c-1",

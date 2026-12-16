@@ -145,7 +145,13 @@ export class AgentService {
     // Together is safe: the Job list is by the caller's own label and kept only under the caller's row ids.
     const [automations, jobs, owner, pending] = await Promise.all([
       service.listOwned(userId),
-      cluster.listOwnerJobs(userId),
+      // A cluster failure costs only the routines' latest runs, never the answer.
+      cluster.listOwnerJobs(userId).catch((e: unknown) => {
+        this.deps.log(
+          `error: agents jobs ${e instanceof Error ? e.name : "unknown"}`,
+        );
+        return [];
+      }),
       ownerOf(this.deps.db, userId),
       this.deps.db.kysely
         .selectFrom("app.agent_requests")

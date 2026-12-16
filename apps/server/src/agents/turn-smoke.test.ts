@@ -121,7 +121,7 @@ const config: Config = {
 const input = (message: string): TurnInput => ({
   agent: {
     id: "0f1e2d3c-4b5a-4968-8776-655443322110",
-    name: "Inbox helper",
+    name: "- Inbox helper",
     brief: "Keep my inbox tidy.",
   },
   routines: [],

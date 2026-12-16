@@ -130,6 +130,35 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     expect(r.status).toBe(201);
   });
 
+  test("never_is_kept_as_the_briefs_last_line", async () => {
+    const s = setup();
+    const d = await s.create({
+      brief: "Keep my notes tidy.",
+      never: [{ app: "Slack" }, { app: "Notion", action: "delete pages" }],
+    });
+    expect(d.revision.brief).toBe(
+      "Keep my notes tidy.\nNever: Slack; Notion delete pages",
+    );
+    const long = await s.call("POST", "/v1/personal-agents", {
+      name: "Long",
+      brief: "x".repeat(19_990),
+      never: [{ app: "Slack", action: "post messages" }],
+    });
+    expect(long.status).toBe(400);
+    const e = await json(long);
+    expect(e.error).toBe("invalid_request");
+    expect(typeof e.message).toBe("string");
+    expect(
+      (
+        await s.call("POST", "/v1/personal-agents", {
+          name: "Bad",
+          brief: "b",
+          never: [{ app: "Slack", extra: 1 }],
+        })
+      ).status,
+    ).toBe(400);
+  });
+
   test("create_refuses_a_bad_body", async () => {
     const s = setup();
     for (const body of [
@@ -137,6 +166,10 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       { name: "x".repeat(121), brief: "b" },
       { name: "A", brief: "b", extra: 1 },
       { name: "A", brief: "b", defaultExecutionTarget: "desktop" },
+      { name: "A\u0000B", brief: "b" },
+      { name: "A\uD800", brief: "b" },
+      { name: "A", brief: "b\u0000" },
+      { name: "A", brief: "b\uDC00" },
     ]) {
       const r = await s.call("POST", "/v1/personal-agents", body);
       expect(r.status).toBe(400);
@@ -169,7 +202,22 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
 
   test("patch_edits_name_brief_policy_and_budget", async () => {
     const s = setup();
-    const a = await s.create({ monthlyBudgetMicros: 7 });
+    const BUDGET_OFF =
+      "Agent budgets are not available on this server. Your own model budget applies.";
+    const refused = await s.call("POST", "/v1/personal-agents", {
+      name: "N",
+      brief: "B",
+      monthlyBudgetMicros: 7,
+    });
+    expect(refused.status).toBe(400);
+    expect(await json(refused)).toEqual({
+      error: "invalid_request",
+      message: BUDGET_OFF,
+    });
+    expect(await rows()).toHaveLength(0);
+    const a = await s.create({ monthlyBudgetMicros: null });
+    expect(a.revision.monthlyBudgetMicros).toBeNull();
+    expect(a.spend.budgetMicros).toBeNull();
     const path = `/v1/personal-agents/${a.agent.id}`;
     const patch = async (body: unknown) => {
       clock.advance(1000);
@@ -201,15 +249,31 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       name: "All",
       brief: "All brief",
       toolPolicy: { tools: { c1: { t: "ask" } } },
-      monthlyBudgetMicros: 9,
+      monthlyBudgetMicros: null,
     });
     expect(all.agent.name).toBe("All");
     expect(all.revision.toolPolicy).toEqual({
       connections: {},
       tools: { c1: { t: "ask" } },
     });
-    expect(all.revision.monthlyBudgetMicros).toBe(9);
+    expect(all.revision.monthlyBudgetMicros).toBeNull();
+    const budget = await s.call("PATCH", path, { monthlyBudgetMicros: 9 });
+    expect(budget.status).toBe(400);
+    expect(await json(budget)).toEqual({
+      error: "invalid_request",
+      message: BUDGET_OFF,
+    });
     expect((await s.call("PATCH", path, {})).status).toBe(400);
+    for (const body of [
+      { name: "A\u0000B" },
+      { name: "A\uD800" },
+      { brief: "b\u0000" },
+      { brief: "b\uDC00" },
+    ]) {
+      const r = await s.call("PATCH", path, body);
+      expect(r.status).toBe(400);
+      expect((await json(r)).error).toBe("invalid_request");
+    }
   });
 
   test("delete_archives", async () => {
@@ -464,6 +528,80 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         .executeTakeFirstOrThrow();
       expect(s.cluster.cronJobs.get(objectName(row))?.spec?.suspend).toBe(true);
     }
+  });
+
+  test("a_routine_archive_that_throws_is_retried_by_a_second_delete", async () => {
+    const s = setup();
+    await publishModel(s.deps, "ocw-llms/m1");
+    const a = await s.create();
+    const ids: string[] = [];
+    for (const name of ["One", "Two", "Three"]) {
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/routines`,
+        { name, instructions: "Do it.", schedule: DAILY_9 },
+      );
+      ids.push((await json(r)).automation.id);
+    }
+    // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
+    const svc = s.deps.automations!.service;
+    const archive = svc.archive.bind(svc);
+    const spy = vi
+      .spyOn(svc, "archive")
+      .mockImplementation(async (id, actor) => {
+        if (id === ids[1]) throw new Error("apiserver 500");
+        return archive(id, actor);
+      });
+    const archived = async () =>
+      (
+        await db.kysely
+          .selectFrom("app.automations")
+          .select(["id", "archived_at"])
+          .where("id", "in", ids)
+          .execute()
+      )
+        .filter((r) => r.archived_at !== null)
+        .map((r) => r.id)
+        .sort();
+    const path = `/v1/personal-agents/${a.agent.id}`;
+    expect((await s.call("DELETE", path)).status).toBe(200);
+    expect(await archived()).toEqual([ids[0], ids[2]].sort());
+    spy.mockRestore();
+    expect((await s.call("DELETE", path)).status).toBe(200);
+    expect(await archived()).toEqual([...ids].sort());
+  });
+
+  test("a_job_list_that_fails_answers_with_no_latest_run", async () => {
+    const s = setup();
+    await publishModel(s.deps, "ocw-llms/m1");
+    const a = await s.create();
+    const r = await s.call(
+      "POST",
+      `/v1/personal-agents/${a.agent.id}/routines`,
+      { name: "One", instructions: "Do it.", schedule: DAILY_9 },
+    );
+    expect(r.status).toBe(201);
+    vi.spyOn(s.cluster, "listOwnerJobs").mockRejectedValue(
+      new Error("apiserver 500"),
+    );
+    const list = await s.call("GET", "/v1/personal-agents");
+    expect(list.status).toBe(200);
+    const body = await json(list);
+    expect(accepts.personalAgentList(body)).toBe(true);
+    expect(body.items[0].routines[0].latestRun).toBeNull();
+    const path = `/v1/personal-agents/${a.agent.id}`;
+    const created = await s.call("POST", "/v1/personal-agents", {
+      name: "Two",
+      brief: "B",
+    });
+    expect(created.status).toBe(201);
+    expect(accepts.personalAgentDetail(await json(created))).toBe(true);
+    const patched = await s.call("PATCH", path, { name: "Renamed" });
+    expect(patched.status).toBe(200);
+    expect(accepts.personalAgentDetail(await json(patched))).toBe(true);
+    const deleted = await s.call("DELETE", path);
+    expect(deleted.status).toBe(200);
+    expect(accepts.personalAgentDetail(await json(deleted))).toBe(true);
   });
 
   test("the_stub_answers_match_the_client", async () => {
