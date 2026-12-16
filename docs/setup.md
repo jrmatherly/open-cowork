@@ -165,6 +165,7 @@ The monthly budget works as follows:
 - The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due in that gap is skipped.
 - Only the owner sets the budget. There is no administrator or organization cap on an agent in this version, and the portal has no view of agent spend. The member's own model budget still applies as a second limit.
 - A request to a model that has no price adds nothing to the agent's spend.
+- A routine run that is already running when the agent reaches its budget finishes, up to its deadline, and its spend still counts. A run that is due before the next check can still start.
 
 The tool policy works as follows:
 
@@ -181,7 +182,7 @@ These limits are known and not fixed:
 - vMCP refuses a blocked call with HTTP 403, not with a tool error.
 - A dry run on the **MCP Grants** page does not show an agent's blocks.
 - A budget never stops an agent that uses only models with no price, because their requests add nothing to its spend.
-- Blocking a whole connector also hides some tools of another connector from the agent: those whose connector name starts with the blocked name followed by `_`. vMCP still allows calls to those tools. This only narrows what the agent sees.
+- Blocking a whole connector also hides some tools of another connector from the agent: those whose connector name starts with the blocked name followed by `_`. A `.` in a connector name counts as `_` here, so blocking `a.b` also hides the tools of `a_b`. vMCP still allows calls to those tools. This only narrows what the agent sees.
 
 Deleting an agent in the desktop keeps its volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
 
