@@ -459,17 +459,19 @@ export class RemoteSessions {
       e.messages(cur.id, 10),
     ]);
     const now = this.#now();
+    // A partly answered list is not a new request: its clock keeps running.
     const waitingSince =
       pending.length === 0
         ? null
-        : pending[0]?.id === cur.pending?.[0]?.id && cur.waiting_since !== null
+        : cur.waiting_since !== null &&
+            cur.pending?.some((p) => p.id === pending[0]?.id)
           ? cur.waiting_since
           : now;
     if (
       waitingSince !== null &&
       now.getTime() - waitingSince.getTime() >= REQUEST_DEADLINE
     ) {
-      await this.#expire(e, cur, pending);
+      await this.#expire(e, cur, pending, ctx);
       return true;
     }
 
@@ -545,15 +547,31 @@ export class RemoteSessions {
     return visible && r.numUpdatedRows > 0n;
   }
 
-  /** S13: declines every pending request, stops the turn and ends the row `request_expired`. */
+  /**
+   * S13: declines every pending request, stops the turn and ends the row `request_expired`.
+   * The row ends even when a decline or the interrupt fails, so no request pins the pod.
+   */
   async #expire(
     e: Engine,
     cur: RemoteSessionRow,
     pending: EnginePending[],
+    ctx: PassCtx,
   ): Promise<void> {
-    for (const p of pending)
-      await replyTo(e, cur.id, p, { kind: "dismiss", requestId: p.id });
-    await e.interrupt(cur.id);
+    const declined = await Promise.allSettled(
+      pending.map((p) =>
+        replyTo(e, cur.id, p, { kind: "dismiss", requestId: p.id }),
+      ),
+    );
+    const [interrupted] = await Promise.allSettled([e.interrupt(cur.id)]);
+    for (const d of [...declined, interrupted])
+      if (d?.status === "rejected") {
+        const err: unknown = d.reason;
+        // The engine already logged its own failures as `<op> <sid> <status|name>`.
+        if (!(err instanceof EngineError))
+          this.deps.log(`remote-sessions: expire ${cur.id} ${errName(err)}`);
+        else if (err.code === "timeout" || err.code === "pod_unreachable")
+          ctx.down = true;
+      }
     await auditedWrite(
       this.deps,
       {

@@ -895,6 +895,88 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     ]);
   });
 
+  /** Waiting on a permission and a form for 30 minutes, with `fail` answering in place of the pod. */
+  const dueBoth = async (
+    fail: (method: string, path: string) => Response | undefined,
+  ) => {
+    const r = await waitingOn("permission");
+    pod().forms.set(r.id, [
+      { id: "frm_1", title: "Schedule", fields: [field()] },
+    ]);
+    pod().active.add(r.id);
+    pod().answer = fail;
+    clock.advance(30 * MIN);
+    return r;
+  };
+  const expiredWithAudit = async (id: string) => {
+    expect(await row(id)).toMatchObject({
+      state: "error",
+      error_code: "request_expired",
+      error_message: EXPIRED,
+      pending: null,
+    });
+    const audit = await db.kysely
+      .selectFrom("app.audit_log")
+      .select("actor_kind")
+      .where("target_id", "=", id)
+      .where("action", "=", "remote_session.request_expired")
+      .execute();
+    expect(audit).toEqual([{ actor_kind: "system" }]);
+  };
+
+  test("an_expiry_ends_the_row_even_when_a_decline_fails", async () => {
+    const r = await dueBoth((method) =>
+      method === "DELETE" ? new Response("{}", { status: 504 }) : undefined,
+    );
+    expect(await svc.pass()).toBe(1);
+    const base = `/workspace/wrk_${SLUG}/opencode2/api/session/${r.id}`;
+    expect(bodies).toContain(
+      `POST ${base}/permission/per_1/reply {"decision":"reject"}`,
+    );
+    expect(fake.calls).toContain(`POST ${base}/interrupt`);
+    expect(logs).toContain(`remote-sessions: form-reject ${r.id} 504`);
+    await expiredWithAudit(r.id);
+  });
+
+  test("an_expiry_ends_the_row_even_when_the_interrupt_fails", async () => {
+    const r = await dueBoth((method, path) =>
+      method === "POST" && path.endsWith("/interrupt")
+        ? new Response("{}", { status: 502 })
+        : undefined,
+    );
+    expect(await svc.pass()).toBe(1);
+    expect(fake.calls.some((c) => c.startsWith("DELETE"))).toBe(true);
+    expect(logs).toContain(`remote-sessions: interrupt ${r.id} 502`);
+    await expiredWithAudit(r.id);
+  });
+
+  test("a_partly_answered_request_list_keeps_its_clock", async () => {
+    ws.set(U1, "ready");
+    const t0 = new Date(clock.now());
+    const form = { id: "frm_1", title: "Schedule", fields: [field()] };
+    const r = await open({
+      state: "waiting",
+      waiting_for: "permission",
+      waiting_since: t0,
+      pending: [
+        { kind: "permission", id: "per_1", title: "bash", detail: "ls" },
+        pendingOf(form),
+      ],
+    });
+    // per_1 was answered elsewhere; frm_1 has been waiting since t0.
+    pod().forms.set(r.id, [form]);
+    clock.advance(20 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "waiting",
+      waiting_for: "question",
+      waiting_since: t0,
+    });
+    clock.advance(10 * MIN);
+    await svc.pass();
+    expect((await row(r.id)).error_code).toBe("request_expired");
+  });
+
   test("a_send_clears_the_expiry_error", async () => {
     ws.set(U1, "ready");
     const r = await open({
