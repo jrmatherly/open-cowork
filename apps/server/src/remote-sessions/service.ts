@@ -16,6 +16,7 @@ import {
 import {
   type Engine,
   EngineError,
+  type EngineJob,
   type EngineMessage,
   engineFor,
   newMessageId,
@@ -287,16 +288,19 @@ export class RemoteSessions {
         alreadyAnswered: boolean;
       }> = STALE;
       const failed = await this.#engineCall(cur, async (e) => {
+        const jobs = await jobsOf(e, cur.id);
         const p =
           cur.pending?.find((x) => x.id === a.requestId) ??
-          (await podPending(e, cur.id)).find((x) => x.id === a.requestId);
+          (await podPending(e, cur.id, jobs)).find(
+            (x) => x.id === a.requestId,
+          );
         if (p === undefined) return;
-        const reply = await replyTo(e, cur.id, p, a);
+        const reply = await replyTo(e, p.sid ?? cur.id, p, a);
         if (typeof reply !== "boolean") {
           result = reply;
           return;
         }
-        const pending = await podPending(e, cur.id);
+        const pending = await podPending(e, cur.id, jobs);
         const now = this.#now();
         await this.deps.db.kysely
           .updateTable("app.remote_sessions")
@@ -470,8 +474,9 @@ export class RemoteSessions {
     cur: RemoteSessionRow,
     ctx: PassCtx,
   ): Promise<boolean> {
+    const jobs = await jobsOf(e, cur.id);
     const [pending, page] = await Promise.all([
-      podPending(e, cur.id),
+      podPending(e, cur.id, jobs),
       e.messages(cur.id, 10),
     ]);
     const now = this.#now();
@@ -575,7 +580,7 @@ export class RemoteSessions {
   ): Promise<void> {
     const declined = await Promise.allSettled(
       pending.map((p) =>
-        replyTo(e, cur.id, p, { kind: "dismiss", requestId: p.id }),
+        replyTo(e, p.sid ?? cur.id, p, { kind: "dismiss", requestId: p.id }),
       ),
     );
     const [interrupted] = await Promise.allSettled([e.interrupt(cur.id)]);
@@ -842,15 +847,48 @@ export function startRemoteSessionLoop(
 }
 
 /** FR-I3: a request that doesn't parse is left out, so it can't break the row's write. */
-async function podPending(e: Engine, sid: string): Promise<EnginePending[]> {
+async function sessionPending(
+  e: Engine,
+  sid: string,
+): Promise<EnginePending[]> {
   const [perms, forms] = await Promise.all([e.permissions(sid), e.forms(sid)]);
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   return [
     ...list(perms).map((p) => pendingOf("permission", p)),
     ...list(forms).map((f) => pendingOf("question", f)),
-  ]
-    .filter((p) => p !== null)
-    .slice(0, PENDING_MAX);
+  ].filter((p) => p !== null);
+}
+
+/** A failed read counts as no helpers, so the root is still read and its clock still runs. */
+const jobsOf = (e: Engine, sid: string): Promise<EngineJob[]> =>
+  e.runningJobs(sid).catch(() => []);
+
+/**
+ * FR-I4: the root's requests, then each helper's tagged with its session.
+ * Only the root read may throw (and end the row); a helper that can't be read is left out.
+ */
+async function podPending(
+  e: Engine,
+  sid: string,
+  jobs: EngineJob[],
+): Promise<EnginePending[]> {
+  const root = await sessionPending(e, sid);
+  const children = new Set(
+    jobs.flatMap((j) =>
+      j.childSessionID === undefined || j.childSessionID === sid
+        ? []
+        : [j.childSessionID],
+    ),
+  );
+  const read = await Promise.allSettled(
+    [...children].map(async (c) =>
+      (await sessionPending(e, c)).map((p) => ({ ...p, sid: c })),
+    ),
+  );
+  return [
+    ...root,
+    ...read.flatMap((r) => (r.status === "fulfilled" ? r.value : [])),
+  ].slice(0, PENDING_MAX);
 }
 
 /** True when the request was already answered; a refusal when the answer can't be sent. */
@@ -871,11 +909,11 @@ async function replyTo(
       await e.replyPermission(sid, p.id, decision);
       return false;
     } catch (err) {
-      // Measured: the engine answers 404 for a permission already replied to.
+      // A 404 means already answered only once the pod no longer lists the request.
       if (
         err instanceof EngineError &&
         err.status === 404 &&
-        err.code === "PermissionNotFoundError"
+        !(await e.pendingPermissionIds()).has(p.id)
       )
         return true;
       throw err;

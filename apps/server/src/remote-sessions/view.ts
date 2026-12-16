@@ -10,9 +10,11 @@ import type { EngineField, EngineMessage, EnginePart } from "./engine.js";
 type PendingSummary = NonNullable<ChangedThread["pending"]>;
 type Message = ReadResult["messages"][number];
 
-export type EnginePending =
+/** `sid` names a helper's session; absent means the row's own. */
+export type EnginePending = { sid?: string } & (
   | { kind: "permission"; id: string; title: string; detail: string }
-  | { kind: "question"; id: string; title: string; fields: EngineField[] };
+  | { kind: "question"; id: string; title: string; fields: EngineField[] }
+);
 
 /** Hand-written like C2's `TurnRow` (server code never imports kysely). */
 export type RemoteSessionRow = {

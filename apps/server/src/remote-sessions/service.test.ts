@@ -555,6 +555,118 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(fake.calls.some((c) => c.includes("/reply"))).toBe(false);
   });
 
+  /** A running row whose helper `ses_child` waits on `per_1`. */
+  const helperWaiting = async () => {
+    ws.set(U1, "ready");
+    const r = await open();
+    pod().sessions.set("ses_child", { title: "helper" });
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "task", childSessionID: "ses_child" },
+    ]);
+    pod().permissions.set("ses_child", [perm]);
+    return r;
+  };
+  const childReply = `POST /workspace/wrk_${SLUG}/opencode2/api/session/ses_child/permission/per_1/reply`;
+
+  test("child_permission_is_pending_on_the_row", async () => {
+    const r = await helperWaiting();
+    await svc.pass();
+    const now = await row(r.id);
+    expect(now.state).toBe("waiting");
+    expect(now.pending?.[0]).toMatchObject({
+      kind: "permission",
+      id: "per_1",
+      sid: "ses_child",
+    });
+  });
+
+  test("answer_replies_on_the_child_session", async () => {
+    const r = await helperWaiting();
+    await svc.pass();
+    expect(
+      await svc.answer(await row(r.id), {
+        kind: "permission",
+        requestId: "per_1",
+        decision: "once",
+      }),
+    ).toEqual({ requestId: "per_1", alreadyAnswered: false });
+    expect(fake.calls).toContain(childReply);
+  });
+
+  test("permission_404_still_listed_throws", async () => {
+    const r = await helperWaiting();
+    await svc.pass();
+    pod().answer = (method, path) =>
+      method === "POST" && path === childReply.slice(5)
+        ? new Response(JSON.stringify({ _tag: "PermissionNotFoundError" }), {
+            status: 404,
+          })
+        : undefined;
+    expect(
+      await svc.answer(await row(r.id), {
+        kind: "permission",
+        requestId: "per_1",
+        decision: "once",
+      }),
+    ).toMatchObject({ error: "request_failed" });
+  });
+
+  test("permission_404_gone_is_answered", async () => {
+    const r = await helperWaiting();
+    await svc.pass();
+    pod().permissions.set("ses_child", []);
+    expect(
+      await svc.answer(await row(r.id), {
+        kind: "permission",
+        requestId: "per_1",
+        decision: "once",
+      }),
+    ).toEqual({ requestId: "per_1", alreadyAnswered: true });
+  });
+
+  test("pending_without_sid_uses_row_id", async () => {
+    // Stored before pending entries carried a session.
+    const r = await waitingOn("permission");
+    expect(r.pending?.[0]).not.toHaveProperty("sid");
+    await svc.answer(r, {
+      kind: "permission",
+      requestId: "per_1",
+      decision: "once",
+    });
+    expect(fake.calls).toContain(
+      `POST /workspace/wrk_${SLUG}/opencode2/api/session/${r.id}/permission/per_1/reply`,
+    );
+  });
+
+  test("pending_reads_root_when_job_read_fails", async () => {
+    const r = await helperWaiting();
+    pod().permissions.set(r.id, [{ ...perm, id: "per_root" }]);
+    pod().answer = (method, path) =>
+      path.endsWith("/experimental/job")
+        ? new Response(JSON.stringify({ code: "boom" }), { status: 500 })
+        : undefined;
+    await svc.pass();
+    const now = await row(r.id);
+    expect(now).toMatchObject({ state: "waiting", error_code: null });
+    expect(now.pending?.map((p) => p.id)).toEqual(["per_root"]);
+  });
+
+  test("gone_child_does_not_end_the_row", async () => {
+    const r = await helperWaiting();
+    pod().permissions.set(r.id, [{ ...perm, id: "per_root" }]);
+    pod().answer = (method, path) =>
+      path.endsWith("/session/ses_child/permission")
+        ? new Response(
+            JSON.stringify({ code: "session_unavailable", message: "gone" }),
+            { status: 404 },
+          )
+        : undefined;
+    await svc.pass();
+    const now = await row(r.id);
+    expect(now).toMatchObject({ state: "waiting", error_code: null });
+    expect(now.pending?.map((p) => p.id)).toEqual(["per_root"]);
+  });
+
   test("answer_boolean_field_is_answer_unsupported", async () => {
     const r = await waitingOn("question", [field({ type: "boolean" })]);
     expect(
