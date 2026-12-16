@@ -479,6 +479,14 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     vi.mocked(grantableBackends).mockClear();
     const cli = await mintCliToken(db, U1);
     expect((await introspect(cli.token)).scope).toBe("mcp:read mcp:write");
+    // A routine with no agent is an automation token too, but it has no blocks to compute.
+    const plain = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "automation",
+      subjectRef: randomUUID(),
+      scopes: [...BOTH],
+    });
+    expect((await introspect(plain.token)).scope).toBe("mcp:read mcp:write");
     expect(grantableBackends).not.toHaveBeenCalled();
   });
 });

@@ -22,7 +22,8 @@ const entries = (o: unknown): [string, unknown][] =>
 export async function agentBlockScopes(
   db: Db,
   clientId: string,
-  backends: string[],
+  // A getter is read only once an agent is found, so introspection of other automation tokens skips the query.
+  backends: string[] | (() => Promise<string[]>),
 ): Promise<string[]> {
   const id = clientId.slice(PREFIX.length);
   if (!clientId.startsWith(PREFIX) || !UUID.test(id)) return [];
@@ -44,7 +45,9 @@ export async function agentBlockScopes(
     )
     .executeTakeFirst();
   if (agent === undefined) return [];
-  const known = backends.filter((b) => NAME.test(b));
+  const known = (
+    typeof backends === "function" ? await backends() : backends
+  ).filter((b) => NAME.test(b));
   const policy = agent.tool_policy as {
     connections?: unknown;
     tools?: unknown;

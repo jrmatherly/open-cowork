@@ -150,7 +150,7 @@ export async function introspectionResponse(
   // Fails closed: a lookup error throws (500) instead of answering active without the blocks.
   const blocks =
     row.client_kind === "automation"
-      ? await agentBlockScopes(db, row.client_id, [
+      ? await agentBlockScopes(db, row.client_id, async () => [
           ...(await grantableBackends(db)),
         ])
       : [];
