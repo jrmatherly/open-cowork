@@ -18,5 +18,7 @@ export default defineConfig({
     // PGlite set-up in beforeAll is CPU-bound: about 3 s at load 6, and past
     // Vitest's 10 s default at load 18 and on CI's two cores.
     hookTimeout: 60_000,
+    // new code: Postgres runs in a small VM; more workers time out its tests (measured 2026-12-16).
+    maxWorkers: 4,
   },
 });

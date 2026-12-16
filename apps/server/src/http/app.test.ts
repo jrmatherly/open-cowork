@@ -298,7 +298,7 @@ describe("/readyz before and after migrateAll", () => {
         expect(await before.json()).toEqual({ error: "not_ready" });
         await migrateAll(db, config);
         expect((await readyz(db, config)).status).toBe(200);
-      });
+      }, 15_000);
     },
     { migrate: false },
   );
