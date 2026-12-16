@@ -2,21 +2,33 @@ import type { ServerDeps } from "../deps.js";
 import type { SkillCatalog } from "../skills/catalog.js";
 import type { PolicyCluster } from "./policy/k8s.js";
 import { sortsBeforeHelper } from "./policy/versions.js";
-import { canaryToken, MCP_TOOLS_URL } from "./tokens.js";
+import { ABSENT_SKILL_URI, canaryToken, MCP_TOOLS_URL } from "./tokens.js";
 
 export type CanaryIndex = "ours" | "other" | "missing" | "unreachable";
+/** What reading `ABSENT_SKILL_URI` got: not found, contents, or anything else (a deny, an error). */
+export type CanaryAbsent = "missing" | "served" | "unknown";
 export type SkillCanaryState = {
   checkedAt: string;
   index: CanaryIndex;
+  absent: CanaryAbsent;
   /** Null when the backend list could not be read. */
   sortsBeforeHelper: string[] | null;
   detail?: string;
 };
 
-type Read =
+type IndexRead =
   | { kind: "index"; skills: unknown[] }
   | { kind: "not_found" }
   | { kind: "error"; detail: string };
+type Read = IndexRead & { absent: CanaryAbsent };
+type Reply = {
+  result?: { contents?: { text?: unknown }[] };
+  error?: { message?: unknown };
+} | null;
+
+// vMCP answers -32602 "Resource not found" when no backend lists the URI; the helper, -32002.
+const notFound = (r: Reply) =>
+  /not found/i.test(String(r?.error?.message ?? ""));
 
 const EVERY_MS = 5 * 60_000;
 // At boot the catalog is still loading and a rolling update still routes to the old pod, so a first check then reads a false fault.
@@ -42,7 +54,7 @@ async function payloadOf(res: Response): Promise<unknown> {
   return frames.find((f) => f !== null && typeof f === "object" && "id" in f);
 }
 
-/** Reads `skill://index.json` through vMCP as the desktop does: initialize, initialized, resources/read. */
+/** Reads `skill://index.json`, then `ABSENT_SKILL_URI`, through vMCP as the desktop does: initialize, initialized, resources/read. */
 export async function readSkillIndex(
   url: string,
   bearer: string,
@@ -60,7 +72,8 @@ export async function readSkillIndex(
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-  try {
+  let absent: CanaryAbsent = "unknown";
+  const index = async (): Promise<IndexRead> => {
     const init = await post(base, {
       jsonrpc: "2.0",
       id: 1,
@@ -89,26 +102,30 @@ export async function readSkillIndex(
         method: "notifications/initialized",
       });
       await notice.body?.cancel();
-      const read = await post(headers, {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "resources/read",
-        params: {
-          uri: "skill://index.json",
-          _meta: { "io.openwork/skills": { known: {} } },
-        },
-      });
-      if (read.status !== 200) {
-        await read.body?.cancel();
-        return { kind: "error", detail: `read_http_${read.status}` };
-      }
-      const reply = (await payloadOf(read)) as {
-        result?: { contents?: { text?: unknown }[] };
-        error?: { message?: unknown };
-      } | null;
-      // vMCP answers -32602 "Resource not found" when no backend lists the URI; the helper, -32002.
-      if (/not found/i.test(String(reply?.error?.message ?? "")))
-        return { kind: "not_found" };
+      const readUri = async (id: number, uri: string) => {
+        const res = await post(headers, {
+          jsonrpc: "2.0",
+          id,
+          method: "resources/read",
+          params: { uri, _meta: { "io.openwork/skills": { known: {} } } },
+        });
+        if (res.status === 200) return (await payloadOf(res)) as Reply;
+        await res.body?.cancel();
+        return res.status;
+      };
+      const reply = await readUri(2, "skill://index.json");
+      const other = await readUri(3, ABSENT_SKILL_URI).catch(() => null);
+      absent =
+        typeof other === "number" || other === null
+          ? "unknown"
+          : notFound(other)
+            ? "missing"
+            : Array.isArray(other.result?.contents)
+              ? "served"
+              : "unknown";
+      if (typeof reply === "number")
+        return { kind: "error", detail: `read_http_${reply}` };
+      if (notFound(reply)) return { kind: "not_found" };
       if (reply?.error !== undefined)
         return { kind: "error", detail: "read_error" };
       const text = reply?.result?.contents?.[0]?.text;
@@ -129,10 +146,14 @@ export async function readSkillIndex(
           .catch(() => {});
       }
     }
+  };
+  try {
+    return { ...(await index()), absent };
   } catch (e) {
     return {
       kind: "error",
       detail: e instanceof SyntaxError ? "not_json" : "network",
+      absent,
     };
   }
 }
@@ -141,11 +162,12 @@ export async function readSkillIndex(
 export function judgeIndex(
   ours: SkillCatalog,
   read: Read,
-): { index: CanaryIndex; detail?: string } {
+): { index: CanaryIndex; absent: CanaryAbsent; detail?: string } {
+  const { absent } = read;
   if (read.kind === "error")
-    return { index: "unreachable", detail: read.detail };
+    return { index: "unreachable", absent, detail: read.detail };
   if (read.kind === "not_found")
-    return ours.skills.length === 0 ? { index: "ours" } : { index: "missing" };
+    return { index: ours.skills.length === 0 ? "ours" : "missing", absent };
   const want = new Map(ours.skills.map((s) => [s.name, s.digest]));
   const names = read.skills.map((e) => (e as { name?: unknown })?.name);
   const same =
@@ -160,19 +182,21 @@ export function judgeIndex(
       );
     });
   return same
-    ? { index: "ours" }
+    ? { index: "ours", absent }
     : {
         index: "other",
+        absent,
         detail: `${read.skills.length} skills read, ${want.size} ours`,
       };
 }
 
 const isBad = (s: SkillCanaryState) =>
   s.index !== "ours" ||
+  s.absent === "served" ||
   s.sortsBeforeHelper === null ||
   s.sortsBeforeHelper.length > 0;
 const signature = (s: SkillCanaryState) =>
-  `index=${s.index} sorts_before_helper=${s.sortsBeforeHelper?.join(",") ?? "unread"}${s.detail ? ` detail=${s.detail}` : ""}`;
+  `index=${s.index} sorts_before_helper=${s.sortsBeforeHelper?.join(",") ?? "unread"}${s.absent === "served" ? " absent=served" : ""}${s.detail ? ` detail=${s.detail}` : ""}`;
 
 type CanaryDeps = Pick<
   ServerDeps,

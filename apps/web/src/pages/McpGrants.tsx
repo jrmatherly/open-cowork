@@ -29,6 +29,7 @@ type Backend = { id: string; title: string; sortsBeforeHelper?: boolean };
 type Canary = {
   checkedAt: string;
   index: "ours" | "other" | "missing" | "unreachable";
+  absent: "missing" | "served" | "unknown";
   sortsBeforeHelper: string[] | null;
   detail?: string;
 };
@@ -111,10 +112,11 @@ function canaryOf(c: Canary): Outcome {
       : c.sortsBeforeHelper.length > 0
         ? ` Backends that sort before the skills helper: ${c.sortsBeforeHelper.join(", ")}.`
         : "";
-  const bad = c.index !== "ours" || backends !== "";
+  const served = c.absent === "served";
+  const bad = c.index !== "ours" || served || backends !== "";
   return {
     role: bad ? "alert" : "status",
-    text: `Checked ${when(c.checkedAt)}: ${CANARY[c.index]}${c.detail ? ` (${c.detail})` : ""}.${backends}`,
+    text: `Checked ${when(c.checkedAt)}: ${CANARY[c.index]}${c.detail ? ` (${c.detail})` : ""}${served ? "; a backend serves a skill URI the catalog does not list" : ""}.${backends}`,
   };
 }
 

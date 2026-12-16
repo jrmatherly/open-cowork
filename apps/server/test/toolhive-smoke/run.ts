@@ -730,6 +730,10 @@ try {
       return `a member cannot read ${url}: ${member.status}`;
     const md = await readUri(s, url);
     if (md.result?.contents !== undefined) return `${url} served to the canary`;
+    // The policy lets the canary read this URI, and no backend lists it: a 200 not-found, not a 403 deny.
+    const absent = await readUri(s, "skill://open-cowork-canary-absent");
+    if (absent.status !== 200 || absent.result?.contents !== undefined)
+      return `absent skill URI: ${absent.status}`;
     const names = await s.toolNames();
     if (names.length > 0) return `tools listed: ${names.join(",")}`;
     const call = await s.call("tools/call", {

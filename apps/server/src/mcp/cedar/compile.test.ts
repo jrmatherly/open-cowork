@@ -31,7 +31,7 @@ const SEED = [
   '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");',
   '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");',
   '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
-  '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && resource.uri == "skill://index.json" };',
+  '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };',
   '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
 ];
 
@@ -179,6 +179,9 @@ test("canary_principal_may_only_read_the_skill_index", () => {
   };
   const canary = { sub: "open-cowork-canary", clientId: "open-cowork-canary" };
   expect(ask(canary, "read_resource", "skill://index.json")).toBe("allow");
+  expect(
+    ask(canary, "read_resource", "skill://open-cowork-canary-absent"),
+  ).toBe("allow");
   expect(ask(canary, "read_resource", "skill://x/SKILL.md")).toBe("deny");
   expect(ask(canary, "read_resource", "stub://probe.txt")).toBe("deny");
   for (const t of COMPOSITE_TOOLS)

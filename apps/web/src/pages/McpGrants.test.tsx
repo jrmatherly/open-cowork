@@ -354,6 +354,26 @@ it("shows a healthy canary without an alert", async () => {
   expect(alertText(c)).toEqual([]);
 });
 
+it("flags a backend that serves an unlisted skill URI", async () => {
+  page({
+    "GET /api/admin/mcp/skills/canary": {
+      canary: {
+        checkedAt: "2026-12-10T12:00:00.000Z",
+        index: "ours",
+        absent: "served",
+        sortsBeforeHelper: [],
+      },
+    },
+  });
+  const c = await at("/admin/mcp");
+  const text = canaryText(c);
+  expect(text).toContain("members get the org skill catalog");
+  expect(text).toContain(
+    "a backend serves a skill URI the catalog does not list",
+  );
+  expect(alertText(c)).toContain(text);
+});
+
 it("says the canary has not run yet, or is not configured", async () => {
   page({ "GET /api/admin/mcp/skills/canary": { canary: null } });
   let c = await at("/admin/mcp");

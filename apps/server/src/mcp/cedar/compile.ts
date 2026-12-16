@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { CANARY_CLIENT_ID, type ClientKind } from "../tokens.js";
+import {
+  ABSENT_SKILL_URI,
+  CANARY_CLIENT_ID,
+  type ClientKind,
+} from "../tokens.js";
 import { CEDAR_ACTIONS } from "./actions.js";
 
 export type Grant = {
@@ -39,8 +43,8 @@ const ANCHOR =
 const BOTH_ACTIONS = `action in [Action::"${CEDAR_ACTIONS.call}", Action::"${CEDAR_ACTIONS.read}"]`;
 // The helper serves the org skills catalog to every member, so every principal may read it.
 const ORG_SKILLS_READ = `@id("${ORG_SKILLS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri like "skill://*" };`;
-// The canary principal has no user and no groups; it may read the skill index and nothing else.
-export const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "${CANARY_CLIENT_ID}" } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && resource has uri && resource.uri == "skill://index.json" };`;
+// The canary principal has no user and no groups; it may read the skill index and one URI no catalog lists, and nothing else.
+export const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "${CANARY_CLIENT_ID}" } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "${ABSENT_SKILL_URI}") };`;
 const IS_AUTOMATION =
   'principal has thv_client_id && principal.thv_client_id like "automation:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";

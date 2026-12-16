@@ -12,7 +12,7 @@ import { helperRpc } from "./helper-rpc.js";
 import { introspectionResponse } from "./introspect-route.js";
 import type { ClusterBackend, PolicyCluster } from "./policy/k8s.js";
 import { type SkillCanary, skillCanary } from "./skill-canary.js";
-import { canaryToken, MCP_TOOLS_URL } from "./tokens.js";
+import { ABSENT_SKILL_URI, canaryToken, MCP_TOOLS_URL } from "./tokens.js";
 
 const skill = (name: string, markdown = `---\nname: ${name}\n---\n`) => ({
   name,
@@ -51,7 +51,9 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
   let sse: boolean;
   let backends: ClusterBackend[] | null;
   let logs: string[];
-  let reads: { client: string | null; sub: string | null }[];
+  let reads: { client: string | null; sub: string | null; uri: string }[];
+  /** How vMCP answers the absent URI; "helper" is the helper's not-found. */
+  let absent: "helper" | "contents" | 403;
 
   /** vMCP: introspects the bearer like the real one, then answers with the helper's RPC. */
   const vmcp: typeof fetch = async (input, init) => {
@@ -69,7 +71,26 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     if (!who.active) return new Response(null, { status: 401 });
     const body = JSON.parse(String(init?.body));
     if (body.method === "resources/read") {
-      reads.push({ client: who.client_id, sub: who.sub });
+      reads.push({ client: who.client_id, sub: who.sub, uri: body.params.uri });
+      if (body.params.uri === ABSENT_SKILL_URI && absent === 403)
+        return new Response(null, { status: 403 });
+      if (body.params.uri === ABSENT_SKILL_URI && absent === "contents")
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              contents: [
+                {
+                  uri: ABSENT_SKILL_URI,
+                  mimeType: "text/markdown",
+                  text: "# x",
+                },
+              ],
+            },
+          },
+          { headers: { "mcp-session-id": "sess-1" } },
+        );
       if (served === null) {
         return Response.json({
           jsonrpc: "2.0",
@@ -121,6 +142,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     backends = [backend("0-openwork-helper"), backend("context7")];
     logs = [];
     reads = [];
+    absent = "helper";
   });
 
   afterEach(() => {
@@ -170,12 +192,48 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     expect(s).toEqual({
       checkedAt: expect.any(String),
       index: "ours",
+      absent: "missing",
       sortsBeforeHelper: [],
     });
     expect(c.state()).toEqual(s);
+    const canary = { client: "open-cowork-canary", sub: "open-cowork-canary" };
     expect(reads).toEqual([
-      { client: "open-cowork-canary", sub: "open-cowork-canary" },
+      { ...canary, uri: "skill://index.json" },
+      { ...canary, uri: "skill://open-cowork-canary-absent" },
     ]);
+    expect(logs).toEqual([]);
+  });
+
+  test("absent_skill_uri_reads_missing", async () => {
+    expect(await make().check()).toMatchObject({
+      index: "ours",
+      absent: "missing",
+    });
+    served = null;
+    expect((await make().check()).absent).toBe("missing");
+    expect(logs).toEqual([
+      "warn: skill_canary index=missing sorts_before_helper=",
+    ]);
+  });
+
+  test("absent_skill_uri_served_warns", async () => {
+    absent = "contents";
+    const c = make();
+    expect(await c.check()).toMatchObject({ index: "ours", absent: "served" });
+    expect(logs).toEqual([
+      "warn: skill_canary index=ours sorts_before_helper= absent=served",
+    ]);
+    absent = "helper";
+    expect((await c.check()).absent).toBe("missing");
+    expect(logs[1]).toMatch(/^skill_canary recovered/);
+  });
+
+  test("absent_skill_uri_denied_is_unknown", async () => {
+    absent = 403;
+    expect(await make().check()).toMatchObject({
+      index: "ours",
+      absent: "unknown",
+    });
     expect(logs).toEqual([]);
   });
 
@@ -254,10 +312,10 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     expect((await c.check()).index).toBe("ours");
     await c.check();
     expect({ tokens: await rows(), users: await users() }).toEqual(before);
-    expect(reads.map((r) => r.sub)).toEqual([
-      "open-cowork-canary",
-      "open-cowork-canary",
-    ]);
+    expect(new Set(reads.map((r) => r.sub))).toEqual(
+      new Set(["open-cowork-canary"]),
+    );
+    expect(reads).toHaveLength(4);
   });
 
   test("just_after_the_hour_it_presents_the_previous_hours_token", async () => {
