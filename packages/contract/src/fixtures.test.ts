@@ -599,3 +599,112 @@ test("personal agent answers the client refuses", () => {
     }),
   ).toBe(false);
 });
+
+const questionPending = {
+  kind: "question",
+  requestId: "frm_1",
+  questions: [
+    {
+      header: "Pick one",
+      question: "Which report?",
+      options: [{ label: "Weekly", description: "Last seven days" }],
+      multiple: false,
+      custom: true,
+    },
+  ],
+};
+const changedThread = {
+  ref: "ses_1",
+  changed: true,
+  version: "3",
+  target: "cloud",
+  state: "waiting",
+  waitingFor: "question",
+  title: "Weekly report",
+  computerId: null,
+  computerLabel: null,
+  sessionId: "ses_1",
+  workspaceId: null,
+  messageCount: 2,
+  preview: "Which report?",
+  latestStep: null,
+  error: null,
+  observedAt: 1765843200000,
+  pending: {
+    kind: "question",
+    requestId: "frm_1",
+    question: "Which report?",
+    options: ["Weekly"],
+    multiple: false,
+    custom: true,
+    questionCount: 1,
+  },
+  pendingDetail: questionPending,
+};
+const message = (role: "user" | "assistant", text: string) => ({
+  id: `msg_${role}`,
+  role,
+  createdAt: 1765843200000,
+  text,
+  truncated: false,
+  toolCalls: [],
+  error: null,
+  parts: [{ type: "text", text }],
+});
+const readResult = {
+  title: "Weekly report",
+  status: "idle",
+  waitingFor: null,
+  lastError: null,
+  messageCount: 2,
+  from: "end",
+  messages: [message("user", "Write it"), message("assistant", "Done")],
+  nextCursor: null,
+  pending: null,
+  pendingItems: [],
+};
+
+test("remote-session answers the client accepts", () => {
+  expect(
+    accepts.remoteSessionStatusResult({
+      threads: [changedThread, { ref: "ses_2", changed: false, version: "1" }],
+      retryAfterMs: null,
+    }),
+  ).toBe(true);
+  expect(accepts.remoteSessionReadResult(readResult)).toBe(true);
+  expect(accepts.remoteSessionPending(questionPending)).toBe(true);
+  for (const answer of [
+    { kind: "question", requestId: "frm_1", answers: [["Weekly"]] },
+    { kind: "permission", requestId: "per_1", decision: "once" },
+    { kind: "permission", requestId: "per_1", decision: "reject" },
+    { kind: "dismiss", requestId: "frm_1" },
+  ])
+    expect(accepts.remoteSessionAnswer({ sessionId: "ses_1", ...answer })).toBe(
+      true,
+    );
+});
+
+test("remote-session answers the client refuses", () => {
+  expect(
+    accepts.remoteSessionStatusResult({
+      threads: [{ ...changedThread, version: 3 }],
+      retryAfterMs: null,
+    }),
+  ).toBe(false);
+  expect(
+    accepts.remoteSessionReadResult({
+      ...readResult,
+      messages: [{ ...message("user", "Write it"), role: "system" }],
+    }),
+  ).toBe(false);
+  expect(
+    accepts.remoteSessionPending({ ...questionPending, questions: [] }),
+  ).toBe(false);
+  expect(
+    accepts.remoteSessionAnswer({
+      kind: "permission",
+      requestId: "per_1",
+      decision: "always",
+    }),
+  ).toBe(false);
+});

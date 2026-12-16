@@ -1,8 +1,23 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 export { accepts, isSessionEnding, SESSION_ENDING_CODES } from "./accepts.js";
+export type {
+  RemoteSessionAnswerInput,
+  RemoteSessionPending,
+  RemoteSessionReadResult,
+  RemoteSessionStatusRequest,
+  RemoteSessionThreadState,
+  RemoteSessionThreadStatus,
+  RemoteSessionTranscriptMessage,
+  RemoteSessionTranscriptPart,
+} from "./openwork-client/automations.js";
 export {
   createCloudAutomationSchema,
+  remoteSessionAnswerInputSchema,
+  remoteSessionPendingSchema,
+  remoteSessionReadResultSchema,
+  remoteSessionStatusRequestSchema,
+  remoteSessionStatusResultSchema,
   runAutomationNowSchema,
   updateAutomationSchema,
 } from "./openwork-client/automations.js";

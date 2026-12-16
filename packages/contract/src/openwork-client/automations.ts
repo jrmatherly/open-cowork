@@ -1,7 +1,7 @@
 // Copied from different-ai/openwork packages/types/src/automations.ts @ v0.18.79 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, and the transcript parts the agent chat reuses, are copied. No local stubs.
+// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, and the remote-session status, read, pending and answer schemas, are copied. No local stubs.
 import { z } from "zod"
 
 const idSchema = z.string().trim().min(1).max(160)
@@ -352,3 +352,167 @@ export const remoteSessionTranscriptPartSchema = z.discriminatedUnion("type", [
     endedAt: timestampSchema.optional(),
   }),
 ])
+const remoteSessionCommandErrorSchema = z.object({
+  code: z.string().trim().min(1).max(60),
+  message: z.string().trim().min(1).max(2000),
+})
+export const remoteSessionStatusSchema = z.enum(["running", "waiting", "idle", "error"])
+export const remoteSessionWaitingForSchema = z.enum(["permission", "question"])
+export const remoteSessionEngineSchema = z.enum(["v1", "v2"])
+/**
+ * What a remote session waits on the person for, as plain text from the
+ * other computer. Never render it as live links or run anything from it.
+ */
+export const REMOTE_SESSION_PENDING_QUESTIONS_MAX = 10
+export const REMOTE_SESSION_PENDING_OPTIONS_MAX = 50
+export const remoteSessionPendingQuestionSchema = z.object({
+  header: z.string().max(240),
+  question: z.string().max(2000),
+  options: z.array(z.object({ label: z.string().min(1).max(240), description: z.string().max(1000) })).max(REMOTE_SESSION_PENDING_OPTIONS_MAX),
+  multiple: z.boolean(),
+  custom: z.boolean(),
+})
+export const remoteSessionPendingSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("question"),
+    requestId: z.string().trim().min(1).max(240),
+    questions: z.array(remoteSessionPendingQuestionSchema).min(1).max(REMOTE_SESSION_PENDING_QUESTIONS_MAX),
+  }),
+  z.object({
+    kind: z.literal("permission"),
+    requestId: z.string().trim().min(1).max(240),
+    title: z.string().min(1).max(240),
+    detail: z.string().max(2000),
+    command: z.string().min(1).max(2000).optional(),
+  }),
+])
+export type RemoteSessionPending = z.infer<typeof remoteSessionPendingSchema>
+/** Open questions and permissions a read lists at once; the rest follow as these are answered. */
+export const REMOTE_SESSION_PENDING_ITEMS_MAX = 5
+/**
+ * The person's answer. A remote surface never approves "always". `dismiss`
+ * closes a question without answering it, as the Dismiss button on the
+ * computer does; it needs a runner with remote_session_access_v1.
+ */
+export const remoteSessionAnswerInputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("question"),
+    requestId: z.string().trim().min(1).max(240),
+    answers: z.array(z.array(z.string().trim().min(1).max(2000)).max(REMOTE_SESSION_PENDING_OPTIONS_MAX)).min(1).max(REMOTE_SESSION_PENDING_QUESTIONS_MAX),
+  }),
+  z.object({
+    kind: z.literal("permission"),
+    requestId: z.string().trim().min(1).max(240),
+    decision: z.enum(["once", "reject"]),
+  }),
+  z.object({
+    kind: z.literal("dismiss"),
+    requestId: z.string().trim().min(1).max(240),
+  }),
+])
+export type RemoteSessionAnswerInput = z.infer<typeof remoteSessionAnswerInputSchema>
+/** The status line's short form of a pending request: enough to show it and answer a single choice. */
+export const remoteSessionPendingSummarySchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("question"),
+    requestId: z.string().max(240),
+    question: z.string().max(2000),
+    options: z.array(z.string().max(240)).max(REMOTE_SESSION_PENDING_OPTIONS_MAX),
+    multiple: z.boolean(),
+    custom: z.boolean(),
+    questionCount: z.number().int().min(1).max(REMOTE_SESSION_PENDING_QUESTIONS_MAX),
+  }),
+  z.object({
+    kind: z.literal("permission"),
+    requestId: z.string().max(240),
+    title: z.string().max(240),
+  }),
+])
+export const REMOTE_SESSION_LATEST_STEP_MAX_LENGTH = 240
+export const REMOTE_SESSION_STATUS_THREADS_MAX = 10
+export const REMOTE_SESSION_STATUS_WAIT_MAX_MS = 20_000
+export const REMOTE_SESSION_STATUS_PREVIEW_MAX_LENGTH = 280
+export const remoteSessionStatusThreadInputSchema = z.object({
+  commandId: idSchema.optional(),
+  sessionId: z.string().trim().min(1).max(240).optional(),
+  version: z.string().trim().min(1).max(64).optional(),
+}).refine((thread) => (thread.commandId === undefined) !== (thread.sessionId === undefined), {
+  message: "Pass exactly one of commandId or sessionId.",
+})
+export const remoteSessionStatusRequestSchema = z.object({
+  threads: z.array(remoteSessionStatusThreadInputSchema).min(1).max(REMOTE_SESSION_STATUS_THREADS_MAX),
+  waitMs: z.number().int().min(0).max(REMOTE_SESSION_STATUS_WAIT_MAX_MS).optional(),
+  includePendingDetail: z.boolean().optional(),
+})
+export type RemoteSessionStatusRequest = z.infer<typeof remoteSessionStatusRequestSchema>
+/** starting: not yet picked up by its computer. idle: finished its turn. */
+export const remoteSessionThreadStateSchema = z.enum(["starting", "running", "waiting", "idle", "error"])
+export type RemoteSessionThreadState = z.infer<typeof remoteSessionThreadStateSchema>
+export const remoteSessionThreadStatusSchema = z.object({
+  ref: z.string().max(240),
+  changed: z.literal(true),
+  version: z.string().max(64),
+  target: z.enum(["cloud", "desktop"]),
+  state: remoteSessionThreadStateSchema,
+  waitingFor: remoteSessionWaitingForSchema.nullable(),
+  title: z.string().max(240).nullable(),
+  computerId: z.string().max(160).nullable(),
+  computerLabel: z.string().max(240).nullable(),
+  sessionId: z.string().max(240).nullable(),
+  workspaceId: z.string().max(240).nullable(),
+  messageCount: z.number().int().min(0).nullable(),
+  preview: z.string().max(REMOTE_SESSION_STATUS_PREVIEW_MAX_LENGTH).nullable(),
+  latestStep: z.string().max(REMOTE_SESSION_LATEST_STEP_MAX_LENGTH).nullable().optional(),
+  error: remoteSessionCommandErrorSchema.nullable(),
+  observedAt: timestampSchema.nullable(),
+  pending: remoteSessionPendingSummarySchema.nullable().optional(),
+  pendingDetail: remoteSessionPendingSchema.nullable().optional(),
+})
+export type RemoteSessionThreadStatus = z.infer<typeof remoteSessionThreadStatusSchema>
+export const remoteSessionThreadUnchangedSchema = z.object({
+  ref: z.string().max(240),
+  changed: z.literal(false),
+  version: z.string().max(64),
+  stale: z.boolean().optional(),
+})
+export const remoteSessionStatusResultSchema = z.object({
+  threads: z.array(z.discriminatedUnion("changed", [remoteSessionThreadStatusSchema, remoteSessionThreadUnchangedSchema])),
+  retryAfterMs: z.number().int().min(0).nullable(),
+})
+export const REMOTE_SESSION_TRANSCRIPT_PAGE_MAX = 100
+export const remoteSessionTranscriptToolCallSchema = z.object({
+  id: z.string().max(240),
+  name: z.string().max(240),
+  status: z.string().max(60).nullable(),
+  input: boundedSummarySchema,
+  output: boundedSummarySchema,
+  error: boundedSummarySchema,
+  truncated: z.boolean(),
+})
+export type RemoteSessionTranscriptPart = z.infer<typeof remoteSessionTranscriptPartSchema>
+export const remoteSessionTranscriptMessageSchema = z.object({
+  id: z.string().max(240),
+  role: z.enum(["user", "assistant"]),
+  createdAt: timestampSchema.nullable(),
+  text: z.string().max(REMOTE_SESSION_TRANSCRIPT_TEXT_MAX_LENGTH),
+  truncated: z.boolean(),
+  toolCalls: z.array(remoteSessionTranscriptToolCallSchema).max(200),
+  error: remoteSessionCommandErrorSchema.nullable(),
+  parts: z.array(remoteSessionTranscriptPartSchema).max(REMOTE_SESSION_TRANSCRIPT_PARTS_MAX).optional(),
+  completedAt: timestampSchema.nullable().optional(),
+})
+export type RemoteSessionTranscriptMessage = z.infer<typeof remoteSessionTranscriptMessageSchema>
+export const remoteSessionReadResultSchema = z.object({
+  historyScope: z.enum(["full", "context"]).optional(),
+  title: z.string().max(240).nullable(),
+  status: remoteSessionStatusSchema,
+  waitingFor: remoteSessionWaitingForSchema.nullable(),
+  lastError: remoteSessionCommandErrorSchema.nullable(),
+  messageCount: z.number().int().min(0),
+  from: z.enum(["start", "end"]),
+  messages: z.array(remoteSessionTranscriptMessageSchema).max(REMOTE_SESSION_TRANSCRIPT_PAGE_MAX),
+  nextCursor: z.string().max(160).nullable(),
+  pending: remoteSessionPendingSchema.nullable().optional(),
+  pendingItems: z.array(remoteSessionPendingSchema).max(REMOTE_SESSION_PENDING_ITEMS_MAX).optional(),
+})
+export type RemoteSessionReadResult = z.infer<typeof remoteSessionReadResultSchema>

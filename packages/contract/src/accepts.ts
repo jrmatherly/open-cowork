@@ -5,6 +5,10 @@ import {
   automationRunReceiptSchema,
   automationRunSchema,
   automationSharingSchema,
+  remoteSessionAnswerInputSchema,
+  remoteSessionPendingSchema,
+  remoteSessionReadResultSchema,
+  remoteSessionStatusResultSchema,
   sharedAutomationListSchema,
 } from "./openwork-client/automations.js";
 import { skillTrigger } from "./openwork-client/capability-inventory.js";
@@ -250,6 +254,10 @@ export const accepts = {
   personalAgentRequestList: parses(personalAgentRequestListSchema),
   personalAgentRunResponse: parses(personalAgentRunResponseSchema),
   personalAgentRunList: parses(personalAgentRunListSchema),
+  remoteSessionStatusResult: parses(remoteSessionStatusResultSchema),
+  remoteSessionReadResult: parses(remoteSessionReadResultSchema),
+  remoteSessionPending: parses(remoteSessionPendingSchema),
+  remoteSessionAnswer: parses(remoteSessionAnswerInputSchema),
 };
 
 export const SESSION_ENDING_CODES: readonly string[] = [
