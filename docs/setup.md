@@ -98,6 +98,8 @@ Users connect their own accounts, and vMCP uses those connections through the to
 
 Atlassian, Notion and Linear need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
+The desktop's built-in Drive, Gmail, Outlook and Slack transfer tools are not served. Each call is refused with a message that points the agent to the organization's own tools. A file larger than those tools accept cannot be moved into or out of the agent's workspace. In the desktop's newer engine, the member approves an upload or draft before the refusal shows.
+
 | Variable | Meaning |
 |---|---|
 | `UPSTREAM_GITHUB_CLIENT_ID`, `UPSTREAM_GITHUB_CLIENT_SECRET` | GitHub OAuth app. |

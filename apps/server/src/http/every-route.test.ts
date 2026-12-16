@@ -36,6 +36,7 @@ import { fakeKube } from "../testing/workspaces.js";
 import { seedProviders } from "../upstream/providers.js";
 import { createWorkspaceService } from "../workspaces/service.js";
 import { createApp } from "./app.js";
+import { DIRECT_TRANSFER_PATHS } from "./routes/direct-transfers.js";
 
 // /v1 routes that answer without a session by design. Every other /v1 route must answer 401.
 const PUBLIC_V1 = new Set([
@@ -47,6 +48,8 @@ const PUBLIC_V1 = new Set([
   "GET /v1/brand/logo",
   // The handoff grant in the body is the credential.
   "POST /v1/auth/desktop-handoff/exchange",
+  // The desktop's built-in transfers send an MCP token, not a session; the refusal is fixed and reads no data.
+  ...DIRECT_TRANSFER_PATHS,
 ]);
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));

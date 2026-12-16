@@ -30,6 +30,7 @@ import { adminMeRoutes } from "./routes/admin-me.js";
 import { appVersionRoutes } from "./routes/app-version.js";
 import { budgetAdminRoutes, meBudgetRoute } from "./routes/budgets.js";
 import { desktopAuthRoutes } from "./routes/desktop-auth.js";
+import { directTransferRoutes } from "./routes/direct-transfers.js";
 import { healthRoutes } from "./routes/health.js";
 import { llmProvidersRoute } from "./routes/llm-providers.js";
 import { meRoutes } from "./routes/me.js";
@@ -185,6 +186,7 @@ export function createApp(
   app.route("/", meRoutes(deps));
   app.route("/", orgRoutes(deps));
   app.route("/", appVersionRoutes());
+  app.route("/", directTransferRoutes());
   // P4, P5: the rest of v1.
   app.route("/", tokenRoute(deps));
   app.route("/", introspectRoutes(deps));
