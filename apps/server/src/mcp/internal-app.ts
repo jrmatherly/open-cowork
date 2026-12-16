@@ -1,8 +1,21 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { toErrorBody } from "../http/errors.js";
+import {
+  remoteSessionCaller,
+  remoteSessionRpc,
+} from "../remote-sessions/mcp.js";
 import { stsRoute } from "../upstream/sts-route.js";
-import { helperRpc } from "./helper-rpc.js";
+import { helperRpc, type Reply } from "./helper-rpc.js";
+
+const bodyOf = (c: Context<AppEnv>): Promise<unknown> =>
+  c.req.json().catch(() => undefined);
+const answer = (c: Context<AppEnv>, reply: Reply) =>
+  reply.body === null
+    ? c.body(null, reply.status)
+    : c.json(reply.body, reply.status);
+const notAllowed = (c: Context<AppEnv>) =>
+  c.json({ error: "method_not_allowed" }, 405);
 
 /**
  * The `:8081` listener vMCP calls by Service name. Envoy never routes it, so it
@@ -11,23 +24,25 @@ import { helperRpc } from "./helper-rpc.js";
 export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.post("/mcp/helper", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      body = undefined;
-    }
-    const reply = helperRpc(body, deps.skills?.current());
-    if (reply.body === null) return c.body(null, reply.status);
-    return c.json(reply.body, reply.status);
-  });
-  app.on(["GET", "DELETE"], "/mcp/helper", (c) =>
-    c.json({ error: "method_not_allowed" }, 405),
+  app.post("/mcp/helper", async (c) =>
+    answer(c, helperRpc(await bodyOf(c), deps.skills?.current())),
   );
+  app.on(["GET", "DELETE"], "/mcp/helper", notAllowed);
   // The STS exists only with Part C's secret; the helper runs without it.
   if (deps.config.mcp?.exchangeClientSecret !== undefined) {
     app.route("/", stsRoute(deps));
+  }
+  // C3's agent tools; vMCP sends the token its exchange echoed (S1).
+  if (deps.remoteSessions !== undefined) {
+    app.post("/mcp/remote-session", async (c) => {
+      const bearer = /^Bearer (\S+)$/i.exec(
+        c.req.header("authorization") ?? "",
+      )?.[1];
+      const userId =
+        bearer === undefined ? null : await remoteSessionCaller(deps, bearer);
+      return answer(c, await remoteSessionRpc(deps, userId, await bodyOf(c)));
+    });
+    app.on(["GET", "DELETE"], "/mcp/remote-session", notAllowed);
   }
 
   app.notFound((c) => c.json({ error: "not_found" }, 404));

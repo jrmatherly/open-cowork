@@ -1,8 +1,14 @@
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { internalApp } from "../mcp/internal-app.js";
-import { findActiveMcpToken, mintMcpToken } from "../mcp/tokens.js";
-import { seedUser, U1, U2, U3 } from "../testing/identity.js";
+import {
+  findActiveMcpToken,
+  MCP_TOKEN_TTL_MS,
+  mintCliToken,
+  mintMcpToken,
+} from "../mcp/tokens.js";
+import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
+import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { providerRow } from "../testing/upstream.js";
 import { seedProviders } from "./providers.js";
@@ -430,5 +436,62 @@ forEachServerEngine("internal STS", ({ db, config }) => {
       body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
     });
     expect(helper.status).toBe(200);
+  });
+
+  test("sts_echoes_a_desktop_token_for_the_remote_session_audience", async () => {
+    const t = await token(U1);
+    const res = await exchange(asUser(t, REMOTE_SESSION_AUDIENCE));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await json(res)).toEqual({
+      access_token: t,
+      issued_token_type: URN_ACCESS,
+      token_type: "Bearer",
+      expires_in: 300,
+    });
+    // A token near its end lends no more than it has left.
+    const late = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "desktop",
+      subjectRef: "s",
+      scopes: ["mcp:read"],
+      now: new Date(Date.now() - MCP_TOKEN_TTL_MS + 100_000),
+    });
+    const left = (
+      await json(await exchange(asUser(late.token, REMOTE_SESSION_AUDIENCE)))
+    ).expires_in;
+    expect(left).toBeGreaterThan(90);
+    expect(left).toBeLessThanOrEqual(100);
+    expect(logs.join("\n")).not.toMatch(/ocw_m_/);
+  });
+
+  test("sts_refuses_workspace_automation_and_cli_tokens", async () => {
+    await seedModelKey(db, U1);
+    for (const t of [
+      await token(U1, "workspace"),
+      await token(U1, "automation"),
+      (await mintCliToken(db, U1)).token,
+      "ocw-probe",
+    ]) {
+      const res = await exchange(asUser(t, REMOTE_SESSION_AUDIENCE));
+      expect(res.status).toBe(400);
+      expect(await json(res)).toEqual({ error: "invalid_grant" });
+    }
+  });
+
+  test("sts_refuses_a_non_member", async () => {
+    await seedUser(db, U3, { groups: [] });
+    const res = await exchange(
+      asUser(await token(U3), REMOTE_SESSION_AUDIENCE),
+    );
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({ error: "invalid_grant" });
+  });
+
+  test("sts_other_audiences_still_reach_upstream", async () => {
+    await grant();
+    await connect(U1);
+    const body = await json(await exchange(asUser(await token(U1))));
+    expect(body.access_token).toBe(`linear-${U1}`);
   });
 });

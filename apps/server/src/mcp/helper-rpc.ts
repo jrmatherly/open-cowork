@@ -16,8 +16,8 @@ export const HELPER_PROTOCOL_VERSIONS = [
   "2025-11-25",
 ] as const;
 
-type Id = string | number | null;
-type Reply = { status: 200 | 202 | 400; body: object | null };
+export type Id = string | number | null;
+export type Reply = { status: 200 | 202 | 400; body: object | null };
 type ToolResult = {
   content: { type: "text"; text: string }[];
   isError?: true;
@@ -78,7 +78,7 @@ const USAGE_TEXT =
   'execute_capability takes {"name": "<backend>:<tool>", "arguments": {...}}. Call the listed tool directly instead.';
 const NAME = /^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/;
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 const text = (s: string, isError = false): ToolResult => ({
@@ -87,7 +87,9 @@ const text = (s: string, isError = false): ToolResult => ({
 });
 
 /** vMCP's composite steps pass arguments as a JSON string; a direct call passes an object. */
-function parsed(raw: unknown): { ok: true; value: unknown } | { ok: false } {
+export function parsed(
+  raw: unknown,
+): { ok: true; value: unknown } | { ok: false } {
   if (typeof raw !== "string") return { ok: true, value: raw };
   try {
     return { ok: true, value: JSON.parse(raw) };
@@ -234,11 +236,11 @@ function readResource(uri: unknown, catalog: SkillCatalog): object | null {
   return null;
 }
 
-const ok = (id: Id, result: object): Reply => ({
+export const ok = (id: Id, result: object): Reply => ({
   status: 200,
   body: { jsonrpc: "2.0", id, result },
 });
-const fail = (
+export const fail = (
   id: Id,
   code: number,
   message: string,

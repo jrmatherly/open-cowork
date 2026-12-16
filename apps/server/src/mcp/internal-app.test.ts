@@ -1,7 +1,9 @@
 import type { Config } from "@open-cowork/core";
 import { expect, test } from "vitest";
 import { startListeners } from "../main.js";
+import { RemoteSessions } from "../remote-sessions/service.js";
 import type { SkillCatalog } from "../skills/catalog.js";
+import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { internalApp } from "./internal-app.js";
 
@@ -92,6 +94,31 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
       result: { content: { text: string }[] };
     };
     expect(body.result.content[0]?.text).toBe(markdown);
+  });
+
+  test("the_route_is_absent_without_remote_sessions", async () => {
+    const tools = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    const absent = await request(internal(), "POST", "/mcp/remote-session", {
+      host: INTERNAL,
+      body: tools,
+    });
+    expect(absent.status).toBe(404);
+    expect(await absent.json()).toEqual({ error: "not_found" });
+    const deps = makeTestDeps({ db, config: withMcp(config) });
+    deps.remoteSessions = new RemoteSessions({
+      ...deps,
+      workspaces: fakeWorkspaces(),
+    });
+    const present = await request(
+      internalApp(deps),
+      "POST",
+      "/mcp/remote-session",
+      { host: INTERNAL, body: tools },
+    );
+    expect(present.status).toBe(200);
+    expect(
+      await request(app, "POST", "/mcp/remote-session", { body: tools }),
+    ).toHaveProperty("status", 404);
   });
 
   test("helper_not_on_public_app", async () => {

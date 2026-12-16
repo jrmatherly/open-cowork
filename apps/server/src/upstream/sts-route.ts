@@ -4,6 +4,10 @@ import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
+import {
+  REMOTE_SESSION_AUDIENCE,
+  remoteSessionToken,
+} from "../remote-sessions/mcp.js";
 import { type ProviderId, providerFromAudience } from "./providers.js";
 import { storeDepsOf, tokenForUse } from "./store.js";
 
@@ -147,6 +151,26 @@ export async function exchangeForUpstream(
   };
 }
 
+/** S1, S2: the member's own desktop token, answered back with at most 300 s left. */
+async function echoForRemoteSession(
+  deps: ServerDeps,
+  subjectToken: string,
+): Promise<Answer> {
+  const t = await remoteSessionToken(deps, subjectToken);
+  if (t === null) return refuse(400, "invalid_grant");
+  const left = Math.floor((t.expiresAt.getTime() - deps.now()) / 1000);
+  return {
+    status: 200,
+    body: {
+      // The token goes only from vMCP to our own :8081 endpoint, so echoing it adds no holder.
+      access_token: subjectToken,
+      issued_token_type: ACCESS_TOKEN,
+      token_type: "Bearer",
+      expires_in: Math.max(1, Math.min(MAX_EXPIRES_IN, left)),
+    },
+  };
+}
+
 const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
 const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 
@@ -217,6 +241,8 @@ export function stsRoute(deps: ServerDeps): Hono<AppEnv> {
     ) {
       return send(c, refuse(400, "invalid_request"));
     }
+    if (audience === REMOTE_SESSION_AUDIENCE)
+      return send(c, await echoForRemoteSession(deps, subjectToken));
     return send(c, await exchangeForUpstream(deps, { subjectToken, audience }));
   });
   return app;
