@@ -116,10 +116,30 @@ test("refusal_reads_the_whole_upload_first", async () => {
   expect(req.bodyUsed).toBe(true);
 });
 
+// The desktop relabels a failed tool by these (MIT client v0.18.79 error-attribution.ts:314,328-332 and
+// code-mode-summary.ts:81); quotes and newlines would break the JSON text the newer engine embeds it in.
+const MISFILED = [
+  /timeout|timed out|deadline|\b504\b/i,
+  /\b401\b|unauthori[sz]ed|invalid[_ ]token|authentication required/i,
+  /\b403\b|forbidden|access[_ ]denied|insufficient[_ ]scope/i,
+  /\bECONNRESET\b|socket connection was closed unexpectedly|\bsocket hang up\b/i,
+  /\b50[0234]\b|internal[_ ]server[_ ]error|bad gateway|service unavailable|fetch failed|ENOTFOUND/i,
+  /["\n]/,
+];
+
 test("refusal_copy_is_safe_for_the_desktop", () => {
+  const bad = [
+    "timed out",
+    "invalid token",
+    "insufficient scope",
+    "socket hang up",
+    "bad gateway",
+    '"',
+  ];
+  expect(bad.map((b) => MISFILED.some((re) => re.test(b)))).toEqual(
+    bad.map(() => true),
+  );
   for (const message of [GOOGLE, MICROSOFT, SLACK]) {
-    expect(message).not.toMatch(
-      /timeout|deadline|unauthori[sz]ed|forbidden|access denied|\b40[13]\b|\b50\d\b|["\n]/i,
-    );
+    expect(MISFILED.filter((re) => re.test(message))).toEqual([]);
   }
 });
