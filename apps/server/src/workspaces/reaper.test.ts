@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { KubeConfig } from "@kubernetes/client-node";
 import { type Db, openDatabase } from "@open-cowork/core";
-import { testWorkspacesConfig } from "@open-cowork/core/testing";
+import { testCpaConfig, testWorkspacesConfig } from "@open-cowork/core/testing";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ServerDeps } from "../deps.js";
 import { buildDeps, inClusterConfig } from "../main.js";
@@ -1084,6 +1084,53 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     ]);
     expect(log).toContain("workspaces: no in-cluster Kubernetes config");
     expect(buildDeps(config, db, () => {}, kc).workspaces).toBeUndefined();
+  });
+
+  test("remote_sessions_are_off_without_the_sts_secret", () => {
+    const kc = new KubeConfig();
+    kc.loadFromOptions({
+      clusters: [{ name: "c", server: "https://k8s.test" }],
+      users: [{ name: "u" }],
+      contexts: [{ name: "x", cluster: "c", user: "u" }],
+      currentContext: "x",
+    });
+    const mcp = {
+      introspection: { clientId: "vmcp", clientSecret: "s" },
+      namespace: "mcp",
+      policyName: "p",
+      vmcpName: "v",
+      internalPort: 8081,
+    };
+    const full = {
+      ...config,
+      cpa: testCpaConfig,
+      workspaces: testWorkspacesConfig,
+      mcp: { ...mcp, exchangeClientSecret: "x" },
+    };
+    const on = buildDeps(full, db, () => {}, kc);
+    expect(on.remoteSessions).toBeDefined();
+    expect(on.startRemoteSessions).toBeDefined();
+    // After P7's own handler, which removes the pod first (S11).
+    expect(on.accessRevoked.map((f) => f.name)).toEqual([
+      "revokeUpstreamOnAccessEnd",
+      "revokeModelKeyOnAccessEnd",
+      "revokeWorkspaceOnAccessEnd",
+      "endRemoteSessionsOnAccessEnd",
+    ]);
+
+    const off = buildDeps({ ...full, mcp }, db, () => {}, kc);
+    expect(off.workspaces).toBeDefined();
+    expect(off.remoteSessions).toBeUndefined();
+    expect(off.startRemoteSessions).toBeUndefined();
+    expect(off.accessRevoked.map((f) => f.name)).not.toContain(
+      "endRemoteSessionsOnAccessEnd",
+    );
+    expect(
+      buildDeps({ ...full, cpa: undefined }, db, () => {}, kc).remoteSessions,
+    ).toBeUndefined();
+    expect(
+      buildDeps(full, db, () => {}, undefined).remoteSessions,
+    ).toBeUndefined();
   });
 });
 

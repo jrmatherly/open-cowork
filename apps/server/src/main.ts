@@ -47,6 +47,10 @@ import { listOfferedModels } from "./models/offered.js";
 import type { ModelsDeps } from "./models/plans.js";
 import { startReconciler } from "./models/reconcile.js";
 import { buildModels } from "./models/wiring.js";
+import {
+  RemoteSessions,
+  startRemoteSessionLoop,
+} from "./remote-sessions/service.js";
 import { startSkillCatalog } from "./skills/load.js";
 import {
   revokeUpstreamOnAccessEnd,
@@ -86,6 +90,8 @@ type BuiltDeps = ServerDeps & {
   startAutomations?: () => () => void;
   // new code: C2's turn reader loop; returns its stop.
   startAgents?: () => () => void;
+  // new code: C3's remote-session observer loop; returns its stop.
+  startRemoteSessions?: () => () => void;
 };
 
 /** The deployed wiring. */
@@ -178,6 +184,21 @@ export function buildDeps(
       deps.accessRevoked.push(revokeOnAccessEnd(svc));
       deps.models?.events.on("key-changed", onKeyChanged(svc, log));
     }
+  }
+  // new code: C3's remote sessions; the tools need the STS (internal-app.ts).
+  const { workspaces } = deps;
+  if (
+    workspaces !== undefined &&
+    deps.models !== undefined &&
+    config.mcp?.exchangeClientSecret !== undefined
+  ) {
+    const sessions = new RemoteSessions({ ...deps, workspaces });
+    deps.remoteSessions = sessions;
+    deps.startRemoteSessions = () => startRemoteSessionLoop(sessions, log);
+    // After revokeWorkspaceOnAccessEnd, which removes the pod first (S11).
+    deps.accessRevoked.push(function endRemoteSessionsOnAccessEnd(userId) {
+      return sessions.endOnAccessEnd(userId);
+    });
   }
   // new code: P8's automations, after P5's block so the key is already revoked when access ends.
   const { models } = deps;
@@ -334,6 +355,8 @@ export async function run(): Promise<void> {
   const stopAutomations = deps.startAutomations?.() ?? (() => {});
   // new code: C2's turn reader loop.
   const stopAgents = deps.startAgents?.() ?? (() => {});
+  // new code: C3's remote-session observer loop.
+  const stopRemoteSessions = deps.startRemoteSessions?.() ?? (() => {});
   // new code: Phase B's skill catalog canary.
   const stopCanary = deps.skillCanary?.start() ?? (() => {});
   const stop = () => {
@@ -347,6 +370,7 @@ export async function run(): Promise<void> {
     stopReconciler();
     stopAutomations();
     stopAgents();
+    stopRemoteSessions();
     // new code: the usage drain gets the same grace as the reaper.
     const usageStopped = Promise.race([
       stopUsage(),

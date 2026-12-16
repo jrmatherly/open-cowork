@@ -1,14 +1,20 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   RemoteSessionReadResult as ReadResult,
   RemoteSessionAnswerInput as RemoteSessionAnswer,
 } from "@open-cowork/contract";
 import { auditedWrite } from "../admin/audit-write.js";
 import type { ServerDeps } from "../deps.js";
-import { withUserLock } from "../workspaces/lock.js";
-import { type WorkspaceService, workspaceRow } from "../workspaces/service.js";
+import { tryWithUserLock, withUserLock } from "../workspaces/lock.js";
+import {
+  type WorkspaceService,
+  type WorkspaceState,
+  workspaceRow,
+} from "../workspaces/service.js";
 import {
   type Engine,
   EngineError,
+  type EngineMessage,
   engineFor,
   newMessageId,
   newSessionId,
@@ -75,6 +81,27 @@ const ANSWER_REFUSED = {
 const FULL_MESSAGE =
   "All cloud computers are busy right now. Try again in a few minutes.";
 const REVOKED_MESSAGE = "Your access has ended.";
+const TIMEOUT_MESSAGE = "Your cloud computer didn't start in time. Try again.";
+const RESTARTED_MESSAGE = "Your cloud computer restarted, so the task stopped.";
+const GONE_REQUEST_MESSAGE =
+  "Your cloud computer restarted, so the request was dropped.";
+const LOST_MESSAGE =
+  "Your last message didn't reach your cloud computer. Send it again.";
+const EXPIRED_MESSAGE =
+  "No one answered within 30 minutes, so the request was declined.";
+
+const MIN = 60_000;
+const QUEUE_DEADLINE = 5 * MIN; // S7
+const REQUEST_DEADLINE = 30 * MIN; // S13
+const LIVENESS = 2 * MIN; // S16
+
+/** One member's pod within a pass: one engine and one `active()`, resolved on first use. */
+type PassCtx = {
+  engine(): Promise<Engine>;
+  active(): Promise<Set<string>>;
+  /** F14: a call timed out or the pod was unreachable; skip the member's other rows. */
+  down: boolean;
+};
 
 const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 const rowLock = (id: string) => `remote-session:${id}`;
@@ -321,28 +348,265 @@ export class RemoteSessions {
       .execute();
   }
 
+  /** Copies each open session's pod state into its row; the number of rows the desktop sees change. */
+  async pass(): Promise<number> {
+    const rows = (await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .selectAll()
+      .where("state", "in", OPEN)
+      .orderBy("created_at")
+      .execute()) as RemoteSessionRow[];
+    const byUser = Map.groupBy(rows, (r) => r.user_id);
+    const done = await Promise.allSettled(
+      [...byUser].map(([userId, mine]) => this.#passUser(userId, mine)),
+    );
+    let changed = 0;
+    for (const d of done)
+      if (d.status === "fulfilled") changed += d.value;
+      else this.deps.log(`remote-sessions: pass ${errName(d.reason)}`);
+    return changed;
+  }
+
+  async #passUser(userId: string, rows: RemoteSessionRow[]): Promise<number> {
+    const ws = await this.deps.workspaces.status(userId);
+    let engine: Promise<Engine> | undefined;
+    let active: Promise<Set<string>> | undefined;
+    const ctx: PassCtx = {
+      down: false,
+      engine: () => {
+        engine ??= this.#engine(userId);
+        return engine;
+      },
+      active: () => {
+        active ??= ctx.engine().then((e) => e.active());
+        return active;
+      },
+    };
+    let changed = 0;
+    for (const row of rows) {
+      if (ctx.down) break;
+      const run = tryWithUserLock(rowLock(row.id), () =>
+        this.#observe(row, ws, ctx),
+      );
+      if (run === null) continue;
+      try {
+        if (await run) changed++;
+      } catch (e) {
+        this.deps.log(`remote-sessions: pass ${row.id} ${errName(e)}`);
+      }
+    }
+    return changed;
+  }
+
+  /** One row of the pass, under its lock; true when the desktop sees a change. */
+  async #observe(
+    row: RemoteSessionRow,
+    ws: WorkspaceState,
+    ctx: PassCtx,
+  ): Promise<boolean> {
+    const cur = await this.owned(row.user_id, row.id);
+    if (cur === null || !(OPEN as readonly string[]).includes(cur.state))
+      return false;
+    const now = this.deps.now();
+    if (ws === "revoked") {
+      await this.#toError(cur, "revoked", REVOKED_MESSAGE, OPEN);
+      return true;
+    }
+    if (cur.queued_text !== null) {
+      // S7, whatever the workspace says, so an engine that keeps refusing frees its S4 slot.
+      if (
+        cur.queued_at !== null &&
+        now - cur.queued_at.getTime() >= QUEUE_DEADLINE
+      ) {
+        await this.#toError(cur, "workspace_timeout", TIMEOUT_MESSAGE, OPEN);
+        return true;
+      }
+      if (ws === "ready") {
+        const failed = await this.#deliverLocked(cur, ctx);
+        return failed === undefined || failed === UNKNOWN;
+      }
+      // S15; `full` comes from ensure's own result.
+      if (ws === "suspended" || ws === "absent") this.#wake(cur.user_id);
+      return false;
+    }
+    if (ws === "suspended" || ws === "absent") {
+      if (cur.state === "waiting")
+        await this.#toError(cur, "request_expired", GONE_REQUEST_MESSAGE, OPEN);
+      else if (cur.state === "running")
+        await this.#toError(cur, "interrupted", RESTARTED_MESSAGE, OPEN);
+      else return false;
+      return true;
+    }
+    if (ws !== "ready") return false;
+    let changed = false;
+    const failed = await this.#engineCall(
+      cur,
+      async (e) => {
+        changed = await this.#observeReady(e, cur, ctx);
+      },
+      ctx,
+    );
+    return changed || failed === UNKNOWN;
+  }
+
+  async #observeReady(
+    e: Engine,
+    cur: RemoteSessionRow,
+    ctx: PassCtx,
+  ): Promise<boolean> {
+    const [pending, page] = await Promise.all([
+      podPending(e, cur.id),
+      e.messages(cur.id, 10),
+    ]);
+    const now = this.#now();
+    const waitingSince =
+      pending.length === 0
+        ? null
+        : pending[0]?.id === cur.pending?.[0]?.id && cur.waiting_since !== null
+          ? cur.waiting_since
+          : now;
+    if (
+      waitingSince !== null &&
+      now.getTime() - waitingSince.getTime() >= REQUEST_DEADLINE
+    ) {
+      await this.#expire(e, cur, pending);
+      return true;
+    }
+
+    const summary = summaryOf(page);
+    const running = {
+      state: "running",
+      waiting_for: null,
+      pending: null,
+      error_code: null,
+      error_message: null,
+    } as const;
+    const stopped = (message: string) =>
+      ({
+        ...running,
+        state: "error",
+        error_code: "interrupted",
+        error_message: message,
+      }) as const;
+    let next: Pick<
+      RemoteSessionRow,
+      "state" | "waiting_for" | "pending" | "error_code" | "error_message"
+    > = running;
+    if (pending.length > 0)
+      next = {
+        ...running,
+        state: "waiting",
+        waiting_for: (pending[0] as EnginePending).kind,
+        pending,
+      };
+    else if (!(await ctx.active()).has(cur.id)) {
+      // S16: idle only on an idle message newer than our prompt.
+      const end = await turnEnd(e, cur, page);
+      if (end === "lost") {
+        if (
+          cur.delivered_at !== null &&
+          now.getTime() - cur.delivered_at.getTime() >= LIVENESS
+        )
+          next = stopped(LOST_MESSAGE);
+      } else if (end !== undefined)
+        next =
+          end.outcome === "interrupted"
+            ? stopped("Stopped.")
+            : { ...running, state: "idle" };
+    }
+    const preview = summary.preview ?? cur.preview;
+    const latestStep = summary.latestStep ?? cur.latest_step;
+    const visible =
+      next.state !== cur.state ||
+      next.waiting_for !== cur.waiting_for ||
+      next.error_code !== cur.error_code ||
+      next.error_message !== cur.error_message ||
+      preview !== cur.preview ||
+      latestStep !== cur.latest_step ||
+      // Not by string: jsonb keeps its own key order.
+      !isDeepStrictEqual(next.pending, cur.pending);
+    const r = await this.deps.db.kysely
+      .updateTable("app.remote_sessions")
+      .set((eb) => ({
+        observed_at: now,
+        waiting_since: waitingSince,
+        ...(visible && {
+          ...next,
+          pending: next.pending === null ? null : JSON.stringify(next.pending),
+          preview,
+          latest_step: latestStep,
+          version: eb("version", "+", 1),
+          updated_at: now,
+        }),
+      }))
+      .where("id", "=", cur.id)
+      .where("version", "=", cur.version)
+      .executeTakeFirst();
+    return visible && r.numUpdatedRows > 0n;
+  }
+
+  /** S13: declines every pending request, stops the turn and ends the row `request_expired`. */
+  async #expire(
+    e: Engine,
+    cur: RemoteSessionRow,
+    pending: EnginePending[],
+  ): Promise<void> {
+    for (const p of pending)
+      await replyTo(e, cur.id, p, { kind: "dismiss", requestId: p.id });
+    await e.interrupt(cur.id);
+    await auditedWrite(
+      this.deps,
+      {
+        actorSub: null,
+        actorKind: "system",
+        action: "remote_session.request_expired",
+        targetType: "remote_session",
+        targetId: cur.id,
+        after: { userId: cur.user_id, requests: pending.map((p) => p.id) },
+      },
+      (trx) =>
+        trx
+          .updateTable("app.remote_sessions")
+          .set((eb) => ({
+            ...this.#errorSet("request_expired", EXPIRED_MESSAGE),
+            observed_at: this.#now(),
+            version: eb("version", "+", 1),
+          }))
+          .where("id", "=", cur.id)
+          .where("state", "in", OPEN)
+          .execute(),
+    );
+  }
+
   /**
    * S14: the only code that creates the engine session or sends a prompt; the caller holds
    * the row's lock and the row's queue is set. Undefined when delivered.
    */
-  async #deliverLocked(row: RemoteSessionRow): Promise<Refusal | undefined> {
+  async #deliverLocked(
+    row: RemoteSessionRow,
+    ctx?: PassCtx,
+  ): Promise<Refusal | undefined> {
     const { db } = this.deps;
-    const failed = await this.#engineCall(row, async (e) => {
-      if (!row.engine_created) {
-        await e.createSession(row.id, row.title);
-        await db.kysely
-          .updateTable("app.remote_sessions")
-          .set({ engine_created: true })
-          .where("id", "=", row.id)
-          .where("engine_created", "=", false)
-          .execute();
-      }
-      await e.prompt(
-        row.id,
-        row.queued_text as string,
-        row.queued_message_id as string,
-      );
-    });
+    const failed = await this.#engineCall(
+      row,
+      async (e) => {
+        if (!row.engine_created) {
+          await e.createSession(row.id, row.title);
+          await db.kysely
+            .updateTable("app.remote_sessions")
+            .set({ engine_created: true })
+            .where("id", "=", row.id)
+            .where("engine_created", "=", false)
+            .execute();
+        }
+        await e.prompt(
+          row.id,
+          row.queued_text as string,
+          row.queued_message_id as string,
+        );
+      },
+      ctx,
+    );
     if (failed !== undefined) return failed;
     const now = this.#now();
     await db.kysely
@@ -381,16 +645,21 @@ export class RemoteSessions {
   async #engineCall(
     row: RemoteSessionRow,
     fn: (e: Engine) => Promise<unknown>,
+    ctx?: PassCtx,
   ): Promise<Refusal | undefined> {
     try {
-      await fn(await this.#engine(row.user_id));
+      await fn(await (ctx?.engine() ?? this.#engine(row.user_id)));
       return undefined;
     } catch (e) {
       if (isGone(e)) {
         await this.#toError(row, "unknown_session", UNKNOWN.message as string);
         return UNKNOWN;
       }
-      if (e instanceof EngineError) return REQUEST_FAILED;
+      if (e instanceof EngineError) {
+        if (ctx && (e.code === "timeout" || e.code === "pod_unreachable"))
+          ctx.down = true;
+        return REQUEST_FAILED;
+      }
       throw e;
     }
   }
@@ -457,7 +726,10 @@ export class RemoteSessions {
     await q.execute();
   }
 
-  /** F5: every move to `error` clears the queue, or send would answer session_starting for good. */
+  /**
+   * F5: every move to `error` clears the queue, or send would answer session_starting for good;
+   * and any request, which ended with the turn.
+   */
   #errorSet(code: string, message: string) {
     return {
       state: "error" as const,
@@ -466,6 +738,9 @@ export class RemoteSessions {
       queued_text: null,
       queued_message_id: null,
       queued_at: null,
+      waiting_for: null,
+      pending: null,
+      waiting_since: null,
       updated_at: this.#now(),
     };
   }
@@ -488,6 +763,50 @@ function sendRefusal(
   // Safe without the lock: only deliverLocked's last write and a move to error clear the queue.
   if (r.queued_text !== null) return SESSION_STARTING;
   return undefined;
+}
+
+/**
+ * S16 on a newest-first page: the idle message newer than the row's last prompt, "lost"
+ * when that prompt is on neither page, undefined while its turn has not ended.
+ */
+async function turnEnd(
+  e: Engine,
+  row: RemoteSessionRow,
+  page: EngineMessage[],
+): Promise<{ outcome?: string } | "lost" | undefined> {
+  const find = (msgs: EngineMessage[]) =>
+    msgs.findIndex((m) => m?.id === row.last_message_id);
+  let msgs = page;
+  let i = find(msgs);
+  if (i < 0) {
+    msgs = await e.messages(row.id, 100);
+    i = find(msgs);
+  }
+  if (i < 0) return "lost";
+  const idle = msgs.slice(0, i).find((m) => m?.type === "idle");
+  return idle?.type === "idle" ? idle : undefined;
+}
+
+/** `pass` every 3 s, never overlapping; returns its stop. */
+export function startRemoteSessionLoop(
+  s: RemoteSessions,
+  log: (line: string) => void,
+): () => void {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await s.pass();
+    } catch (e) {
+      log(`error: remote-sessions pass ${errName(e)}`);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), 3_000);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 async function podPending(e: Engine, sid: string): Promise<EnginePending[]> {

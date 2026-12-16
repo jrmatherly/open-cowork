@@ -13,6 +13,7 @@ import type { PolicyCluster } from "./mcp/policy/k8s.js";
 import type { SkillCanary } from "./mcp/skill-canary.js";
 import type { AuthBackoff } from "./models/auth-backoff.js";
 import type { BillingClient, LlmKeyService } from "./models/llm-keys.js";
+import type { RemoteSessions } from "./remote-sessions/service.js";
 import type { SkillCatalog } from "./skills/catalog.js";
 import type { WorkspaceService } from "./workspaces/service.js";
 
@@ -52,6 +53,8 @@ export type ServerDeps = {
   automations?: { service: AutomationService; cluster: AutomationCluster };
   // new code: C2's personal agents, set only where `automations` is (S2).
   agents?: { service: AgentService; turns: TurnRunner };
+  // new code: C3's remote sessions, set only where `workspaces`, `models` and the STS secret are; one instance for the loop, the routes and the tools.
+  remoteSessions?: RemoteSessions;
   // new code: Phase B's org skills, loaded in the background; empty until a load succeeds.
   skills?: { current(): SkillCatalog };
   // new code: Phase B's check that vMCP serves members our catalog, set only with `config.mcp` and `policyCluster`.

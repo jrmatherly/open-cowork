@@ -5,10 +5,15 @@ import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
+import { withUserLock } from "../workspaces/lock.js";
 import type { EngineField, EngineMessage } from "./engine.js";
 import { newMessageId, newSessionId } from "./engine.js";
 import { RemoteSessions } from "./service.js";
-import type { EnginePending, RemoteSessionRow } from "./view.js";
+import {
+  type EnginePending,
+  pendingOf,
+  type RemoteSessionRow,
+} from "./view.js";
 
 const SLUG = "0123456789";
 const LIMIT =
@@ -49,7 +54,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       .execute();
     if ((over.engine_created ?? true) === true)
       pod().sessions.set(id, { title: "Task" });
-    return row(id);
+    return (await svc.owned(over.user_id ?? U1, id)) as RemoteSessionRow;
   };
 
   beforeEach(async () => {
@@ -614,5 +619,480 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await svc.owned(U2, r.id)).toBeNull();
     expect(await svc.owned(U1, r.id)).toMatchObject({ id: r.id });
     expect(await svc.list(U2, 10)).toEqual([]);
+  });
+
+  // The observer pass (Task 6b).
+  const MIN = 60_000;
+  const at = { created: 1 };
+  const userMsg = (id: string): EngineMessage => ({
+    type: "user",
+    id,
+    time: at,
+    text: "hi",
+  });
+  const idleMsg = (id: string, outcome?: string): EngineMessage => ({
+    type: "idle",
+    id,
+    time: at,
+    ...(outcome !== undefined && { outcome }),
+  });
+  const said = (id: string, text: string): EngineMessage => ({
+    type: "assistant",
+    id,
+    time: at,
+    content: [{ type: "text", text }],
+  });
+  /** A delivered turn whose prompt is on the pod. */
+  const delivered = async (over: Parameters<typeof open>[0] = {}) => {
+    const m = newMessageId();
+    const r = await open({
+      state: "running",
+      last_message_id: m,
+      delivered_at: new Date(clock.now()),
+      ...over,
+    });
+    pod().messages.set(r.id, [userMsg(m)]);
+    return r;
+  };
+  const queuedRow = () =>
+    open({
+      state: "starting",
+      engine_created: false,
+      queued_text: "p",
+      queued_message_id: newMessageId(),
+      queued_at: new Date(clock.now()),
+    });
+  const RESTARTED = "Your cloud computer restarted, so the task stopped.";
+  const LOST =
+    "Your last message didn't reach your cloud computer. Send it again.";
+  const EXPIRED =
+    "No one answered within 30 minutes, so the request was declined.";
+  const TIMEOUT = "Your cloud computer didn't start in time. Try again.";
+
+  test("the_pass_delivers_the_queue_when_the_pod_is_ready", async () => {
+    const r = (await svc.create(U1, { prompt: "p" })) as RemoteSessionRow;
+    ws.set(U1, "ready");
+    expect(await svc.pass()).toBe(1);
+    expect(fake.calls.map((c) => c.split("/").at(-1))).toEqual([
+      "workspaces",
+      "session",
+      "prompt",
+    ]);
+    expect(bodies.at(-1)).toContain(r.queued_message_id as string);
+    const after = await row(r.id);
+    expect(after).toMatchObject({
+      state: "running",
+      engine_created: true,
+      last_message_id: r.queued_message_id,
+      queued_text: null,
+    });
+    expect(after.version).toBeGreaterThan(r.version);
+  });
+
+  test("a_running_row_with_a_queue_still_set_is_delivered", async () => {
+    ws.set(U1, "ready");
+    const m = newMessageId();
+    const r = await open({
+      state: "running",
+      queued_text: "again",
+      queued_message_id: m,
+      queued_at: new Date(clock.now()),
+    });
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      last_message_id: m,
+      queued_text: null,
+    });
+    expect(prompts()).toHaveLength(1);
+  });
+
+  test("a_queued_row_on_a_sleeping_pod_wakes_it", async () => {
+    const r = await queuedRow();
+    expect(await svc.pass()).toBe(0);
+    expect(ws.calls).toContain(`ensure ${U1}`);
+    expect(fake.calls).toEqual([]);
+    expect((await row(r.id)).state).toBe("starting");
+  });
+
+  test("the_pass_skips_a_row_whose_lock_is_held", async () => {
+    ws.set(U1, "ready");
+    const r = await queuedRow();
+    let release = () => {};
+    const held = withUserLock(
+      `remote-session:${r.id}`,
+      () =>
+        new Promise<void>((res) => {
+          release = res;
+        }),
+    );
+    expect(await svc.pass()).toBe(0);
+    expect(fake.calls).toEqual([]);
+    release();
+    await held;
+    expect(await svc.pass()).toBe(1);
+  });
+
+  test("pass_moves_running_waiting_idle", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered({ state: "waiting" });
+    pod().active.add(r.id);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+
+    const form = { id: "frm_1", title: "Schedule", fields: [field()] };
+    pod().forms.set(r.id, [form]);
+    await svc.pass();
+    const w = await row(r.id);
+    expect(w).toMatchObject({
+      state: "waiting",
+      waiting_for: "question",
+      waiting_since: new Date(clock.now()),
+    });
+    expect(w.pending).toEqual([pendingOf(form)]);
+
+    pod().forms.set(r.id, []);
+    pod().active.delete(r.id);
+    pod().messages.get(r.id)?.push(said("msg_a", "Done."), idleMsg("msg_i"));
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "idle",
+      waiting_for: null,
+      pending: null,
+      preview: "Done.",
+      error_code: null,
+    });
+  });
+
+  test("a_prompt_not_yet_active_stays_running", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    clock.advance(5 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("an_interrupted_outcome_shows_stopped", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().messages.get(r.id)?.push(idleMsg("msg_i", "interrupted"));
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      error_message: "Stopped.",
+    });
+  });
+
+  test("a_turn_with_no_idle_message_after_2_minutes_is_interrupted", async () => {
+    ws.set(U1, "ready");
+    const r = await open({
+      state: "running",
+      last_message_id: newMessageId(),
+      delivered_at: new Date(clock.now()),
+    });
+    // An older turn's idle message must not end this one.
+    pod().messages.set(r.id, [userMsg("msg_old"), idleMsg("msg_i")]);
+    clock.advance(2 * MIN - 1000);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+    expect(fake.calls.some((c) => c.endsWith("limit=100"))).toBe(true);
+    clock.advance(1000);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      error_message: LOST,
+    });
+  });
+
+  test("pass_bumps_version_only_on_visible_change", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().active.add(r.id);
+    pod().messages.get(r.id)?.push(said("msg_a", "Working"));
+    expect(await svc.pass()).toBe(1);
+    const a = await row(r.id);
+    expect(a).toMatchObject({ version: r.version + 1, preview: "Working" });
+    clock.advance(3000);
+    expect(await svc.pass()).toBe(0);
+    const b = await row(r.id);
+    expect(b.version).toBe(a.version);
+    expect(b.observed_at).toEqual(new Date(clock.now()));
+
+    // A stored request reads back equal, whatever order the database keeps its keys in.
+    pod().forms.set(r.id, [
+      {
+        id: "frm_1",
+        title: "Schedule",
+        fields: [field({ description: "Pick one" })],
+      },
+    ]);
+    expect(await svc.pass()).toBe(1);
+    expect(await svc.pass()).toBe(0);
+  });
+
+  test("a_new_request_restarts_the_30_minute_clock", async () => {
+    const r = await waitingOn("question");
+    const t0 = new Date(clock.now());
+    clock.advance(20 * MIN);
+    await svc.pass();
+    expect((await row(r.id)).waiting_since).toEqual(t0);
+    pod().forms.set(r.id, [{ id: "frm_2", title: "Next", fields: [field()] }]);
+    await svc.pass();
+    expect((await row(r.id)).waiting_since).toEqual(new Date(clock.now()));
+    clock.advance(20 * MIN);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("waiting");
+    expect(fake.calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+
+  test("an_unanswered_request_is_declined_after_30_minutes", async () => {
+    const r = await waitingOn("permission");
+    pod().forms.set(r.id, [
+      { id: "frm_1", title: "Schedule", fields: [field()] },
+    ]);
+    pod().active.add(r.id);
+    clock.advance(30 * MIN - 1000);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("waiting");
+    expect(
+      fake.calls.some(
+        (c) =>
+          c.includes("/reply") ||
+          c.startsWith("DELETE") ||
+          c.endsWith("/interrupt"),
+      ),
+    ).toBe(false);
+
+    clock.advance(1000);
+    expect(await svc.pass()).toBe(1);
+    const base = `/workspace/wrk_${SLUG}/opencode2/api/session/${r.id}`;
+    expect(bodies).toContain(
+      `POST ${base}/permission/per_1/reply {"decision":"reject"}`,
+    );
+    expect(fake.calls).toContain(`DELETE ${base}/form/frm_1`);
+    expect(fake.calls.at(-1)).toBe(`POST ${base}/interrupt`);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "request_expired",
+      error_message: EXPIRED,
+      waiting_for: null,
+      pending: null,
+      waiting_since: null,
+    });
+    const audit = await db.kysely
+      .selectFrom("app.audit_log")
+      .select(["actor_sub", "actor_kind", "result"])
+      .where("target_id", "=", r.id)
+      .where("action", "=", "remote_session.request_expired")
+      .execute();
+    expect(audit).toEqual([
+      { actor_sub: null, actor_kind: "system", result: "ok" },
+    ]);
+  });
+
+  test("a_send_clears_the_expiry_error", async () => {
+    ws.set(U1, "ready");
+    const r = await open({
+      state: "error",
+      error_code: "request_expired",
+      error_message: EXPIRED,
+    });
+    const m = newMessageId();
+    expect(await svc.send(r, "go on", m)).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+      error_message: null,
+    });
+  });
+
+  test("a_waiting_row_whose_pod_suspended_is_request_expired", async () => {
+    const r = await open({
+      state: "waiting",
+      waiting_for: "permission",
+      waiting_since: new Date(clock.now()),
+      pending: [{ kind: "permission", id: "per_1", title: "bash", detail: "" }],
+    });
+    expect(await svc.pass()).toBe(1);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "request_expired",
+      pending: null,
+    });
+    expect(fake.calls).toEqual([]);
+    expect(ws.calls).not.toContain(`ensure ${U1}`);
+  });
+
+  test("a_running_row_whose_pod_went_away_is_interrupted", async () => {
+    ws.set(U1, "absent");
+    const r = await delivered();
+    expect(await svc.pass()).toBe(1);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      error_message: RESTARTED,
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("a_starting_workspace_moves_nothing", async () => {
+    ws.set(U1, "starting");
+    const rows = [
+      await delivered(),
+      await waitingOn("question"),
+      await queuedRow(),
+    ];
+    ws.set(U1, "starting");
+    expect(await svc.pass()).toBe(0);
+    for (const r of rows) expect(await row(r.id)).toEqual(r);
+    expect(fake.calls).toEqual([]);
+    expect(ws.calls).not.toContain(`ensure ${U1}`);
+  });
+
+  test("a_revoked_workspace_revokes_open_rows", async () => {
+    ws.set(U1, "revoked");
+    const run = await delivered();
+    const q = await queuedRow();
+    const done = await open({ state: "idle" });
+    expect(await svc.pass()).toBe(2);
+    for (const id of [run.id, q.id])
+      expect(await row(id)).toMatchObject({
+        state: "error",
+        error_code: "revoked",
+        queued_text: null,
+      });
+    expect(await row(done.id)).toEqual(done);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("a_queue_older_than_5_minutes_fails_even_on_a_ready_pod", async () => {
+    ws.set(U1, "ready");
+    const r = await queuedRow();
+    pod().answer = (method, path) =>
+      method === "POST" && path.endsWith("/api/session")
+        ? new Response("{}", { status: 503 })
+        : undefined;
+    expect(await svc.pass()).toBe(0);
+    expect(await row(r.id)).toMatchObject({
+      state: "starting",
+      queued_text: "p",
+    });
+    clock.advance(5 * MIN);
+    expect(await svc.pass()).toBe(1);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "workspace_timeout",
+      error_message: TIMEOUT,
+      queued_text: null,
+      queued_message_id: null,
+      queued_at: null,
+    });
+  });
+
+  test("a_pod_that_never_gets_ready_times_out_after_5_minutes", async () => {
+    ws.set(U1, "starting");
+    const r = await queuedRow();
+    clock.advance(5 * MIN - 1000);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("starting");
+    clock.advance(1000);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "workspace_timeout",
+      error_message: TIMEOUT,
+    });
+  });
+
+  test("an_unavailable_engine_session_becomes_unknown_session", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().sessions.delete(r.id);
+    expect(await svc.pass()).toBe(1);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "unknown_session",
+    });
+  });
+
+  test("one_bad_row_does_not_stop_the_pass", async () => {
+    ws.set(U1, "ready");
+    const bad = await delivered();
+    const good = await delivered({ state: "waiting" });
+    pod().active.add(good.id);
+    pod().answer = (_m, path) =>
+      path.endsWith(`/${bad.id}/message`)
+        ? new Response(JSON.stringify({ data: 42 }))
+        : undefined;
+    expect(await svc.pass()).toBe(1);
+    expect((await row(good.id)).state).toBe("running");
+    expect(logs).toContain(`remote-sessions: pass ${bad.id} TypeError`);
+  });
+
+  test("a_hung_pod_does_not_stall_another_member", async () => {
+    const SLUG2 = "9876543210";
+    const cfg = { ...config, workspaces: testWorkspacesConfig };
+    await seedWorkspace(db, cfg, U2, SLUG2);
+    fake.pod(SLUG2);
+    ws.set(U1, "ready");
+    ws.set(U2, "ready");
+    const mine = await delivered({ state: "waiting" });
+    pod().active.add(mine.id);
+    const theirs = [
+      await open({ user_id: U2, last_message_id: newMessageId() }),
+      await open({ user_id: U2, last_message_id: newMessageId() }),
+    ].map((r) => r.id);
+    const hung: string[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = new URL(String(input));
+      if (
+        url.hostname.startsWith(`ws-${SLUG2}`) &&
+        url.pathname.includes("/api/session")
+      ) {
+        hung.push(url.pathname);
+        const signal = init?.signal as AbortSignal;
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason)),
+        );
+      }
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+    const s = new RemoteSessions(
+      {
+        ...deps,
+        config: cfg,
+        fetch: fetchFn,
+        log: (l) => logs.push(l),
+        workspaces: ws,
+      },
+      { timeoutMs: 20 },
+    );
+    expect(await s.pass()).toBe(1);
+    expect((await row(mine.id)).state).toBe("running");
+    // F14: after a member's first timeout, their other rows wait for the next pass.
+    expect(
+      theirs.filter((id) => hung.some((p) => p.includes(id))),
+    ).toHaveLength(1);
+    for (const id of theirs)
+      expect((await s.owned(U2, id))?.state).toBe("running");
+  });
+
+  test("pass_with_nothing_open_makes_no_call", async () => {
+    await open({ state: "idle" });
+    await open({ state: "error", error_code: "interrupted" });
+    expect(await svc.pass()).toBe(0);
+    expect(fake.calls).toEqual([]);
+    expect(ws.calls).toEqual([]);
   });
 });
