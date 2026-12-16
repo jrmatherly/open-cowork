@@ -115,10 +115,13 @@ export async function appliedCedar(db: Db): Promise<string> {
     .where("status", "=", "applied")
     .orderBy("applied_at", "desc")
     .executeTakeFirst();
-  return row?.cedar_text ?? compilePolicy([]).text;
+  return row?.cedar_text ?? compilePolicy([], []).text;
 }
 
-async function currentGrants(db: Db): Promise<Grant[]> {
+/** The current grants, and the backends that get an agent block forbid. */
+async function currentGrants(
+  db: Db,
+): Promise<{ grants: Grant[]; backends: string[] }> {
   const [rows, known] = await Promise.all([
     db.kysely.selectFrom("app.mcp_grants").selectAll().execute(),
     grantableBackends(db),
@@ -131,7 +134,7 @@ async function currentGrants(db: Db): Promise<Grant[]> {
       `A grant names a backend that is not synced: ${unknown.backend}`,
     );
   }
-  return rows.map(grantFromRow);
+  return { grants: rows.map(grantFromRow), backends: [...known] };
 }
 
 /** Compiles the current grants into a new draft, unless they equal the latest applied version. */
@@ -141,7 +144,8 @@ export async function createPolicyVersion(
 ): Promise<{ version: number; sha256: string; changed: boolean }> {
   let compiled: ReturnType<typeof compilePolicy>;
   try {
-    compiled = compilePolicy(await currentGrants(db));
+    const { grants, backends } = await currentGrants(db);
+    compiled = compilePolicy(grants, backends);
   } catch (e) {
     if (e instanceof GrantError) {
       throw new HttpError(400, "invalid_grant", grantErrorText(e));
@@ -299,7 +303,7 @@ async function applyVersion(
     .orderBy("applied_at", "desc")
     .executeTakeFirst();
   const restore =
-    previous?.cedar_text.split("\n") ?? compilePolicy([]).policies;
+    previous?.cedar_text.split("\n") ?? compilePolicy([], []).policies;
   const back = await rollOut(cluster, restore, opts);
   const result: PolicyStatus = back.ok ? "rolled_back" : "unknown";
   await audit(db, actorSub, version, result);

@@ -3,8 +3,10 @@ import type { V1CronJob, V1Job } from "@kubernetes/client-node";
 import { type Config, type Db, type Tx, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
 import { agentOverBudget } from "../agents/spend.js";
+import { agentBlockScopes } from "../agents/tool-scopes.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
+import { grantableBackends } from "../mcp/policy/versions.js";
 import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { UpstreamUnavailable } from "../models/errors.js";
 import type { LlmKeyService } from "../models/llm-keys.js";
@@ -516,18 +518,27 @@ export class AutomationService {
       (force ? null : cur.rendered_hash) ?? "."
     ).split(".");
     const cjHash = cronJobHash(row, config);
+    // An agent's routine renders its tool blocks, so a policy edit re-applies the Secret on the next pass.
+    const blocks =
+      modelKey !== null && row.agent_id !== null
+        ? await agentBlockScopes(db, `automation:${row.id}`, [
+            ...(await grantableBackends(db)),
+          ])
+        : [];
     let secretHash =
       modelKey === null
         ? (secretStored ?? "")
-        : secretInputsHash(row, config, modelKey);
+        : secretInputsHash(row, config, modelKey, blocks);
     if (
       modelKey !== null &&
       (secretHash !== secretStored || !(await this.#tokenGood(row)))
     ) {
       const t = await mintAutomationToken(db, row, new Date(this.deps.now()));
       row = { ...row, mcp_token_id: t.tokenId };
-      secretHash = secretInputsHash(row, config, modelKey);
-      await cluster.applySecret(renderSecret(row, config, modelKey, t.token));
+      secretHash = secretInputsHash(row, config, modelKey, blocks);
+      await cluster.applySecret(
+        renderSecret(row, config, modelKey, t.token, blocks),
+      );
       wrote = true;
     }
     if (cjHash !== cjStored) {

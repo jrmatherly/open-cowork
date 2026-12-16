@@ -50,7 +50,7 @@ function fakeApi(objects: Obj[] = []) {
 }
 
 test("body_matches_mcpauthzconfig_shape", () => {
-  const compiled = compilePolicy([]);
+  const compiled = compilePolicy([], []);
   expect(mcpAuthzConfigBody(compiled, MCP)).toEqual({
     apiVersion: "toolhive.stacklok.dev/v1beta1",
     kind: "MCPAuthzConfig",
@@ -69,7 +69,7 @@ test("body_matches_mcpauthzconfig_shape", () => {
 test("apply_uses_ssa_field_manager_open_cowork_with_force", async () => {
   const { api, patches } = fakeApi();
   const cluster = policyClusterFrom(api, MCP);
-  const compiled = compilePolicy([]);
+  const compiled = compilePolicy([], []);
   const body = mcpAuthzConfigBody(compiled, MCP);
   expect(await cluster.apply(compiled)).toEqual({ generation: 1 });
   expect(patches).toHaveLength(1);

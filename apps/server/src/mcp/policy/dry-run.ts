@@ -10,7 +10,7 @@ import { liveGroups } from "../../identity/access.js";
 import { CEDAR_ACTIONS } from "../cedar/actions.js";
 import { COMPOSITE_TOOLS, compilePolicy } from "../cedar/compile.js";
 import { type ClientKind, clientIdFor } from "../tokens.js";
-import { appliedCedar, grantFromRow } from "./versions.js";
+import { appliedCedar, grantableBackends, grantFromRow } from "./versions.js";
 
 export type Annotations = {
   readOnlyHint?: boolean;
@@ -47,11 +47,11 @@ async function policyText(
   version: DryRunInput["version"],
 ): Promise<string> {
   if (version === "draft") {
-    const rows = await db.kysely
-      .selectFrom("app.mcp_grants")
-      .selectAll()
-      .execute();
-    return compilePolicy(rows.map(grantFromRow)).text;
+    const [rows, backends] = await Promise.all([
+      db.kysely.selectFrom("app.mcp_grants").selectAll().execute(),
+      grantableBackends(db),
+    ]);
+    return compilePolicy(rows.map(grantFromRow), [...backends]).text;
   }
   if (version === undefined) return appliedCedar(db);
   const row = await db.kysely

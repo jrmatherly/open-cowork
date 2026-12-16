@@ -1,5 +1,5 @@
 import type { Db } from "@open-cowork/core";
-import { NAME } from "../mcp/cedar/compile.js";
+import { BLOCK_BACKEND_SCOPE, NAME } from "../mcp/cedar/compile.js";
 import { UUID } from "./service.js";
 
 const PREFIX = "automation:";
@@ -51,7 +51,8 @@ export async function agentBlockScopes(
   };
   const out = new Set<string>();
   for (const [b, access] of entries(policy.connections))
-    if (known.includes(b) && refuses(access)) out.add(`block-backend:${b}`);
+    if (known.includes(b) && refuses(access))
+      out.add(`${BLOCK_BACKEND_SCOPE}${b}`);
   for (const [b, tools] of entries(policy.tools)) {
     if (!known.includes(b)) continue;
     for (const [t, access] of entries(tools))
@@ -64,7 +65,7 @@ export async function agentBlockScopes(
     for (const entry of line.slice(NEVER.length).split(";")) {
       const app = entry.trim().split(/\s+/)[0]?.toLowerCase();
       for (const b of known)
-        if (b.toLowerCase() === app) out.add(`block-backend:${b}`);
+        if (b.toLowerCase() === app) out.add(`${BLOCK_BACKEND_SCOPE}${b}`);
     }
   }
   return [...out].sort();

@@ -35,6 +35,12 @@ export const COMPOSITE_TOOLS = [
   "search_capabilities",
 ] as const;
 export const AUTOMATION_GUARDRAIL_ID = "automation-guardrail";
+/** D47: the scope that blocks a whole backend for an agent's turns and routines. */
+export const BLOCK_BACKEND_SCOPE = "block-backend:";
+// D47: a tool scope is the bare tool name, since Cedar can't build `"block:" + name`; no row scope can match, as each has a `:`.
+const AGENT_BLOCK_TOOL = `@id("agent-block-tool") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource) when { principal has thv_scopes && resource has name && principal.thv_scopes.contains(resource.name) };`;
+const agentBlockBackend = (b: string) =>
+  `@id("agent-block-backend-${b}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in Backend::"${b}") when { principal has thv_scopes && principal.thv_scopes.contains("${BLOCK_BACKEND_SCOPE}${b}") };`;
 export const ORG_SKILLS_READ_ID = "org-skills-read";
 export const SKILL_CANARY_ONLY_ID = "skill-canary-only";
 
@@ -151,11 +157,15 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
  * composite permits, the org skills read permit, the skill canary forbid, the
- * automation guardrail (P8 R14), then the grants by id.
+ * automation guardrail (P8 R14), the agent tool block forbid and one block
+ * forbid per name in `backends` (D47), then the grants by id.
  * Automation allow-list entries compile into no permit of their own; they only
  * exempt tools from the guardrail and from `readOnlyOnly` forbids.
  */
-export function compilePolicy(grants: Grant[]): {
+export function compilePolicy(
+  grants: Grant[],
+  backends: string[],
+): {
   policies: string[];
   text: string;
   sha256: string;
@@ -183,6 +193,10 @@ export function compilePolicy(grants: Grant[]): {
     ORG_SKILLS_READ,
     SKILL_CANARY_ONLY,
     `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
+    AGENT_BLOCK_TOOL,
+    ...[...new Set(backends.filter((b) => NAME.test(b)))]
+      .sort()
+      .map(agentBlockBackend),
     ...sorted
       .filter((grant) => !isAllowListEntry(grant))
       .map((grant) => grantPolicy(grant, allowList)),

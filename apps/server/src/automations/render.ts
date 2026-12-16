@@ -4,8 +4,13 @@ import type {
   V1PodTemplateSpec,
   V1Secret,
 } from "@kubernetes/client-node";
-import { type Config, renderRemoteConfig } from "@open-cowork/core";
+import {
+  type Config,
+  OCW_TOOLS_MCP_ID,
+  renderRemoteConfig,
+} from "@open-cowork/core";
 import { AGENT_TAG_PLUGIN_JS } from "../agents/tag-plugin.js";
+import { BLOCK_BACKEND_SCOPE } from "../mcp/cedar/compile.js";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
 import {
   OCW_LLM_PUBLIC_PATH,
@@ -54,10 +59,26 @@ const metadataOf = (a: AutomationRow, config: Config) => ({
   labels: labelsOf(a),
 });
 
+// OpenCode's permission action for an MCP tool: `<server>_<tool>`, other characters as `_` (tool/mcp.ts:26-30 at v2.5.1).
+const mcpAction = (tool: string) =>
+  `${OCW_TOOLS_MCP_ID}_${tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+/** An agent's block scopes as OpenCode denies, so the model never sees those tools. Cedar enforces them. */
+const denies = (blocks: string[]) =>
+  Object.fromEntries(
+    blocks.map((s) => [
+      s.startsWith(BLOCK_BACKEND_SCOPE)
+        ? `${mcpAction(s.slice(BLOCK_BACKEND_SCOPE.length))}_*`
+        : mcpAction(s),
+      "deny",
+    ]),
+  );
+
 /**
  * The OpenCode config for one run. It holds no secret: the key and token come from the pod env.
  * `extra.plugins` are appended to the web-search plugin; `extra.agent` becomes the `agent` key.
  * `extra.agentId` loads the tag plugin, so the agent's model requests are billed to it.
+ * `extra.blocks` are the agent's block scopes (`agentBlockScopes`).
  */
 export function renderOpencodeConfig(
   a: Pick<AutomationRow, "model">,
@@ -66,6 +87,7 @@ export function renderOpencodeConfig(
     plugins?: object[];
     agent?: Record<string, unknown>;
     agentId?: string;
+    blocks?: string[];
   } = {},
 ): string {
   const origin = workloadOrigin(config.publicUrl);
@@ -103,7 +125,7 @@ export function renderOpencodeConfig(
           ]),
     ],
     // `run` rejects every ask, and reading /data or /tmp from /work asks.
-    permission: { external_directory: "allow" },
+    permission: { external_directory: "allow", ...denies(extra.blocks ?? []) },
     ...(extra.agent && { agent: extra.agent }),
   });
 }
@@ -113,10 +135,12 @@ export function renderSecret(
   config: Config,
   modelKey: string,
   mcpToken: string,
+  blocks: string[] = [],
 ): V1Secret {
   return opaqueSecret(metadataOf(a, config), {
     OPENCODE_CONFIG_CONTENT: renderOpencodeConfig(a, config, {
       agentId: a.agent_id ?? undefined,
+      blocks,
     }),
     OCW_PROMPT: a.prompt,
     TOKEN: modelKey,
@@ -292,6 +316,7 @@ export const secretInputsHash = (
   a: AutomationRow,
   config: Config,
   modelKey: string,
+  blocks: string[] = [],
 ) =>
   hashOf(
     renderSecret(
@@ -299,5 +324,6 @@ export const secretInputsHash = (
       config,
       `sha256:${sha256(modelKey)}`,
       `id:${a.mcp_token_id}`,
+      blocks,
     ),
   );

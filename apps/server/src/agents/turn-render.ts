@@ -81,12 +81,14 @@ export function renderTurnSecret(
   config: Config,
   modelKey: string,
   mcpToken: string,
+  blocks: string[] = [],
 ): V1Secret {
   return opaqueSecret(metadataOf(i.agent.id, config), {
     OPENCODE_CONFIG_CONTENT: renderOpencodeConfig({ model: i.model }, config, {
       plugins: [{ package: `${OPENCODE_CONFIG_DIR}/agent` }],
       agent: { personal: { mode: "primary", prompt: systemPromptOf(i) } },
       agentId: i.agent.id,
+      blocks,
     }),
     OCW_PROMPT: i.message,
     OCW_TITLE: i.agent.name,

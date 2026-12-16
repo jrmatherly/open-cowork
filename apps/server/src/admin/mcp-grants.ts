@@ -89,7 +89,7 @@ export async function addGrant(
     );
   }
   try {
-    compilePolicy([{ ...g, id: "new" }]);
+    compilePolicy([{ ...g, id: "new" }], []);
   } catch (e) {
     if (e instanceof GrantError) {
       throw new HttpError(400, "invalid_grant", e.message);
@@ -217,7 +217,7 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
       .map((g) => `Grant ${g.id}: backend ${g.backend} is not synced`);
     let cedar: string;
     try {
-      cedar = compilePolicy(grants).text;
+      cedar = compilePolicy(grants, [...known]).text;
     } catch (e) {
       if (!(e instanceof GrantError)) throw e;
       return c.json({

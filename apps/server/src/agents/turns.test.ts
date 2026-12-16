@@ -138,6 +138,31 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect((await s.row(turn.id)).token_id).toBe(live[0]?.id);
   });
 
+  test("a_turn_config_denies_the_agents_blocked_tools", async () => {
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+    await db.kysely
+      .insertInto("app.mcp_backends")
+      .values({ id: "github", kind: "entry", cr_name: "g", title: "G" })
+      .execute();
+    const s = await setup();
+    await db.kysely
+      .updateTable("app.personal_agents")
+      .set({ tool_policy: JSON.stringify({ connections: { github: "ask" } }) })
+      .where("id", "=", s.agent.id)
+      .execute();
+    await (await s.send()).started;
+    const data = s.cluster.secrets.get(`agt-${s.agent.id}`)?.data;
+    const content = Buffer.from(
+      data?.OPENCODE_CONFIG_CONTENT ?? "",
+      "base64",
+    ).toString();
+    expect(JSON.parse(content).permission).toEqual({
+      external_directory: "allow",
+      "tools_github_*": "deny",
+    });
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+  });
+
   test("a_send_after_stop_waits_for_the_old_job", async () => {
     const s = await setup();
     const a = await s.send("a");

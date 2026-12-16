@@ -149,7 +149,23 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const r = await row(version);
     expect(r.status).toBe("applied");
     expect(r.applied_at).not.toBeNull();
-    expect(cluster.bodies[0]?.policies).toHaveLength(9);
+    // The seed's 9, the context7 block forbid, the grant.
+    expect(cluster.bodies[0]?.policies).toHaveLength(11);
+  });
+
+  test("publish_adds_a_block_forbid_per_synced_backend_never_the_helper", async () => {
+    await backend("github");
+    await backend(HELPER_BACKEND_ID);
+    const { version } = await createPolicyVersion(db, "admin");
+    const ids = (await row(version)).cedar_text
+      .split("\n")
+      .map((p) => /^@id\("([^"]+)"\)/.exec(p)?.[1])
+      .filter((id) => id?.startsWith("agent-block"));
+    expect(ids).toEqual([
+      "agent-block-tool",
+      "agent-block-backend-context7",
+      "agent-block-backend-github",
+    ]);
   });
 
   test("apply_rolls_back_when_vmcp_rollout_fails", async () => {
@@ -208,7 +224,9 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       "rolled_back",
     );
     expect((await row(v1)).status).toBe("invalid");
-    expect(cluster.bodies.at(-1)?.policies).toEqual(compilePolicy([]).policies);
+    expect(cluster.bodies.at(-1)?.policies).toEqual(
+      compilePolicy([], []).policies,
+    );
   });
 
   const publish = async (cluster: PolicyCluster) => {
@@ -462,7 +480,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const v = await db.kysely
       .insertInto("app.mcp_policy_versions")
       .values({
-        cedar_text: compilePolicy([]).text,
+        cedar_text: compilePolicy([], []).text,
         sha256: Buffer.alloc(32),
         status: "pending",
         created_by: "admin",

@@ -34,6 +34,7 @@ forEachServerEngine("mcp policy dry run", ({ db }) => {
         actions: g.actions ?? ["call", "read"],
         conditions: g.conditions ?? {},
       })),
+      grants.map((g) => g.backend),
     );
     const r = await db.kysely
       .insertInto("app.mcp_policy_versions")

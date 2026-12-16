@@ -181,6 +181,24 @@ test("turn_config_loads_agent_tag_plugin", () => {
   ).toContain("tag/server.js");
 });
 
+test("turn_config_denies_blocked_tools", () => {
+  const permission = (blocks?: string[]) =>
+    JSON.parse(
+      decoded(renderTurnSecret(input(), config, "k", "t", blocks))
+        .OPENCODE_CONFIG_CONTENT as string,
+    ).permission;
+  expect(permission()).toEqual({ external_directory: "allow" });
+  // OpenCode names an MCP tool `<server>_<tool>`, with characters outside [A-Za-z0-9_-] as `_`.
+  expect(
+    permission(["block-backend:git.hub", "context7_query-docs", "x_a.b"]),
+  ).toEqual({
+    external_directory: "allow",
+    "tools_git_hub_*": "deny",
+    "tools_context7_query-docs": "deny",
+    tools_x_a_b: "deny",
+  });
+});
+
 test("the_secret_carries_the_message_and_title", () => {
   const s = renderTurnSecret(input(), config, "key-1", "token-1");
   expect(s.metadata?.name).toBe(`agt-${AGENT}`);

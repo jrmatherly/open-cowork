@@ -265,7 +265,7 @@ spec:
     jwksAllowPrivateIP: true
     insecureAllowHTTP: true
 ---
-# The Git seed of Task 3: compilePolicy([]).
+# The Git seed of Task 3: compilePolicy([], []).
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPAuthzConfig
 metadata: { name: mcp-policy, namespace: smoke }
@@ -281,6 +281,7 @@ spec:
       - '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };'
       - '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };'
       - '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };'
+      - '@id("agent-block-tool") forbid(principal, action == Action::"call_tool", resource) when { principal has thv_scopes && resource has name && principal.thv_scopes.contains(resource.name) };'
     entities_json: "[]"
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1

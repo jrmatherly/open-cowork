@@ -157,7 +157,7 @@ const cluster = k8sPolicyCluster(kc, {
 });
 
 async function publish(grants: Grant[]): Promise<void> {
-  const { generation } = await cluster.apply(compilePolicy(grants));
+  const { generation } = await cluster.apply(compilePolicy(grants, []));
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
     const s = await cluster.readStatus();

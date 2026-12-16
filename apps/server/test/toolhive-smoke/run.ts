@@ -345,7 +345,7 @@ try {
   });
 
   await check("apply_waits_for_rollout", () =>
-    applyAndWait(compilePolicy(FIXTURE).policies),
+    applyAndWait(compilePolicy(FIXTURE, []).policies),
   );
 
   await check("agent_endpoint", async () => {
@@ -643,7 +643,7 @@ try {
     '@id("spike-stub-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "stub://*" };';
   await check("resource_permit_by_uri_pattern", async () => {
     const applied = await applyAndWait([
-      ...compilePolicy(FIXTURE).policies,
+      ...compilePolicy(FIXTURE, []).policies,
       STUB_PERMIT,
     ]);
     if (applied !== true) return applied;
@@ -696,7 +696,7 @@ try {
   await recordResourceLists("stub permit");
 
   await check("restore_fixture", () =>
-    applyAndWait(compilePolicy(FIXTURE).policies),
+    applyAndWait(compilePolicy(FIXTURE, []).policies),
   );
 
   // Task 5: the helper's catalog through vMCP under the compiled policy alone.
@@ -880,10 +880,10 @@ try {
 
   await check("publish_drops_sessions", async () => {
     const s = await opened(AGENT, "t-allow");
-    const changed = compilePolicy([
-      ...FIXTURE,
-      g({ id: "c-extra", subject: "smoke-extra" }),
-    ]).policies;
+    const changed = compilePolicy(
+      [...FIXTURE, g({ id: "c-extra", subject: "smoke-extra" })],
+      [],
+    ).policies;
     const applied = await applyAndWait(changed);
     if (applied !== true) return applied;
     const old = await s.call("tools/list");
@@ -900,7 +900,7 @@ try {
   });
 
   await check("action_names_negative", async () => {
-    const wrong = compilePolicy(FIXTURE).policies.map((p) =>
+    const wrong = compilePolicy(FIXTURE, []).policies.map((p) =>
       p
         .replaceAll('"call_tool"', '"tools/call"')
         .replaceAll('"read_tool"', '"tools/list"'),
@@ -922,7 +922,7 @@ try {
         params: { name: "yardstick_echo", arguments: {} },
       }),
     );
-    const restored = await applyAndWait(compilePolicy(FIXTURE).policies);
+    const restored = await applyAndWait(compilePolicy(FIXTURE, []).policies);
     if (restored !== true) return `restore: ${restored}`;
     return names.length === 0 && call.status === 403
       ? true

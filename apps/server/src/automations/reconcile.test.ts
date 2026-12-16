@@ -283,6 +283,42 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     expect(cluster.cronJobs.get(r.name)?.spec?.suspend).toBe(false);
   });
 
+  test("agent_routine_config_denies_blocked_tools", async () => {
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+    await db.kysely
+      .insertInto("app.mcp_backends")
+      .values({ id: "context7", kind: "entry", cr_name: "c", title: "C" })
+      .execute();
+    const r = await agentRoutine("0");
+    const permission = () =>
+      JSON.parse(secretData(cluster, r.name).OPENCODE_CONFIG_CONTENT ?? "{}")
+        .permission;
+    await reconcileAutomations(deps);
+    expect(permission()).toEqual({ external_directory: "allow" });
+    await db.kysely
+      .updateTable("app.personal_agents")
+      .set({
+        tool_policy: JSON.stringify({
+          connections: {},
+          tools: { context7: { "query-docs": "block" } },
+        }),
+      })
+      .where("id", "=", r.agentId)
+      .execute();
+    // A policy edit re-renders the Secret on the next pass.
+    expect((await reconcileAutomations(deps)).applied).toBe(1);
+    expect(permission()).toEqual({
+      external_directory: "allow",
+      "tools_context7_query-docs": "deny",
+    });
+    // A plain automation is untouched.
+    expect(
+      JSON.parse(secretData(cluster, name).OPENCODE_CONFIG_CONTENT ?? "{}")
+        .permission,
+    ).toEqual({ external_directory: "allow" });
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+  });
+
   test("the key check wins over the budget check", async () => {
     const r = await agentRoutine("1");
     keys.revoke(U1);

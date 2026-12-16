@@ -33,10 +33,12 @@ const SEED = [
   '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
   '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };',
   '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
+  '@id("agent-block-tool") forbid(principal, action == Action::"call_tool", resource) when { principal has thv_scopes && resource has name && principal.thv_scopes.contains(resource.name) };',
 ];
 
-// The anchor, the composite permits, the skill read permit and the canary forbid come first, then the guardrail, then the grants.
+// The anchor, the composite permits, the skill read permit and the canary forbid come first, then the guardrail, the agent block forbids, then the grants.
 const GUARD = 3 + COMPOSITE_TOOLS.length;
+const FIRST_GRANT = GUARD + 2;
 
 /** Cedar's decision for a call to `tool` (parents MCP::"tools" and, unless null, Backend::"<backend>") by a client of `clientId`. */
 function decide(
@@ -71,9 +73,9 @@ function decide(
   return answer.response.decision;
 }
 
-test("empty_grants_compile_to_anchor_composite_permits_and_guardrail", () => {
-  expect(compilePolicy([]).policies).toEqual(SEED); // byte-equal to Task 3's Git seed
-  expect(compilePolicy([]).policies).toHaveLength(8);
+test("empty_grants_compile_to_anchor_composite_permits_guardrail_and_tool_block", () => {
+  expect(compilePolicy([], []).policies).toEqual(SEED); // byte-equal to Task 3's Git seed
+  expect(compilePolicy([], []).policies).toHaveLength(9);
   expect(CEDAR_ACTIONS).toEqual({
     call: "call_tool",
     read: "read_tool",
@@ -100,7 +102,7 @@ test("composite_helper_permits_always_present", () => {
       conditions: { clientKind: k as Grant["conditions"]["clientKind"] },
     }),
   );
-  const { policies } = compilePolicy([g(), ...forbidAll]);
+  const { policies } = compilePolicy([g(), ...forbidAll], []);
   expect(policies.slice(0, 5)).toEqual(SEED.slice(0, 5));
   expect(
     policies
@@ -121,13 +123,13 @@ test("composite_helper_permits_always_present", () => {
 
 test("org_skills_read_permit_always_present", async () => {
   expect(CEDAR_ACTIONS.readResource).toBe("read_resource");
-  const empty = compilePolicy([]);
+  const empty = compilePolicy([], []);
   expect(empty.policies[1 + COMPOSITE_TOOLS.length]).toBe(
     '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
   );
   expect((await validateCedar(empty.text)).ok).toBe(true);
   expect(
-    compilePolicy([g()]).policies.filter((p) =>
+    compilePolicy([g()], []).policies.filter((p) =>
       p.startsWith('@id("org-skills-read")'),
     ),
   ).toHaveLength(1);
@@ -138,7 +140,7 @@ test("canary_principal_may_only_read_the_skill_index", () => {
     g({ id: "all", subjectType: "all", subject: null, backend: "github" }),
     g({ id: "eng", subject: "eng", backend: "linear" }),
   ];
-  const { text, policies } = compilePolicy(grants);
+  const { text, policies } = compilePolicy(grants, []);
   expect(
     policies.filter((p) => p.startsWith(`@id("${SKILL_CANARY_ONLY_ID}")`)),
   ).toHaveLength(1);
@@ -196,9 +198,10 @@ test("canary_principal_may_only_read_the_skill_index", () => {
 });
 
 test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", () => {
-  const out = compilePolicy([
-    g({ backend: "a", subjectType: "all", subject: null }),
-  ]);
+  const out = compilePolicy(
+    [g({ backend: "a", subjectType: "all", subject: null })],
+    [],
+  );
   expect(out.policies[GUARD]).toBe(SEED[GUARD]);
   expect(
     out.policies.filter((p) => p.includes(`@id("${AUTOMATION_GUARDRAIL_ID}")`)),
@@ -238,15 +241,18 @@ test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", ()
 });
 
 test("group_backend_grant", () => {
-  const p = compilePolicy([
-    g({
-      id: "g1",
-      subjectType: "group",
-      subject: "eng",
-      backend: "context7",
-      actions: ["call", "read"],
-    }),
-  ]).policies[GUARD + 1];
+  const p = compilePolicy(
+    [
+      g({
+        id: "g1",
+        subjectType: "group",
+        subject: "eng",
+        backend: "context7",
+        actions: ["call", "read"],
+      }),
+    ],
+    [],
+  ).policies[FIRST_GRANT];
   expect(p).toBe(
     '@id("grant-g1") permit(principal in THVGroup::"eng", action in [Action::"call_tool", Action::"read_tool"], resource in Backend::"context7");',
   );
@@ -254,32 +260,38 @@ test("group_backend_grant", () => {
 
 test("user_tool_grant_uses_claim_sub_and_prefixed_tool", () => {
   const sub = "6f1c0000-0000-4000-8000-000000000001";
-  const p = compilePolicy([
-    g({
-      id: "u1",
-      subjectType: "user",
-      subject: sub,
-      backend: "trommel",
-      tool: "search_jobs",
-    }),
-  ]).policies[GUARD + 1];
+  const p = compilePolicy(
+    [
+      g({
+        id: "u1",
+        subjectType: "user",
+        subject: sub,
+        backend: "trommel",
+        tool: "search_jobs",
+      }),
+    ],
+    [],
+  ).policies[FIRST_GRANT];
   expect(p).toBe(
     `@id("grant-u1") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"trommel_search_jobs") when { principal has claim_sub && principal.claim_sub == "${sub}" };`,
   );
 });
 
 test("automation_forbid_unless_read_only_or_allowlisted", () => {
-  const p = compilePolicy([
-    g({
-      id: "f1",
-      effect: "forbid",
-      subjectType: "all",
-      subject: null,
-      backend: "x",
-      actions: ["call"],
-      conditions: { clientKind: "automation", readOnlyOnly: true },
-    }),
-  ]).policies[GUARD + 1];
+  const p = compilePolicy(
+    [
+      g({
+        id: "f1",
+        effect: "forbid",
+        subjectType: "all",
+        subject: null,
+        backend: "x",
+        actions: ["call"],
+        conditions: { clientKind: "automation", readOnlyOnly: true },
+      }),
+    ],
+    [],
+  ).policies[FIRST_GRANT];
   expect(p).toBe(
     '@id("grant-f1") forbid(principal, action == Action::"call_tool", resource in Backend::"x") when { principal has thv_client_id && principal.thv_client_id like "automation:*" && !(resource has readOnlyHint && resource.readOnlyHint == true) };',
   );
@@ -287,39 +299,42 @@ test("automation_forbid_unless_read_only_or_allowlisted", () => {
 
 test("automation_permit_grant_tool_is_exempted", () => {
   // Fixture only; the real Trommel fix is upstream annotations (D18 decision 2026-12-08).
-  const out = compilePolicy([
-    g({
-      id: "f1",
-      effect: "forbid",
-      subjectType: "all",
-      subject: null,
-      backend: "x",
-      actions: ["call"],
-      conditions: { clientKind: "automation", readOnlyOnly: true },
-    }),
-    g({
-      id: "a1",
-      subjectType: "all",
-      subject: null,
-      backend: "github",
-      tool: "create_pull_request",
-      actions: ["call"],
-      conditions: { clientKind: "automation" },
-    }),
-    g({
-      id: "a2",
-      subjectType: "all",
-      subject: null,
-      backend: "trommel",
-      tool: null,
-      actions: ["call"],
-      conditions: { clientKind: "automation" },
-    }),
-  ]);
+  const out = compilePolicy(
+    [
+      g({
+        id: "f1",
+        effect: "forbid",
+        subjectType: "all",
+        subject: null,
+        backend: "x",
+        actions: ["call"],
+        conditions: { clientKind: "automation", readOnlyOnly: true },
+      }),
+      g({
+        id: "a1",
+        subjectType: "all",
+        subject: null,
+        backend: "github",
+        tool: "create_pull_request",
+        actions: ["call"],
+        conditions: { clientKind: "automation" },
+      }),
+      g({
+        id: "a2",
+        subjectType: "all",
+        subject: null,
+        backend: "trommel",
+        tool: null,
+        actions: ["call"],
+        conditions: { clientKind: "automation" },
+      }),
+    ],
+    [],
+  );
   expect(out.policies[GUARD]).toBe(
     '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource in Backend::"trommel" || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"github_create_pull_request" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
   );
-  expect(out.policies[GUARD + 1]).toBe(
+  expect(out.policies[FIRST_GRANT]).toBe(
     '@id("grant-f1") forbid(principal, action == Action::"call_tool", resource in Backend::"x") when { principal has thv_client_id && principal.thv_client_id like "automation:*" && !(resource has readOnlyHint && resource.readOnlyHint == true) && !(resource in [Backend::"trommel", Tool::"github_create_pull_request"]) };',
   );
 });
@@ -345,8 +360,8 @@ test("allowlist_entry_grants_nothing_by_itself", () => {
       conditions: { clientKind: "automation" },
     }),
   ];
-  const out = compilePolicy(allow);
-  expect(out.policies).toHaveLength(8);
+  const out = compilePolicy(allow, []);
+  expect(out.policies).toHaveLength(9);
   expect(out.policies.some((p) => p.includes("grant-"))).toBe(false);
   expect(
     decide(
@@ -360,7 +375,7 @@ test("allowlist_entry_grants_nothing_by_itself", () => {
     { subjectType: "user" as const, subject: "u1" },
     { actions: ["call", "read"] as Grant["actions"] },
   ]) {
-    expect(() => compilePolicy([{ ...allow[0], ...bad } as Grant])).toThrow(
+    expect(() => compilePolicy([{ ...allow[0], ...bad } as Grant], [])).toThrow(
       GrantError,
     );
   }
@@ -384,20 +399,23 @@ test("read_only_only_is_valid_only_on_automation_call_forbids", () => {
       conditions: { clientKind: "automation", readOnlyOnly: true },
     }),
   ]) {
-    expect(() => compilePolicy([bad])).toThrow(GrantError);
+    expect(() => compilePolicy([bad], [])).toThrow(GrantError);
   }
 });
 
 test("client_kind_conditions_compile", () => {
   // A permit for automations is an allow-list entry, so the automation case is a forbid.
   const p = (clientKind: Grant["conditions"]["clientKind"]) =>
-    compilePolicy([
-      g({
-        id: "c",
-        effect: clientKind === "automation" ? "forbid" : "permit",
-        conditions: { clientKind },
-      }),
-    ]).policies[GUARD + 1];
+    compilePolicy(
+      [
+        g({
+          id: "c",
+          effect: clientKind === "automation" ? "forbid" : "permit",
+          conditions: { clientKind },
+        }),
+      ],
+      [],
+    ).policies[FIRST_GRANT];
   expect(p("desktop")).toContain(
     'when { principal has thv_client_id && principal.thv_client_id == "openwork-desktop" }',
   );
@@ -411,35 +429,39 @@ test("client_kind_conditions_compile", () => {
 });
 
 test("compile_escapes_quotes_and_rejects_newlines", async () => {
-  const out = compilePolicy([
-    g({ subjectType: "group", subject: 'Domain "Admins"\\x' }),
-  ]);
+  const out = compilePolicy(
+    [g({ subjectType: "group", subject: 'Domain "Admins"\\x' })],
+    [],
+  );
   expect((await validateCedar(out.text)).ok).toBe(true);
-  expect(out.policies).toHaveLength(9); // anchor, four composite permits, the skill read permit, the canary forbid, the guardrail, the grant
-  expect(out.policies[GUARD + 1]).toContain(
+  expect(out.policies).toHaveLength(10); // anchor, four composite permits, the skill read permit, the canary forbid, the guardrail, the tool block forbid, the grant
+  expect(out.policies[FIRST_GRANT]).toContain(
     'THVGroup::"Domain \\"Admins\\"\\\\x"',
   );
-  expect(() => compilePolicy([g({ subject: "a\nb" })])).toThrow(GrantError);
+  expect(() => compilePolicy([g({ subject: "a\nb" })], [])).toThrow(GrantError);
   expect(() =>
-    compilePolicy([g({ backend: 'x"; permit(principal, action, resource);' })]),
+    compilePolicy(
+      [g({ backend: 'x"; permit(principal, action, resource);' })],
+      [],
+    ),
   ).toThrow(GrantError);
-  expect(() => compilePolicy([g({ tool: "a b" })])).toThrow(GrantError);
+  expect(() => compilePolicy([g({ tool: "a b" })], [])).toThrow(GrantError);
   try {
-    compilePolicy([g({ id: "bad", subject: "a\tb" })]);
+    compilePolicy([g({ id: "bad", subject: "a\tb" })], []);
   } catch (e) {
     expect((e as GrantError).grantId).toBe("bad");
   }
 });
 
 test("output_is_sorted_by_grant_id_and_sha_is_stable", () => {
-  const a = compilePolicy([g({ id: "b" }), g({ id: "a", subject: "ops" })]);
-  const b = compilePolicy([g({ id: "a", subject: "ops" }), g({ id: "b" })]);
-  expect(a.policies[GUARD + 1]).toContain('@id("grant-a")');
-  expect(a.policies[GUARD + 2]).toContain('@id("grant-b")');
+  const a = compilePolicy([g({ id: "b" }), g({ id: "a", subject: "ops" })], []);
+  const b = compilePolicy([g({ id: "a", subject: "ops" }), g({ id: "b" })], []);
+  expect(a.policies[FIRST_GRANT]).toContain('@id("grant-a")');
+  expect(a.policies[FIRST_GRANT + 1]).toContain('@id("grant-b")');
   expect(a.sha256).toBe(b.sha256);
   expect(a.sha256).toMatch(/^[0-9a-f]{64}$/);
   expect(a.text).toBe(a.policies.join("\n"));
-  expect(compilePolicy([g({ id: "a" })]).sha256).not.toBe(a.sha256);
+  expect(compilePolicy([g({ id: "a" })], []).sha256).not.toBe(a.sha256);
 });
 
 test("every_compiled_fixture_passes_validateCedar", async () => {
@@ -478,7 +500,7 @@ test("every_compiled_fixture_passes_validateCedar", async () => {
     ],
   ];
   for (const f of fixtures) {
-    const r = await validateCedar(compilePolicy(f).text);
+    const r = await validateCedar(compilePolicy(f, []).text);
     expect(r).toEqual({ ok: true });
   }
 });
@@ -496,7 +518,99 @@ test("smoke_manifest_seed_equals_the_empty_policy", () => {
     new URL("../../../test/toolhive-smoke/manifests.yaml", import.meta.url),
     "utf8",
   );
-  for (const p of compilePolicy([]).policies) {
+  for (const p of compilePolicy([], []).policies) {
     expect(manifest).toContain(`- '${p}'`);
   }
+});
+
+const BLOCK_TOOL = SEED[GUARD + 1];
+const blockBackend = (b: string) =>
+  `@id("agent-block-backend-${b}") forbid(principal, action == Action::"call_tool", resource in Backend::"${b}") when { principal has thv_scopes && principal.thv_scopes.contains("block-backend:${b}") };`;
+
+test("agent_block_forbids_follow_the_guardrail_one_per_backend", async () => {
+  const out = compilePolicy([g()], ["github", "context7", "github"]);
+  expect(out.policies.slice(GUARD + 1)).toEqual([
+    BLOCK_TOOL,
+    blockBackend("context7"),
+    blockBackend("github"),
+    '@id("grant-g1") permit(principal in THVGroup::"eng", action in [Action::"call_tool", Action::"read_tool"], resource in Backend::"context7");',
+  ]);
+  expect(await validateCedar(out.text)).toEqual({ ok: true });
+  // A backend id that fails the grant name rule could break out of the string literal.
+  expect(compilePolicy([], ['x"']).policies).toEqual(SEED);
+});
+
+/** ToolHive v0.79.1's entities for a call: `Tool` id and `name` are both `<backend>_<tool>`, `thv_scopes` is a Set. */
+function callWithScopes(
+  policies: string,
+  scopes: string[],
+  backend: string,
+  tool: string,
+): "allow" | "deny" {
+  const name = `${backend}_${tool}`;
+  const answer = isAuthorized({
+    principal: { type: "Client", id: "u1" },
+    action: { type: "Action", id: "call_tool" },
+    resource: { type: "Tool", id: name },
+    context: {},
+    policies: { staticPolicies: policies },
+    entities: [
+      {
+        uid: { type: "Client", id: "u1" },
+        attrs: {
+          claim_sub: "u1",
+          thv_client_id: "automation:a1",
+          thv_scopes: scopes,
+        },
+        parents: [],
+      },
+      {
+        uid: { type: "Tool", id: name },
+        attrs: { name, readOnlyHint: true },
+        parents: [
+          { type: "MCP", id: "tools" },
+          { type: "Backend", id: backend },
+        ],
+      },
+    ],
+  });
+  if (answer.type !== "success") throw new Error(JSON.stringify(answer.errors));
+  return answer.response.decision;
+}
+
+const everyone = ["context7", "github"].map((backend) =>
+  g({ id: backend, subjectType: "all", subject: null, backend }),
+);
+const ROW = ["mcp:read", "mcp:write"];
+
+test("cedar_blocks_tool_with_scope", () => {
+  const { text } = compilePolicy(everyone, ["context7", "github"]);
+  const blocked = [...ROW, "context7_query-docs"];
+  expect(callWithScopes(text, blocked, "context7", "query-docs")).toBe("deny");
+  expect(callWithScopes(text, ROW, "context7", "query-docs")).toBe("allow");
+  expect(callWithScopes(text, blocked, "context7", "resolve-library-id")).toBe(
+    "allow",
+  );
+  expect(callWithScopes(text, blocked, "github", "query-docs")).toBe("allow");
+});
+
+test("row_scopes_never_block_a_tool", () => {
+  const { text } = compilePolicy(everyone, ["context7", "github"]);
+  for (const [b, t] of [
+    ["context7", "query-docs"],
+    ["github", "search_code"],
+  ] as const)
+    expect(callWithScopes(text, ROW, b, t)).toBe("allow");
+});
+
+test("cedar_blocks_backend_with_scope", () => {
+  const { text } = compilePolicy(everyone, ["context7", "github"]);
+  const blocked = [...ROW, "block-backend:github"];
+  expect(callWithScopes(text, blocked, "github", "search_code")).toBe("deny");
+  expect(callWithScopes(text, blocked, "github", "get_me")).toBe("deny");
+  expect(callWithScopes(text, blocked, "context7", "query-docs")).toBe("allow");
+  expect(callWithScopes(text, ROW, "github", "search_code")).toBe("allow");
+  // A backend synced after the publish has no forbid yet (B8).
+  const old = compilePolicy(everyone, ["context7"]).text;
+  expect(callWithScopes(old, blocked, "github", "search_code")).toBe("allow");
 });

@@ -7,6 +7,7 @@ import { detailOf } from "../automations/member-view.js";
 import { runView } from "../automations/service.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
+import { grantableBackends } from "../mcp/policy/versions.js";
 import {
   type MintedToken,
   mintWorkloadToken,
@@ -19,6 +20,7 @@ import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { type AgentDeps, agentById } from "./service.js";
 import { agentMonthSpend, isOverBudget } from "./spend.js";
+import { agentBlockScopes } from "./tool-scopes.js";
 import {
   parseTurnOutput,
   type ToolCall,
@@ -207,6 +209,9 @@ export class TurnRunner {
         throw e;
       }
       const routines = await this.#routines(agent);
+      const blocks = await agentBlockScopes(db, `automation:${agent.id}`, [
+        ...(await grantableBackends(db)),
+      ]);
       const now = new Date(this.deps.now());
       minted = await mintWorkloadToken(
         db,
@@ -231,7 +236,7 @@ export class TurnRunner {
         model,
       };
       await cluster.applySecret(
-        renderTurnSecret(input, config, key, minted.token),
+        renderTurnSecret(input, config, key, minted.token, blocks),
       );
       // AlreadyExists is this turn's own Job: the name is the turn's.
       await unless(409, cluster.createJob(renderTurnJob(input, config)));

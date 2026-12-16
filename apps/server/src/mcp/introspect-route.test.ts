@@ -269,7 +269,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
           created_by: "admin",
         })
         .execute();
-    const withoutForbid = compilePolicy([])
+    const withoutForbid = compilePolicy([], [])
       .policies.filter((p) => !p.startsWith('@id("skill-canary-only")'))
       .join("\n");
     // A rollback to a version published before the forbid existed.
@@ -278,7 +278,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
       active: false,
     });
     expect(findActiveMcpToken).toHaveBeenCalledTimes(1);
-    await applied(compilePolicy([]).text, T0);
+    await applied(compilePolicy([], []).text, T0);
     expect((await introspectionResponse(db, cfg(), token, T0)).active).toBe(
       true,
     );

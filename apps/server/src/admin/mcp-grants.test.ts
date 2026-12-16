@@ -158,7 +158,10 @@ forEachServerEngine(
 
     test("preview reports valid, cedar and a diff against the applied version", async () => {
       const first = await json(await add());
-      const applied = compilePolicy([{ ...GRANT, id: first.id } as never]);
+      const applied = compilePolicy(
+        [{ ...GRANT, id: first.id } as never],
+        ["context7"],
+      );
       await db.kysely
         .insertInto("app.mcp_policy_versions")
         .values({
@@ -193,12 +196,16 @@ forEachServerEngine(
         await call("POST", "/api/admin/mcp/policy/preview", {}),
       );
       expect(body.valid).toBe(true);
+      // The seed has no backend forbids, so the first publish adds the synced backend's.
       expect(body.diff).toEqual({
-        added: [expect.stringContaining(`grant-${g.id}`)],
+        added: [
+          expect.stringContaining('@id("agent-block-backend-context7")'),
+          expect.stringContaining(`grant-${g.id}`),
+        ],
         removed: [],
       });
       expect(body.cedar.split("\n")).toEqual(
-        expect.arrayContaining(compilePolicy([]).policies),
+        expect.arrayContaining(compilePolicy([], []).policies),
       );
     });
 
