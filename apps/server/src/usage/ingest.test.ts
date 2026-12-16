@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { setDefaultBudget } from "../models/plans.js";
-import { seedUser, U1 } from "../testing/identity.js";
+import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { withModels } from "../testing/models.js";
 import { ingestUsageRecord, priceOf, pruneUsageEvents } from "./ingest.js";
@@ -36,6 +37,7 @@ forEachServerEngine("usage ingest", ({ db, config }) => {
       "app.model_prices",
       "app.llm_keys",
       "app.budgets",
+      "app.personal_agents",
       "app.users",
     ] as const)
       await db.kysely.deleteFrom(t).execute();
@@ -141,6 +143,94 @@ forEachServerEngine("usage ingest", ({ db, config }) => {
       "duplicate",
     );
     expect((await events())[0]?.execution_id).toBe("r1:2026-12-07T10:00:00Z");
+  });
+
+  const seedAgent = async (userId: string) => {
+    const id = randomUUID();
+    await db.kysely
+      .insertInto("app.personal_agents")
+      .values({
+        id,
+        org_id: config.org.id,
+        user_id: userId,
+        name: "A",
+        brief: "B",
+      })
+      .execute();
+    return id;
+  };
+
+  test("tagged_usage_is_attributed", async () => {
+    await setup();
+    const agentId = await seedAgent(U1);
+    expect(
+      await ingestUsageRecord(db, rec({ user_agent: `ocw-agent/${agentId}` })),
+    ).toBe("stored");
+    expect((await events())[0]?.agent_id).toBe(agentId);
+  });
+
+  test("foreign_agent_tag_is_not_attributed", async () => {
+    await setup();
+    await seedUser(db, U2);
+    const agentId = await seedAgent(U2);
+    expect(
+      await ingestUsageRecord(db, rec({ user_agent: `ocw-agent/${agentId}` })),
+    ).toBe("stored");
+    const [e] = await events();
+    expect(e?.user_id).toBe(U1);
+    expect(e?.agent_id).toBeNull();
+  });
+
+  test("untagged_usage_has_no_agent", async () => {
+    await setup();
+    await seedAgent(U1);
+    await ingestUsageRecord(db, rec());
+    await ingestUsageRecord(
+      db,
+      rec({ execution_id: "e2", user_agent: "opencode/2.5.1" }),
+    );
+    const rows = await events();
+    expect(rows.map((e) => e.agent_id)).toEqual([null, null]);
+  });
+
+  test("agent_tag_with_sdk_suffix_parses", async () => {
+    await setup();
+    const agentId = await seedAgent(U1);
+    await ingestUsageRecord(
+      db,
+      rec({ user_agent: `ocw-agent/${agentId} ai-sdk/5` }),
+    );
+    expect((await events())[0]?.agent_id).toBe(agentId);
+  });
+
+  test("non_uuid_agent_tag_is_ignored", async () => {
+    await setup();
+    expect(
+      await ingestUsageRecord(db, rec({ user_agent: "ocw-agent/x'--" })),
+    ).toBe("stored");
+    expect((await events())[0]?.agent_id).toBeNull();
+  });
+
+  test("an unknown agent id stores no agent", async () => {
+    await setup();
+    expect(
+      await ingestUsageRecord(
+        db,
+        rec({ user_agent: `ocw-agent/${randomUUID()}` }),
+      ),
+    ).toBe("stored");
+    expect((await events())[0]?.agent_id).toBeNull();
+  });
+
+  test("a replayed tagged record is a duplicate and keeps its agent", async () => {
+    await setup();
+    const agentId = await seedAgent(U1);
+    const tagged = rec({ user_agent: `ocw-agent/${agentId}` });
+    expect(await ingestUsageRecord(db, tagged)).toBe("stored");
+    expect(await ingestUsageRecord(db, tagged)).toBe("duplicate");
+    expect(await events()).toHaveLength(1);
+    expect((await events())[0]?.agent_id).toBe(agentId);
+    expect((await daily())[0]?.requests).toBe(1);
   });
 
   test("a failed record stores failed true", async () => {

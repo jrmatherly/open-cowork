@@ -46,6 +46,7 @@ const UsageRecord = z.object({
   model: z.string().min(1),
   api_key: z.string(),
   failed: z.boolean().catch(false),
+  user_agent: z.string().optional(),
   token_breakdown: z
     .object({
       input: z
@@ -63,6 +64,16 @@ const UsageRecord = z.object({
     })
     .default({ input: {}, output: {} }),
 });
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The agent id in an `ocw-agent/<id>` User-Agent, or null unless it is a UUID. */
+export function agentTagOf(ua: string | undefined): string | null {
+  if (ua?.startsWith("ocw-agent/") !== true) return null;
+  const id = ua.slice("ocw-agent/".length).split(/[ /]/, 1)[0] ?? "";
+  // A non-UUID would fail the uuid-typed lookup and poison ingest.
+  return UUID.test(id) ? id : null;
+}
 
 const isRefresh = (v: unknown) =>
   typeof v === "object" &&
@@ -131,6 +142,17 @@ export async function ingestUsageRecord(
   const price = await priceAt(db, r.model, ts);
   const cost = price === null ? null : priceOf(t, price).toFixed(6);
   const out = t.nonReasoning + t.reasoning;
+  const tag = agentTagOf(r.user_agent);
+  // A tag counts only for the key holder's own agent, so a forged one moves no one else's spend.
+  const agent =
+    tag === null
+      ? undefined
+      : await db.kysely
+          .selectFrom("app.personal_agents")
+          .select("id")
+          .where("id", "=", tag)
+          .where("user_id", "=", holder.userId)
+          .executeTakeFirst();
 
   return withTx(db, async (trx) => {
     const inserted = await trx
@@ -151,6 +173,7 @@ export async function ingestUsageRecord(
         // Without an execution id, the request and its time stand in for it.
         execution_id: r.execution_id ?? `${r.request_id}:${r.timestamp}`,
         failed: r.failed,
+        agent_id: agent?.id ?? null,
       })
       .onConflict((oc) => oc.column("execution_id").doNothing())
       .returning("id")
