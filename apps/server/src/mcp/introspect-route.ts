@@ -1,10 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { type Config, type Db, withTx } from "@open-cowork/core";
 import { Hono } from "hono";
+import { agentBlockScopes } from "../agents/tool-scopes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import { SKILL_CANARY_ONLY } from "./cedar/compile.js";
-import { appliedCedar } from "./policy/versions.js";
+import { appliedCedar, grantableBackends } from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
   CANARY_WINDOW_MS,
@@ -146,6 +147,13 @@ export async function introspectionResponse(
   const access = await accessOf(db, config, row.user_id);
   if (access === null || !access.isMember) return INACTIVE;
   await recordUse(db, row, now);
+  // Fails closed: a lookup error throws (500) instead of answering active without the blocks.
+  const blocks =
+    row.client_kind === "automation"
+      ? await agentBlockScopes(db, row.client_id, [
+          ...(await grantableBackends(db)),
+        ])
+      : [];
   return {
     active: true,
     sub: row.user_id,
@@ -154,7 +162,7 @@ export async function introspectionResponse(
     exp: seconds(row.expires_at),
     iat: seconds(row.created_at),
     client_id: row.client_id,
-    scope: row.scopes.join(" "),
+    scope: [...row.scopes, ...blocks].join(" "),
     // Code-point order, so the claim doesn't depend on the database's collation.
     groups: [...access.groups].sort(),
     email: access.user.email,

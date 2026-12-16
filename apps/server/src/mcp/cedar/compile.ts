@@ -48,7 +48,7 @@ export const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principa
 const IS_AUTOMATION =
   'principal has thv_client_id && principal.thv_client_id like "automation:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
-const NAME = /^[A-Za-z0-9_.-]+$/;
+export const NAME = /^[A-Za-z0-9_.-]+$/;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects.
 const CONTROL = /[\u0000-\u001f\u007f]/;

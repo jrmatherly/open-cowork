@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
@@ -6,7 +6,7 @@ import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { compilePolicy } from "./cedar/compile.js";
 import { introspectionResponse } from "./introspect-route.js";
-import { appliedCedar } from "./policy/versions.js";
+import { appliedCedar, grantableBackends } from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
   canaryToken,
@@ -18,7 +18,11 @@ import {
 
 vi.mock("./policy/versions.js", async (importOriginal) => {
   const m = await importOriginal<typeof import("./policy/versions.js")>();
-  return { ...m, appliedCedar: vi.fn(m.appliedCedar) };
+  return {
+    ...m,
+    appliedCedar: vi.fn(m.appliedCedar),
+    grantableBackends: vi.fn(m.grantableBackends),
+  };
 });
 
 vi.mock("./tokens.js", async (importOriginal) => {
@@ -98,6 +102,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
     vi.mocked(findActiveMcpToken).mockClear();
     vi.mocked(appliedCedar).mockClear();
+    vi.mocked(grantableBackends).mockClear();
   });
 
   test("introspect_active_returns_spec_fields_and_live_groups", async () => {
@@ -429,5 +434,51 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     expect(after.map((r) => r.expires_at.getTime())).toEqual(
       before.map((r) => r.expires_at.getTime()),
     );
+  });
+
+  test("agent_token_scope_carries_its_blocks", async () => {
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+    await db.kysely
+      .insertInto("app.mcp_backends")
+      .values({
+        id: "context7",
+        kind: "entry",
+        cr_name: "context7",
+        title: "Context7",
+      })
+      .execute();
+    await db.kysely
+      .insertInto("app.orgs")
+      .values({ id: config.org.id, slug: config.org.slug, name: "Org" })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+    const agentId = randomUUID();
+    await db.kysely
+      .insertInto("app.personal_agents")
+      .values({
+        id: agentId,
+        org_id: config.org.id,
+        user_id: U1,
+        name: "A",
+        brief: "B",
+        tool_policy: JSON.stringify({
+          connections: {},
+          tools: { context7: { "query-docs": "block" } },
+        }),
+      })
+      .execute();
+    const turn = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "automation",
+      subjectRef: agentId,
+      scopes: [...BOTH],
+    });
+    expect((await introspect(turn.token)).scope).toBe(
+      "mcp:read mcp:write context7_query-docs",
+    );
+    vi.mocked(grantableBackends).mockClear();
+    const cli = await mintCliToken(db, U1);
+    expect((await introspect(cli.token)).scope).toBe("mcp:read mcp:write");
+    expect(grantableBackends).not.toHaveBeenCalled();
   });
 });
