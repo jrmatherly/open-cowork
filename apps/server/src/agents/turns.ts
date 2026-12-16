@@ -420,9 +420,14 @@ export class TurnRunner {
           job.metadata?.name ?? "",
         );
         if (now !== null && runView(now).status !== "running") return false;
+        // D46: the text written so far stays, with the refusal after it.
+        const soFar = "reply" in kept ? out.reply : t.reply;
         return this.#end(
           t.id,
-          { error: "over_budget", reply: REFUSALS.over_budget },
+          {
+            error: "over_budget",
+            reply: [soFar, REFUSALS.over_budget].filter(Boolean).join("\n\n"),
+          },
           true,
         );
       }

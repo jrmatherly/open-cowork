@@ -1160,6 +1160,22 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.createdJobs()).toEqual([`createJob turn-${a.turn.id}`]);
   });
 
+  test("over_budget_stop_keeps_the_text_so_far", async () => {
+    const s = await setup();
+    await budget(s.agent.id, 1_500_000);
+    const { turn, started } = await s.send();
+    await started;
+    await spend(s.agent.id, "2");
+    // The pod finished its reply, but the Job has no Complete condition yet.
+    s.cluster.logs.set(`turn-${turn.id}`, text("Done."));
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "over_budget",
+      reply: `Done.\n\n${BUDGET_REPLY}`,
+    });
+  });
+
   test("finished_turn_that_crossed_budget_keeps_its_reply", async () => {
     const s = await setup();
     await budget(s.agent.id, 1_500_000);

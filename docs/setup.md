@@ -163,7 +163,7 @@ An agent's owner sets a monthly budget and a tool policy in the agent's settings
 The monthly budget works as follows:
 
 - The server counts an agent's spend from the model requests that the agent's replies and routines make. The month is the calendar month in UTC.
-- An agent at or over its budget answers each message with a note that it has reached its monthly budget. The server stops a reply that is still running. A reply that finished as the agent crossed the budget is kept.
+- An agent at or over its budget answers each message with a note that it has reached its monthly budget. The server stops a reply that is still running, keeps what the agent had written, and adds the budget note after it. A reply that finished as the agent crossed the budget is kept.
 - The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due in that gap is skipped.
 - Only the owner sets the budget. There is no administrator or organization cap on an agent in this version, and the portal has no view of agent spend. The member's own model budget still applies as a second limit.
 - A request to a model that has no price adds nothing to the agent's spend.
