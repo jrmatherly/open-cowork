@@ -113,6 +113,10 @@ const ATTENTION: Record<
     message:
       "Your model key is unavailable. It is restored automatically; ask an administrator if this lasts.",
   },
+  suspended_over_budget: {
+    code: "execution_runtime_unavailable",
+    message: "Paused: this agent reached its monthly budget.",
+  },
 };
 
 const ms = (d: Date | undefined) => (d ? new Date(d).getTime() : null);

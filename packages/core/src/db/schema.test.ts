@@ -667,5 +667,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0018_remote_sessions");
+  expect(latestMigration).toBe("0019_agent_spend");
 });

@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import {
   appliedCount,
   forEachEngine,
   forEachPostgresPair,
+  insert,
   migrationCount,
 } from "../testing/index.js";
 import type { Db } from "./connect.js";
@@ -89,3 +91,61 @@ forEachEngine(
     },
   },
 );
+
+forEachEngine("schema 0019 agent spend", ({ db }) => {
+  test("migration_0019_adds_agent_spend", async () => {
+    expect(latestMigration).toBe("0019_agent_spend");
+    const u = randomUUID();
+    await insert(db, "app.users", { id: u, email: `${u}@x.test`, name: u });
+    const o = `org-${randomUUID()}`;
+    await insert(db, "app.orgs", { id: o, slug: o, name: "Org" });
+    const agent = randomUUID();
+    await insert(db, "app.personal_agents", {
+      id: agent,
+      user_id: u,
+      org_id: o,
+      name: "A",
+      brief: "b",
+    });
+    await insert(db, "app.usage_events", {
+      ts: new Date(),
+      user_id: u,
+      model: "m",
+      provider: "p",
+      agent_id: agent,
+    });
+    const used = await withTx(db, (t) =>
+      sql<{
+        n: number;
+      }>`select count(*)::int as n from app.usage_events where agent_id = ${agent}`.execute(
+        t,
+      ),
+    );
+    expect(used.rows[0]?.n).toBe(1);
+
+    const names = await withTx(db, (t) =>
+      sql<{
+        conname: string;
+      }>`select conname from pg_constraint where conrelid = 'app.automations'::regclass and contype = 'c'`.execute(
+        t,
+      ),
+    );
+    expect(names.rows.map((r) => r.conname)).toContain(
+      "automations_status_check",
+    );
+    const automation = (status: string) => ({
+      user_id: u,
+      org_id: o,
+      name: `a-${randomUUID().slice(0, 8)}`,
+      cron: "0 7 * * *",
+      prompt: "p",
+      model: "m",
+      cronjob_name: `auto-${randomUUID()}`,
+      status,
+    });
+    await insert(db, "app.automations", automation("suspended_over_budget"));
+    await expect(
+      insert(db, "app.automations", automation("bogus")),
+    ).rejects.toThrow(/automations_status_check/);
+  });
+});

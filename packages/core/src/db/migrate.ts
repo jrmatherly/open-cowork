@@ -19,6 +19,7 @@ import * as auditCleanup from "./migrations/0015_audit_cleanup.js";
 import * as automationsMember from "./migrations/0016_automations_member.js";
 import * as personalAgents from "./migrations/0017_personal_agents.js";
 import * as remoteSessions from "./migrations/0018_remote_sessions.js";
+import * as agentSpend from "./migrations/0019_agent_spend.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -55,6 +56,8 @@ export const migrations: readonly Migration[] = [
   ["0017_personal_agents", personalAgents.up],
   // new code: C3 remote sessions.
   ["0018_remote_sessions", remoteSessions.up],
+  // new code: per-agent budgets.
+  ["0019_agent_spend", agentSpend.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

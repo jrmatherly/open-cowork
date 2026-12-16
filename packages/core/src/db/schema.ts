@@ -161,6 +161,8 @@ export type UsageEventsTable = {
   request_id: string | null;
   execution_id: string | null;
   failed: Generated<boolean>;
+  /** Set only when the key's owner owns the agent named in the request's User-Agent. */
+  agent_id: string | null;
 };
 
 export type UsageDailyTable = {
@@ -341,7 +343,8 @@ export type AutomationStatus =
   | "ok"
   | "suspended_no_key"
   | "suspended_access"
-  | "invalid_model";
+  | "invalid_model"
+  | "suspended_over_budget";
 
 export type AutomationsTable = {
   id: Generated<string>;
