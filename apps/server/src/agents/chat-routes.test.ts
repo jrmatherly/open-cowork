@@ -43,7 +43,7 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       call("POST", `${base}/standing-chat`, { clientMessageId, message });
     /** Waits for the background start of the agent's running turn to settle. */
     const settled = (turnId: string) =>
-      // start takes the agent's lock, so a second start runs after the route's one and finds the Job.
+      // Joins the start the route set off, so it has finished when this resolves.
       turns.start(turnId);
     const thread = () => call("GET", `${base}/standing-chat`);
     const turnRows = () =>

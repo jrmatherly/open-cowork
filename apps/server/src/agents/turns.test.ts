@@ -878,6 +878,21 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     ).toBeDefined();
   });
 
+  test("a_start_called_during_the_sends_own_start_joins_it", async () => {
+    const s = await setup();
+    const { turn } = await s.send("c-1");
+    const joined = s.turns.start(turn.id);
+    expect(s.turns.start(turn.id)).toBe(joined);
+    await joined;
+    expect(s.cluster.jobs.has(`turn-${turn.id}`)).toBe(true);
+    const reads = s.cluster.reads;
+    const ops = s.cluster.ops.length;
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(s.cluster.reads).toBe(reads);
+    expect(s.cluster.ops.length).toBe(ops);
+    expect(s.createdJobs()).toHaveLength(1);
+  });
+
   test("pass_with_nothing_running_makes_no_cluster_call", async () => {
     const s = await setup();
     // The first pass after a start sweeps once, for orphans a restart left.

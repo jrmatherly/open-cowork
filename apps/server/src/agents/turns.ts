@@ -126,13 +126,21 @@ export class TurnRunner {
     return { turn, created: true, started };
   }
 
-  /** Under the agent's lock; safe to repeat for one turn. `send` calls it once, `pass` again while the turn has no Job and no token. */
-  async start(turnId: string): Promise<void> {
-    const t = await this.#turn(turnId);
-    if (t?.status !== "running") return;
-    // shortcut: a per-process lock (workspaces/lock.ts), so the one-pod precheck is race-free only within one replica; revisit before adding a second.
-    await withUserLock(`agent-turn:${t.agent_id}`, () => this.#start(turnId));
+  /** Under the agent's lock; safe to repeat for one turn. `send` calls it once, `pass` again while the turn has no Job and no token. A call while one is in flight for the turn joins it. */
+  start(turnId: string): Promise<void> {
+    const inFlight = this.#starting.get(turnId);
+    if (inFlight !== undefined) return inFlight;
+    const run = (async () => {
+      const t = await this.#turn(turnId);
+      if (t?.status !== "running") return;
+      // shortcut: a per-process lock (workspaces/lock.ts), so the one-pod precheck is race-free only within one replica; revisit before adding a second.
+      await withUserLock(`agent-turn:${t.agent_id}`, () => this.#start(turnId));
+    })().finally(() => this.#starting.delete(turnId));
+    this.#starting.set(turnId, run);
+    return run;
   }
+
+  #starting = new Map<string, Promise<void>>();
 
   async #start(turnId: string): Promise<void> {
     const { db, config, keys, log } = this.deps;
