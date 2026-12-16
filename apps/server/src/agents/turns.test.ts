@@ -1135,6 +1135,22 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.createdJobs()).toEqual([`createJob turn-${a.turn.id}`]);
   });
 
+  test("finished_turn_that_crossed_budget_keeps_its_reply", async () => {
+    const s = await setup();
+    await budget(s.agent.id, 1_500_000);
+    const { turn, started } = await s.send();
+    await started;
+    await spend(s.agent.id, "2");
+    conditionOn(s.cluster.jobs.get(`turn-${turn.id}`), "Complete");
+    s.cluster.logs.set(`turn-${turn.id}`, text("Done."));
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "succeeded",
+      error: null,
+      reply: "Done.",
+    });
+  });
+
   test("no_budget_never_refuses", async () => {
     const s = await setup();
     await spend(s.agent.id, "1000");

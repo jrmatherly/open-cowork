@@ -355,13 +355,6 @@ export class TurnRunner {
   async #read(t: TurnRow, job: V1Job | undefined): Promise<boolean> {
     const { db, fileRequests } = this.deps;
     const agent = await agentById(db, t.agent_id);
-    // B3: a budget lowered, or spend that grew, while the turn runs stops it here.
-    if (agent !== undefined && (await this.#overBudget(agent)))
-      return this.#end(
-        t.id,
-        { error: "over_budget", reply: REFUSALS.over_budget },
-        true,
-      );
     const age = this.deps.now() - new Date(t.created_at).getTime();
     if (job === undefined) {
       if (age > GRACE_MS)
@@ -412,10 +405,18 @@ export class TurnRunner {
         this.deps.log(`error: agents requests ${t.id} ${errName(e)}`);
       }
     const view = runView(job);
-    if (view.status === "running")
-      return age > OVERDUE_MS
-        ? this.#end(t.id, { error: "deadline_exceeded" }, true)
-        : false;
+    if (view.status === "running") {
+      if (age > OVERDUE_MS)
+        return this.#end(t.id, { error: "deadline_exceeded" }, true);
+      // B3: only a turn still working is stopped; the turn whose spend crossed the budget keeps its finished reply.
+      if (agent !== undefined && (await this.#overBudget(agent)))
+        return this.#end(
+          t.id,
+          { error: "over_budget", reply: REFUSALS.over_budget },
+          true,
+        );
+      return false;
+    }
     const failed = view.status !== "succeeded" || out.error !== null;
     return this.#end(
       t.id,
