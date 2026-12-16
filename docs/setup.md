@@ -180,6 +180,8 @@ These limits are known and not fixed:
 - An MCP session that is already open keeps a blocked tool in its tool list until the client reconnects. vMCP refuses a call to that tool at once.
 - vMCP refuses a blocked call with HTTP 403, not with a tool error.
 - A dry run on the **MCP Grants** page does not show an agent's blocks.
+- A budget never stops an agent that uses only models with no price, because their requests add nothing to its spend.
+- Blocking a whole connector also hides some tools of another connector from the agent: those whose connector name starts with the blocked name followed by `_`. vMCP still allows calls to those tools. This only narrows what the agent sees.
 
 Deleting an agent in the desktop keeps its volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
 
