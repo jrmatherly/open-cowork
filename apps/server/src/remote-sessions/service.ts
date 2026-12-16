@@ -1,0 +1,533 @@
+import type {
+  RemoteSessionReadResult as ReadResult,
+  RemoteSessionAnswerInput as RemoteSessionAnswer,
+} from "@open-cowork/contract";
+import { auditedWrite } from "../admin/audit-write.js";
+import type { ServerDeps } from "../deps.js";
+import { withUserLock } from "../workspaces/lock.js";
+import { type WorkspaceService, workspaceRow } from "../workspaces/service.js";
+import {
+  type Engine,
+  EngineError,
+  engineFor,
+  newMessageId,
+  newSessionId,
+} from "./engine.js";
+import {
+  type EnginePending,
+  formAnswer,
+  pendingOf,
+  type RemoteSessionRow,
+  readResult,
+  summaryOf,
+} from "./view.js";
+
+export type ActionResult<T> =
+  | T
+  | { error: string; message?: string; retryable?: boolean };
+type Refusal = Exclude<ActionResult<never>, never>;
+
+export type RemoteSessionDeps = Omit<ServerDeps, "workspaces"> & {
+  workspaces: Pick<WorkspaceService, "ensure" | "status">;
+};
+
+const OPEN_MAX = 5;
+const OPEN = ["starting", "running", "waiting"] as const;
+const PENDING_MAX = 5;
+
+const SESSION_LIMIT: Refusal = {
+  error: "session_limit",
+  message: `You already have ${OPEN_MAX} cloud tasks running. Stop one or wait for one to finish.`,
+};
+const SESSION_STARTING: Refusal = {
+  error: "session_starting",
+  message: "Your cloud computer is still starting. Try again in a moment.",
+  retryable: true,
+};
+const REQUEST_FAILED: Refusal = {
+  error: "request_failed",
+  message:
+    "Your cloud computer couldn't take the message. Try again in a moment.",
+  retryable: true,
+};
+const UNKNOWN: Refusal = {
+  error: "unknown_session",
+  message: "No such cloud task.",
+};
+const STALE: Refusal = {
+  error: "stale_request",
+  message: "That request is no longer waiting for an answer.",
+};
+const ASLEEP: Refusal = {
+  error: "workspace_asleep",
+  message: "Your cloud computer is asleep. Send a message to wake it.",
+  retryable: false,
+};
+const STARTING: Refusal = {
+  error: "workspace_starting",
+  message: "Your cloud computer is starting. Try again in a moment.",
+  retryable: true,
+};
+const ANSWER_REFUSED = {
+  answer_unsupported: "This question can't be answered from here.",
+  invalid_answer: "That answer doesn't match the question.",
+};
+const FULL_MESSAGE =
+  "All cloud computers are busy right now. Try again in a few minutes.";
+const REVOKED_MESSAGE = "Your access has ended.";
+
+const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
+const rowLock = (id: string) => `remote-session:${id}`;
+/** S9: the workspace was purged or recreated under the session. */
+const isGone = (e: unknown) =>
+  e instanceof EngineError &&
+  e.status === 404 &&
+  (e.code === "session_unavailable" || e.code === "session_not_found");
+const isTerminal = (r: RemoteSessionRow) =>
+  r.state === "error" &&
+  (r.error_code === "unknown_session" || r.error_code === "revoked");
+const cut = (s: string, n: number) => [...s].slice(0, n).join("");
+
+/** C3's actions on a member's remote sessions; the row is the only state (S10). */
+export class RemoteSessions {
+  readonly #ensuring = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly deps: RemoteSessionDeps,
+    private readonly opts: { timeoutMs?: number } = {},
+  ) {}
+
+  async create(
+    userId: string,
+    input: { prompt: string; title?: string },
+  ): Promise<ActionResult<RemoteSessionRow>> {
+    const title = cut(
+      input.title?.trim() || input.prompt.split("\n")[0]?.trim() || "Task",
+      120,
+    );
+    const made = await withUserLock(
+      `remote-session-create:${userId}`,
+      async () => {
+        const { n } = await this.deps.db.kysely
+          .selectFrom("app.remote_sessions")
+          .select((eb) => eb.fn.countAll<number>().as("n"))
+          .where("user_id", "=", userId)
+          .where("state", "in", OPEN)
+          .executeTakeFirstOrThrow();
+        if (Number(n) >= OPEN_MAX) return SESSION_LIMIT;
+        const id = newSessionId();
+        const now = this.#now();
+        return auditedWrite(
+          this.deps,
+          {
+            actorSub: userId,
+            actorKind: "user",
+            action: "remote_session.create",
+            targetType: "remote_session",
+            targetId: id,
+            after: { title },
+          },
+          async (trx) =>
+            (await trx
+              .insertInto("app.remote_sessions")
+              .values({
+                id,
+                user_id: userId,
+                title,
+                state: "starting",
+                queued_text: input.prompt,
+                queued_message_id: newMessageId(),
+                queued_at: now,
+                created_at: now,
+                updated_at: now,
+              })
+              .returningAll()
+              .executeTakeFirstOrThrow()) as RemoteSessionRow,
+        );
+      },
+    );
+    if (!("error" in made)) this.#wake(userId);
+    return made;
+  }
+
+  async owned(userId: string, id: string): Promise<RemoteSessionRow | null> {
+    const r = await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .selectAll()
+      .where("id", "=", id)
+      .where("user_id", "=", userId)
+      .executeTakeFirst();
+    return (r as RemoteSessionRow | undefined) ?? null;
+  }
+
+  async list(userId: string, limit: number): Promise<RemoteSessionRow[]> {
+    return (await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .selectAll()
+      .where("user_id", "=", userId)
+      .orderBy("created_at", "desc")
+      .limit(limit)
+      .execute()) as RemoteSessionRow[];
+  }
+
+  async send(
+    row: RemoteSessionRow,
+    prompt: string,
+    messageId: string,
+  ): Promise<ActionResult<{ messageId: string; alreadyPresent: boolean }>> {
+    const early = sendRefusal(row, messageId);
+    if (early !== undefined) return early;
+    return withUserLock(rowLock(row.id), async () => {
+      const cur = await this.owned(row.user_id, row.id);
+      if (cur === null) return UNKNOWN;
+      const refused = sendRefusal(cur, messageId);
+      if (refused !== undefined) return refused;
+      const now = this.#now();
+      const queued = (await this.deps.db.kysely
+        .updateTable("app.remote_sessions")
+        .set((eb) => ({
+          state: "starting",
+          queued_text: prompt,
+          queued_message_id: messageId,
+          queued_at: now,
+          error_code: null,
+          error_message: null,
+          version: eb("version", "+", 1),
+          updated_at: now,
+        }))
+        .where("id", "=", cur.id)
+        .where("queued_text", "is", null)
+        .returningAll()
+        .executeTakeFirst()) as RemoteSessionRow | undefined;
+      if (queued === undefined) return SESSION_STARTING;
+      if ((await this.deps.workspaces.status(cur.user_id)) !== "ready") {
+        this.#wake(cur.user_id);
+        return { messageId, alreadyPresent: false };
+      }
+      const failed = await this.#deliverLocked(queued);
+      return failed ?? { messageId, alreadyPresent: false };
+    });
+  }
+
+  async stop(
+    row: RemoteSessionRow,
+  ): Promise<ActionResult<{ stopped: true; reason: null }>> {
+    const done = { stopped: true as const, reason: null };
+    return withUserLock(rowLock(row.id), async () => {
+      const cur = await this.owned(row.user_id, row.id);
+      if (cur === null) return UNKNOWN;
+      // F13: an ended row stays as it is, so unknown_session and revoked stay terminal.
+      if (!isOpen(cur)) return done;
+      // A sleeping pod is not woken: its turn already ended with it.
+      if (
+        cur.engine_created &&
+        (await this.deps.workspaces.status(cur.user_id)) === "ready"
+      ) {
+        const failed = await this.#engineCall(cur, (e) => e.interrupt(cur.id));
+        if (failed !== undefined) return failed;
+      }
+      await this.#toError(cur, "interrupted", "Stopped.", OPEN);
+      return done;
+    });
+  }
+
+  async answer(
+    row: RemoteSessionRow,
+    a: RemoteSessionAnswer,
+  ): Promise<ActionResult<{ requestId: string; alreadyAnswered: boolean }>> {
+    return withUserLock(rowLock(row.id), async () => {
+      const cur = await this.owned(row.user_id, row.id);
+      if (cur === null || isTerminal(cur)) return UNKNOWN;
+      if (!cur.engine_created) return STALE;
+      const ws = await this.deps.workspaces.status(cur.user_id);
+      if (ws !== "ready") return ws === "starting" ? REQUEST_FAILED : STALE;
+      let result: ActionResult<{
+        requestId: string;
+        alreadyAnswered: boolean;
+      }> = STALE;
+      const failed = await this.#engineCall(cur, async (e) => {
+        const p =
+          cur.pending?.find((x) => x.id === a.requestId) ??
+          (await podPending(e, cur.id)).find((x) => x.id === a.requestId);
+        if (p === undefined) return;
+        const reply = await replyTo(e, cur.id, p, a);
+        if (typeof reply !== "boolean") {
+          result = reply;
+          return;
+        }
+        const pending = await podPending(e, cur.id);
+        const now = this.#now();
+        await this.deps.db.kysely
+          .updateTable("app.remote_sessions")
+          .set((eb) => ({
+            state: "running",
+            error_code: null,
+            error_message: null,
+            waiting_for: null,
+            pending: pending.length === 0 ? null : JSON.stringify(pending),
+            // A request still pending starts its own 30-minute clock (S13).
+            waiting_since: pending.length === 0 ? null : now,
+            version: eb("version", "+", 1),
+            updated_at: now,
+          }))
+          .where("id", "=", cur.id)
+          .where("state", "=", cur.state)
+          .execute();
+        result = { requestId: a.requestId, alreadyAnswered: reply };
+      });
+      return failed ?? result;
+    });
+  }
+
+  async read(
+    row: RemoteSessionRow,
+    limit: number,
+  ): Promise<ActionResult<ReadResult>> {
+    const n = Math.min(limit, 100);
+    // Nothing to read until the first delivery creates the engine session.
+    if (!row.engine_created) return readResult(row, [], n);
+    const ws = await this.deps.workspaces.status(row.user_id);
+    if (ws === "starting") return STARTING;
+    if (ws !== "ready") return ASLEEP;
+    let out: ReadResult | undefined;
+    const failed = await this.#engineCall(row, async (e) => {
+      const msgs = await e.messages(row.id, 200);
+      out = readResult(row, msgs, n);
+      const count = summaryOf(msgs).messageCount;
+      if (count !== row.message_count)
+        await this.deps.db.kysely
+          .updateTable("app.remote_sessions")
+          .set((eb) => ({
+            message_count: count,
+            version: eb("version", "+", 1),
+            updated_at: this.#now(),
+          }))
+          .where("id", "=", row.id)
+          .execute();
+    });
+    return failed ?? (out as ReadResult);
+  }
+
+  /** S11: every open session ends `revoked`; no pod call (P7 removes the pod first). */
+  async endOnAccessEnd(userId: string): Promise<void> {
+    await this.deps.db.kysely
+      .updateTable("app.remote_sessions")
+      .set((eb) => ({
+        ...this.#errorSet("revoked", REVOKED_MESSAGE),
+        version: eb("version", "+", 1),
+      }))
+      .where("user_id", "=", userId)
+      .where("state", "in", OPEN)
+      .execute();
+  }
+
+  /**
+   * S14: the only code that creates the engine session or sends a prompt; the caller holds
+   * the row's lock and the row's queue is set. Undefined when delivered.
+   */
+  async #deliverLocked(row: RemoteSessionRow): Promise<Refusal | undefined> {
+    const { db } = this.deps;
+    const failed = await this.#engineCall(row, async (e) => {
+      if (!row.engine_created) {
+        await e.createSession(row.id, row.title);
+        await db.kysely
+          .updateTable("app.remote_sessions")
+          .set({ engine_created: true })
+          .where("id", "=", row.id)
+          .where("engine_created", "=", false)
+          .execute();
+      }
+      await e.prompt(
+        row.id,
+        row.queued_text as string,
+        row.queued_message_id as string,
+      );
+    });
+    if (failed !== undefined) return failed;
+    const now = this.#now();
+    await db.kysely
+      .updateTable("app.remote_sessions")
+      .set((eb) => ({
+        state: "running",
+        last_message_id: row.queued_message_id,
+        delivered_at: now,
+        queued_text: null,
+        queued_message_id: null,
+        queued_at: null,
+        error_code: null,
+        error_message: null,
+        waiting_for: null,
+        pending: null,
+        waiting_since: null,
+        version: eb("version", "+", 1),
+        updated_at: now,
+      }))
+      .where("id", "=", row.id)
+      .where("queued_message_id", "=", row.queued_message_id)
+      .execute();
+    // S18: delivery is work, so neither the reaper nor an eviction takes the pod before the engine reports busy.
+    await db.kysely
+      .updateTable("app.workspaces")
+      .set({ last_active_at: now })
+      .where("user_id", "=", row.user_id)
+      .execute();
+    return undefined;
+  }
+
+  /**
+   * Runs `fn` on the member's engine. An S9 404 ends the row `unknown_session`; any other
+   * engine or pod failure is `request_failed` (T4-c1), never a 500.
+   */
+  async #engineCall(
+    row: RemoteSessionRow,
+    fn: (e: Engine) => Promise<unknown>,
+  ): Promise<Refusal | undefined> {
+    try {
+      await fn(await this.#engine(row.user_id));
+      return undefined;
+    } catch (e) {
+      if (isGone(e)) {
+        await this.#toError(row, "unknown_session", UNKNOWN.message as string);
+        return UNKNOWN;
+      }
+      if (e instanceof EngineError) return REQUEST_FAILED;
+      throw e;
+    }
+  }
+
+  async #engine(userId: string): Promise<Engine> {
+    const ws = await workspaceRow(this.deps.db, userId);
+    if (ws === undefined) throw new EngineError(503, "workspace_unavailable");
+    return engineFor(this.deps, userId, ws.slug, {
+      timeoutMs: this.opts.timeoutMs,
+    });
+  }
+
+  /** S15: one detached `ensure` per member; its result moves the rows, and it never rejects. */
+  #wake(userId: string): void {
+    if (this.#ensuring.has(userId)) return;
+    // From a then, so even a synchronous throw settles after the map holds `run`.
+    const run = Promise.resolve().then(async () => {
+      try {
+        const { state } = await this.deps.workspaces.ensure(userId);
+        if (state === "revoked") await this.endOnAccessEnd(userId);
+        if (state === "full")
+          await this.deps.db.kysely
+            .updateTable("app.remote_sessions")
+            .set((eb) => ({
+              ...this.#errorSet("workspace_full", FULL_MESSAGE),
+              version: eb("version", "+", 1),
+            }))
+            .where("user_id", "=", userId)
+            .where("queued_text", "is not", null)
+            .execute();
+      } catch (e) {
+        // The row is left to S7's deadline.
+        this.deps.log(`remote-sessions: ensure ${errName(e)}`);
+      } finally {
+        this.#ensuring.delete(userId);
+      }
+    });
+    this.#ensuring.set(userId, run);
+  }
+
+  /** Moves the row to `error` from one of `from` (any state but a terminal one when omitted). */
+  async #toError(
+    row: RemoteSessionRow,
+    code: string,
+    message: string,
+    from?: readonly RemoteSessionRow["state"][],
+  ): Promise<void> {
+    let q = this.deps.db.kysely
+      .updateTable("app.remote_sessions")
+      .set((eb) => ({
+        ...this.#errorSet(code, message),
+        version: eb("version", "+", 1),
+      }))
+      .where("id", "=", row.id);
+    q =
+      from === undefined
+        ? q.where((eb) =>
+            eb.or([
+              eb("state", "!=", "error"),
+              eb("error_code", "not in", ["unknown_session", "revoked"]),
+            ]),
+          )
+        : q.where("state", "in", from);
+    await q.execute();
+  }
+
+  /** F5: every move to `error` clears the queue, or send would answer session_starting for good. */
+  #errorSet(code: string, message: string) {
+    return {
+      state: "error" as const,
+      error_code: code,
+      error_message: message,
+      queued_text: null,
+      queued_message_id: null,
+      queued_at: null,
+      updated_at: this.#now(),
+    };
+  }
+
+  #now(): Date {
+    return new Date(this.deps.now());
+  }
+}
+
+const isOpen = (r: RemoteSessionRow) =>
+  (OPEN as readonly string[]).includes(r.state) || r.queued_text !== null;
+
+function sendRefusal(
+  r: RemoteSessionRow,
+  messageId: string,
+): ActionResult<{ messageId: string; alreadyPresent: true }> | undefined {
+  if (messageId === r.last_message_id || messageId === r.queued_message_id)
+    return { messageId, alreadyPresent: true };
+  if (isTerminal(r)) return UNKNOWN;
+  // Safe without the lock: only deliverLocked's last write and a move to error clear the queue.
+  if (r.queued_text !== null) return SESSION_STARTING;
+  return undefined;
+}
+
+async function podPending(e: Engine, sid: string): Promise<EnginePending[]> {
+  const [perms, forms] = await Promise.all([e.permissions(sid), e.forms(sid)]);
+  return [...perms, ...forms].map(pendingOf).slice(0, PENDING_MAX);
+}
+
+/** True when the request was already answered; a refusal when the answer can't be sent. */
+async function replyTo(
+  e: Engine,
+  sid: string,
+  p: EnginePending,
+  a: RemoteSessionAnswer,
+): Promise<boolean | Refusal> {
+  if (p.kind === "permission") {
+    if (a.kind === "question")
+      return {
+        error: "invalid_answer",
+        message: ANSWER_REFUSED.invalid_answer,
+      };
+    const decision = a.kind === "dismiss" ? "reject" : a.decision;
+    try {
+      await e.replyPermission(sid, p.id, decision);
+      return false;
+    } catch (err) {
+      // Measured: the engine answers 404 for a permission already replied to.
+      if (
+        err instanceof EngineError &&
+        err.status === 404 &&
+        err.code === "PermissionNotFoundError"
+      )
+        return true;
+      throw err;
+    }
+  }
+  if (a.kind === "permission")
+    return { error: "invalid_answer", message: ANSWER_REFUSED.invalid_answer };
+  if (a.kind === "dismiss")
+    return (await e.rejectForm(sid, p.id)) === "settled";
+  const f = formAnswer(p, a.answers);
+  if (!f.ok) return { error: f.code, message: ANSWER_REFUSED[f.code] };
+  return (await e.replyForm(sid, p.id, f.answer)) === "settled";
+}
