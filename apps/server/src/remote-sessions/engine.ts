@@ -49,7 +49,7 @@ const jobList = z.array(
     id: z.string(),
     kind: z.string(),
     childSessionID: z.string().optional(),
-    time: z.object({ started: z.number() }).optional(),
+    time: z.object({ started: z.number().optional() }).optional(),
   }),
 );
 /** FR-I3: a pod-supplied helper id goes into URLs and the row's jsonb. */
@@ -306,7 +306,7 @@ export async function engineFor(
           .filter((j) => HELPER_ID.test(j.childSessionID ?? ""))
           .map(
             ({ time, ...j }): EngineJob =>
-              time === undefined ? j : { ...j, started: time.started },
+              time?.started === undefined ? j : { ...j, started: time.started },
           )
           // Engine order is unmeasured: earlier turns' dead jobs must not crowd this turn's out.
           .sort((a, b) => (b.started ?? -1) - (a.started ?? -1))

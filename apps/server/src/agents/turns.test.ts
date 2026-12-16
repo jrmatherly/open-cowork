@@ -1176,6 +1176,24 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     });
   });
 
+  test("over_budget_stop_with_an_empty_log_keeps_the_stored_text", async () => {
+    const s = await setup();
+    await budget(s.agent.id, 1_500_000);
+    const { turn, started } = await s.send();
+    await started;
+    s.cluster.logs.set(`turn-${turn.id}`, text("Partial"));
+    await s.turns.pass();
+    expect((await s.row(turn.id)).reply).toBe("Partial");
+    // The pod is gone: its log reads empty, so only the stored progress is left.
+    s.cluster.logs.set(`turn-${turn.id}`, "");
+    await spend(s.agent.id, "2");
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      error: "over_budget",
+      reply: `Partial\n\n${BUDGET_REPLY}`,
+    });
+  });
+
   test("finished_turn_that_crossed_budget_keeps_its_reply", async () => {
     const s = await setup();
     await budget(s.agent.id, 1_500_000);

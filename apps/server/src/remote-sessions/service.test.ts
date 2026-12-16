@@ -1265,6 +1265,8 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toMatchObject({
       state: "error",
       error_code: "request_expired",
+      error_message:
+        "Your cloud computer restarted, so the request was dropped.",
     });
   });
 

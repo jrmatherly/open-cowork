@@ -207,6 +207,22 @@ forEachServerEngine("engine client", ({ db, config }) => {
     ]);
   });
 
+  test("a_job_time_without_started_reads_as_no_start", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).jobs.set(SID, [
+      {
+        id: "job_1",
+        kind: "subagent",
+        childSessionID: "ses_c1",
+        time: {} as { started: number },
+      },
+    ]);
+    expect(await e.runningJobs(SID)).toEqual([
+      { id: "job_1", kind: "subagent", childSessionID: "ses_c1" },
+    ]);
+  });
+
   test("running_jobs_list_the_newest_first", async () => {
     const e = await engine();
     await e.createSession(SID, "t");
