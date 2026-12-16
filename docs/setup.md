@@ -156,10 +156,30 @@ Personal agents are on whenever automations are. The desktop shows its Agents se
 - Agents use the default model set in Org config. With none set, or one the organization does not offer, an agent says so in its reply.
 - Images in the chat, agent memory, sharing an agent, duplicating an agent, and the agent's own computer are not available.
 
-In two places the desktop shows something other than what the server does:
+An agent's owner sets a monthly budget and a tool policy in the agent's settings in the desktop. The server enforces both.
 
-- The desktop offers a monthly budget per agent. The server refuses one, and the member's own model budget covers their agents.
-- The agent's tools panel lists no connectors. An agent's replies still get the same tools as the member's automations.
+The monthly budget works as follows:
+
+- The server counts an agent's spend from the model requests that the agent's replies and routines make. The month is the calendar month in UTC.
+- An agent at or over its budget answers each message with a note that it has reached its monthly budget. The server stops a reply that is still running. A reply that finished as the agent crossed the budget is kept.
+- The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due in that gap is skipped.
+- Only the owner sets the budget. There is no administrator or organization cap on an agent in this version, and the portal has no view of agent spend. The member's own model budget still applies as a second limit.
+- A request to a model that has no price adds nothing to the agent's spend.
+
+The tool policy works as follows:
+
+- The agent's tools panel lists the connectors the agent can reach, with their tools. The owner blocks one tool or a whole connector there. "Ask" acts as a block. "Allow" does not give an agent a tool that automations cannot use.
+- A change applies to the agent's next tool call. vMCP does not restart.
+- After you upgrade to the first release that has tool policy, publish once on the **MCP Grants** page of the admin portal. Until that publish, the server stores tool blocks and vMCP does not enforce them.
+- Publish again after you add an MCP backend. An owner cannot block a backend as a whole when it was added after the last publish. Its tools can still be blocked one by one.
+- A `Never:` line in the agent's job description blocks a whole connector when the first word of an entry is that connector's name.
+
+These limits are known and not fixed:
+
+- A program that the agent runs inside its job can read the job's model key and call the model without the agent's tag. That spend counts toward the member's own model budget, not toward the agent's budget.
+- An MCP session that is already open keeps a blocked tool in its tool list until the client reconnects. vMCP refuses a call to that tool at once.
+- vMCP refuses a blocked call with HTTP 403, not with a tool error.
+- A dry run on the **MCP Grants** page does not show an agent's blocks.
 
 Deleting an agent in the desktop keeps its volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
 
