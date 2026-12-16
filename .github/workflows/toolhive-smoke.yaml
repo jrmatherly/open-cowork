@@ -16,6 +16,9 @@ on:
       - apps/server/src/mcp/cedar/**
       - apps/server/src/mcp/policy/**
       - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/src/mcp/session.ts
+      - apps/server/src/mcp/skill-canary.ts
+      - apps/server/src/mcp/tokens.ts
       - apps/server/test/toolhive-smoke/**
       - .github/workflows/toolhive-smoke.yaml
   push:
@@ -24,6 +27,9 @@ on:
       - apps/server/src/mcp/cedar/**
       - apps/server/src/mcp/policy/**
       - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/src/mcp/session.ts
+      - apps/server/src/mcp/skill-canary.ts
+      - apps/server/src/mcp/tokens.ts
       - apps/server/test/toolhive-smoke/**
       - .github/workflows/toolhive-smoke.yaml
 
