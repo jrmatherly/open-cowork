@@ -3,6 +3,7 @@ import type {
   RemoteSessionReadResult as ReadResult,
   RemoteSessionAnswerInput as RemoteSessionAnswer,
 } from "@open-cowork/contract";
+import { appendAudit, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
 import type { ServerDeps } from "../deps.js";
 import { startPassLoop } from "../pass-loop.js";
@@ -95,6 +96,7 @@ const MIN = 60_000;
 const QUEUE_DEADLINE = 5 * MIN; // S7
 const REQUEST_DEADLINE = 30 * MIN; // S13
 const LIVENESS = 2 * MIN; // S16
+const CLOCK_SKEW = 5_000; // FR-I1: the pod's clock against ours
 
 /** One member's pod within a pass: one engine and one `active()`, resolved on first use. */
 type PassCtx = {
@@ -299,7 +301,8 @@ export class RemoteSessions {
         await this.deps.db.kysely
           .updateTable("app.remote_sessions")
           .set((eb) => ({
-            state: "running",
+            // A queued prompt is still to be delivered.
+            state: cur.queued_text === null ? "running" : "starting",
             error_code: null,
             error_message: null,
             waiting_for: null,
@@ -585,28 +588,30 @@ export class RemoteSessions {
         else if (err.code === "timeout" || err.code === "pod_unreachable")
           ctx.down = true;
       }
-    await auditedWrite(
-      this.deps,
-      {
+    // Audited only when the row was still open: access may have ended it meanwhile.
+    const line = await withTx(this.deps.db, async (trx) => {
+      const r = await trx
+        .updateTable("app.remote_sessions")
+        .set((eb) => ({
+          ...this.#errorSet("request_expired", EXPIRED_MESSAGE),
+          observed_at: this.#now(),
+          version: eb("version", "+", 1),
+        }))
+        .where("id", "=", cur.id)
+        .where("state", "in", OPEN)
+        .executeTakeFirst();
+      if (r.numUpdatedRows === 0n) return null;
+      return appendAudit(trx, {
         actorSub: null,
         actorKind: "system",
         action: "remote_session.request_expired",
         targetType: "remote_session",
         targetId: cur.id,
         after: { userId: cur.user_id, requests: pending.map((p) => p.id) },
-      },
-      (trx) =>
-        trx
-          .updateTable("app.remote_sessions")
-          .set((eb) => ({
-            ...this.#errorSet("request_expired", EXPIRED_MESSAGE),
-            observed_at: this.#now(),
-            version: eb("version", "+", 1),
-          }))
-          .where("id", "=", cur.id)
-          .where("state", "in", OPEN)
-          .execute(),
-    );
+        result: "ok",
+      });
+    });
+    if (line !== null) this.deps.log(line);
   }
 
   /**
@@ -797,8 +802,9 @@ function sendRefusal(
 }
 
 /**
- * S16 on a newest-first page: the idle message newer than the row's last prompt, "lost"
- * when that prompt is on neither page, undefined while its turn has not ended.
+ * S16 on a newest-first page: the idle message newer than the row's last prompt, undefined
+ * while its turn has not ended. When the prompt is on neither page (a long turn), an idle
+ * message from after the delivery ends it (FR-I1); "lost" when there is none.
  */
 async function turnEnd(
   e: Engine,
@@ -813,7 +819,16 @@ async function turnEnd(
     msgs = await e.messages(row.id, 100);
     i = find(msgs);
   }
-  if (i < 0) return "lost";
+  if (i < 0) {
+    const since = (row.delivered_at?.getTime() ?? Infinity) - CLOCK_SKEW;
+    const late = msgs.find(
+      (m) =>
+        m?.type === "idle" &&
+        typeof m.time?.created === "number" &&
+        m.time.created >= since,
+    );
+    return late?.type === "idle" ? late : "lost";
+  }
   const idle = msgs.slice(0, i).find((m) => m?.type === "idle");
   return idle?.type === "idle" ? idle : undefined;
 }

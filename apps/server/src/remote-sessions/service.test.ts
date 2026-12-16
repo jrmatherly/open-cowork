@@ -27,6 +27,8 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
   let bodies: string[];
   /** When set, a session create waits for it. */
   let createGate: Promise<void> | undefined;
+  /** When set, runs before the fake pod answers. */
+  let onFetch: ((method: string, path: string) => Promise<void>) | undefined;
   let svc: RemoteSessions;
 
   const pod = () => fake.pod(SLUG);
@@ -63,6 +65,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     logs = [];
     bodies = [];
     createGate = undefined;
+    onFetch = undefined;
     const cfg = { ...config, workspaces: testWorkspacesConfig };
     await db.kysely.deleteFrom("app.remote_sessions").execute();
     await db.kysely.deleteFrom("app.workspaces").execute();
@@ -80,6 +83,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       bodies.push(`${method} ${url.pathname} ${init?.body ?? ""}`);
       if (method === "POST" && url.pathname.endsWith("/api/session"))
         await createGate;
+      await onFetch?.(method, url.pathname);
       return fake.fetch(input, init);
     }) as typeof fetch;
     svc = new RemoteSessions(
@@ -162,6 +166,26 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(ws.calls).toContain(`ensure ${U1}`);
     expect((await row(r.id)).state).toBe("starting");
     release();
+    // The detached ensure settles inside this test, not in the next one.
+    await vi.waitFor(async () => expect((await row(r.id)).state).toBe("error"));
+  });
+
+  test("two_creates_start_one_ensure", async () => {
+    const release = ws.holdEnsure();
+    ws.set(U1, "full");
+    const [a, b] = (await Promise.all([
+      svc.create(U1, { prompt: "a" }),
+      svc.create(U1, { prompt: "b" }),
+    ])) as RemoteSessionRow[];
+    expect(ws.calls.filter((c) => c.startsWith("ensure"))).toEqual([
+      `ensure ${U1}`,
+    ]);
+    release();
+    // One ensure's result moves both queued rows.
+    for (const r of [a, b] as RemoteSessionRow[])
+      await vi.waitFor(async () =>
+        expect((await row(r.id)).error_code).toBe("workspace_full"),
+      );
   });
 
   test("a_full_cluster_moves_the_row_to_error_when_ensure_settles", async () => {
@@ -312,6 +336,21 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
+  test("a_stop_whose_interrupt_fails_is_request_failed_and_leaves_the_row", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "running" });
+    pod().active.add(r.id);
+    pod().answer = (method, path) =>
+      method === "POST" && path.endsWith("/interrupt")
+        ? new Response("{}", { status: 502 })
+        : undefined;
+    expect(await svc.stop(r)).toMatchObject({
+      error: "request_failed",
+      retryable: true,
+    });
+    expect(await row(r.id)).toEqual(r);
+  });
+
   test("stop_before_the_engine_session_exists_makes_no_engine_call", async () => {
     ws.set(U1, "ready");
     const r = (await svc.create(U1, { prompt: "p" })) as RemoteSessionRow;
@@ -443,6 +482,41 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(fake.calls).toContain(
       `DELETE /workspace/wrk_${SLUG}/opencode2/api/session/${r.id}/form/frm_1`,
     );
+  });
+
+  test("dismiss_on_a_permission_rejects_it", async () => {
+    const r = await waitingOn("permission");
+    expect(
+      await svc.answer(r, { kind: "dismiss", requestId: "per_1" }),
+    ).toEqual({ requestId: "per_1", alreadyAnswered: false });
+    expect(bodies).toContain(
+      `POST /workspace/wrk_${SLUG}/opencode2/api/session/${r.id}/permission/per_1/reply {"decision":"reject"}`,
+    );
+  });
+
+  test("an_answer_keeps_starting_while_a_prompt_is_queued", async () => {
+    ws.set(U1, "ready");
+    const r = await open({
+      state: "waiting",
+      waiting_for: "permission",
+      pending: [{ kind: "permission", id: "per_1", title: "bash", detail: "" }],
+      queued_text: "next",
+      queued_message_id: newMessageId(),
+      queued_at: new Date(clock.now()),
+    });
+    pod().permissions.set(r.id, [perm]);
+    expect(
+      await svc.answer(r, {
+        kind: "permission",
+        requestId: "per_1",
+        decision: "once",
+      }),
+    ).toEqual({ requestId: "per_1", alreadyAnswered: false });
+    expect(await row(r.id)).toMatchObject({
+      state: "starting",
+      queued_text: "next",
+      waiting_for: null,
+    });
   });
 
   test("answer_a_settled_form_is_already_answered", async () => {
@@ -811,6 +885,23 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
+  test("a_turn_longer_than_the_page_ends_on_its_idle_message", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    clock.advance(20 * MIN);
+    const steps = Array.from({ length: 101 }, (_, i) => said(`msg_s${i}`, "…"));
+    pod()
+      .messages.get(r.id)
+      ?.push(...steps, {
+        type: "idle",
+        id: "msg_end",
+        time: { created: clock.now() },
+      });
+    await svc.pass();
+    expect(fake.calls.some((c) => c.endsWith("limit=100"))).toBe(true);
+    expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
+  });
+
   test("pass_bumps_version_only_on_visible_change", async () => {
     ws.set(U1, "ready");
     const r = await delivered();
@@ -986,6 +1077,24 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(fake.calls.some((c) => c.startsWith("DELETE"))).toBe(true);
     expect(logs).toContain(`remote-sessions: interrupt ${r.id} 502`);
     await expiredWithAudit(r.id);
+  });
+
+  test("an_expiry_that_finds_the_row_ended_writes_no_audit", async () => {
+    const r = await dueBoth(() => undefined);
+    // Access ends while the expiry interrupts the turn.
+    onFetch = async (method, path) => {
+      if (method === "POST" && path.endsWith("/interrupt"))
+        await svc.endOnAccessEnd(U1);
+    };
+    await svc.pass();
+    expect((await row(r.id)).error_code).toBe("revoked");
+    const audit = await db.kysely
+      .selectFrom("app.audit_log")
+      .select("action")
+      .where("target_id", "=", r.id)
+      .where("action", "=", "remote_session.request_expired")
+      .execute();
+    expect(audit).toEqual([]);
   });
 
   test("a_partly_answered_request_list_keeps_its_clock", async () => {
