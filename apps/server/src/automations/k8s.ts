@@ -24,6 +24,8 @@ export interface AutomationCluster {
   listManagedCronJobs(): Promise<string[]>;
   /** The Job as the API server stored it. */
   createJob(j: V1Job): Promise<V1Job>;
+  /** The Job by name, or null when it is gone. */
+  getJob(name: string): Promise<V1Job | null>;
   listJobs(automationId: string): Promise<V1Job[]>;
   /** Every Job of every automation `userId` owns: one list call. */
   listOwnerJobs(userId: string): Promise<V1Job[]>;
@@ -156,6 +158,10 @@ export class KubeAutomationCluster implements AutomationCluster {
 
   async createJob(j: V1Job) {
     return (await this.#api.create(j as KubernetesObject)) as V1Job;
+  }
+
+  getJob(name: string) {
+    return unless(404, this.#api.read<V1Job>(this.#ref(JOB, name)));
   }
 
   listJobs(automationId: string) {

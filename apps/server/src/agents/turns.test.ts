@@ -1176,6 +1176,30 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     });
   });
 
+  test("turn_that_finishes_after_the_list_keeps_its_reply", async () => {
+    const s = await setup();
+    await budget(s.agent.id, 1_500_000);
+    const { turn, started } = await s.send();
+    await started;
+    await spend(s.agent.id, "2");
+    const name = `turn-${turn.id}`;
+    s.cluster.logs.set(name, text("Done."));
+    // The Job completes between the pass's list and its budget stop.
+    const readLog = s.cluster.readLog.bind(s.cluster);
+    s.cluster.readLog = async (n, max) => {
+      conditionOn(s.cluster.jobs.get(name), "Complete");
+      return readLog(n, max);
+    };
+    expect(await s.turns.pass()).toBe(0);
+    expect((await s.row(turn.id)).status).toBe("running");
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "succeeded",
+      error: null,
+      reply: "Done.",
+    });
+  });
+
   test("no_budget_never_refuses", async () => {
     const s = await setup();
     await spend(s.agent.id, "1000");

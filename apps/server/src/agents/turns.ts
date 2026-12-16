@@ -414,12 +414,18 @@ export class TurnRunner {
       if (age > OVERDUE_MS)
         return this.#end(t.id, { error: "deadline_exceeded" }, true);
       // B3: only a turn still working is stopped; the turn whose spend crossed the budget keeps its finished reply.
-      if (agent !== undefined && (await this.#overBudget(agent)))
+      if (agent !== undefined && (await this.#overBudget(agent))) {
+        // The Job may have finished after the list and after the log was read: the next pass ends it with its full reply.
+        const now = await this.deps.automations.cluster.getJob(
+          job.metadata?.name ?? "",
+        );
+        if (now !== null && runView(now).status !== "running") return false;
         return this.#end(
           t.id,
           { error: "over_budget", reply: REFUSALS.over_budget },
           true,
         );
+      }
       return false;
     }
     const failed = view.status !== "succeeded" || out.error !== null;

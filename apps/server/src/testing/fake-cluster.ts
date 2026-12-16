@@ -77,6 +77,11 @@ export class FakeAutomationCluster implements AutomationCluster {
     return structuredClone(j);
   }
 
+  async getJob(name: string) {
+    this.reads++;
+    return structuredClone(this.jobs.get(name)) ?? null;
+  }
+
   async listJobs(automationId: string) {
     this.reads++;
     return structuredClone(
