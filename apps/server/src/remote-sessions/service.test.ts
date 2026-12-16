@@ -702,6 +702,98 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(now.pending?.map((p) => p.id)).toEqual(["per_root"]);
   });
 
+  const failing = (suffix: string) => (_method: string, path: string) =>
+    path.endsWith(suffix)
+      ? new Response(JSON.stringify({ code: "boom" }), { status: 500 })
+      : undefined;
+
+  for (const [name, suffix] of [
+    ["job", "/experimental/job"],
+    ["helper", "/session/ses_child/permission"],
+  ] as const)
+    test(`helper_request_survives_a_failed_${name}_read`, async () => {
+      const r = await helperWaiting();
+      await svc.pass();
+      const before = await row(r.id);
+      clock.advance(3000);
+      pod().answer = failing(suffix);
+      expect(await svc.pass()).toBe(0);
+      expect(await row(r.id)).toMatchObject({
+        state: "waiting",
+        pending: before.pending,
+        waiting_since: before.waiting_since,
+        version: before.version,
+      });
+    });
+
+  test("a_gone_helper_request_is_dropped", async () => {
+    const r = await helperWaiting();
+    await svc.pass();
+    pod().sessions.delete("ses_child");
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      pending: null,
+      error_code: null,
+    });
+  });
+
+  test("answer_keeps_helper_requests_when_job_read_fails", async () => {
+    const r = await helperWaiting();
+    pod().permissions.set(r.id, [{ ...perm, id: "per_root" }]);
+    await svc.pass();
+    pod().answer = failing("/experimental/job");
+    expect(
+      await svc.answer(await row(r.id), {
+        kind: "permission",
+        requestId: "per_root",
+        decision: "once",
+      }),
+    ).toEqual({ requestId: "per_root", alreadyAnswered: false });
+    expect((await row(r.id)).pending).toEqual([
+      expect.objectContaining({ id: "per_1", sid: "ses_child" }),
+    ]);
+  });
+
+  test("a_form_answer_on_a_gone_helper_does_not_end_the_row", async () => {
+    ws.set(U1, "ready");
+    const r = await open();
+    pod().sessions.set("ses_child", { title: "helper" });
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "subagent", childSessionID: "ses_child" },
+    ]);
+    pod().forms.set("ses_child", [
+      { id: "frm_1", title: "Schedule", fields: [field()] },
+    ]);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("waiting");
+    pod().sessions.delete("ses_child");
+    expect(
+      await svc.answer(await row(r.id), {
+        kind: "question",
+        requestId: "frm_1",
+        answers: [["Weekly"]],
+      }),
+    ).toEqual({ requestId: "frm_1", alreadyAnswered: true });
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+      pending: null,
+    });
+  });
+
+  test("a_helper_id_with_a_nul_is_dropped", async () => {
+    ws.set(U1, "ready");
+    const r = await open();
+    const bad = "ses_\u0000c";
+    pod().sessions.set(bad, { title: "helper" });
+    pod().jobs.set(r.id, [{ id: "job_1", kind: "subagent", childSessionID: bad }]);
+    pod().permissions.set(bad, [perm]);
+    await svc.pass();
+    expect(logs.filter((l) => l.includes("pass"))).toEqual([]);
+    expect(fake.calls.some((c) => c.includes("%00"))).toBe(false);
+  });
+
   test("answer_boolean_field_is_answer_unsupported", async () => {
     const r = await waitingOn("question", [field({ type: "boolean" })]);
     expect(
@@ -1133,6 +1225,32 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect((await row(r.id)).state).toBe("idle");
   });
 
+  test("failed_inbox_read_keeps_running", async () => {
+    const r = await idleWithHelper();
+    pod().answer = failing("/inbox");
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("failed_active_read_keeps_running", async () => {
+    const r = await idleWithHelper();
+    // The pass's cached read succeeds; the idle gate's fresh read fails.
+    let reads = 0;
+    pod().answer = (_method, path) =>
+      path.endsWith("/session/active") && ++reads === 2
+        ? new Response(JSON.stringify({ code: "boom" }), { status: 500 })
+        : undefined;
+    await svc.pass();
+    expect(reads).toBe(2);
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
   /** FR-I5: the prompt is on the page, the engine restarted and the turn ended without an idle. */
   const abortedTurn = async (over: Parameters<typeof open>[0] = {}) => {
     ws.set(U1, "ready");
@@ -1177,6 +1295,21 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
   test("liveness_ignores_active_session", async () => {
     const r = await abortedTurn();
     pod().active.add(r.id);
+    clock.advance(10 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("liveness_waits_for_a_live_helper", async () => {
+    const r = await abortedTurn();
+    pod().sessions.set("ses_child", { title: "helper" });
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "subagent", childSessionID: "ses_child" },
+    ]);
+    pod().active.add("ses_child");
     clock.advance(10 * MIN);
     await svc.pass();
     expect(await row(r.id)).toMatchObject({
@@ -1310,8 +1443,12 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       `POST ${base}/permission/per_1/reply {"decision":"reject"}`,
     );
     expect(fake.calls).toContain(`DELETE ${base}/form/frm_1`);
-    expect(fake.calls.indexOf(`POST ${base}/interrupt`)).toBeGreaterThan(
+    const interrupt = fake.calls.indexOf(`POST ${base}/interrupt`);
+    expect(interrupt).toBeGreaterThan(
       fake.calls.indexOf(`DELETE ${base}/form/frm_1`),
+    );
+    expect(interrupt).toBeGreaterThan(
+      fake.calls.indexOf(`POST ${base}/permission/per_1/reply`),
     );
     expect(await row(r.id)).toMatchObject({
       state: "error",
@@ -1678,6 +1815,40 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     ).toHaveLength(1);
     for (const id of theirs)
       expect((await s.owned(U2, id))?.state).toBe("running");
+  });
+
+  test("a_pod_that_hangs_on_the_job_read_costs_one_timeout", async () => {
+    ws.set(U1, "ready");
+    const rows = [await delivered(), await delivered()];
+    const hung: string[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = new URL(String(input));
+      if (url.pathname.includes("/opencode2/")) {
+        hung.push(url.pathname);
+        const signal = init?.signal as AbortSignal;
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason)),
+        );
+      }
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+    const s = new RemoteSessions(
+      {
+        ...deps,
+        config: { ...config, workspaces: testWorkspacesConfig },
+        fetch: fetchFn,
+        log: (l) => logs.push(l),
+        workspaces: ws,
+      },
+      { timeoutMs: 20 },
+    );
+    expect(await s.pass()).toBe(0);
+    expect(hung).toHaveLength(1);
+    expect(hung[0]).toMatch(/\/experimental\/job$/);
+    for (const r of rows) expect((await row(r.id)).state).toBe("running");
   });
 
   test("pass_with_nothing_open_makes_no_call", async () => {

@@ -46,6 +46,8 @@ const jobList = z.array(
     childSessionID: z.string().optional(),
   }),
 );
+/** FR-I3: a pod-supplied helper id goes into URLs and the row's jsonb. */
+const HELPER_ID = /^[\w-]{1,240}$/;
 const permissionList = z.array(z.object({ id: z.string() }));
 
 export class EngineError extends Error {
@@ -96,7 +98,7 @@ export interface Engine {
     answer: Record<string, unknown>,
   ): Promise<"ok" | "settled">;
   rejectForm(sid: string, frmId: string): Promise<"ok" | "settled">;
-  /** Running jobs of sid and its descendants, at most 8. */
+  /** Running helper jobs of sid and its descendants, at most 8. */
   runningJobs(sid: string): Promise<EngineJob[]>;
   /** Entries waiting to be delivered to sid. */
   inbox(sid: string): Promise<number>;
@@ -280,10 +282,10 @@ export async function engineFor(
         sid,
         `${api}/experimental/job?sessionID=${encodeURIComponent(sid)}&descendants=true&status=running`,
       );
-      return parsed(
-        jobList,
-        Array.isArray(list) ? list.slice(0, JOBS_MAX) : list,
-      );
+      // shortcut: jobs without a childSessionID (background shell, codemode) are dropped as unmeasured; count them once their shape is measured.
+      return parsed(jobList, list)
+        .filter((j) => HELPER_ID.test(j.childSessionID ?? ""))
+        .slice(0, JOBS_MAX);
     },
     async inbox(sid) {
       return parsed(

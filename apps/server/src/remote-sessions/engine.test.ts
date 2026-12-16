@@ -164,12 +164,18 @@ forEachServerEngine("engine client", ({ db, config }) => {
       kind: "subagent",
       childSessionID: `ses_c${i}`,
     }));
-    fake.pod(SLUG).jobs.set(SID, [{ id: "job_s", kind: "shell" }, ...jobs]);
+    // Non-helper jobs and helper ids unsafe for a URL or a jsonb row are dropped before the cap.
+    const other = Array.from({ length: 8 }, (_, i) => ({
+      id: `job_s${i}`,
+      kind: "shell",
+    }));
+    const bad = { id: "job_b", kind: "subagent", childSessionID: "ses_\u0000" };
+    fake.pod(SLUG).jobs.set(SID, [...other, bad, ...jobs]);
     const got = await e.runningJobs(SID);
     expect(fake.calls.at(-1)).toBe(
       `GET /workspace/wrk_7/opencode2/api/experimental/job?sessionID=${SID}&descendants=true&status=running`,
     );
-    expect(got).toEqual([{ id: "job_s", kind: "shell" }, ...jobs.slice(0, 7)]);
+    expect(got).toEqual(jobs.slice(0, 8));
 
     fake.pod(SLUG).answer = () =>
       new Response(JSON.stringify({ data: [{ id: 1 }] }));

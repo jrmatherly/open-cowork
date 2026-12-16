@@ -291,17 +291,30 @@ export class RemoteSessions {
         alreadyAnswered: boolean;
       }> = STALE;
       const failed = await this.#engineCall(cur, async (e) => {
-        const jobs = await jobsOf(e, cur.id);
+        const jobs = await jobsRead(e, cur.id);
         const p =
           cur.pending?.find((x) => x.id === a.requestId) ??
-          (await podPending(e, cur.id, jobs)).find((x) => x.id === a.requestId);
+          (await podPending(e, cur.id, jobs, cur.pending)).find(
+            (x) => x.id === a.requestId,
+          );
         if (p === undefined) return;
-        const reply = await replyTo(e, p.sid ?? cur.id, p, a);
+        const reply = await replyTo(e, p.sid ?? cur.id, p, a).catch(
+          (err: unknown) => {
+            // Only the root's session going away ends the row.
+            if (p.sid !== undefined && isGone(err)) return true;
+            throw err;
+          },
+        );
         if (typeof reply !== "boolean") {
           result = reply;
           return;
         }
-        const pending = await podPending(e, cur.id, jobs);
+        const pending = await podPending(
+          e,
+          cur.id,
+          jobs,
+          cur.pending?.filter((x) => x.id !== p.id) ?? null,
+        );
         const now = this.#now();
         await this.deps.db.kysely
           .updateTable("app.remote_sessions")
@@ -512,9 +525,9 @@ export class RemoteSessions {
     ctx: PassCtx,
   ): Promise<boolean> {
     // Null when the read failed: the root's requests are still read, but the turn can't end.
-    const jobs = await e.runningJobs(cur.id).catch(() => null);
+    const jobs = await jobsRead(e, cur.id);
     const [pending, page] = await Promise.all([
-      podPending(e, cur.id, jobs ?? []),
+      podPending(e, cur.id, jobs, cur.pending),
       e.messages(cur.id, 10),
     ]);
     const now = this.#now();
@@ -911,7 +924,6 @@ async function workDone(
   jobs: EngineJob[],
 ): Promise<boolean> {
   const [inbox, active] = await Promise.all([e.inbox(sid), e.active()]);
-  // shortcut: jobs without a childSessionID (background shell, codemode) are ignored as unmeasured; count them once their shape is measured.
   return (
     inbox === 0 &&
     !active.has(sid) &&
@@ -942,9 +954,21 @@ async function sessionPending(
   ].filter((p) => p !== null);
 }
 
-/** A failed read counts as no helpers, so the root is still read and its clock still runs. */
+/** A failed read counts as no helpers, so the root is still interrupted. */
 const jobsOf = (e: Engine, sid: string): Promise<EngineJob[]> =>
   e.runningJobs(sid).catch(() => []);
+
+/** Null when the read failed; a timeout or an unreachable pod throws, so the pass skips the member (F14). */
+const jobsRead = (e: Engine, sid: string): Promise<EngineJob[] | null> =>
+  e.runningJobs(sid).catch((err: unknown) => {
+    if (
+      !(err instanceof EngineError) ||
+      err.code === "timeout" ||
+      err.code === "pod_unreachable"
+    )
+      throw err;
+    return null;
+  });
 
 /** The helper sessions among `sid`'s jobs, once each. */
 const helpers = (jobs: EngineJob[], sid: string): string[] => [
@@ -968,24 +992,32 @@ async function interruptTree(e: Engine, sid: string): Promise<void> {
 }
 
 /**
- * FR-I4: the root's requests, then each helper's tagged with its session.
- * Only the root read may throw (and end the row); a helper that can't be read is left out.
+ * FR-I4: the root's requests, then each helper's tagged with its session. Only the root read
+ * may throw (and end the row). A helper that can't be read keeps its entries from `prev`, as do
+ * all helpers when `jobs` is null, so a failed read neither drops a request nor restarts its
+ * clock (S13); a gone helper's are dropped.
  */
 async function podPending(
   e: Engine,
   sid: string,
-  jobs: EngineJob[],
+  jobs: EngineJob[] | null,
+  prev: EnginePending[] | null,
 ): Promise<EnginePending[]> {
+  const kept = (c?: string) =>
+    (prev ?? []).filter(
+      (p) => p.sid !== undefined && (c === undefined || p.sid === c),
+    );
   const root = await sessionPending(e, sid);
-  const read = await Promise.allSettled(
-    helpers(jobs, sid).map(async (c) =>
-      (await sessionPending(e, c)).map((p) => ({ ...p, sid: c })),
+  if (jobs === null) return [...root, ...kept()].slice(0, PENDING_MAX);
+  const read = await Promise.all(
+    helpers(jobs, sid).map((c) =>
+      sessionPending(e, c).then(
+        (list) => list.map((p) => ({ ...p, sid: c })),
+        (err: unknown) => (isGone(err) ? [] : kept(c)),
+      ),
     ),
   );
-  return [
-    ...root,
-    ...read.flatMap((r) => (r.status === "fulfilled" ? r.value : [])),
-  ].slice(0, PENDING_MAX);
+  return [...root, ...read.flat()].slice(0, PENDING_MAX);
 }
 
 /** True when the request was already answered; a refusal when the answer can't be sent. */
