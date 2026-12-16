@@ -13,7 +13,12 @@ import { ScrollTable } from "./ScrollTable";
 import { MACROS, scheduleWords } from "./schedule-words";
 
 // The JSON of P8's AutomationView, AutomationDetail and RunView (P8 Tasks 5 and 7), and P4's UserConnectionView.
-type Status = "ok" | "suspended_no_key" | "suspended_access" | "invalid_model";
+type Status =
+  | "ok"
+  | "suspended_no_key"
+  | "suspended_access"
+  | "suspended_over_budget"
+  | "invalid_model";
 type View = {
   id: string;
   name: string;
@@ -62,6 +67,7 @@ type Where = "page" | "new" | "edit" | "runs" | "panel";
 const PAUSED: Record<Exclude<Status, "ok">, string> = {
   suspended_no_key: "the owner has no model key",
   suspended_access: "the owner is not a member",
+  suspended_over_budget: "the agent reached its monthly budget",
   invalid_model: "the model is no longer offered",
 };
 const statusOf = (s: Status, reason: string | null) =>

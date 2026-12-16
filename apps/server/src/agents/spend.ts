@@ -32,3 +32,21 @@ export const isOverBudget = (
   s: AgentSpend,
 ): boolean =>
   a.monthly_budget_micros !== null && s.monthMicros >= a.monthly_budget_micros;
+
+/** For an agent read by id: spend is summed only when it has a budget. */
+export async function agentOverBudget(
+  db: Db,
+  agentId: string,
+  now: Date,
+): Promise<boolean> {
+  const a = await db.kysely
+    .selectFrom("app.personal_agents")
+    .select("monthly_budget_micros")
+    .where("id", "=", agentId)
+    .executeTakeFirst();
+  if (a?.monthly_budget_micros == null) return false;
+  return isOverBudget(
+    { monthly_budget_micros: Number(a.monthly_budget_micros) },
+    await agentMonthSpend(db, agentId, now),
+  );
+}

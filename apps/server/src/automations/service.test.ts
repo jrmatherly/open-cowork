@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { V1Job, V1JobCondition } from "@kubernetes/client-node";
 import { hashToken, listAudit } from "@open-cowork/core";
 import { testAutomationsConfig } from "@open-cowork/core/testing";
@@ -75,6 +76,8 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
   beforeEach(async () => {
     await db.kysely.deleteFrom("app.automations").execute();
     await db.kysely.deleteFrom("app.mcp_tokens").execute();
+    await db.kysely.deleteFrom("app.usage_events").execute();
+    await db.kysely.deleteFrom("app.personal_agents").execute();
     await db.kysely.deleteFrom("app.users").execute();
     await seedUser(db, U1);
     await seedUser(db, U2, { groups: [] });
@@ -350,6 +353,55 @@ forEachServerEngine("automation service", ({ db, config: base, clock }) => {
       expect(keys.ensureKeyCalls).toBe(0);
     }
     expect(cluster.jobs.size).toBe(0);
+  });
+
+  test("run_now_refused_over_budget", async () => {
+    const agentId = randomUUID();
+    await db.kysely
+      .insertInto("app.personal_agents")
+      .values({
+        id: agentId,
+        org_id: base.org.id,
+        user_id: U1,
+        name: "A",
+        brief: "B",
+        monthly_budget_micros: 1_000_000,
+      })
+      .execute();
+    await db.kysely
+      .insertInto("app.usage_events")
+      .values({
+        ts: new Date(clock.now()),
+        user_id: U1,
+        model: "m",
+        provider: "p",
+        in_tok: 1,
+        out_tok: 1,
+        cache_read_tok: 0,
+        cache_write_tok: 0,
+        cost_usd: "1",
+        agent_id: agentId,
+      })
+      .execute();
+    // Still `ok` until the next reconcile pass: run-now checks the budget itself.
+    const { id } = await svc.create(input({ agentId }), admin);
+    const err = await svc.runNow(id, admin).catch((e: unknown) => e);
+    expect(toErrorBody(err)).toEqual([
+      409,
+      {
+        error: "automation_not_runnable",
+        message: "This automation is paused until its problem is fixed.",
+        status: "suspended_over_budget",
+      },
+    ]);
+    expect(cluster.jobs.size).toBe(0);
+    await db.kysely
+      .updateTable("app.personal_agents")
+      .set({ monthly_budget_micros: null })
+      .where("id", "=", agentId)
+      .execute();
+    await svc.runNow(id, admin);
+    expect(cluster.jobs.size).toBe(1);
   });
 
   test("run-now applies the Secret before the Job", async () => {

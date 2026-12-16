@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { KubeConfig } from "@kubernetes/client-node";
 import type { Config } from "@open-cowork/core";
@@ -115,6 +116,8 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
   beforeEach(async () => {
     await db.kysely.deleteFrom("app.automations").execute();
     await db.kysely.deleteFrom("app.mcp_tokens").execute();
+    await db.kysely.deleteFrom("app.usage_events").execute();
+    await db.kysely.deleteFrom("app.personal_agents").execute();
     await db.kysely.deleteFrom("app.users").execute();
     await seedUser(db, U1);
     config = { ...base, automations: testAutomationsConfig };
@@ -167,6 +170,129 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
       .insertInto("app.user_groups")
       .values({ user_id: U1, group_name: "cowork_users" })
       .execute();
+
+  /** An agent with a $1 budget, one routine of it, and this month's spend. */
+  const agentRoutine = async (cost: string) => {
+    const agentId = randomUUID();
+    await db.kysely
+      .insertInto("app.personal_agents")
+      .values({
+        id: agentId,
+        org_id: config.org.id,
+        user_id: U1,
+        name: "A",
+        brief: "B",
+        monthly_budget_micros: 1_000_000,
+      })
+      .execute();
+    await db.kysely
+      .insertInto("app.usage_events")
+      .values({
+        ts: new Date(clock.now()),
+        user_id: U1,
+        model: "m",
+        provider: "p",
+        in_tok: 1,
+        out_tok: 1,
+        cache_read_tok: 0,
+        cache_write_tok: 0,
+        cost_usd: cost,
+        agent_id: agentId,
+      })
+      .execute();
+    const v = await deps.automations.service.create(
+      { ...input, name: "routine", agentId },
+      { userId: U1 },
+    );
+    cluster.ops = [];
+    return {
+      agentId,
+      id: v.id,
+      name: objectName({ id: v.id, name: "routine" } as never),
+    };
+  };
+  const setBudget = (agentId: string, micros: number | null) =>
+    db.kysely
+      .updateTable("app.personal_agents")
+      .set({ monthly_budget_micros: micros })
+      .where("id", "=", agentId)
+      .execute();
+
+  test("over_budget_agent_routines_suspend", async () => {
+    const r = await agentRoutine("1");
+    expect((await reconcileAutomations(deps)).suspended).toBe(1);
+    expect(cluster.cronJobs.get(r.name)?.spec?.suspend).toBe(true);
+    expect(await getRow(r.id)).toMatchObject({
+      status: "suspended_over_budget",
+      status_reason: null,
+    });
+    // A run already going keeps its Secret, token and Job: its work is not thrown away.
+    expect(cluster.ops).toEqual([`applyCronJob ${r.name}`]);
+    expect(
+      await db.kysely
+        .selectFrom("app.mcp_tokens")
+        .select("id")
+        .where("subject_ref", "=", r.id)
+        .where("revoked_at", "is", null)
+        .execute(),
+    ).toHaveLength(1);
+  });
+
+  test("non_agent_automation_unaffected", async () => {
+    await agentRoutine("1");
+    await reconcileAutomations(deps);
+    expect(await getRow()).toMatchObject({ status: "ok" });
+    expect(cluster.cronJobs.get(name)?.spec?.suspend).toBe(false);
+  });
+
+  test("an agent routine under its budget stays ok", async () => {
+    const r = await agentRoutine("0.5");
+    await reconcileAutomations(deps);
+    expect(await getRow(r.id)).toMatchObject({ status: "ok" });
+  });
+
+  test("routines_resume_in_new_month", async () => {
+    const d = new Date(clock.now());
+    const first = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+    clock.advance(first - 60_000 - clock.now()); // the last day, 23:59 UTC
+    const r = await agentRoutine("1");
+    await reconcileAutomations(deps);
+    expect(await getRow(r.id)).toMatchObject({
+      status: "suspended_over_budget",
+    });
+    clock.advance(2 * 60_000); // 00:01 UTC on the 1st
+    expect((await reconcileAutomations(deps)).resumed).toBe(1);
+    expect(await getRow(r.id)).toMatchObject({ status: "ok" });
+    expect(cluster.cronJobs.get(r.name)?.spec?.suspend).toBe(false);
+  });
+
+  test("a raised or removed budget resumes routines on the next pass", async () => {
+    const r = await agentRoutine("1");
+    await reconcileAutomations(deps);
+    await setBudget(r.agentId, 2_000_000);
+    expect((await reconcileAutomations(deps)).resumed).toBe(1);
+    expect(await getRow(r.id)).toMatchObject({ status: "ok" });
+    await setBudget(r.agentId, 1_000_000);
+    await reconcileAutomations(deps);
+    expect(await getRow(r.id)).toMatchObject({
+      status: "suspended_over_budget",
+    });
+    await setBudget(r.agentId, null);
+    await reconcileAutomations(deps);
+    expect(await getRow(r.id)).toMatchObject({ status: "ok" });
+    expect(cluster.cronJobs.get(r.name)?.spec?.suspend).toBe(false);
+  });
+
+  test("the key check wins over the budget check", async () => {
+    const r = await agentRoutine("1");
+    keys.revoke(U1);
+    keys.refuse = new SeatLimitError();
+    await reconcileAutomations(deps);
+    expect(await getRow(r.id)).toMatchObject({
+      status: "suspended_no_key",
+      status_reason: "seat_limit_pending_d7",
+    });
+  });
 
   test("a reconcile pass applies an automation whose create apply failed", async () => {
     const real = cluster.applySecret.bind(cluster);

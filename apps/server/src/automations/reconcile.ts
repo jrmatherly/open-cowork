@@ -1,4 +1,5 @@
 import type { AutomationStatus } from "@open-cowork/core";
+import { agentOverBudget } from "../agents/spend.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
@@ -97,6 +98,12 @@ async function decide(
     offered === null ? a.status === "invalid_model" : !offered.includes(a.model)
   )
     return { status: "invalid_model", reason: null, key: null };
+  // Re-checked every pass, so a new month or a raised budget resumes without an event.
+  if (
+    a.agent_id !== null &&
+    (await agentOverBudget(deps.db, a.agent_id, new Date(deps.now())))
+  )
+    return { status: "suspended_over_budget", reason: null, key: null };
   return { status: "ok", reason: null, key };
 }
 

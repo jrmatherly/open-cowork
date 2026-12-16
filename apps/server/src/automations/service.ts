@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { V1CronJob, V1Job } from "@kubernetes/client-node";
 import { type Config, type Db, type Tx, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
+import { agentOverBudget } from "../agents/spend.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
 import { revokeWorkloadTokens } from "../mcp/tokens.js";
@@ -396,12 +397,23 @@ export class AutomationService {
       const [a, archivedAt] = await this.#read(id);
       if (opts.refuseArchived && archivedAt !== null) throw archived();
       await this.#requireMember(a.user_id);
-      if (a.status !== "ok")
+      // The budget is checked live: the stored status waits for the next reconcile pass.
+      const status =
+        a.status === "ok" &&
+        a.agent_id !== null &&
+        (await agentOverBudget(
+          this.deps.db,
+          a.agent_id,
+          new Date(this.deps.now()),
+        ))
+          ? "suspended_over_budget"
+          : a.status;
+      if (status !== "ok")
         throw new HttpError(
           409,
           "automation_not_runnable",
           "This automation is paused until its problem is fixed.",
-          { status: a.status },
+          { status },
         );
       // The CronJob's Forbid does not cover manual Jobs.
       if (

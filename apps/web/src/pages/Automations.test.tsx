@@ -377,6 +377,14 @@ it("status suspended_no_key shows why the automation is paused, including status
   );
 });
 
+it("status suspended_over_budget says the agent reached its budget", async () => {
+  page({}, { automations: [auto({ status: "suspended_over_budget" })] });
+  const c = await at("/admin/automations");
+  expect(row(c, "daily-digest").textContent).toContain(
+    "Paused: the agent reached its monthly budget",
+  );
+});
+
 it("owner_only 403 shows inline and keeps the nav", async () => {
   const calls = page({
     [`GET /api/admin/automations/${ID}/runs`]: { runs: [] },
