@@ -234,6 +234,8 @@ The org config, edited on the admin portal's Org config page, can carry an `ocw_
 | `onboardingPrompts` | 2 or 3 strings, each 1 to 500 characters. | The desktop's onboarding prompts, sent to desktops and workspaces. |
 | `onboardingPromptDescriptions` | 2 or 3 strings of at most 120 characters, one for each onboarding prompt. Needs `onboardingPrompts`. | A short description of each onboarding prompt, in the same order. |
 
+With MCP tools on, members who can use the Google provider also get a fixed instruction, after the organization's prompt, that steers Google work to the organization's tools.
+
 Any other key inside `ocw_desktop` is refused when the config is saved, and the org config's rules on strings apply to these fields too. For example:
 
 ```json

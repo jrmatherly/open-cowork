@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { accepts, isSessionEnding } from "@open-cowork/contract";
 import { BRAND_ACCENTS, publish, saveDraft, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
 import type { OrgSkill, SkillCatalog } from "../../skills/catalog.js";
 import {
@@ -19,6 +19,8 @@ import {
 } from "../../testing/identity.js";
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import { runLogin } from "../../testing/mock-idp.js";
+import { seedProviders } from "../../upstream/providers.js";
+import { GOOGLE_TOOLS_PROMPT } from "./me.js";
 
 function logoFile(bytes: Buffer): string {
   const path = join(mkdtempSync(join(tmpdir(), "cowork-logo-")), "logo.png");
@@ -572,6 +574,95 @@ forEachServerEngine(
     test("prompts need a session", async () => {
       const r = await request(app, "GET", "/v1/me/prompts", { host: PUBLIC });
       expect(r.status).toBe(401);
+    });
+
+    describe("google steering prompt", () => {
+      const GOOGLE_PROMPT = {
+        id: "org-google-tools",
+        source: "organization",
+        content: GOOGLE_TOOLS_PROMPT,
+      };
+      const google = async (o: { enabled: boolean; granted: boolean }) => {
+        await db.kysely.deleteFrom("app.upstream_providers").execute();
+        await seedProviders(db, deps.config);
+        await db.kysely
+          .updateTable("app.upstream_providers")
+          .set({ enabled: o.enabled })
+          .where("id", "=", "google")
+          .execute();
+        if (o.granted)
+          await db.kysely
+            .insertInto("app.mcp_grants")
+            .values({
+              subject_type: "group",
+              subject: "cowork_users",
+              backend: "google-drive",
+              effect: "permit",
+              actions: ["call"],
+              created_by: "admin",
+            })
+            .execute();
+      };
+      const prompts = () =>
+        json(
+          request(app, "GET", "/v1/me/prompts", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        );
+      afterEach(async () => {
+        await db.kysely.deleteFrom("app.mcp_grants").execute();
+        await db.kysely
+          .updateTable("app.upstream_providers")
+          .set({ enabled: false })
+          .execute();
+      });
+
+      test("google_prompt_for_a_member_with_google", async () => {
+        withSkills();
+        await google({ enabled: true, granted: true });
+        const body = await prompts();
+        expect(body).toEqual({ prompts: [GOOGLE_PROMPT] });
+        expect(accepts.memberPrompts(body)).toBe(true);
+      });
+
+      test("google_prompt_needs_an_enabled_grant", async () => {
+        withSkills();
+        await google({ enabled: false, granted: true });
+        expect(await prompts()).toEqual({ prompts: [] });
+        await db.kysely.deleteFrom("app.mcp_grants").execute();
+        await google({ enabled: true, granted: false });
+        expect(await prompts()).toEqual({ prompts: [] });
+      });
+
+      test("google_prompt_needs_mcp", async () => {
+        await google({ enabled: true, granted: true });
+        expect(await prompts()).toEqual({ prompts: [] });
+      });
+
+      test("org_prompt_order_is_stable", async () => {
+        withSkills();
+        await google({ enabled: true, granted: true });
+        await withTx(db, async (t) => {
+          const { version } = await saveDraft(
+            t,
+            deps.config.org.id,
+            { ocw_desktop: { prompt: "Answer in plain English." } },
+            U1,
+          );
+          await publish(t, deps.config.org.id, version, U1);
+        });
+        expect(await prompts()).toEqual({
+          prompts: [
+            {
+              id: "org-prompt",
+              source: "organization",
+              content: "Answer in plain English.",
+            },
+            GOOGLE_PROMPT,
+          ],
+        });
+      });
     });
 
     test("desktop-config names the pod provider for a workspace session", async () => {

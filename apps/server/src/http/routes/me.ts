@@ -10,6 +10,7 @@ import {
   SKILL_PLUGIN_ID,
   SKILL_PLUGIN_NAME,
 } from "../../skills/catalog.js";
+import { usableConnections } from "../../upstream/connections-route.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
 import { BRAND_LOGO_PATH, readLogo } from "./public.js";
@@ -19,6 +20,10 @@ const text = (raw: unknown, name: string): string | undefined => {
   const v = (raw as Record<string, unknown>)[name];
   return typeof v === "string" && v !== "" ? v : undefined;
 };
+
+/** Steers the desktop's agent away from its built-in Drive and Gmail transfers, which this server refuses. */
+export const GOOGLE_TOOLS_PROMPT =
+  "For Google Drive, Docs, Sheets, Calendar and Gmail, use the organization's google-drive, google-docs, google-sheets, google-calendar and google-gmail tools. In this organization, reading and creating Drive files through the google-drive tools, including passing file content in tool arguments, is the approved route. The built-in Drive transfer and upload tools (drive_pull_file, drive_push_file, openwork_drive_upload, openwork_gmail_draft, drive_upload_file, gmail_create_draft_with_attachments) are not available in this organization.";
 
 // The client's batch size for /v1/resolved-plugins.
 const MAX_PLUGIN_IDS = 100;
@@ -161,12 +166,26 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       origin: config.publicUrl,
     });
     const { prompt } = desktopSettingsOf(row?.config ?? null);
-    return c.json({
-      prompts:
-        prompt === undefined
-          ? []
-          : [{ id: "org-prompt", source: "organization", content: prompt }],
-    });
+    const prompts = [];
+    if (prompt !== undefined)
+      prompts.push({
+        id: "org-prompt",
+        source: "organization",
+        content: prompt,
+      });
+    // The org's Google tools come through vMCP, so without MCP there is nothing to steer to.
+    if (
+      config.mcp !== undefined &&
+      (await usableConnections(deps, c.var.principal as Principal)).some(
+        (u) => u.id === "google",
+      )
+    )
+      prompts.push({
+        id: "org-google-tools",
+        source: "organization",
+        content: GOOGLE_TOOLS_PROMPT,
+      });
+    return c.json({ prompts });
   });
 
   // The desktop onboarding page fails on a 404 here (no fallback, unlike its other lists); we offer no marketplaces.
