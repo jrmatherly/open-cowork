@@ -5,11 +5,14 @@ import { detailOf, jobsByAutomation } from "../automations/member-view.js";
 import type { Actor } from "../automations/service.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
+import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { withUserLock } from "../workspaces/lock.js";
+import { agentObjectName } from "./turn-render.js";
 import {
   type AgentDetail,
   type AgentRow,
   agentDetailOf,
+  iso,
   type Person,
   routineSummaryOf,
   type ToolPolicy,
@@ -346,6 +349,120 @@ export class AgentService {
               ),
             );
       return this.owned(id, actor.userId);
+    });
+  }
+
+  /** Every agent, for administrators. Never a brief. */
+  async adminList(): Promise<
+    {
+      id: string;
+      name: string;
+      ownerUserId: string;
+      ownerEmail: string;
+      archivedAt: string | null;
+      createdAt: string;
+      routineCount: number;
+    }[]
+  > {
+    const rows = await this.deps.db.kysely
+      .selectFrom("app.personal_agents as p")
+      .innerJoin("app.users as u", "u.id", "p.user_id")
+      .select((eb) => [
+        "p.id",
+        "p.name",
+        "p.user_id",
+        "u.email",
+        "p.archived_at",
+        "p.created_at",
+        eb
+          .selectFrom("app.automations as a")
+          .select((e) => e.fn.countAll<string>().as("n"))
+          .whereRef("a.agent_id", "=", "p.id")
+          .where("a.archived_at", "is", null)
+          .as("routines"),
+      ])
+      .orderBy("p.created_at")
+      .orderBy("p.id")
+      .execute();
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      ownerUserId: r.user_id,
+      ownerEmail: r.email,
+      archivedAt: r.archived_at === null ? null : iso(r.archived_at),
+      createdAt: iso(r.created_at),
+      routineCount: Number(r.routines ?? 0),
+    }));
+  }
+
+  /**
+   * D40: removes an archived agent for good, in an order a failure can retry: its turn, its routines
+   * (C1's remove, archived and hidden ones too: `automations.agent_id` has no on-delete action), its
+   * turn Jobs, Secret and claim, then its row, which cascades its turns and requests. Deleting the
+   * claim deletes the conversation; the volume's reclaim policy is Delete. 409 personal_agent_not_archived for a live one.
+   */
+  purge(
+    id: string,
+    actor: Actor,
+    stopTurn: (agentId: string) => Promise<void>,
+  ): Promise<void> {
+    return withUserLock(`agent:${id}`, async () => {
+      if (!UUID.test(id)) throw notFound();
+      const a = await agentById(this.deps.db, id);
+      if (a === undefined) throw notFound();
+      if (a.archived_at === null)
+        throw new HttpError(
+          409,
+          "personal_agent_not_archived",
+          "Only a deleted agent can be removed.",
+        );
+      const { db } = this.deps;
+      const { service, cluster } = this.deps.automations;
+      // Under the start lock too: a start already past its live check would otherwise recreate the claim after its delete.
+      await withUserLock(`agent-turn:${id}`, async () => {
+        await stopTurn(id);
+        const routines = await db.kysely
+          .selectFrom("app.automations")
+          .select("id")
+          .where("agent_id", "=", id)
+          .execute();
+        for (const r of routines) await service.remove(r.id, actor);
+        // Turn Jobs are listed by label (the Role allows it on Jobs); the claim is only ever deleted by name.
+        for (const j of await cluster.listTurnJobs())
+          if (j.metadata?.labels?.["open-cowork.dev/agent-id"] === id)
+            await cluster.deleteJob(j.metadata.name ?? "", "Foreground");
+        const name = agentObjectName(id);
+        await cluster.deleteSecret(name);
+        // Kubernetes holds the claim's deletion until a terminating turn pod on it is gone.
+        await cluster.deleteClaim(name);
+      });
+      await auditedWrite(
+        this.deps,
+        {
+          actorSub: actor.userId,
+          actorKind: "user",
+          ip: actor.ip,
+          action: "personal_agent.purge",
+          targetType: "personal_agent",
+          targetId: id,
+          after: {
+            name: a.name,
+            ownerUserId: a.user_id,
+            chatHistoryDeleted: true,
+          },
+        },
+        async (trx) => {
+          await revokeWorkloadTokens(
+            trx,
+            { kind: "automation", subjectRef: id },
+            new Date(this.deps.now()),
+          );
+          await trx
+            .deleteFrom("app.personal_agents")
+            .where("id", "=", id)
+            .execute();
+        },
+      );
     });
   }
 }

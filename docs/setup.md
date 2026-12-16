@@ -146,6 +146,8 @@ When automations are on, members manage their own automations from the desktop a
 
 To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules running.
 
+Each personal agent keeps its conversation on its own small volume in the automations namespace. Deleting an agent in the desktop keeps that volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
+
 ### Desktop branding
 
 | Variable | Required | Default | Meaning |

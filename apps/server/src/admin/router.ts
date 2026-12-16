@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { agentAdminRoutes } from "../agents/admin-routes.js";
 import { automationAdminRoutes } from "../automations/admin-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { auditRoutes } from "./audit.js";
@@ -20,5 +21,6 @@ export function adminRoutes(deps: ServerDeps): Hono<AppEnv> {
     .route("/", orgConfigRoutes(deps))
     .route("/", auditRoutes(deps))
     .route("/", workspaceAdminRoutes(deps))
-    .route("/", automationAdminRoutes(deps));
+    .route("/", automationAdminRoutes(deps))
+    .route("/", agentAdminRoutes(deps));
 }
