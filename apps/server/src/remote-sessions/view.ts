@@ -52,6 +52,13 @@ const ITEMS_MAX = 5;
 const UNSUPPORTED = new Set(["boolean", "number", "integer", "external"]);
 
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
+// As the reference client (HT/pending.ts:181): free text unless a field says no.
+const customOf = (f: EngineField) =>
+  f.type === "boolean"
+    ? false
+    : f.type === "number" || f.type === "integer"
+      ? true
+      : f.custom !== false;
 
 /** Visible fields only; `when` is ignored (shortcut: conditional fields always show; follow HT/pending.ts:235-255 if a form uses `when`). */
 export function pendingOf(p: EnginePermission | EngineForm): EnginePending {
@@ -90,7 +97,7 @@ export function pendingView(p: EnginePending): Pending {
         description: cut(o.description ?? "", 1000),
       })),
     multiple: f.type === "multiselect",
-    custom: f.custom ?? false,
+    custom: customOf(f),
   }));
   // The client needs at least one question; formAnswer refuses this form.
   if (questions.length === 0)
@@ -137,7 +144,7 @@ export function formAnswer(
     const values = (answers[i] ?? []).map(
       (label) =>
         f.options?.find((o) => o.label === label)?.value ??
-        (f.custom ? label : undefined),
+        (customOf(f) ? label : undefined),
     );
     if (values.some((v) => v === undefined))
       return { ok: false, code: "invalid_answer" };

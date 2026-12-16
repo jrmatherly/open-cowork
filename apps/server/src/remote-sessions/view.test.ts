@@ -56,6 +56,7 @@ const form: EngineForm = {
       type: "select",
       title: "Colour",
       description: "Which colour?",
+      custom: false,
       options: [
         { value: "r", label: "Red" },
         { value: "g", label: "Green", description: "the green one" },
@@ -361,5 +362,27 @@ test("summary_takes_the_newest_text_and_tool_step", () => {
     preview: null,
     latestStep: null,
     messageCount: 0,
+  });
+});
+
+test("a_field_without_custom_takes_typed_answers", () => {
+  const p = pendingOf({
+    id: "frm_4",
+    title: "t",
+    fields: [
+      {
+        key: "q0",
+        type: "select",
+        title: "Name",
+        options: [{ value: "a", label: "Ann" }],
+      },
+    ],
+  }) as Extract<EnginePending, { kind: "question" }>;
+  const view = pendingView(p);
+  expect(accepts.remoteSessionPending(view)).toBe(true);
+  expect(view.kind === "question" && view.questions[0]?.custom).toBe(true);
+  expect(formAnswer(p, [["Bob"]])).toEqual({
+    ok: true,
+    answer: { q0: "Bob" },
   });
 });
