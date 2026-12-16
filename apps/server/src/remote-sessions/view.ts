@@ -1,0 +1,280 @@
+import type {
+  RemoteSessionThreadStatus as ChangedThread,
+  RemoteSessionPending as Pending,
+  RemoteSessionReadResult as ReadResult,
+  RemoteSessionThreadState as ThreadState,
+} from "@open-cowork/contract";
+import type {
+  EngineField,
+  EngineForm,
+  EngineMessage,
+  EnginePart,
+  EnginePermission,
+} from "./engine.js";
+
+type PendingSummary = NonNullable<ChangedThread["pending"]>;
+type Message = ReadResult["messages"][number];
+
+export type EnginePending =
+  | { kind: "permission"; id: string; title: string; detail: string }
+  | { kind: "question"; id: string; title: string; fields: EngineField[] };
+
+/** Hand-written like C2's `TurnRow` (server code never imports kysely). */
+export type RemoteSessionRow = {
+  id: string;
+  user_id: string;
+  title: string;
+  state: ThreadState;
+  version: number;
+  engine_created: boolean;
+  queued_text: string | null;
+  queued_message_id: string | null;
+  queued_at: Date | null;
+  last_message_id: string | null;
+  delivered_at: Date | null;
+  waiting_for: "permission" | "question" | null;
+  pending: EnginePending[] | null;
+  waiting_since: Date | null;
+  message_count: number | null;
+  preview: string | null;
+  latest_step: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  observed_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+const TEXT_MAX = 20_000;
+const QUESTIONS_MAX = 10;
+const OPTIONS_MAX = 50;
+const ITEMS_MAX = 5;
+const UNSUPPORTED = new Set(["boolean", "number", "integer", "external"]);
+
+const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
+
+/** Visible fields only; `when` is ignored (shortcut: conditional fields always show; follow HT/pending.ts:235-255 if a form uses `when`). */
+export function pendingOf(p: EnginePermission | EngineForm): EnginePending {
+  if ("action" in p)
+    return {
+      kind: "permission",
+      id: p.id,
+      title: p.action,
+      detail: p.resources.join("\n"),
+    };
+  return {
+    kind: "question",
+    id: p.id,
+    title: p.title,
+    fields: p.fields.filter((f) => f.hidden !== true),
+  };
+}
+
+export function pendingView(p: EnginePending): Pending {
+  const requestId = cut(p.id, 240);
+  if (p.kind === "permission")
+    return {
+      kind: "permission",
+      requestId,
+      title: cut(p.title, 240) || "Permission",
+      detail: cut(p.detail, 2000),
+    };
+  const questions = p.fields.slice(0, QUESTIONS_MAX).map((f) => ({
+    header: cut(f.title, 240),
+    question: cut(f.description ?? f.title, 2000),
+    options: (f.options ?? [])
+      .filter((o) => o.label !== "")
+      .slice(0, OPTIONS_MAX)
+      .map((o) => ({
+        label: cut(o.label, 240),
+        description: cut(o.description ?? "", 1000),
+      })),
+    multiple: f.type === "multiselect",
+    custom: f.custom ?? false,
+  }));
+  // The client needs at least one question; formAnswer refuses this form.
+  if (questions.length === 0)
+    questions.push({
+      header: cut(p.title, 240),
+      question: "This step can't be answered from here.",
+      options: [],
+      multiple: false,
+      custom: false,
+    });
+  return { kind: "question", requestId, questions };
+}
+
+export function pendingSummary(p: EnginePending): PendingSummary {
+  const v = pendingView(p);
+  if (v.kind === "permission")
+    return { kind: "permission", requestId: v.requestId, title: v.title };
+  // pendingView always yields at least one question.
+  const q = v.questions[0] as (typeof v.questions)[number];
+  return {
+    kind: "question",
+    requestId: v.requestId,
+    question: q.question,
+    options: q.options.map((o) => o.label),
+    multiple: q.multiple,
+    custom: q.custom,
+    questionCount: v.questions.length,
+  };
+}
+
+/** Maps answers[i] (labels) to field i's option values. */
+export function formAnswer(
+  p: Extract<EnginePending, { kind: "question" }>,
+  answers: string[][],
+):
+  | { ok: true; answer: Record<string, unknown> }
+  | { ok: false; code: "answer_unsupported" | "invalid_answer" } {
+  if (p.fields.length === 0 || p.fields.some((f) => UNSUPPORTED.has(f.type)))
+    return { ok: false, code: "answer_unsupported" };
+  if (answers.length !== p.fields.length)
+    return { ok: false, code: "invalid_answer" };
+  const answer: Record<string, unknown> = {};
+  for (const [i, f] of p.fields.entries()) {
+    const values = (answers[i] ?? []).map(
+      (label) =>
+        f.options?.find((o) => o.label === label)?.value ??
+        (f.custom ? label : undefined),
+    );
+    if (values.some((v) => v === undefined))
+      return { ok: false, code: "invalid_answer" };
+    answer[f.key] = f.type === "multiselect" ? values : (values[0] ?? "");
+  }
+  return { ok: true, answer };
+}
+
+const errorOf = (row: RemoteSessionRow) =>
+  row.error_code === null
+    ? null
+    : {
+        code: cut(row.error_code, 60),
+        message: cut(row.error_message || row.error_code, 2000),
+      };
+
+// Engine messages are cast, not parsed: tolerate unknown types and missing fields.
+const partsOf = (m: EngineMessage): EnginePart[] =>
+  m.type === "assistant" && Array.isArray(m.content) ? m.content : [];
+const textOf = (m: EngineMessage): string =>
+  m.type === "user"
+    ? typeof m.text === "string"
+      ? m.text
+      : ""
+    : partsOf(m)
+        .flatMap((p) =>
+          p?.type === "text" && typeof p.text === "string" ? [p.text] : [],
+        )
+        .join("\n\n");
+const isTurn = (m: EngineMessage) =>
+  m?.type === "user" || m?.type === "assistant";
+
+/** user and assistant messages only, oldest first, at most `limit` (the newest). */
+export function readResult(
+  row: RemoteSessionRow,
+  msgs: EngineMessage[],
+  limit: number,
+): ReadResult {
+  const messages: Message[] = msgs
+    .filter(isTurn)
+    .slice(0, limit)
+    .reverse()
+    .map((m) => {
+      const text = textOf(m);
+      return {
+        id: cut(String(m.id), 240),
+        role: m.type as "user" | "assistant",
+        createdAt: typeof m.time?.created === "number" ? m.time.created : null,
+        text: cut(text, TEXT_MAX),
+        truncated: text.length > TEXT_MAX,
+        toolCalls: [],
+        error: null,
+      };
+    });
+  const items = (row.pending ?? []).slice(0, ITEMS_MAX).map(pendingView);
+  return {
+    title: cut(row.title, 240),
+    status: row.state === "starting" ? "running" : row.state,
+    waitingFor: row.waiting_for,
+    lastError: errorOf(row),
+    messageCount: messages.length,
+    from: "end",
+    messages,
+    nextCursor: null,
+    pending: items[0] ?? null,
+    pendingItems: items,
+  };
+}
+
+/** Changed thread from the row; `pendingDetail` only when asked. */
+export function threadOf(
+  row: RemoteSessionRow,
+  includeDetail: boolean,
+): ChangedThread {
+  const first = row.pending?.[0];
+  return {
+    ref: row.id,
+    changed: true,
+    version: String(row.version),
+    target: "cloud",
+    state: row.state,
+    waitingFor: row.waiting_for,
+    title: cut(row.title, 240),
+    computerId: null,
+    computerLabel: null,
+    sessionId: row.id,
+    workspaceId: null,
+    messageCount: row.message_count,
+    preview: row.preview === null ? null : cut(row.preview, 280),
+    latestStep: row.latest_step === null ? null : cut(row.latest_step, 240),
+    error: errorOf(row),
+    observedAt: row.observed_at?.getTime() ?? null,
+    pending: first ? pendingSummary(first) : null,
+    ...(includeDetail && { pendingDetail: first ? pendingView(first) : null }),
+  };
+}
+
+export function unknownThread(ref: string): ChangedThread {
+  return {
+    ref,
+    changed: true,
+    version: "0",
+    target: "cloud",
+    state: "error",
+    waitingFor: null,
+    title: null,
+    computerId: null,
+    computerLabel: null,
+    sessionId: ref,
+    workspaceId: null,
+    messageCount: null,
+    preview: null,
+    latestStep: null,
+    error: { code: "unknown_session", message: "No such cloud task." },
+    observedAt: null,
+    pending: null,
+  };
+}
+
+/** From a newest-first page: last assistant text, last tool step, user+assistant count. */
+export function summaryOf(msgs: EngineMessage[]): {
+  preview: string | null;
+  latestStep: string | null;
+  messageCount: number;
+} {
+  let preview: string | null = null;
+  let latestStep: string | null = null;
+  for (const m of msgs) {
+    if (m?.type !== "assistant") continue;
+    const text = textOf(m);
+    if (preview === null && text !== "") preview = cut(text, 280);
+    const tool = partsOf(m).findLast((p) => p?.type === "tool");
+    if (latestStep === null && tool?.type === "tool") {
+      const step = tool.state?.title || tool.name;
+      if (typeof step === "string" && step !== "") latestStep = cut(step, 240);
+    }
+    if (preview !== null && latestStep !== null) break;
+  }
+  return { preview, latestStep, messageCount: msgs.filter(isTurn).length };
+}
