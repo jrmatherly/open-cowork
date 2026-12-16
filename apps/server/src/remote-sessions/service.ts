@@ -97,6 +97,7 @@ const MIN = 60_000;
 const QUEUE_DEADLINE = 5 * MIN; // S7
 const REQUEST_DEADLINE = 30 * MIN; // S13
 const LIVENESS = 2 * MIN; // S16
+const SWEEP_WINDOW = MIN;
 const CLOCK_SKEW = 5_000; // FR-I1: the pod's clock against ours
 
 /** One member's pod within a pass: one engine and one `active()`, resolved on first use. */
@@ -265,7 +266,9 @@ export class RemoteSessions {
         cur.engine_created &&
         (await this.deps.workspaces.status(cur.user_id)) === "ready"
       ) {
-        const failed = await this.#engineCall(cur, (e) => e.interrupt(cur.id));
+        const failed = await this.#engineCall(cur, (e) =>
+          interruptTree(e, cur.id),
+        );
         if (failed !== undefined) return failed;
       }
       await this.#toError(cur, "interrupted", "Stopped.", OPEN);
@@ -382,7 +385,43 @@ export class RemoteSessions {
     for (const d of done)
       if (d.status === "fulfilled") changed += d.value;
       else this.deps.log(`remote-sessions: pass ${errName(d.reason)}`);
+    await this.#sweep();
     return changed;
+  }
+
+  /**
+   * A helper's late result can wake a parent after Stop or expiry; such a parent is interrupted
+   * again. Changes no row and never wakes a pod.
+   */
+  async #sweep(): Promise<void> {
+    const rows = await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .select(["id", "user_id"])
+      .where("state", "=", "error")
+      .where("error_code", "in", ["interrupted", "request_expired"])
+      .where("engine_created", "=", true)
+      .where("updated_at", ">=", new Date(this.deps.now() - SWEEP_WINDOW))
+      .execute();
+    const byUser = Map.groupBy(rows, (r) => r.user_id);
+    const done = await Promise.allSettled(
+      [...byUser].map(([userId, mine]) => this.#sweepUser(userId, mine)),
+    );
+    // The engine already logged its own failures.
+    for (const d of done)
+      if (d.status === "rejected" && !(d.reason instanceof EngineError))
+        this.deps.log(`remote-sessions: sweep ${errName(d.reason)}`);
+  }
+
+  async #sweepUser(userId: string, rows: { id: string }[]): Promise<void> {
+    if ((await this.deps.workspaces.status(userId)) !== "ready") return;
+    const e = await this.#engine(userId);
+    for (const { id } of rows) {
+      await tryWithUserLock(rowLock(id), async () => {
+        // A send may have reopened the row since the query; its turn is not ours to stop.
+        if ((await this.owned(userId, id))?.state !== "error") return;
+        if ((await e.active()).has(id)) await interruptTree(e, id);
+      });
+    }
   }
 
   async #passUser(userId: string, rows: RemoteSessionRow[]): Promise<number> {
@@ -530,8 +569,10 @@ export class RemoteSessions {
           now.getTime() - cur.delivered_at.getTime() >= LIVENESS
         )
           next = stopped(LOST_MESSAGE);
-      } else if (end?.outcome === "interrupted") next = stopped("Stopped.");
-      else if (
+      } else if (end?.outcome === "interrupted") {
+        await interruptTree(e, cur.id);
+        next = stopped("Stopped.");
+      } else if (
         end !== undefined &&
         jobs !== null &&
         (await workDone(e, cur.id, jobs))
@@ -584,7 +625,7 @@ export class RemoteSessions {
         replyTo(e, p.sid ?? cur.id, p, { kind: "dismiss", requestId: p.id }),
       ),
     );
-    const [interrupted] = await Promise.allSettled([e.interrupt(cur.id)]);
+    const [interrupted] = await Promise.allSettled([interruptTree(e, cur.id)]);
     for (const d of [...declined, interrupted])
       if (d?.status === "rejected") {
         const err: unknown = d.reason;
@@ -885,6 +926,27 @@ async function sessionPending(
 const jobsOf = (e: Engine, sid: string): Promise<EngineJob[]> =>
   e.runningJobs(sid).catch(() => []);
 
+/** The helper sessions among `sid`'s jobs, once each. */
+const helpers = (jobs: EngineJob[], sid: string): string[] => [
+  ...new Set(
+    jobs.flatMap((j) =>
+      j.childSessionID === undefined || j.childSessionID === sid
+        ? []
+        : [j.childSessionID],
+    ),
+  ),
+];
+
+/**
+ * Interrupts each helper, then `sid`, so no helper's result wakes it after. A helper that
+ * can't be interrupted, or a failed job read, is left; only the root's failure throws.
+ */
+async function interruptTree(e: Engine, sid: string): Promise<void> {
+  const jobs = await jobsOf(e, sid);
+  await Promise.allSettled(helpers(jobs, sid).map((c) => e.interrupt(c)));
+  await e.interrupt(sid);
+}
+
 /**
  * FR-I4: the root's requests, then each helper's tagged with its session.
  * Only the root read may throw (and end the row); a helper that can't be read is left out.
@@ -895,15 +957,8 @@ async function podPending(
   jobs: EngineJob[],
 ): Promise<EnginePending[]> {
   const root = await sessionPending(e, sid);
-  const children = new Set(
-    jobs.flatMap((j) =>
-      j.childSessionID === undefined || j.childSessionID === sid
-        ? []
-        : [j.childSessionID],
-    ),
-  );
   const read = await Promise.allSettled(
-    [...children].map(async (c) =>
+    helpers(jobs, sid).map(async (c) =>
       (await sessionPending(e, c)).map((p) => ({ ...p, sid: c })),
     ),
   );

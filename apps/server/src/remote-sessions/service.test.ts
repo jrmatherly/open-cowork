@@ -351,6 +351,41 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toEqual(r);
   });
 
+  const api = `/workspace/wrk_${SLUG}/opencode2/api`;
+  const interrupts = () => fake.calls.filter((c) => c.endsWith("/interrupt"));
+
+  test("stop_interrupts_children_then_parent", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "running" });
+    pod().sessions.set("ses_child", { title: "helper" });
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "subagent", childSessionID: "ses_child" },
+    ]);
+    pod().active.add(r.id).add("ses_child");
+    expect(await svc.stop(r)).toEqual({ stopped: true, reason: null });
+    expect(interrupts()).toEqual([
+      `POST ${api}/session/ses_child/interrupt`,
+      `POST ${api}/session/${r.id}/interrupt`,
+    ]);
+    expect(pod().active.size).toBe(0);
+  });
+
+  test("stop_interrupts_parent_when_job_read_fails", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "running" });
+    pod().active.add(r.id);
+    pod().answer = (method, path) =>
+      method === "GET" && path.endsWith("/experimental/job")
+        ? new Response("{}", { status: 500 })
+        : undefined;
+    expect(await svc.stop(r)).toEqual({ stopped: true, reason: null });
+    expect(fake.calls).toContain(
+      `GET ${api}/experimental/job?sessionID=${r.id}&descendants=true&status=running`,
+    );
+    expect(interrupts()).toEqual([`POST ${api}/session/${r.id}/interrupt`]);
+    expect((await row(r.id)).error_code).toBe("interrupted");
+  });
+
   test("stop_before_the_engine_session_exists_makes_no_engine_call", async () => {
     ws.set(U1, "ready");
     const r = (await svc.create(U1, { prompt: "p" })) as RemoteSessionRow;
@@ -975,6 +1010,21 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
+  test("an_engine_reported_interrupt_reaches_helpers", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().messages.get(r.id)?.push(idleMsg("msg_i", "interrupted"));
+    pod().sessions.set("ses_child", { title: "helper" });
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "subagent", childSessionID: "ses_child" },
+    ]);
+    pod().active.add("ses_child");
+    await svc.pass();
+    expect(interrupts()[0]).toBe(`POST ${api}/session/ses_child/interrupt`);
+    expect(pod().active.has("ses_child")).toBe(false);
+    expect((await row(r.id)).error_message).toBe("Stopped.");
+  });
+
   test("a_turn_with_no_idle_message_after_2_minutes_is_interrupted", async () => {
     ws.set(U1, "ready");
     const r = await open({
@@ -1196,7 +1246,9 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       `POST ${base}/permission/per_1/reply {"decision":"reject"}`,
     );
     expect(fake.calls).toContain(`DELETE ${base}/form/frm_1`);
-    expect(fake.calls.at(-1)).toBe(`POST ${base}/interrupt`);
+    expect(fake.calls.indexOf(`POST ${base}/interrupt`)).toBeGreaterThan(
+      fake.calls.indexOf(`DELETE ${base}/form/frm_1`),
+    );
     expect(await row(r.id)).toMatchObject({
       state: "error",
       error_code: "request_expired",
@@ -1287,6 +1339,61 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       .where("action", "=", "remote_session.request_expired")
       .execute();
     expect(audit).toEqual([]);
+  });
+
+  test("expire_declines_child_requests_on_child_session", async () => {
+    const r = await helperWaiting();
+    pod().active.add(r.id).add("ses_child");
+    await svc.pass();
+    clock.advance(30 * MIN);
+    await svc.pass();
+    expect(bodies).toContain(`${childReply} {"decision":"reject"}`);
+    expect(interrupts()).toEqual([
+      `POST ${api}/session/ses_child/interrupt`,
+      `POST ${api}/session/${r.id}/interrupt`,
+    ]);
+    expect((await row(r.id)).error_code).toBe("request_expired");
+  });
+
+  /** A row stopped from a ready pod whose parent a helper's late result then wakes. */
+  const stoppedThenWoken = async () => {
+    ws.set(U1, "ready");
+    const r = await open();
+    pod().active.add(r.id);
+    await svc.stop(r);
+    const stopped = await row(r.id);
+    pod().active.add(r.id);
+    return { r, stopped };
+  };
+
+  test("sweep_interrupts_parent_woken_after_stop", async () => {
+    const { r, stopped } = await stoppedThenWoken();
+    expect(await svc.pass()).toBe(0);
+    expect(interrupts()).toEqual([
+      `POST ${api}/session/${r.id}/interrupt`,
+      `POST ${api}/session/${r.id}/interrupt`,
+    ]);
+    expect(pod().active.has(r.id)).toBe(false);
+    expect(await row(r.id)).toEqual(stopped);
+  });
+
+  test("sweep_ignores_rows_older_than_window", async () => {
+    const { r, stopped } = await stoppedThenWoken();
+    clock.advance(60_001);
+    await svc.pass();
+    expect(interrupts()).toHaveLength(1);
+    expect(pod().active.has(r.id)).toBe(true);
+    expect(await row(r.id)).toEqual(stopped);
+  });
+
+  test("sweep_skips_sleeping_workspace", async () => {
+    const { r } = await stoppedThenWoken();
+    ws.set(U1, "suspended");
+    const before = [...fake.calls];
+    await svc.pass();
+    expect(fake.calls).toEqual(before);
+    expect(ws.calls).not.toContain(`ensure ${U1}`);
+    expect(pod().active.has(r.id)).toBe(true);
   });
 
   test("a_partly_answered_request_list_keeps_its_clock", async () => {
