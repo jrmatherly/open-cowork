@@ -41,7 +41,7 @@ const v2Activity = z.object({
   // null while the v2 engine has no connection yet.
   v2: engineVerdict.nullable(),
 });
-const activeWorkspace = z.object({ activeId: z.string().min(1) });
+export const activeWorkspace = z.object({ activeId: z.string().min(1) });
 // The openwork proxy passes the engine's list through in any of these shapes (server.ts:1752-1753 @ v0.18.79).
 const v2Sessions = z
   .union([

@@ -126,7 +126,7 @@ type RowChange = {
   token_expires_at?: Date | null;
 };
 
-const tokenAad = (userId: string, which: "openwork" | "host") =>
+export const tokenAad = (userId: string, which: "openwork" | "host") =>
   Buffer.from(`workspace:${userId}:${which}`);
 
 export const workspaceRow = (db: ServerDeps["db"], userId: string) =>

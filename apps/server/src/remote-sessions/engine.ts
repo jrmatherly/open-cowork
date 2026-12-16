@@ -1,0 +1,225 @@
+import { randomUUID } from "node:crypto";
+import type { ServerDeps } from "../deps.js";
+import { activeWorkspace } from "../workspaces/activity.js";
+import { podOrigin } from "../workspaces/render.js";
+import { openWorkspaceTokens, workspaceRow } from "../workspaces/service.js";
+
+type Time = { created: number };
+export type EnginePart =
+  | { type: "text"; text: string }
+  | { type: "reasoning"; text?: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      state: { status: string; title?: string };
+    };
+/** The v2 messages view.ts reads; other fields are left out. */
+export type EngineMessage =
+  | { type: "user"; id: string; time: Time; text: string }
+  | { type: "assistant"; id: string; time: Time; content: EnginePart[] }
+  | { type: "idle"; id: string; time: Time; outcome?: string };
+export type EngineField = {
+  key: string;
+  type: string;
+  title: string;
+  description?: string;
+  options?: { value: string; label: string; description?: string }[];
+  custom?: boolean;
+  hidden?: boolean;
+};
+export type EnginePermission = {
+  id: string;
+  action: string;
+  resources: string[];
+};
+export type EngineForm = { id: string; title: string; fields: EngineField[] };
+
+export class EngineError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(`engine ${status} ${code}`);
+  }
+}
+
+export interface Engine {
+  /** Our id is the engine's; a repeat is 200 with the session unchanged. */
+  createSession(id: string, title: string): Promise<void>;
+  /** A repeated messageId is deduped by the engine. */
+  prompt(sid: string, text: string, messageId: string): Promise<void>;
+  interrupt(sid: string): Promise<boolean>;
+  /** Newest first. */
+  messages(sid: string, limit: number): Promise<EngineMessage[]>;
+  active(): Promise<Set<string>>;
+  permissions(sid: string): Promise<EnginePermission[]>;
+  forms(sid: string): Promise<EngineForm[]>;
+  replyPermission(
+    sid: string,
+    perId: string,
+    decision: "once" | "reject",
+  ): Promise<void>;
+  replyForm(
+    sid: string,
+    frmId: string,
+    answer: Record<string, unknown>,
+  ): Promise<"ok" | "settled">;
+  rejectForm(sid: string, frmId: string): Promise<"ok" | "settled">;
+}
+
+const hexId = () => randomUUID().replaceAll("-", "");
+export const newSessionId = () => `ses_${hexId()}`;
+export const newMessageId = () => `msg_${hexId()}`;
+
+type EngineDeps = Pick<ServerDeps, "db" | "config" | "fetch" | "log">;
+
+/** Resolves the pod's origin, token and active workspace id once per call. */
+export async function engineFor(
+  deps: EngineDeps,
+  userId: string,
+  slug: string,
+  opts: { timeoutMs?: number } = {},
+): Promise<Engine> {
+  const ns = deps.config.workspaces?.namespace;
+  const row =
+    ns === undefined ? undefined : await workspaceRow(deps.db, userId);
+  const tokens =
+    row === undefined
+      ? undefined
+      : await openWorkspaceTokens(deps.config, row).catch(() => undefined);
+  if (ns === undefined || tokens === undefined)
+    throw new EngineError(503, "workspace_unavailable");
+  const bearer = `Bearer ${tokens.openworkToken}`;
+  const origin = podOrigin(slug, ns);
+  const fetchFn = deps.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+
+  /** The answer's JSON, or undefined for an empty body; any non-2xx throws. */
+  async function call(
+    op: string,
+    sid: string,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<unknown> {
+    try {
+      const res = await fetchFn(`${origin}${path}`, {
+        method,
+        headers: {
+          authorization: bearer,
+          ...(body !== undefined && { "content-type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const text = await res.text();
+      const parsed: unknown = text === "" ? undefined : JSON.parse(text);
+      if (!res.ok) {
+        const b = (parsed ?? {}) as { _tag?: unknown; code?: unknown };
+        const code =
+          typeof b._tag === "string"
+            ? b._tag
+            : typeof b.code === "string"
+              ? b.code
+              : "engine_error";
+        throw new EngineError(res.status, code);
+      }
+      return parsed;
+    } catch (e) {
+      const err =
+        e instanceof EngineError
+          ? e
+          : e instanceof Error && e.name === "TimeoutError"
+            ? new EngineError(504, "timeout")
+            : e instanceof SyntaxError
+              ? new EngineError(502, "engine_error")
+              : new EngineError(502, "pod_unreachable");
+      const what =
+        e instanceof EngineError
+          ? e.status
+          : e instanceof Error
+            ? e.name
+            : "error";
+      deps.log(`remote-sessions: ${op} ${sid} ${what}`);
+      throw err;
+    }
+  }
+
+  const ws = activeWorkspace.safeParse(
+    await call("workspaces", "-", "GET", "/workspaces"),
+  );
+  if (!ws.success) throw new EngineError(502, "engine_error");
+  const base = `/workspace/${encodeURIComponent(ws.data.activeId)}/opencode2/api/session`;
+  const at = (sid: string, ...rest: string[]) =>
+    [base, sid, ...rest]
+      .map((s, i) => (i === 0 ? s : encodeURIComponent(s)))
+      .join("/");
+
+  async function data<T>(op: string, sid: string, path: string): Promise<T> {
+    const b = (await call(op, sid, "GET", path)) as { data?: T } | undefined;
+    if (b?.data === undefined) throw new EngineError(502, "engine_error");
+    return b.data;
+  }
+  /** A 409 is a form already replied to or rejected. */
+  const settle = (p: Promise<unknown>): Promise<"ok" | "settled"> =>
+    p.then(
+      () => "ok",
+      (e: unknown) => {
+        if (e instanceof EngineError && e.status === 409) return "settled";
+        throw e;
+      },
+    );
+
+  return {
+    async createSession(id, title) {
+      await call("create", id, "POST", base, { id, title });
+    },
+    async prompt(sid, text, messageId) {
+      await call("prompt", sid, "POST", at(sid, "prompt"), {
+        text,
+        id: messageId,
+      });
+    },
+    async interrupt(sid) {
+      const b = (await call(
+        "interrupt",
+        sid,
+        "POST",
+        at(sid, "interrupt"),
+        {},
+      )) as { interrupted?: unknown } | undefined;
+      return b?.interrupted === true;
+    },
+    messages: (sid, limit) =>
+      data("messages", sid, `${at(sid, "message")}?limit=${limit}`),
+    async active() {
+      return new Set(
+        Object.keys(
+          await data<Record<string, unknown>>("active", "-", `${base}/active`),
+        ),
+      );
+    },
+    permissions: (sid) => data("permissions", sid, at(sid, "permission")),
+    forms: (sid) => data("forms", sid, at(sid, "form")),
+    async replyPermission(sid, perId, decision) {
+      await call(
+        "permission-reply",
+        sid,
+        "POST",
+        at(sid, "permission", perId, "reply"),
+        {
+          decision,
+        },
+      );
+    },
+    replyForm: (sid, frmId, answer) =>
+      settle(
+        call("form-reply", sid, "POST", at(sid, "form", frmId, "reply"), {
+          answer,
+        }),
+      ),
+    rejectForm: (sid, frmId) =>
+      settle(call("form-reject", sid, "DELETE", at(sid, "form", frmId))),
+  };
+}

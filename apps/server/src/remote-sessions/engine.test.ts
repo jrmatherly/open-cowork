@@ -1,0 +1,207 @@
+import { testWorkspacesConfig } from "@open-cowork/core/testing";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { ServerDeps } from "../deps.js";
+import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
+import { seedUser, U1 } from "../testing/identity.js";
+import { forEachServerEngine } from "../testing/kit.js";
+import {
+  EngineError,
+  engineFor,
+  newMessageId,
+  newSessionId,
+} from "./engine.js";
+
+const SLUG = "0123456789";
+const SID = "ses_0123456789abcdef0123456789abcdef";
+
+describe("ids", () => {
+  test("ses_ and msg_ ids carry 32 hex characters", () => {
+    expect(newSessionId()).toMatch(/^ses_[0-9a-f]{32}$/);
+    expect(newMessageId()).toMatch(/^msg_[0-9a-f]{32}$/);
+    expect(newSessionId()).not.toBe(newSessionId());
+  });
+});
+
+forEachServerEngine("engine client", ({ db, config }) => {
+  let fake: ReturnType<typeof fakeEngine>;
+  let logs: string[];
+  const deps = (): Pick<ServerDeps, "db" | "config" | "fetch" | "log"> => ({
+    db,
+    config: { ...config, workspaces: testWorkspacesConfig },
+    fetch: fake.fetch,
+    log: (l) => logs.push(l),
+  });
+  const engine = (opts?: { timeoutMs?: number }) =>
+    engineFor(deps(), U1, SLUG, opts);
+  const errorOf = (p: Promise<unknown>) =>
+    p.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+  beforeEach(async () => {
+    fake = fakeEngine();
+    logs = [];
+    await db.kysely.deleteFrom("app.workspaces").execute();
+    await db.kysely.deleteFrom("app.users").execute();
+    await seedUser(db, U1);
+    await seedWorkspace(db, deps().config, U1, SLUG);
+    fake.pod(SLUG).wsId = "wrk_7";
+  });
+
+  test("calls_go_through_the_proxy_with_the_bearer", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    await e.active();
+    expect(fake.calls[0]).toBe("GET /workspaces");
+    for (const c of fake.calls.slice(1))
+      expect(c.split(" ")[1]).toMatch(/^\/workspace\/wrk_7\/opencode2\/api\//);
+    fake.pod(SLUG).token = "another";
+    const err = await errorOf(engine());
+    expect(err).toBeInstanceOf(EngineError);
+    expect(err).toMatchObject({ status: 401, code: "unauthorized" });
+  });
+
+  test("the active workspace is read on every engineFor call", async () => {
+    await engine();
+    fake.pod(SLUG).wsId = "wrk_8";
+    await (await engine()).active();
+    expect(fake.calls).toEqual([
+      "GET /workspaces",
+      "GET /workspaces",
+      "GET /workspace/wrk_8/opencode2/api/session/active",
+    ]);
+  });
+
+  test("create_sends_our_id", async () => {
+    const e = await engine();
+    await e.createSession(SID, "Plan the week");
+    expect(fake.calls.at(-1)).toBe(
+      "POST /workspace/wrk_7/opencode2/api/session",
+    );
+    expect(fake.pod(SLUG).sessions.get(SID)).toEqual({
+      title: "Plan the week",
+    });
+  });
+
+  test("a_404_session_unavailable_is_an_engine_error", async () => {
+    const e = await engine();
+    const err = await errorOf(e.prompt(SID, "hi", newMessageId()));
+    expect(err).toBeInstanceOf(EngineError);
+    expect(err).toMatchObject({ status: 404, code: "session_unavailable" });
+    expect(logs).toEqual([`remote-sessions: prompt ${SID} 404`]);
+
+    fake.pod(SLUG).answer = () =>
+      new Response(
+        JSON.stringify({ code: "session_not_found", message: "x" }),
+        { status: 404 },
+      );
+    expect(await errorOf(e.messages(SID, 10))).toMatchObject({
+      status: 404,
+      code: "session_not_found",
+    });
+  });
+
+  test("an engine error is named by its _tag", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    expect(
+      await errorOf(e.replyPermission(SID, "per_1", "once")),
+    ).toMatchObject({ status: 404, code: "PermissionNotFoundError" });
+  });
+
+  test("prompt_sends_text_and_our_message_id_once", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const mid = newMessageId();
+    await e.prompt(SID, "hello", mid);
+    await e.prompt(SID, "hello", mid);
+    expect(fake.pod(SLUG).messages.get(SID)).toEqual([
+      expect.objectContaining({ type: "user", id: mid, text: "hello" }),
+    ]);
+    expect(await e.active()).toEqual(new Set([SID]));
+  });
+
+  test("interrupt_reads_an_unwrapped_answer", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    await e.prompt(SID, "go", newMessageId());
+    expect(await e.interrupt(SID)).toBe(true);
+    expect(await e.interrupt(SID)).toBe(false);
+    expect(await e.active()).toEqual(new Set());
+  });
+
+  test("messages_asks_newest_first", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const ids = [newMessageId(), newMessageId(), newMessageId()];
+    for (const id of ids) await e.prompt(SID, id, id);
+    const page = await e.messages(SID, 2);
+    expect(fake.calls.at(-1)).toBe(
+      `GET /workspace/wrk_7/opencode2/api/session/${SID}/message?limit=2`,
+    );
+    expect(page.map((m) => m.id)).toEqual([ids[2], ids[1]]);
+  });
+
+  test("permissions_and_forms_unwrap_data", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const per = { id: "per_1", action: "shell", resources: ["ls"] };
+    const frm = { id: "frm_1", title: "Pick", fields: [] };
+    fake.pod(SLUG).permissions.set(SID, [per]);
+    fake.pod(SLUG).forms.set(SID, [frm]);
+    expect(await e.permissions(SID)).toEqual([per]);
+    expect(await e.forms(SID)).toEqual([frm]);
+    await e.replyPermission(SID, "per_1", "reject");
+    expect(await e.permissions(SID)).toEqual([]);
+  });
+
+  test("a_settled_form_is_settled_not_an_error", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).forms.set(SID, [
+      { id: "frm_1", title: "a", fields: [] },
+      { id: "frm_2", title: "b", fields: [] },
+    ]);
+    expect(await e.replyForm(SID, "frm_1", { q0: "x" })).toBe("ok");
+    expect(await e.replyForm(SID, "frm_1", { q0: "x" })).toBe("settled");
+    expect(await e.rejectForm(SID, "frm_1")).toBe("settled");
+    expect(await e.rejectForm(SID, "frm_2")).toBe("ok");
+    expect(fake.calls.at(-1)).toBe(
+      `DELETE /workspace/wrk_7/opencode2/api/session/${SID}/form/frm_2`,
+    );
+  });
+
+  test("a_slow_pod_times_out", async () => {
+    // Answers the workspace lookup, then never answers an engine call.
+    const slow = ((input: string, init?: RequestInit) =>
+      input.endsWith("/workspaces")
+        ? fake.fetch(input, init)
+        : new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () =>
+              reject(init.signal?.reason),
+            ),
+          )) as typeof fetch;
+    const e = await engineFor({ ...deps(), fetch: slow }, U1, SLUG, {
+      timeoutMs: 20,
+    });
+    expect(await errorOf(e.active())).toMatchObject({
+      status: 504,
+      code: "timeout",
+    });
+    expect(logs).toEqual(["remote-sessions: active - TimeoutError"]);
+  });
+
+  test("a_pod_that_cannot_be_reached_is_an_engine_error", async () => {
+    const err = await errorOf(engineFor({ ...deps() }, U1, "9999999999"));
+    expect(err).toMatchObject({ status: 502, code: "pod_unreachable" });
+  });
+
+  test("no_workspace_row_is_an_engine_error", async () => {
+    await db.kysely.deleteFrom("app.workspaces").execute();
+    expect(await errorOf(engine())).toMatchObject({
+      status: 503,
+      code: "workspace_unavailable",
+    });
+  });
+});
