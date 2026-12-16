@@ -390,6 +390,7 @@ forEachServerEngine("engine client", ({ db, config }) => {
       status: 503,
       code: "workspace_unavailable",
     });
+    expect(logs).toEqual(["remote-sessions: workspace - 503"]);
   });
 
   test("another_slug_than_the_row_is_workspace_unavailable", async () => {
@@ -398,6 +399,7 @@ forEachServerEngine("engine client", ({ db, config }) => {
       code: "workspace_unavailable",
     });
     expect(fake.calls).toEqual([]);
+    expect(logs).toEqual(["remote-sessions: workspace - 503"]);
   });
 
   test("tokens_that_do_not_open_are_logged_by_name", async () => {

@@ -128,6 +128,8 @@ export async function engineFor(
   const ns = deps.config.workspaces?.namespace;
   const row =
     ns === undefined ? undefined : await workspaceRow(deps.db, userId);
+  if (row === undefined || row.slug !== slug)
+    deps.log("remote-sessions: workspace - 503");
   const tokens =
     row === undefined || row.slug !== slug
       ? undefined

@@ -1205,6 +1205,31 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
+  test("older_dead_jobs_do_not_crowd_out_this_turns_dead_helper", async () => {
+    const r = await idleWithHelper();
+    const old = Array.from({ length: 9 }, (_, i) => ({
+      id: `job_old${i}`,
+      kind: "subagent",
+      childSessionID: `ses_old${i}`,
+      time: { started: clock.now() - MIN - i },
+    }));
+    pod().jobs.set(r.id, [
+      ...old,
+      {
+        id: "job_1",
+        kind: "subagent",
+        childSessionID: "ses_child",
+        time: { started: clock.now() + 1000 },
+      },
+    ]);
+    clock.advance(2 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_message: RESTARTED,
+    });
+  });
+
   test("a_dead_helper_waits_for_liveness", async () => {
     const r = await idleWithHelper();
     deadHelper(r.id, clock.now() + 1000);

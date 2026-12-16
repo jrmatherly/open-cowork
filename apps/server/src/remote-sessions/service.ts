@@ -813,8 +813,8 @@ export class RemoteSessions {
 
   async #engine(userId: string): Promise<Engine> {
     const ws = await workspaceRow(this.deps.db, userId);
-    if (ws === undefined) throw new EngineError(503, "workspace_unavailable");
-    return engineFor(this.deps, userId, ws.slug, {
+    // No row: engineFor logs and throws workspace_unavailable.
+    return engineFor(this.deps, userId, ws?.slug ?? "", {
       timeoutMs: this.opts.timeoutMs,
     });
   }
