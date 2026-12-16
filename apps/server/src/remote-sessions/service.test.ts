@@ -556,6 +556,8 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     pod().messages.set(r.id, msgs);
     const out = await svc.read(r, 2);
     expect(accepts.remoteSessionReadResult(out)).toBe(true);
+    // FR-I2: the page asked for is the limit plus room for other messages, not 200.
+    expect(fake.calls.at(-1)).toMatch(/\/message\?limit=22$/);
     expect(
       "messages" in out && out.messages.map((m) => [m.id, m.text]),
     ).toEqual([
@@ -749,7 +751,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       waiting_for: "question",
       waiting_since: new Date(clock.now()),
     });
-    expect(w.pending).toEqual([pendingOf(form)]);
+    expect(w.pending).toEqual([pendingOf("question", form) as EnginePending]);
 
     pod().forms.set(r.id, []);
     pod().active.delete(r.id);
@@ -833,6 +835,42 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     ]);
     expect(await svc.pass()).toBe(1);
     expect(await svc.pass()).toBe(0);
+  });
+
+  test("a_request_that_does_not_parse_is_left_out", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().active.add(r.id);
+    pod().forms.set(r.id, [
+      { id: "frm_bad", title: "No fields" } as never,
+      { id: "frm_1", title: "Schedule", fields: [field()] },
+    ]);
+    await svc.pass();
+    const w = await row(r.id);
+    expect(w).toMatchObject({ state: "waiting", waiting_for: "question" });
+    expect(w.pending?.map((p) => p.id)).toEqual(["frm_1"]);
+    expect(logs).toEqual([]);
+  });
+
+  test("a_request_with_a_nul_is_stored_and_its_clock_runs", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().active.add(r.id);
+    pod().permissions.set(r.id, [
+      { id: "per_1", action: "ba\u0000sh", resources: ["l\u0000s"] },
+    ]);
+    await svc.pass();
+    expect(logs).toEqual([]);
+    expect(await row(r.id)).toMatchObject({
+      state: "waiting",
+      waiting_since: new Date(clock.now()),
+      pending: [
+        { kind: "permission", id: "per_1", title: "bash", detail: "ls" },
+      ],
+    });
+    clock.advance(30 * MIN);
+    await svc.pass();
+    expect((await row(r.id)).error_code).toBe("request_expired");
   });
 
   test("a_new_request_restarts_the_30_minute_clock", async () => {
@@ -960,7 +998,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       waiting_since: t0,
       pending: [
         { kind: "permission", id: "per_1", title: "bash", detail: "ls" },
-        pendingOf(form),
+        pendingOf("question", form) as EnginePending,
       ],
     });
     // per_1 was answered elsewhere; frm_1 has been waiting since t0.

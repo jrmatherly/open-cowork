@@ -74,17 +74,16 @@ const form: EngineForm = {
     },
   ],
 };
-const question = pendingOf(form) as Extract<
-  EnginePending,
-  { kind: "question" }
->;
+type Question = Extract<EnginePending, { kind: "question" }>;
+const asked = (f: unknown) => pendingOf("question", f) as Question;
+const question = asked(form);
 
 test("a_permission_maps_to_pending_and_summary", () => {
-  const p = pendingOf({
+  const p = pendingOf("permission", {
     id: "per_1",
     action: "bash",
     resources: ["rm -rf build", "ls"],
-  });
+  }) as EnginePending;
   expect(p).toEqual({
     kind: "permission",
     id: "per_1",
@@ -154,7 +153,7 @@ test("a_two_field_form_maps_to_two_questions", () => {
 });
 
 test("hidden_fields_are_left_out", () => {
-  const p = pendingOf({
+  const p = asked({
     ...form,
     fields: [
       ...form.fields,
@@ -166,7 +165,7 @@ test("hidden_fields_are_left_out", () => {
   expect(view.kind === "question" && view.questions.length).toBe(2);
 
   // Every field hidden still gives the client a question it can show.
-  const none = pendingOf({
+  const none = asked({
     id: "frm_2",
     title: "Nothing to ask",
     fields: [{ key: "q0", type: "text", title: "x", hidden: true }],
@@ -198,11 +197,11 @@ test("labels_map_to_values_and_multiselect_to_arrays", () => {
 
 test("a_boolean_field_is_answer_unsupported", () => {
   for (const type of ["boolean", "number", "integer", "external"]) {
-    const p = pendingOf({
+    const p = asked({
       id: "frm_3",
       title: "t",
       fields: [{ key: "q0", type, title: "Sure?" }],
-    }) as typeof question;
+    });
     expect(formAnswer(p, [["Yes"]])).toEqual({
       ok: false,
       code: "answer_unsupported",
@@ -366,7 +365,7 @@ test("summary_takes_the_newest_text_and_tool_step", () => {
 });
 
 test("a_field_without_custom_takes_typed_answers", () => {
-  const p = pendingOf({
+  const p = asked({
     id: "frm_4",
     title: "t",
     fields: [
@@ -385,4 +384,112 @@ test("a_field_without_custom_takes_typed_answers", () => {
     ok: true,
     answer: { q0: "Bob" },
   });
+});
+
+test("a_request_that_does_not_parse_is_null", () => {
+  const field = { key: "q0", type: "text", title: "Why?" };
+  for (const bad of [
+    null,
+    "frm_1",
+    { title: "no id", fields: [field] },
+    { id: "", fields: [field] },
+    { id: "frm_1", title: "no fields" },
+    { id: "frm_1", fields: [field, "not a field"] },
+    { id: "frm_1", fields: [{ type: "text", title: "no key" }] },
+    { id: "frm_1", fields: [{ key: "q0", title: "no type" }] },
+  ])
+    expect(pendingOf("question", bad)).toBeNull();
+  expect(pendingOf("permission", { action: "bash" })).toBeNull();
+  // Display fields may be missing: the view has its own fallbacks.
+  const p = pendingOf("permission", { id: "per_1" }) as EnginePending;
+  expect(p).toEqual({ kind: "permission", id: "per_1", title: "", detail: "" });
+  expect(accepts.remoteSessionPending(pendingView(p))).toBe(true);
+  const f = asked({ id: "frm_1", fields: [{ key: "q0", type: "text" }] });
+  expect(f).toEqual({
+    kind: "question",
+    id: "frm_1",
+    title: "",
+    fields: [{ key: "q0", type: "text", title: "" }],
+  });
+});
+
+test("stored_strings_are_clipped_and_storable", () => {
+  const nul = "a\u0000b";
+  const lone = "c\uD800d";
+  const p = asked({
+    id: `frm_${nul}`,
+    title: "t".repeat(300),
+    fields: [
+      {
+        key: "q0",
+        type: "select",
+        title: nul,
+        description: lone,
+        options: [
+          ...Array.from({ length: 60 }, (_, i) => ({
+            value: `v${i}`,
+            label: `L${i}`,
+          })),
+        ],
+      },
+    ],
+  });
+  expect(p.id).toBe("frm_ab");
+  expect(p.title).toBe("t".repeat(240));
+  expect(p.fields[0]).toMatchObject({ title: "ab", description: "c�d" });
+  expect(p.fields[0]?.options).toHaveLength(50);
+  // A cut that splits a surrogate pair is made whole.
+  const split = asked({
+    id: "frm_2",
+    title: `${"t".repeat(239)}\u{1F600}`,
+    fields: [],
+  });
+  expect(split.title.isWellFormed()).toBe(true);
+  const perm = pendingOf("permission", {
+    id: "per_1",
+    action: nul,
+    resources: ["x".repeat(3000), 5],
+  }) as Extract<EnginePending, { kind: "permission" }>;
+  expect(perm.title).toBe("ab");
+  expect(perm.detail).toHaveLength(2000);
+});
+
+test("an_empty_answer_list_is_invalid", () => {
+  expect(formAnswer(question, [[], ["Small"]])).toEqual({
+    ok: false,
+    code: "invalid_answer",
+  });
+});
+
+test("a_form_with_more_than_10_visible_fields_is_answer_unsupported", () => {
+  const fields = Array.from({ length: 12 }, (_, i) => ({
+    key: `q${i}`,
+    type: "text",
+    title: `Q${i}`,
+  }));
+  const p = asked({ id: "frm_1", title: "Long", fields });
+  const view = pendingView(p);
+  expect(accepts.remoteSessionPending(view)).toBe(true);
+  expect(view.kind === "question" && view.questions).toHaveLength(10);
+  expect(formAnswer(p, Array(10).fill(["x"]))).toEqual({
+    ok: false,
+    code: "answer_unsupported",
+  });
+  const ten = asked({ id: "frm_2", title: "Ten", fields: fields.slice(0, 10) });
+  expect(formAnswer(ten, Array(10).fill(["x"]))).toMatchObject({ ok: true });
+});
+
+test("a_preview_and_step_are_storable", () => {
+  const s = summaryOf([
+    {
+      type: "assistant",
+      id: "a1",
+      time: { created: 1 },
+      content: [
+        { type: "tool", id: "t1", name: "b\u0000sh", state: { status: "x" } },
+        { type: "text", text: "Do\u0000ne" },
+      ],
+    },
+  ]);
+  expect(s).toMatchObject({ preview: "Done", latestStep: "bsh" });
 });

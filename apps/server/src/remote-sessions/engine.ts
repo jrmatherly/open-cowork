@@ -36,12 +36,29 @@ export type EnginePermission = {
 export type EngineForm = { id: string; title: string; fields: EngineField[] };
 
 export class EngineError extends Error {
+  override readonly name = "EngineError";
   constructor(
     readonly status: number,
     readonly code: string,
   ) {
     super(`engine ${status} ${code}`);
   }
+}
+
+/** FR-I2: the server runs in a 192 MB heap and a pod is not trusted input. */
+const BODY_MAX = 8 * 1024 * 1024;
+
+async function cappedText(res: Response): Promise<string> {
+  if (res.body === null) return "";
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for await (const chunk of res.body) {
+    n += chunk.byteLength;
+    // Leaving the loop cancels the rest of the stream.
+    if (n > BODY_MAX) throw new EngineError(502, "response_too_large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 export interface Engine {
@@ -85,9 +102,14 @@ export async function engineFor(
   const row =
     ns === undefined ? undefined : await workspaceRow(deps.db, userId);
   const tokens =
-    row === undefined
+    row === undefined || row.slug !== slug
       ? undefined
-      : await openWorkspaceTokens(deps.config, row).catch(() => undefined);
+      : await openWorkspaceTokens(deps.config, row).catch((e: unknown) => {
+          deps.log(
+            `remote-sessions: tokens ${e instanceof Error ? e.name : "error"}`,
+          );
+          return undefined;
+        });
   if (ns === undefined || tokens === undefined)
     throw new EngineError(503, "workspace_unavailable");
   const bearer = `Bearer ${tokens.openworkToken}`;
@@ -113,8 +135,14 @@ export async function engineFor(
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
-      const text = await res.text();
-      const parsed: unknown = text === "" ? undefined : JSON.parse(text);
+      const text = await cappedText(res);
+      let parsed: unknown;
+      try {
+        parsed = text === "" ? undefined : JSON.parse(text);
+      } catch (e) {
+        // An error answer that isn't JSON keeps its status.
+        if (res.ok) throw e;
+      }
       if (!res.ok) {
         const b = (parsed ?? {}) as { _tag?: unknown; code?: unknown };
         const code =

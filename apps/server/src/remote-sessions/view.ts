@@ -4,13 +4,8 @@ import type {
   RemoteSessionReadResult as ReadResult,
   RemoteSessionThreadState as ThreadState,
 } from "@open-cowork/contract";
-import type {
-  EngineField,
-  EngineForm,
-  EngineMessage,
-  EnginePart,
-  EnginePermission,
-} from "./engine.js";
+import { storable } from "../agents/turn-output.js";
+import type { EngineField, EngineMessage, EnginePart } from "./engine.js";
 
 type PendingSummary = NonNullable<ChangedThread["pending"]>;
 type Message = ReadResult["messages"][number];
@@ -60,20 +55,84 @@ const customOf = (f: EngineField) =>
       ? true
       : f.custom !== false;
 
-/** Visible fields only; `when` is ignored (shortcut: conditional fields always show; follow HT/pending.ts:235-255 if a form uses `when`). */
-export function pendingOf(p: EnginePermission | EngineForm): EnginePending {
-  if ("action" in p)
-    return {
-      kind: "permission",
-      id: p.id,
-      title: p.action,
-      detail: p.resources.join("\n"),
-    };
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+/** Cut to the contract's limit and made storable in jsonb; "" for a non-string. */
+const clip = (v: unknown, n: number) =>
+  typeof v === "string" ? storable(cut(v, n)) : "";
+
+function fieldOf(f: Record<string, unknown>): EngineField | null {
+  if (typeof f.key !== "string" || typeof f.type !== "string") return null;
+  const options = Array.isArray(f.options)
+    ? f.options
+        .flatMap((o) =>
+          isRecord(o) &&
+          typeof o.value === "string" &&
+          typeof o.label === "string" &&
+          o.label !== ""
+            ? [
+                {
+                  value: clip(o.value, 2000),
+                  label: clip(o.label, 240),
+                  ...(typeof o.description === "string" && {
+                    description: clip(o.description, 1000),
+                  }),
+                },
+              ]
+            : [],
+        )
+        .slice(0, OPTIONS_MAX)
+    : undefined;
   return {
-    kind: "question",
-    id: p.id,
-    title: p.title,
-    fields: p.fields.filter((f) => f.hidden !== true),
+    key: clip(f.key, 240),
+    type: clip(f.type, 60),
+    title: clip(f.title, 240),
+    ...(typeof f.description === "string" && {
+      description: clip(f.description, 2000),
+    }),
+    ...(options !== undefined && { options }),
+    ...(typeof f.custom === "boolean" && { custom: f.custom }),
+  };
+}
+
+/**
+ * FR-I3: the engine's request, parsed and clipped so it always stores and renders; null when
+ * it can't be read. Visible fields only; `when` is ignored (shortcut: conditional fields
+ * always show; follow HT/pending.ts:235-255 if a form uses `when`).
+ */
+export function pendingOf(
+  kind: EnginePending["kind"],
+  p: unknown,
+): EnginePending | null {
+  if (!isRecord(p) || typeof p.id !== "string" || p.id === "") return null;
+  const id = clip(p.id, 240);
+  if (kind === "permission") {
+    const resources = Array.isArray(p.resources)
+      ? p.resources.filter((r) => typeof r === "string")
+      : [];
+    return {
+      kind,
+      id,
+      title: clip(p.action, 240),
+      detail: clip(resources.join("\n"), 2000),
+    };
+  }
+  if (!Array.isArray(p.fields)) return null;
+  const fields: EngineField[] = [];
+  for (const f of p.fields) {
+    if (!isRecord(f)) return null;
+    if (f.hidden === true) continue;
+    const field = fieldOf(f);
+    // Every visible field needs an answer, so the form can't be answered without this one.
+    if (field === null) return null;
+    fields.push(field);
+  }
+  // One past the limit, so formAnswer can tell the form is too long.
+  return {
+    kind,
+    id,
+    title: clip(p.title, 240),
+    fields: fields.slice(0, QUESTIONS_MAX + 1),
   };
 }
 
@@ -135,13 +194,20 @@ export function formAnswer(
 ):
   | { ok: true; answer: Record<string, unknown> }
   | { ok: false; code: "answer_unsupported" | "invalid_answer" } {
-  if (p.fields.length === 0 || p.fields.some((f) => UNSUPPORTED.has(f.type)))
+  if (
+    p.fields.length === 0 ||
+    // The view shows at most 10 questions, so a longer form can't be answered whole.
+    p.fields.length > QUESTIONS_MAX ||
+    p.fields.some((f) => UNSUPPORTED.has(f.type))
+  )
     return { ok: false, code: "answer_unsupported" };
   if (answers.length !== p.fields.length)
     return { ok: false, code: "invalid_answer" };
   const answer: Record<string, unknown> = {};
   for (const [i, f] of p.fields.entries()) {
-    const values = (answers[i] ?? []).map(
+    const labels = answers[i] ?? [];
+    if (labels.length === 0) return { ok: false, code: "invalid_answer" };
+    const values = labels.map(
       (label) =>
         f.options?.find((o) => o.label === label)?.value ??
         (customOf(f) ? label : undefined),
@@ -275,11 +341,12 @@ export function summaryOf(msgs: EngineMessage[]): {
   for (const m of msgs) {
     if (m?.type !== "assistant") continue;
     const text = textOf(m);
-    if (preview === null && text !== "") preview = cut(text, 280);
+    if (preview === null && text !== "") preview = storable(cut(text, 280));
     const tool = partsOf(m).findLast((p) => p?.type === "tool");
     if (latestStep === null && tool?.type === "tool") {
       const step = tool.state?.title || tool.name;
-      if (typeof step === "string" && step !== "") latestStep = cut(step, 240);
+      if (typeof step === "string" && step !== "")
+        latestStep = storable(cut(step, 240));
     }
     if (preview !== null && latestStep !== null) break;
   }

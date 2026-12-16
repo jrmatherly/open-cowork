@@ -193,8 +193,14 @@ forEachServerEngine("engine client", ({ db, config }) => {
   });
 
   test("a_pod_that_cannot_be_reached_is_an_engine_error", async () => {
-    const err = await errorOf(engineFor({ ...deps() }, U1, "9999999999"));
-    expect(err).toMatchObject({ status: 502, code: "pod_unreachable" });
+    const down = (() =>
+      Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+    const err = await errorOf(engineFor({ ...deps(), fetch: down }, U1, SLUG));
+    expect(err).toMatchObject({
+      name: "EngineError",
+      status: 502,
+      code: "pod_unreachable",
+    });
   });
 
   test("no_workspace_row_is_an_engine_error", async () => {
@@ -202,6 +208,51 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(await errorOf(engine())).toMatchObject({
       status: 503,
       code: "workspace_unavailable",
+    });
+  });
+
+  test("another_slug_than_the_row_is_workspace_unavailable", async () => {
+    expect(await errorOf(engineFor(deps(), U1, "9999999999"))).toMatchObject({
+      status: 503,
+      code: "workspace_unavailable",
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("tokens_that_do_not_open_are_logged_by_name", async () => {
+    await db.kysely
+      .updateTable("app.workspaces")
+      .set({ openwork_token_enc: Buffer.from("not sealed") })
+      .execute();
+    expect(await errorOf(engine())).toMatchObject({
+      status: 503,
+      code: "workspace_unavailable",
+    });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^remote-sessions: tokens \w+$/);
+  });
+
+  test("an_answer_over_8_mib_is_response_too_large", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).answer = (method, path) =>
+      method === "GET" && path.endsWith("/message")
+        ? new Response(`"${"x".repeat(8 * 1024 * 1024)}"`)
+        : undefined;
+    expect(await errorOf(e.messages(SID, 10))).toMatchObject({
+      status: 502,
+      code: "response_too_large",
+    });
+    expect(logs).toEqual([`remote-sessions: messages ${SID} 502`]);
+  });
+
+  test("an_error_answer_that_is_not_json_keeps_its_status", async () => {
+    const e = await engine();
+    fake.pod(SLUG).answer = () =>
+      new Response("<html>Service Unavailable</html>", { status: 503 });
+    expect(await errorOf(e.active())).toMatchObject({
+      status: 503,
+      code: "engine_error",
     });
   });
 });

@@ -330,7 +330,8 @@ export class RemoteSessions {
     if (ws !== "ready") return ASLEEP;
     let out: ReadResult | undefined;
     const failed = await this.#engineCall(row, async (e) => {
-      const msgs = await e.messages(row.id, 200);
+      // Room for the idle and other messages readResult leaves out; FR-I2 keeps the page small.
+      const msgs = await e.messages(row.id, n + 20);
       out = readResult(row, msgs, n);
       const count = summaryOf(msgs).messageCount;
       if (count !== row.message_count)
@@ -825,9 +826,16 @@ export function startRemoteSessionLoop(
   return startPassLoop(() => s.pass(), 3_000, "remote-sessions", log);
 }
 
+/** FR-I3: a request that doesn't parse is left out, so it can't break the row's write. */
 async function podPending(e: Engine, sid: string): Promise<EnginePending[]> {
   const [perms, forms] = await Promise.all([e.permissions(sid), e.forms(sid)]);
-  return [...perms, ...forms].map(pendingOf).slice(0, PENDING_MAX);
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  return [
+    ...list(perms).map((p) => pendingOf("permission", p)),
+    ...list(forms).map((f) => pendingOf("question", f)),
+  ]
+    .filter((p) => p !== null)
+    .slice(0, PENDING_MAX);
 }
 
 /** True when the request was already answered; a refusal when the answer can't be sent. */

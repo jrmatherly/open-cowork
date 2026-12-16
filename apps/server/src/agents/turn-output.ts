@@ -28,7 +28,8 @@ const REPLY_MAX = 100_000;
 const ERROR_MAX = 500;
 
 // PostgreSQL refuses U+0000 in text and jsonb, and lone surrogates in jsonb; applied after each cut, which can split a pair.
-const storable = (s: string) => s.replaceAll("\u0000", "").toWellFormed();
+export const storable = (s: string) =>
+  s.replaceAll("\u0000", "").toWellFormed();
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
