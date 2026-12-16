@@ -787,7 +787,9 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     const r = await open();
     const bad = "ses_\u0000c";
     pod().sessions.set(bad, { title: "helper" });
-    pod().jobs.set(r.id, [{ id: "job_1", kind: "subagent", childSessionID: bad }]);
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "subagent", childSessionID: bad },
+    ]);
     pod().permissions.set(bad, [perm]);
     await svc.pass();
     expect(logs.filter((l) => l.includes("pass"))).toEqual([]);
