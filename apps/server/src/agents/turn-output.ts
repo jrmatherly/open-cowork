@@ -27,6 +27,9 @@ const PARTS_MAX = 200;
 const REPLY_MAX = 100_000;
 const ERROR_MAX = 500;
 
+// PostgreSQL refuses U+0000 in text and jsonb, and lone surrogates in jsonb; applied after each cut, which can split a pair.
+const storable = (s: string) => s.replaceAll("\u0000", "").toWellFormed();
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -48,7 +51,10 @@ export function parseTurnOutput(log: string): TurnOutput {
         typeof part.text === "string"
       ) {
         texts.push(part.text);
-        parts.push({ type: "text", text: part.text.slice(0, TEXT_MAX) });
+        parts.push({
+          type: "text",
+          text: storable(part.text.slice(0, TEXT_MAX)),
+        });
       } else if (event.type === "tool_use" && isRecord(part)) {
         const tool = toolPart(part);
         if (!tool) continue;
@@ -64,7 +70,7 @@ export function parseTurnOutput(log: string): TurnOutput {
         isRecord(event.error) &&
         typeof event.error.message === "string"
       ) {
-        error = event.error.message.slice(0, ERROR_MAX);
+        error = storable(event.error.message.slice(0, ERROR_MAX));
       }
     } catch {
       // Not JSON: stderr, or a line the log tail cut in half.
@@ -72,7 +78,9 @@ export function parseTurnOutput(log: string): TurnOutput {
   }
 
   return {
-    reply: texts.length ? texts.join("\n\n").slice(0, REPLY_MAX) : null,
+    reply: texts.length
+      ? storable(texts.join("\n\n").slice(0, REPLY_MAX))
+      : null,
     parts: parts.slice(-PARTS_MAX),
     calls: [...calls.values()],
     error,
@@ -88,7 +96,7 @@ function toolPart(
   const cut = (v: unknown, max: number): string | null => {
     if (typeof v !== "string") return null;
     if (v.length > max) truncated = true;
-    return v.slice(0, max);
+    return storable(v.slice(0, max));
   };
   const id = cut(part.id, 240) as string;
   const name = cut(part.tool, 240) as string;
@@ -114,7 +122,11 @@ function toolPart(
     },
     call:
       state.status === "completed"
-        ? { id: part.id, tool: part.tool, input: state.input }
+        ? {
+            id: storable(part.id),
+            tool: storable(part.tool),
+            input: state.input,
+          }
         : null,
   };
 }

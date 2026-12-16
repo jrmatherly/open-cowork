@@ -7,6 +7,7 @@ import {
   withTx,
 } from "@open-cowork/core";
 import { testAutomationsConfig } from "@open-cowork/core/testing/config";
+import { fileRequests } from "../agents/requests.js";
 import { AgentService } from "../agents/service.js";
 import { TurnRunner } from "../agents/turns.js";
 import { AutomationService } from "../automations/service.js";
@@ -63,6 +64,7 @@ export function testAgents(o: {
       ...agentDeps,
       keys: models.models.keys,
       offered: async () => ["m1"],
+      fileRequests: (a, t, calls) => fileRequests(agentDeps, a, t, calls),
     }),
   };
   return { deps, cluster, models };
@@ -79,3 +81,24 @@ export function publishModel(
     await publish(t, org, version, "test");
   });
 }
+
+/** Every schedule an agent's proposal is filed with; each must also approve (Task 8). */
+export const ACCEPTED_SCHEDULES = [
+  { kind: "daily", timezone: "America/Chicago", hour: 9, minute: 0 },
+  {
+    kind: "weekly",
+    timezone: "Europe/London",
+    daysOfWeek: [1, 3, 5],
+    hour: 7,
+    minute: 30,
+  },
+  {
+    kind: "interval",
+    timezone: "UTC",
+    everyHours: 2,
+    daysOfWeek: [1, 2, 3, 4, 5],
+    startHour: 9,
+    endHour: 18,
+  },
+  { kind: "interval", timezone: "Asia/Tokyo", everyHours: 1 },
+];

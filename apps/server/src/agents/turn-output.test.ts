@@ -178,6 +178,40 @@ describe("parseTurnOutput", () => {
     ]);
   });
 
+  it("postgres_unstorable_characters_are_dropped_or_replaced", () => {
+    const bad = "a\u0000b\ud800c";
+    const log = [
+      text(bad),
+      JSON.stringify({
+        type: "tool_use",
+        part: {
+          id: `call${bad}`,
+          tool: `t${bad}`,
+          state: { status: "completed", title: bad, input: {}, output: bad },
+        },
+      }),
+      JSON.stringify({ type: "error", error: { message: bad } }),
+    ].join("\n");
+    const out = parseTurnOutput(log);
+    const good = "ab�c";
+    expect(out.reply).toBe(good);
+    expect(out.error).toBe(good);
+    expect(out.parts[0]).toEqual({ type: "text", text: good });
+    expect(out.parts[1]).toMatchObject({
+      id: `call${good}`,
+      name: `t${good}`,
+      title: good,
+      output: good,
+    });
+    expect(out.calls[0]).toMatchObject({ id: `call${good}`, tool: `t${good}` });
+    // A cut through a surrogate pair leaves no lone half.
+    const cut = parseTurnOutput(text(`${"x".repeat(19_999)}\u{1F600}`));
+    expect(cut.parts[0]).toEqual({
+      type: "text",
+      text: `${"x".repeat(19_999)}\ufffd`,
+    });
+  });
+
   it("every_output_is_a_valid_turn", () => {
     for (const [name, log] of Object.entries(fixtures)) {
       const out = parseTurnOutput(log);

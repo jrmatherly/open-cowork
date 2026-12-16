@@ -941,6 +941,34 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     );
   });
 
+  test("a_throw_while_filing_does_not_keep_the_turn_running", async () => {
+    const s = await setup();
+    const lines: string[] = [];
+    const turns = new TurnRunner({
+      db,
+      config: s.deps.config,
+      now: clock.now,
+      log: (l) => lines.push(l),
+      // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
+      automations: s.deps.automations!,
+      keys: s.models.models.keys,
+      offered: async () => ["m1"],
+      fileRequests: async () => {
+        throw new TypeError("boom");
+      },
+    });
+    const { turn, started } = await turns.send(s.agent, {
+      clientMessageId: "c-1",
+      message: "make a routine",
+    });
+    await started;
+    conditionOn(s.cluster.jobs.get(`turn-${turn.id}`), "Complete");
+    s.cluster.logs.set(`turn-${turn.id}`, text("Sent."));
+    expect(await turns.pass()).toBe(1);
+    expect((await s.row(turn.id)).status).toBe("succeeded");
+    expect(lines).toContain(`error: agents requests ${turn.id} TypeError`);
+  });
+
   test("access_end_stops_the_owners_running_turns", async () => {
     const s = await setup();
     const { turn, started } = await s.send();

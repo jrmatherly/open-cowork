@@ -388,6 +388,12 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         ["POST", `/v1/personal-agents/${id}/run`, {}],
         ["GET", `/v1/personal-agents/${id}/runs`],
         ["GET", `/v1/personal-agents/${id}/runs/run-1`],
+        ["GET", `/v1/personal-agents/${id}/requests`],
+        [
+          "POST",
+          `/v1/personal-agents/${id}/requests/${randomUUID()}/decision`,
+          { decision: "approve" },
+        ],
       ] as const) {
         const r = await s.call(method, path, body, u2);
         expect([method, path, r.status]).toEqual([method, path, 404]);
@@ -527,6 +533,12 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       ["POST", `/v1/personal-agents/${id}/run`, {}],
       ["GET", `/v1/personal-agents/${id}/runs`],
       ["GET", `/v1/personal-agents/${id}/runs/run-1`],
+      ["GET", `/v1/personal-agents/${id}/requests`],
+      [
+        "POST",
+        `/v1/personal-agents/${id}/requests/${randomUUID()}/decision`,
+        { decision: "approve" },
+      ],
     ] as const;
     for (const [method, path, body] of routes) {
       const r = await s.call(method, path, body);

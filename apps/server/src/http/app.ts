@@ -7,6 +7,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { adminRoutes } from "../admin/router.js";
 import { agentChatRoutes } from "../agents/chat-routes.js";
+import { agentRequestRoutes } from "../agents/request-routes.js";
 import { agentRoutes } from "../agents/routes.js";
 import { agentRoutineRoutes } from "../agents/routine-routes.js";
 import { automationMemberRoutes } from "../automations/member-routes.js";
@@ -196,6 +197,7 @@ export function createApp(
   app.route("/", agentRoutes(deps));
   app.route("/", agentChatRoutes(deps));
   app.route("/", agentRoutineRoutes(deps));
+  app.route("/", agentRequestRoutes(deps));
   // new code: P6's OpenCode CLI origin, on the public host only.
   app.route("/", wellknownRoutes(deps));
   // P6: the rest of admin, each behind requireAdmin.

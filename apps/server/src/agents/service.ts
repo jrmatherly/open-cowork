@@ -10,6 +10,7 @@ import {
   type AgentDetail,
   type AgentRow,
   agentDetailOf,
+  type Person,
   routineSummaryOf,
   type ToolPolicy,
 } from "./view.js";
@@ -68,6 +69,16 @@ const agentRows = (db: Db) =>
       "created_at",
       "updated_at",
     ]);
+
+/** The owner as the client shows a person. */
+export async function ownerOf(db: Db, userId: string): Promise<Person> {
+  const u = await db.kysely
+    .selectFrom("app.users")
+    .select(["name", "email"])
+    .where("id", "=", userId)
+    .executeTakeFirstOrThrow();
+  return { memberId: userId, name: u.name ?? u.email };
+}
 
 /** Any owner's agent by id; for the turn runner, which acts with no caller. */
 export async function agentById(
@@ -129,14 +140,10 @@ export class AgentService {
     const { service, cluster } = this.deps.automations;
     const ids = agents.map((a) => a.id);
     // Together is safe: the Job list is by the caller's own label and kept only under the caller's row ids.
-    const [automations, jobs, user, pending] = await Promise.all([
+    const [automations, jobs, owner, pending] = await Promise.all([
       service.listOwned(userId),
       cluster.listOwnerJobs(userId),
-      this.deps.db.kysely
-        .selectFrom("app.users")
-        .select(["name", "email"])
-        .where("id", "=", userId)
-        .executeTakeFirstOrThrow(),
+      ownerOf(this.deps.db, userId),
       this.deps.db.kysely
         .selectFrom("app.agent_requests")
         .select(["agent_id", (eb) => eb.fn.countAll<string>().as("n")])
@@ -147,7 +154,6 @@ export class AgentService {
     ]);
     const byJob = jobsByAutomation(jobs);
     const now = this.deps.now();
-    const owner = { memberId: userId, name: user.name ?? user.email };
     const counts = new Map(pending.map((p) => [p.agent_id, Number(p.n)]));
     return agents.map((a) => {
       const routines = automations

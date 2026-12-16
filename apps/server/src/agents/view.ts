@@ -1,3 +1,4 @@
+import type { ClientSchedule } from "../automations/member-schedule.js";
 import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
 import type { TurnPart } from "./turn-output.js";
@@ -160,4 +161,52 @@ export function turnOf(t: TurnRow) {
     finishedAt: t.finished_at === null ? null : iso(t.finished_at),
     ...(t.parts?.length ? { parts: t.parts } : {}),
   };
+}
+
+export type Change =
+  | {
+      newRoutine: {
+        name: string;
+        instructions: string;
+        schedule: ClientSchedule;
+      };
+    }
+  | { routineId: string; active: false }
+  | { brief: string };
+
+export type RequestRow = {
+  id: string;
+  agent_id: string;
+  turn_id: string;
+  call_id: string;
+  summary: string;
+  change: Change;
+  status: "pending" | "approved" | "denied";
+  decided_by: string | null;
+  decided_at: Date | null;
+  created_at: Date;
+};
+
+/** The client's PersonalAgentRequest (PA:550-570), sent whole. S7: the agent asks, under the owner's id. */
+export function requestOf(r: RequestRow, agent: AgentRow, owner: Person) {
+  const pending = r.status === "pending";
+  return {
+    id: r.id,
+    agentId: r.agent_id,
+    kind: "change",
+    status: r.status,
+    requestedBy: { memberId: owner.memberId, name: agent.name },
+    requestedByCaller: false,
+    runId: null,
+    connectionId: null,
+    connectionName: null,
+    toolName: null,
+    toolTitle: null,
+    summary: r.summary,
+    change: r.change,
+    decidedBy: r.decided_by === null ? null : owner,
+    decidedAt: r.decided_at === null ? null : iso(r.decided_at),
+    createdAt: iso(r.created_at),
+    canDecide: pending ? ["approve", "deny"] : [],
+  } as const;
 }

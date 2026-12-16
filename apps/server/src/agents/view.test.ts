@@ -6,6 +6,8 @@ import {
   agentDetailOf,
   agentRevisionDigest,
   agentRevisionId,
+  type RequestRow,
+  requestOf,
   routineSummaryOf,
   type TurnRow,
   turnOf,
@@ -176,4 +178,63 @@ test("turn_times_end_in_z_and_parse", () => {
   const offset = { ...turn, createdAt: "2026-12-15T09:00:00.000+00:00" };
   expect(accepts.personalAgentTurn({ turn: offset })).toBe(false);
   expect(accepts.personalAgentStandingChat({ turns: [offset] })).toBe(false);
+});
+
+const request = (over: Partial<RequestRow> = {}): RequestRow => ({
+  id: "7a1d1c2e-1111-4222-8333-444455556666",
+  agent_id: row().id,
+  turn_id: "8b1d1c2e-1111-4222-8333-444455556666",
+  call_id: "call_1",
+  summary: 'Add the routine "Morning digest".',
+  change: {
+    newRoutine: {
+      name: "Morning digest",
+      instructions: "Summarise my inbox.",
+      schedule: {
+        kind: "daily",
+        timezone: "America/Chicago",
+        hour: 9,
+        minute: 0,
+      },
+    },
+  },
+  status: "pending",
+  decided_by: null,
+  decided_at: null,
+  created_at: T,
+  ...over,
+});
+
+test("a_pending_request_can_be_approved_or_denied", () => {
+  const r = requestOf(request(), row(), owner);
+  expect(accepts.personalAgentRequest(r)).toBe(true);
+  expect(r).toMatchObject({
+    kind: "change",
+    status: "pending",
+    agentId: row().id,
+    requestedBy: { memberId: "u1", name: "Inbox helper" },
+    requestedByCaller: false,
+    runId: null,
+    connectionId: null,
+    connectionName: null,
+    toolName: null,
+    toolTitle: null,
+    decidedBy: null,
+    decidedAt: null,
+    createdAt: T.toISOString(),
+  });
+  expect(r.canDecide).toEqual(["approve", "deny"]);
+});
+
+test("a_decided_request_cannot_be_decided", () => {
+  const at = new Date(T.getTime() + 60_000);
+  const r = requestOf(
+    request({ status: "denied", decided_by: "u1", decided_at: at }),
+    row(),
+    owner,
+  );
+  expect(accepts.personalAgentRequest(r)).toBe(true);
+  expect(r.canDecide).toEqual([]);
+  expect(r.decidedBy).toEqual(owner);
+  expect(r.decidedAt).toBe(at.toISOString());
 });

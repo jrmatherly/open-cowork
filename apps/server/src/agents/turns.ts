@@ -337,17 +337,25 @@ export class TurnRunner {
     const out = parseTurnOutput(
       await this.deps.automations.cluster.readLog(turnJobName(t.id), 1 << 20),
     );
-    if (out.reply !== t.reply || !isDeepStrictEqual(out.parts, t.parts ?? []))
-      await db.kysely
-        .updateTable("app.agent_turns")
-        .set({ reply: out.reply, parts: partsJson(out.parts) })
-        .where("id", "=", t.id)
-        .where("status", "=", "running")
-        .execute();
-    if (fileRequests !== undefined) {
-      const agent = await agentById(db, t.agent_id);
-      if (agent !== undefined) await fileRequests(agent, t, out.calls);
+    // Neither progress nor filing may keep the turn from its deadline or its finish below.
+    try {
+      if (out.reply !== t.reply || !isDeepStrictEqual(out.parts, t.parts ?? []))
+        await db.kysely
+          .updateTable("app.agent_turns")
+          .set({ reply: out.reply, parts: partsJson(out.parts) })
+          .where("id", "=", t.id)
+          .where("status", "=", "running")
+          .execute();
+    } catch (e) {
+      this.deps.log(`error: agents progress ${t.id} ${errName(e)}`);
     }
+    if (fileRequests !== undefined)
+      try {
+        const agent = await agentById(db, t.agent_id);
+        if (agent !== undefined) await fileRequests(agent, t, out.calls);
+      } catch (e) {
+        this.deps.log(`error: agents requests ${t.id} ${errName(e)}`);
+      }
     const view = runView(job);
     if (view.status === "running")
       return age > OVERDUE_MS

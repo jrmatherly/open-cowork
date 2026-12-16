@@ -10,6 +10,7 @@ import {
   loadConfig,
   openDatabase,
 } from "@open-cowork/core";
+import { fileRequests } from "./agents/requests.js";
 import { AgentService } from "./agents/service.js";
 import {
   startAgentLoop,
@@ -215,6 +216,7 @@ export function buildDeps(
         ...agentDeps,
         keys: models.keys,
         offered: () => listOfferedModels(deps),
+        fileRequests: (a, t, calls) => fileRequests(agentDeps, a, t, calls),
       });
       deps.agents = { service: new AgentService(agentDeps), turns };
       deps.startAgents = () => startAgentLoop(turns, log);

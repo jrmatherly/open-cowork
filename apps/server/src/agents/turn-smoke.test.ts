@@ -10,7 +10,8 @@ import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
-import { parseTurnOutput } from "./turn-output.js";
+import { changeOf } from "./requests.js";
+import { parseTurnOutput, type ToolCall } from "./turn-output.js";
 import {
   renderTurnJob,
   renderTurnSecret,
@@ -211,6 +212,12 @@ test.skipIf(!BIN)(
         input: expect.objectContaining({ name: "Morning digest" }),
       }),
     ]);
+    // Task 8: the server files the real call as a change it can apply.
+    const change = changeOf(out.calls[0] as ToolCall, []);
+    expect(change.ok).toBe(true);
+    if (change.ok && "newRoutine" in change.change)
+      expect(change.change.newRoutine.schedule.kind).toBe("daily");
+    else throw new Error("not a new routine");
 
     await runTurn("again");
     expect(seen).toHaveLength(3);

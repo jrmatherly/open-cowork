@@ -105,7 +105,7 @@ function validSchedule(schedule: string): boolean {
  * and a name Intl resolves to itself must match its case exactly.
  * shortcut: an alias Intl renames (Asia/Kolkata -> Asia/Calcutta) is not case-checked past its first letter; the CronJob apply refuses it.
  */
-function validZone(tz: string): boolean {
+export function validZone(tz: string): boolean {
   if (tz === "Local") return false;
   if (!tz.split("/").every((p) => /^[A-Z][A-Za-z.\-_0-9+]{0,13}$/.test(p)))
     return false;

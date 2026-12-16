@@ -1,0 +1,278 @@
+import { z } from "zod";
+import { auditedWrite } from "../admin/audit-write.js";
+import { cronOf, scheduleOf } from "../automations/member-schedule.js";
+import { MAX_PROMPT_CHARS, Title, validZone } from "../automations/schema.js";
+import type { Actor } from "../automations/service.js";
+import type { ServerDeps } from "../deps.js";
+import { HttpError } from "../http/errors.js";
+import { AGENT_TOOLS } from "./plugin.js";
+import { createRoutine } from "./routine-routes.js";
+import type { AgentDeps } from "./service.js";
+import type { ToolCall } from "./turn-output.js";
+import type { AgentRow, Change, RequestRow, TurnRow } from "./view.js";
+
+/** S8. */
+const MAX_PER_TURN = 5;
+const MAX_PENDING = 20;
+const MAX_SUMMARY = 500;
+
+// PostgreSQL refuses U+0000 in text and jsonb, and lone surrogates in jsonb: such a call could never be filed.
+const storable = (s: string) => s.isWellFormed() && !s.includes("\u0000");
+
+// D41: the plugin's schemas are loose on purpose; these are the ones that count.
+const Propose = z.strictObject({
+  name: Title.refine(storable),
+  instructions: z.string().trim().min(1).max(MAX_PROMPT_CHARS).refine(storable),
+  schedule: z.unknown(),
+});
+const Pause = z.strictObject({ routineId: z.string() });
+const Brief = z.strictObject({
+  brief: z.string().trim().min(1).max(20_000).refine(storable),
+});
+
+const notFound = () => new HttpError(404, "not_found");
+const stale = (message: string) =>
+  new HttpError(409, "personal_agent_change_stale", message);
+
+/** A completed tool call as a change, or the reason it is dropped. Pure. */
+export function changeOf(
+  call: ToolCall,
+  routines: { id: string; name: string }[],
+):
+  | { ok: true; summary: string; change: Change }
+  | { ok: false; reason: string } {
+  const ok = (summary: string, change: Change) => ({
+    ok: true as const,
+    summary: summary.slice(0, MAX_SUMMARY),
+    change,
+  });
+  const drop = (reason: string) => ({ ok: false as const, reason });
+  switch (call.tool) {
+    case "agent_propose_routine": {
+      const p = Propose.safeParse(call.input);
+      if (!p.success) return drop("invalid_input");
+      const s = cronOf(p.data.schedule);
+      // cronOf takes any zone name; C1's create does not, and an approval must be able to apply.
+      const schedule =
+        s.ok && validZone(s.timeZone) ? scheduleOf(s.cron, s.timeZone) : null;
+      if (schedule === null) return drop("schedule_refused");
+      const { name, instructions } = p.data;
+      return ok(`Add the routine "${name}".`, {
+        newRoutine: { name, instructions, schedule },
+      });
+    }
+    case "agent_pause_routine": {
+      const p = Pause.safeParse(call.input);
+      if (!p.success) return drop("invalid_input");
+      const r = routines.find((x) => x.id === p.data.routineId);
+      if (r === undefined) return drop("unknown_routine");
+      return ok(`Pause the routine "${r.name}".`, {
+        routineId: r.id,
+        active: false,
+      });
+    }
+    case "agent_set_brief": {
+      const p = Brief.safeParse(call.input);
+      if (!p.success) return drop("invalid_input");
+      return ok("Change what this agent does.", { brief: p.data.brief });
+    }
+    default:
+      return drop("unknown_tool");
+  }
+}
+
+// shortcut: grows by one key per dropped call for the life of the process; bound it if that ever shows in memory.
+const loggedDrops = new Set<string>();
+
+const isProposal = (c: ToolCall) =>
+  (AGENT_TOOLS as readonly string[]).includes(c.tool);
+
+/** S8: files each new proposal of the turn as a pending request. Idempotent on (turn, call); runs on every reader pass. */
+export async function fileRequests(
+  deps: AgentDeps,
+  agent: AgentRow,
+  turn: TurnRow,
+  calls: ToolCall[],
+): Promise<void> {
+  // Other tools (web search, MCP) are not proposals.
+  const proposals = calls.filter(isProposal);
+  if (proposals.length === 0) return;
+  const { db } = deps;
+  const [rows, filed, pending] = await Promise.all([
+    deps.automations.service.listOwned(agent.user_id),
+    db.kysely
+      .selectFrom("app.agent_requests")
+      .select("call_id")
+      .where("turn_id", "=", turn.id)
+      .execute(),
+    db.kysely
+      .selectFrom("app.agent_requests")
+      .select((eb) => eb.fn.countAll<string>().as("n"))
+      .where("agent_id", "=", agent.id)
+      .where("status", "=", "pending")
+      .executeTakeFirstOrThrow(),
+  ]);
+  const routines = rows
+    .filter((r) => r.agent_id === agent.id && r.archived_at === null)
+    .map((r) => ({ id: r.id, name: r.title ?? r.name }));
+  const seen = new Set(filed.map((f) => f.call_id));
+  let inTurn = seen.size;
+  let open = Number(pending.n);
+  // Never the input: it is the model's text.
+  const dropped = (call: ToolCall, reason: string) => {
+    const key = `${turn.id}:${call.id}`;
+    if (loggedDrops.has(key)) return;
+    loggedDrops.add(key);
+    deps.log(`agents request ${turn.id} ${call.tool} dropped ${reason}`);
+  };
+  for (const call of proposals) {
+    if (seen.has(call.id)) continue;
+    const c = changeOf(call, routines);
+    if (!c.ok) {
+      dropped(call, c.reason);
+      continue;
+    }
+    if (inTurn >= MAX_PER_TURN) {
+      dropped(call, "turn_limit");
+      continue;
+    }
+    if (open >= MAX_PENDING) {
+      dropped(call, "pending_limit");
+      continue;
+    }
+    await db.kysely
+      .insertInto("app.agent_requests")
+      .values({
+        agent_id: agent.id,
+        turn_id: turn.id,
+        call_id: call.id,
+        summary: c.summary,
+        change: JSON.stringify(c.change),
+        created_at: new Date(deps.now()),
+      })
+      .onConflict((oc) => oc.columns(["turn_id", "call_id"]).doNothing())
+      .execute();
+    seen.add(call.id);
+    inTurn++;
+    open++;
+  }
+}
+
+const requestRows = (deps: Pick<AgentDeps, "db">) =>
+  deps.db.kysely.selectFrom("app.agent_requests").selectAll();
+
+/** Every pending request (S8 bounds them to 20) and the newest decided ones, 50 in all, oldest first. */
+export async function listRequests(
+  deps: Pick<AgentDeps, "db">,
+  agentId: string,
+): Promise<RequestRow[]> {
+  const rows = await requestRows(deps)
+    .where("agent_id", "=", agentId)
+    .orderBy((eb) => eb("status", "=", "pending"), "desc")
+    .orderBy("created_at", "desc")
+    .orderBy("id", "desc")
+    .limit(50)
+    .execute();
+  return (rows as unknown as RequestRow[]).sort(
+    (a, b) =>
+      new Date(a.created_at).getTime() - new Date(b.created_at).getTime() ||
+      (a.id < b.id ? -1 : 1),
+  );
+}
+
+async function apply(
+  deps: ServerDeps,
+  agent: AgentRow,
+  change: Change,
+  actor: Actor,
+): Promise<void> {
+  if ("newRoutine" in change) {
+    // Takes the agent's lock itself; nothing here may hold it.
+    await createRoutine(deps, agent, change.newRoutine, actor);
+    return;
+  }
+  if ("routineId" in change) {
+    // biome-ignore lint/style/noNonNullAssertion: agentsOn has checked it.
+    const { service } = deps.automations!;
+    const r = await service
+      .owned(change.routineId, agent.user_id)
+      .catch((e: unknown) => {
+        if (e instanceof HttpError && e.status === 404) return undefined;
+        throw e;
+      });
+    if (r === undefined || r.agent_id !== agent.id || r.archived_at !== null)
+      throw stale("This agent or routine changed since this was asked.");
+    await service.update(r.id, { enabled: false }, actor, {
+      refuseArchived: true,
+    });
+    return;
+  }
+  // biome-ignore lint/style/noNonNullAssertion: agentsOn has checked it.
+  await deps.agents!.service.update(agent.id, { brief: change.brief }, actor);
+}
+
+/** D41: the owner's answer. Approve claims the row first, so two clicks apply once. */
+export async function decideRequest(
+  deps: ServerDeps,
+  agent: AgentRow,
+  requestId: string,
+  decision: "approve" | "deny",
+  actor: Actor,
+): Promise<RequestRow> {
+  // PostgreSQL answers a non-UUID in a uuid comparison with 22P02, which would be a 500.
+  if (!z.uuid().safeParse(requestId).success) throw notFound();
+  const { db } = deps;
+  const claimed = (await db.kysely
+    .updateTable("app.agent_requests")
+    .set({
+      status: decision === "approve" ? "approved" : "denied",
+      decided_by: actor.userId,
+      decided_at: new Date(deps.now()),
+    })
+    .where("id", "=", requestId)
+    .where("agent_id", "=", agent.id)
+    .where("status", "=", "pending")
+    .returningAll()
+    .executeTakeFirst()) as unknown as RequestRow | undefined;
+  if (claimed === undefined) {
+    const known = await requestRows(deps)
+      .where("id", "=", requestId)
+      .where("agent_id", "=", agent.id)
+      .executeTakeFirst();
+    throw known === undefined
+      ? notFound()
+      : stale("This request was already answered.");
+  }
+  if (decision === "approve")
+    try {
+      // shortcut: a crash between the claim and the apply leaves the request approved and unapplied; the owner asks the agent again.
+      await apply(deps, agent, claimed.change, actor);
+    } catch (e) {
+      await db.kysely
+        .updateTable("app.agent_requests")
+        .set({ status: "pending", decided_by: null, decided_at: null })
+        .where("id", "=", requestId)
+        .where("status", "=", "approved")
+        .execute()
+        .catch((r: unknown) =>
+          deps.log(
+            `error: agents request reset ${requestId} ${r instanceof Error ? r.name : "unknown"}`,
+          ),
+        );
+      throw e;
+    }
+  await auditedWrite(
+    deps,
+    {
+      actorSub: actor.userId,
+      actorKind: "user",
+      ip: actor.ip,
+      action: "personal_agent.request_decide",
+      targetType: "personal_agent_request",
+      targetId: requestId,
+      after: { decision },
+    },
+    async () => {},
+  );
+  return claimed;
+}
