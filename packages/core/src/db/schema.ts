@@ -415,6 +415,32 @@ export type AgentRequestsTable = {
   created_at: CreatedAt;
 };
 
+/** One remote session in a member's workspace. `pending` holds at most 5 engine requests. */
+export type RemoteSessionsTable = {
+  id: string;
+  user_id: string;
+  title: string;
+  state: "starting" | "running" | "waiting" | "idle" | "error";
+  version: Generated<number>;
+  engine_created: Generated<boolean>;
+  queued_text: string | null;
+  queued_message_id: string | null;
+  queued_at: NullableTimestamp;
+  last_message_id: string | null;
+  delivered_at: NullableTimestamp;
+  waiting_for: "permission" | "question" | null;
+  pending: ColumnType<unknown, string | null | undefined, string | null>;
+  waiting_since: NullableTimestamp;
+  message_count: number | null;
+  preview: string | null;
+  latest_step: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  observed_at: NullableTimestamp;
+  created_at: CreatedAt;
+  updated_at: DefaultedTimestamp;
+};
+
 /** At most one published version per org. */
 export type OrgConfigVersionsTable = {
   version: GeneratedAlways<number>;
@@ -479,6 +505,7 @@ export type Database = {
   "app.personal_agents": PersonalAgentsTable;
   "app.agent_turns": AgentTurnsTable;
   "app.agent_requests": AgentRequestsTable;
+  "app.remote_sessions": RemoteSessionsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
   "app.audit_log": AuditLogTable;
 };

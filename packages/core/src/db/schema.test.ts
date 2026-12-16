@@ -66,6 +66,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "org_config_versions",
       "orgs",
       "personal_agents",
+      "remote_sessions",
       "sessions_desktop",
       "upstream_connect_states",
       "upstream_connections",
@@ -666,5 +667,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0017_personal_agents");
+  expect(latestMigration).toBe("0018_remote_sessions");
 });

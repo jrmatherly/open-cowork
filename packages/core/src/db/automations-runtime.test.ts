@@ -9,7 +9,7 @@ test("0011_automations_runtime is registered between 0010 and 0012, and 0017 sta
   const i = names.indexOf("0011_automations_runtime");
   expect(names[i - 1]).toBe("0010_workspace_tokens");
   expect(names[i + 1]).toBe("0012_provider_scope_override");
-  expect(latestMigration).toBe("0017_personal_agents");
+  expect(latestMigration).toBe("0018_remote_sessions");
 });
 
 forEachEngine("schema 0011 automations runtime", ({ db }) => {
