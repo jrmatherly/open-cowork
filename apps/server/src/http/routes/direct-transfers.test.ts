@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
+import { testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import {
@@ -48,6 +49,21 @@ forEachServerEngine("direct transfers", (ctx) => {
     });
     const none = await request(ctx.app, "POST", SESSIONS);
     expect([mcp.status, none.status]).toEqual([409, 409]);
+  });
+
+  test("refusal_reads_the_upload_through_the_app_middleware", async () => {
+    const req = new Request(
+      new URL("/v1/direct-uploads/slack/files", testConfig.publicUrl),
+      {
+        method: "POST",
+        // As a client sends it: with no length, bodyLimit reads the body itself and hides a missing drain.
+        headers: { "content-length": String(1024 * 1024) },
+        body: new Uint8Array(1024 * 1024),
+      },
+    );
+    const r = await ctx.app.request(req);
+    expect(r.status).toBe(409);
+    expect(req.bodyUsed).toBe(true);
   });
 
   test("unknown_direct_path_stays_404", async () => {
