@@ -1,5 +1,6 @@
 import type { RemoteSessionAnswerInput } from "@open-cowork/contract";
 import { z } from "zod";
+import { storable } from "../agents/view.js";
 import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import {
@@ -43,11 +44,24 @@ export async function remoteSessionCaller(
 }
 
 const SessionId = z.string().trim().min(1).max(240);
-const Prompt = z.string().min(1).max(16_000).regex(/\S/, "Must not be blank");
+/** cr1: only an id we could have made reaches the database; any other is unknown (S8). */
+const OUR_ID = /^ses_[A-Za-z0-9]{1,236}$/;
+// PostgreSQL refuses a NUL in text.
+const Prompt = z
+  .string()
+  .min(1)
+  .max(16_000)
+  .regex(/\S/, "Must not be blank")
+  .refine(storable, "Must not hold a NUL character");
 const INPUT = {
   create: z.object({
     prompt: Prompt,
-    title: z.string().trim().max(120).optional(),
+    title: z
+      .string()
+      .trim()
+      .max(120)
+      .refine(storable, "Must not hold a NUL character")
+      .optional(),
   }),
   status: z.object({ sessionIds: z.array(SessionId).max(10).optional() }),
   read: z.object({
@@ -58,7 +72,7 @@ const INPUT = {
   stop: z.object({ sessionId: SessionId }),
   answer: z.object({
     sessionId: SessionId,
-    requestId: z.string().trim().min(1).max(240),
+    requestId: z.string().trim().min(1).max(240).refine(storable),
     kind: z.enum(["permission", "question", "dismiss"]),
     decision: z.enum(["once", "reject"]).optional(),
     answers: z
@@ -127,7 +141,8 @@ async function callTool(
   if (!args.ok) return refusal("The arguments are not valid JSON.");
   const value = args.value ?? {};
   // S8: unknown and foreign ids look the same.
-  const owned = (id: string) => svc.owned(userId, id);
+  const owned = async (id: string) =>
+    OUR_ID.test(id) ? svc.owned(userId, id) : null;
   const cloud = (sessionId: string, r: object) => ({
     target: "cloud",
     sessionId,
@@ -154,7 +169,14 @@ async function callTool(
         return result({
           threads: (await svc.list(userId, 10)).map((r) => threadOf(r, true)),
         });
-      const rows = new Map((await svc.rows(userId, ids)).map((r) => [r.id, r]));
+      const rows = new Map(
+        (
+          await svc.rows(
+            userId,
+            ids.filter((id) => OUR_ID.test(id)),
+          )
+        ).map((r) => [r.id, r]),
+      );
       return result({
         threads: ids.map((id) => {
           const r = rows.get(id);
@@ -193,10 +215,11 @@ async function callTool(
     case "answer": {
       const p = INPUT.answer.safeParse(value);
       if (!p.success) return invalid(p.error);
-      const a = answerOf(p.data);
-      if ("error" in a) return result(a);
+      // T8-m4: an unknown id is unknown whatever else the input lacks.
       const row = await owned(p.data.sessionId);
       if (row === null) return refusal(NO_SUCH);
+      const a = answerOf(p.data);
+      if ("error" in a) return result(a);
       const r = await svc.answer(row, a);
       return result(
         "error" in r
@@ -233,12 +256,13 @@ function answerOf(
 }
 
 /**
- * The stateless JSON-RPC at `/mcp/remote-session`. `userId` is the bearer's member, or
- * null; only `tools/call` needs one, so vMCP's probe (`ocw-probe`) can list the tools.
+ * The stateless JSON-RPC at `/mcp/remote-session`. `caller` resolves the bearer's member, or
+ * null; only `tools/call` asks for it, so vMCP's probe (`ocw-probe`) can list the tools and
+ * a list costs no lookup.
  */
 export async function remoteSessionRpc(
   deps: ServerDeps,
-  userId: string | null,
+  caller: () => Promise<string | null>,
   body: unknown,
 ): Promise<Reply> {
   if (
@@ -268,6 +292,7 @@ export async function remoteSessionRpc(
       const name = params.name;
       if (typeof name !== "string" || !Object.hasOwn(INPUT, name))
         return fail(id, -32602, "Unknown tool");
+      const userId = await caller();
       if (userId === null) return ok(id, refusal(SIGN_IN));
       // biome-ignore lint/style/noNonNullAssertion: the route is mounted only with remote sessions.
       const svc = deps.remoteSessions!;

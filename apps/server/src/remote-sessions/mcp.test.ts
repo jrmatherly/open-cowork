@@ -2,8 +2,8 @@ import { accepts } from "@open-cowork/contract";
 import type { Config } from "@open-cowork/core";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
-import { beforeEach, expect, test } from "vitest";
-import type { AppEnv } from "../deps.js";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { AppEnv, ServerDeps } from "../deps.js";
 import { internalApp } from "../mcp/internal-app.js";
 import { mintCliToken, mintMcpToken } from "../mcp/tokens.js";
 import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
@@ -11,6 +11,7 @@ import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { newSessionId } from "./engine.js";
+import { remoteSessionRpc } from "./mcp.js";
 import { RemoteSessions } from "./service.js";
 import type { EnginePending, RemoteSessionRow } from "./view.js";
 
@@ -314,6 +315,9 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
       { prompt: "   " },
       { prompt: "x".repeat(16_001) },
       { prompt: "x", title: "t".repeat(121) },
+      // PostgreSQL refuses a NUL in text.
+      { prompt: "a\u0000b" },
+      { prompt: "x", title: "t\u0000" },
       "{not json",
     ])
       expect(await refused("create", args, t)).toBeTypeOf("string");
@@ -434,7 +438,12 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     const t = await token(U1);
     ws.set(U1, "ready");
     const theirs = await open(U2);
-    for (const sessionId of [theirs, "ses_unknown", "not-a-session"]) {
+    for (const sessionId of [
+      theirs,
+      "ses_unknown",
+      "not-a-session",
+      "ses_a\u0000b",
+    ]) {
       expect(await refused("read", { sessionId }, t)).toBe(NO_SUCH);
       expect(await refused("send", { sessionId, prompt: "x" }, t)).toBe(
         NO_SUCH,
@@ -444,6 +453,14 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
         await refused(
           "answer",
           { sessionId, requestId: "r", kind: "dismiss" },
+          t,
+        ),
+      ).toBe(NO_SUCH);
+      // T8-m4: an unknown id answers the same whatever the rest of the input lacks.
+      expect(
+        await refused(
+          "answer",
+          { sessionId, requestId: "r", kind: "permission" },
           t,
         ),
       ).toBe(NO_SUCH);
@@ -459,4 +476,20 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     const [row] = await rowsOf(U2);
     expect(row).toMatchObject({ state: "running", queued_text: null });
   });
+});
+
+test("only_tools_call_resolves_the_caller", async () => {
+  const caller = vi.fn(async () => null);
+  const deps = {} as ServerDeps;
+  for (const method of ["initialize", "ping", "tools/list"])
+    await remoteSessionRpc(deps, caller, { jsonrpc: "2.0", id: 1, method });
+  expect(caller).not.toHaveBeenCalled();
+  const out = await remoteSessionRpc(deps, caller, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: { name: "status", arguments: {} },
+  });
+  expect(caller).toHaveBeenCalledTimes(1);
+  expect(out.body).toMatchObject({ result: { isError: true } });
 });

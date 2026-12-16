@@ -1,5 +1,6 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
+import { storable } from "../agents/view.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
@@ -35,7 +36,7 @@ const Status = z.object({
   includePendingDetail: z.boolean().optional(),
 });
 const SessionId = z.string().regex(/^ses_[A-Za-z0-9]{1,236}$/);
-const RequestId = z.string().trim().min(1).max(240);
+const RequestId = z.string().trim().min(1).max(240).refine(storable);
 const ACTIONS = {
   read: z.object({
     sessionId: SessionId,
@@ -46,7 +47,8 @@ const ACTIONS = {
   }),
   send: z.object({
     sessionId: SessionId,
-    prompt: z.string().min(1).max(100_000),
+    // PostgreSQL refuses a NUL in the queued text.
+    prompt: z.string().min(1).max(100_000).refine(storable),
     messageId: z
       .string()
       .max(160)
@@ -117,7 +119,12 @@ export function remoteSessionRoutes(
     let rows = await load();
     const wait = body.waitMs ?? 0;
     // Counted polls, not the clock, so a fake clock neither spins nor hangs.
-    for (let i = 0; i * POLL_MS < wait && same(rows).every(Boolean); i++) {
+    const gone = c.req.raw.signal;
+    for (
+      let i = 0;
+      i * POLL_MS < wait && same(rows).every(Boolean) && !gone.aborted;
+      i++
+    ) {
       await sleep(Math.min(POLL_MS, wait - i * POLL_MS));
       rows = await load();
     }

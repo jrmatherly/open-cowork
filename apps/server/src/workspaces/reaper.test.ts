@@ -1107,7 +1107,9 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       workspaces: testWorkspacesConfig,
       mcp: { ...mcp, exchangeClientSecret: "x" },
     };
-    const on = buildDeps(full, db, () => {}, kc);
+    const onLog: string[] = [];
+    const on = buildDeps(full, db, (l) => onLog.push(l), kc);
+    expect(onLog.filter((l) => l.startsWith("remote-sessions:"))).toEqual([]);
     expect(on.remoteSessions).toBeDefined();
     expect(on.startRemoteSessions).toBeDefined();
     // After P7's own handler, which removes the pod first (S11).
@@ -1118,7 +1120,11 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       "endRemoteSessionsOnAccessEnd",
     ]);
 
-    const off = buildDeps({ ...full, mcp }, db, () => {}, kc);
+    const offLog: string[] = [];
+    const off = buildDeps({ ...full, mcp }, db, (l) => offLog.push(l), kc);
+    expect(offLog).toContain(
+      "remote-sessions: off, needs the MCP exchange secret and the model (CPA) config",
+    );
     expect(off.workspaces).toBeDefined();
     expect(off.remoteSessions).toBeUndefined();
     expect(off.startRemoteSessions).toBeUndefined();

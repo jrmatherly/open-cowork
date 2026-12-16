@@ -38,9 +38,9 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
       const bearer = /^Bearer (\S+)$/i.exec(
         c.req.header("authorization") ?? "",
       )?.[1];
-      const userId =
-        bearer === undefined ? null : await remoteSessionCaller(deps, bearer);
-      return answer(c, await remoteSessionRpc(deps, userId, await bodyOf(c)));
+      const caller = async () =>
+        bearer === undefined ? null : remoteSessionCaller(deps, bearer);
+      return answer(c, await remoteSessionRpc(deps, caller, await bodyOf(c)));
     });
     app.on(["GET", "DELETE"], "/mcp/remote-session", notAllowed);
   }

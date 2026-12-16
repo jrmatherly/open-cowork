@@ -189,6 +189,14 @@ export function buildDeps(
   const { workspaces } = deps;
   if (
     workspaces !== undefined &&
+    (deps.models === undefined ||
+      config.mcp?.exchangeClientSecret === undefined)
+  )
+    log(
+      "remote-sessions: off, needs the MCP exchange secret and the model (CPA) config",
+    );
+  if (
+    workspaces !== undefined &&
     deps.models !== undefined &&
     config.mcp?.exchangeClientSecret !== undefined
   ) {

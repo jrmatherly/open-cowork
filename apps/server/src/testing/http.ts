@@ -13,6 +13,8 @@ export type RequestInit = {
   headers?: Record<string, string>;
   /** Hono bindings, as the `ws-` host dispatch sets them. */
   env?: AppEnv["Bindings"];
+  /** Aborts as a client that hangs up does. */
+  signal?: AbortSignal;
 };
 
 /**
@@ -48,6 +50,7 @@ export function request(
       {
         method,
         headers,
+        signal: init.signal,
         ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
         ...(init.form !== undefined && {
           body: new URLSearchParams(init.form).toString(),

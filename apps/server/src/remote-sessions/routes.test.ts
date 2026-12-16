@@ -214,6 +214,23 @@ forEachServerEngine(
       });
     });
 
+    test("status_stops_polling_when_the_client_hangs_up", async () => {
+      const r = await open();
+      const hangUp = new AbortController();
+      onSleep = async () => hangUp.abort();
+      const out = await request(app, "POST", STATUS, {
+        host: PUBLIC,
+        bearer: u1,
+        signal: hangUp.signal,
+        body: {
+          threads: [{ sessionId: r.id, version: String(r.version) }],
+          waitMs: 20_000,
+        },
+      });
+      expect(out.status).toBe(200);
+      expect(slept).toEqual([1000]);
+    });
+
     test("status_does_not_wait_when_a_thread_already_changed", async () => {
       const r = await open();
       const other = await open();
@@ -470,6 +487,15 @@ forEachServerEngine(
           { sessionId: s, prompt: "x", messageId: `msg_${"a".repeat(157)}` },
         ],
         [act("send"), { sessionId: s, prompt: 1, messageId: newMessageId() }],
+        // PostgreSQL refuses a NUL in text.
+        [
+          act("send"),
+          { sessionId: s, prompt: "a\u0000b", messageId: newMessageId() },
+        ],
+        [
+          act("answer"),
+          { sessionId: s, kind: "dismiss", requestId: "frm_\u0000" },
+        ],
         [act("stop"), { sessionId: s, messageId: 5 }],
         [act("stop"), { sessionId: s, messageId: "m".repeat(161) }],
         [
