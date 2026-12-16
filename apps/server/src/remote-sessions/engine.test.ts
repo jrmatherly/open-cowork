@@ -186,6 +186,43 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(logs).toEqual([`remote-sessions: jobs ${SID} parse`]);
   });
 
+  test("running_jobs_keep_their_start_time", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).jobs.set(SID, [
+      {
+        id: "job_1",
+        kind: "subagent",
+        childSessionID: "ses_c1",
+        time: { started: 1700000000000 },
+      },
+    ]);
+    expect(await e.runningJobs(SID)).toEqual([
+      {
+        id: "job_1",
+        kind: "subagent",
+        childSessionID: "ses_c1",
+        started: 1700000000000,
+      },
+    ]);
+  });
+
+  test("running_jobs_list_the_newest_first", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const jobs = Array.from({ length: 10 }, (_, i) => ({
+      id: `job_${i}`,
+      kind: "subagent",
+      childSessionID: `ses_c${i}`,
+      time: { started: 1000 * (i + 1) },
+    }));
+    fake.pod(SLUG).jobs.set(SID, jobs);
+    const got = await e.runningJobs(SID);
+    expect(got.map((j) => j.started)).toEqual(
+      [10, 9, 8, 7, 6, 5, 4, 3].map((n) => n * 1000),
+    );
+  });
+
   test("a_missing_jobs_route_is_a_failed_read", async () => {
     const e = await engine();
     fake.pod(SLUG).answer = () => new Response(null, { status: 404 });

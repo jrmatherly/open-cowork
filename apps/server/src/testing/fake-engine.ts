@@ -9,6 +9,11 @@ import type {
 import { workspaceName } from "../workspaces/render.js";
 import { tokenAad } from "../workspaces/service.js";
 
+/** A job as the engine sends it: `time.started` in ms. */
+export type WireJob = Omit<EngineJob, "started"> & {
+  time?: { started: number };
+};
+
 /** The openwork token every fake pod accepts and `seedWorkspace` seals by default. */
 export const FAKE_OPENWORK_TOKEN = "ow-test-token";
 
@@ -22,8 +27,8 @@ export type FakePod = {
   active: Set<string>;
   permissions: Map<string, EnginePermission[]>;
   forms: Map<string, EngineForm[]>;
-  /** Running jobs keyed by root sid, descendants' included. */
-  jobs: Map<string, EngineJob[]>;
+  /** Running jobs keyed by root sid, descendants' included, in the engine's wire shape. */
+  jobs: Map<string, WireJob[]>;
   /** Undelivered inbox entries per sid. */
   inbox: Map<string, number>;
   /** Form ids already replied to or rejected. */

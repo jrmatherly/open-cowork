@@ -35,8 +35,13 @@ export type EnginePermission = {
   resources: string[];
 };
 export type EngineForm = { id: string; title: string; fields: EngineField[] };
-/** A job's own sessionID is the root; a subagent's helper session is childSessionID. */
-export type EngineJob = { id: string; kind: string; childSessionID?: string };
+/** A job's own sessionID is the root; a subagent's helper session is childSessionID. `started` is ms. */
+export type EngineJob = {
+  id: string;
+  kind: string;
+  childSessionID?: string;
+  started?: number;
+};
 
 const JOBS_MAX = 8;
 const jobList = z.array(
@@ -44,6 +49,7 @@ const jobList = z.array(
     id: z.string(),
     kind: z.string(),
     childSessionID: z.string().optional(),
+    time: z.object({ started: z.number() }).optional(),
   }),
 );
 /** FR-I3: a pod-supplied helper id goes into URLs and the row's jsonb. */
@@ -295,9 +301,17 @@ export async function engineFor(
         `${api}/experimental/job?sessionID=${encodeURIComponent(sid)}&descendants=true&status=running`,
       );
       // shortcut: jobs without a childSessionID (background shell, codemode) are dropped as unmeasured; count them once their shape is measured.
-      return parsed("jobs", sid, jobList, list)
-        .filter((j) => HELPER_ID.test(j.childSessionID ?? ""))
-        .slice(0, JOBS_MAX);
+      return (
+        parsed("jobs", sid, jobList, list)
+          .filter((j) => HELPER_ID.test(j.childSessionID ?? ""))
+          .map(
+            ({ time, ...j }): EngineJob =>
+              time === undefined ? j : { ...j, started: time.started },
+          )
+          // Engine order is unmeasured: earlier turns' dead jobs must not crowd this turn's out.
+          .sort((a, b) => (b.started ?? -1) - (a.started ?? -1))
+          .slice(0, JOBS_MAX)
+      );
     },
     async inbox(sid) {
       return parsed(

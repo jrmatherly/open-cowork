@@ -1168,10 +1168,104 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
-  test("dead_job_after_restart_does_not_block", async () => {
+  /** The helper's job started at `started` and is still listed, but the helper is not in `active`. */
+  const deadHelper = (sid: string, started: number) =>
+    pod().jobs.set(sid, [
+      {
+        id: "job_1",
+        kind: "subagent",
+        childSessionID: "ses_child",
+        time: { started },
+      },
+    ]);
+  /** Counts job reads; `nth` answers the read with that number. */
+  const onJobRead = (nth: (n: number) => Response | undefined) => {
+    let n = 0;
+    pod().answer = (_m, path) =>
+      path.endsWith("/experimental/job") ? nth(++n) : undefined;
+  };
+
+  test("a_dead_job_from_an_earlier_turn_does_not_block", async () => {
     const r = await idleWithHelper();
+    deadHelper(r.id, clock.now() - MIN);
+    clock.advance(2 * MIN);
     await svc.pass();
     expect((await row(r.id)).state).toBe("idle");
+  });
+
+  test("a_dead_helper_from_this_turn_ends_restarted", async () => {
+    const r = await idleWithHelper();
+    deadHelper(r.id, clock.now() + 1000);
+    clock.advance(2 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      error_message: RESTARTED,
+    });
+  });
+
+  test("a_dead_helper_waits_for_liveness", async () => {
+    const r = await idleWithHelper();
+    deadHelper(r.id, clock.now() + 1000);
+    clock.advance(2 * MIN - 1000);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_helper_that_finishes_during_the_check_reads_idle", async () => {
+    const r = await idleWithHelper();
+    deadHelper(r.id, clock.now() + 1000);
+    clock.advance(2 * MIN);
+    onJobRead((n) => {
+      if (n === 2) pod().jobs.set(r.id, []);
+      return undefined;
+    });
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
+  });
+
+  test("a_helper_back_in_active_on_the_second_read_keeps_running", async () => {
+    const r = await idleWithHelper();
+    deadHelper(r.id, clock.now() + 1000);
+    clock.advance(2 * MIN);
+    onJobRead((n) => {
+      if (n === 2) pod().active.add("ses_child");
+      return undefined;
+    });
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_failed_second_job_read_keeps_running", async () => {
+    const r = await idleWithHelper();
+    deadHelper(r.id, clock.now() + 1000);
+    clock.advance(2 * MIN);
+    onJobRead((n) =>
+      n === 2 ? new Response(null, { status: 500 }) : undefined,
+    );
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_dead_helper_while_waiting_expires_the_request", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered({
+      state: "waiting",
+      waiting_for: "permission",
+      waiting_since: new Date(clock.now()),
+      pending: [{ kind: "permission", id: "per_1", title: "bash", detail: "" }],
+    });
+    pod().messages.get(r.id)?.push(idleMsg("msg_i"));
+    deadHelper(r.id, clock.now() + 1000);
+    clock.advance(2 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "request_expired",
+    });
   });
 
   test("stays_running_while_inbox_holds_a_background_result", async () => {

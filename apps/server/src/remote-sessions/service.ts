@@ -562,6 +562,16 @@ export class RemoteSessions {
         error_code: "interrupted",
         error_message: message,
       }) as const;
+    // FR-I5: a restart drops a waiting request; a running turn stops.
+    const restarted =
+      cur.state === "waiting"
+        ? ({
+            ...running,
+            state: "error",
+            error_code: "request_expired",
+            error_message: GONE_REQUEST_MESSAGE,
+          } as const)
+        : stopped(RESTARTED_MESSAGE);
     let next: Pick<
       RemoteSessionRow,
       "state" | "waiting_for" | "pending" | "error_code" | "error_message"
@@ -602,15 +612,7 @@ export class RemoteSessions {
       if (end === "lost") {
         if (live) next = stopped(LOST_MESSAGE);
       } else if (end === "restarted") {
-        next =
-          cur.state === "waiting"
-            ? {
-                ...running,
-                state: "error",
-                error_code: "request_expired",
-                error_message: GONE_REQUEST_MESSAGE,
-              }
-            : stopped(RESTARTED_MESSAGE);
+        next = restarted;
       } else if (end?.outcome === "interrupted") {
         await interruptTree(e, cur.id);
         next = stopped("Stopped.");
@@ -621,8 +623,25 @@ export class RemoteSessions {
         // Read again for the same reason: a helper's result may have woken the root.
         typeof (await turnEnd(e, cur, await e.messages(cur.id, 10))) ===
           "object"
-      )
-        next = { ...running, state: "idle" };
+      ) {
+        // A job this turn started that is listed but not in `active` died in a restart, or just finished.
+        const since = (cur.delivered_at?.getTime() ?? Infinity) - CLOCK_SKEW;
+        const mine = jobs.filter(
+          (j) => j.started !== undefined && j.started >= since,
+        );
+        if (mine.length === 0) next = { ...running, state: "idle" };
+        else if (live) {
+          // A finished helper leaves the list; a dead one stays listed `running`.
+          const again = await jobsRead(e, cur.id);
+          const listed = mine.filter((m) => again?.some((j) => j.id === m.id));
+          // A fresh `active` read: a helper that moved between reads is not dead.
+          if (listed.length > 0) {
+            const act = await e.active();
+            if (listed.some((m) => !act.has(m.childSessionID ?? "")))
+              next = restarted;
+          }
+        }
+      }
     }
     const preview = summary.preview ?? cur.preview;
     const latestStep = summary.latestStep ?? cur.latest_step;
