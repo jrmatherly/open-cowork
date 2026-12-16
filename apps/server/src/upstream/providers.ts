@@ -117,7 +117,7 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
     issuer: null,
     // GitHub App permissions, not OAuth scopes (D16).
     scopes: [],
-    extraAuthParams: {},
+    extraAuthParams: { prompt: "select_account" },
     tokenAuthMethod: "client_secret_post",
     pkce: true,
     refreshWindowDays: 180,

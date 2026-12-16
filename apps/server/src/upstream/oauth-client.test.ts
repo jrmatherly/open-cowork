@@ -7,6 +7,7 @@ import {
   revokeAtProvider,
   validateCallback,
 } from "./oauth-client.js";
+import { PROVIDER_IDS } from "./providers.js";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const DAY = 86_400_000;
@@ -41,14 +42,32 @@ test("slack_authorize_has_no_code_challenge", () => {
   expect(u.searchParams.get("scope")).toContain("chat:write");
 });
 
-test("google_authorize_adds_access_type_offline_consent_and_account_choice", () => {
-  const u = buildAuthorizeUrl(providerRow("google"), {
+test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () => {
+  const prompt = Object.fromEntries(
+    PROVIDER_IDS.map((id) => {
+      const u = buildAuthorizeUrl(providerRow(id), {
+        state: "st",
+        codeChallenge: "ch",
+        redirectUri: REDIRECT,
+      });
+      return [id, u.searchParams.get("prompt")];
+    }),
+  );
+  expect(prompt).toEqual({
+    google: "consent select_account",
+    microsoft: "select_account",
+    github: "select_account",
+    slack: null,
+    atlassian: null,
+    linear: null,
+    notion: null,
+  });
+  const google = buildAuthorizeUrl(providerRow("google"), {
     state: "st",
     codeChallenge: "ch",
     redirectUri: REDIRECT,
   });
-  expect(u.searchParams.get("access_type")).toBe("offline");
-  expect(u.searchParams.get("prompt")).toBe("consent select_account");
+  expect(google.searchParams.get("access_type")).toBe("offline");
 });
 
 test("dcr_authorize_and_token_send_resource", async () => {
