@@ -1294,6 +1294,27 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
+  test("waiting_row_with_a_recent_question_still_ends_request_expired", async () => {
+    const r = await abortedTurn({
+      state: "waiting",
+      waiting_for: "permission",
+      waiting_since: new Date(clock.now()),
+      pending: [{ kind: "permission", id: "per_1", title: "bash", detail: "" }],
+    });
+    clock.advance(10 * MIN);
+    pod()
+      .messages.get(r.id)
+      ?.push({
+        ...said("msg_q", "May I run bash?"),
+        time: { created: clock.now() - 30_000 },
+      });
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "request_expired",
+    });
+  });
+
   test("liveness_ignores_active_session", async () => {
     const r = await abortedTurn();
     pod().active.add(r.id);
@@ -1347,6 +1368,13 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     ...said("msg_w", "Merging the helper's findings."),
     time: { created: clock.now() },
   });
+  // Measured on OpenCode 2.5.1: the delivered result lands as a `synthetic` entry just before the continuation.
+  const deliveredResult = () =>
+    ({
+      type: "synthetic",
+      id: "msg_s",
+      time: { created: clock.now() },
+    }) as unknown as EngineMessage;
 
   /** D45: the root went idle, then its finished helper's result woke it. Nothing is in `active`. */
   const wokenByHelper = async () => {
@@ -1357,7 +1385,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     clock.advance(10 * MIN);
     pod().active.delete("ses_child");
     pod().jobs.set(r.id, []);
-    pod().messages.get(r.id)?.push(continuing());
+    pod().messages.get(r.id)?.push(deliveredResult(), continuing());
     return r;
   };
 
@@ -1410,7 +1438,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     let reads = 0;
     onFetch = async (_method, path) => {
       if (path.endsWith("/session/active") && ++reads === 2)
-        pod().messages.get(r.id)?.push(continuing());
+        pod().messages.get(r.id)?.push(deliveredResult(), continuing());
     };
     await svc.pass();
     expect(reads).toBe(2);
@@ -1429,7 +1457,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
         time: { created: clock.now() },
       });
     clock.advance(10 * MIN);
-    pod().messages.get(r.id)?.push(continuing());
+    pod().messages.get(r.id)?.push(deliveredResult(), continuing());
     await svc.pass();
     expect(await row(r.id)).toMatchObject({
       state: "running",

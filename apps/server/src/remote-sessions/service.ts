@@ -575,7 +575,9 @@ export class RemoteSessions {
       };
     else if (!(await ctx.active()).has(cur.id)) {
       // D45: a helper's result can wake the root long after delivery; its grace starts then.
-      const newest = page[0]?.time?.created;
+      // A waiting root is always in `active` (measured), so it keeps the grace from delivery.
+      const newest =
+        cur.state === "waiting" ? undefined : page[0]?.time?.created;
       const live =
         cur.delivered_at !== null &&
         now.getTime() -
@@ -617,7 +619,8 @@ export class RemoteSessions {
         jobs !== null &&
         (await workDone(e, cur.id, jobs)) &&
         // Read again for the same reason: a helper's result may have woken the root.
-        (await turnEnd(e, cur, await e.messages(cur.id, 10))) !== undefined
+        typeof (await turnEnd(e, cur, await e.messages(cur.id, 10))) ===
+          "object"
       )
         next = { ...running, state: "idle" };
     }
