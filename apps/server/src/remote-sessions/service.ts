@@ -291,9 +291,7 @@ export class RemoteSessions {
         const jobs = await jobsOf(e, cur.id);
         const p =
           cur.pending?.find((x) => x.id === a.requestId) ??
-          (await podPending(e, cur.id, jobs)).find(
-            (x) => x.id === a.requestId,
-          );
+          (await podPending(e, cur.id, jobs)).find((x) => x.id === a.requestId);
         if (p === undefined) return;
         const reply = await replyTo(e, p.sid ?? cur.id, p, a);
         if (typeof reply !== "boolean") {
@@ -474,9 +472,10 @@ export class RemoteSessions {
     cur: RemoteSessionRow,
     ctx: PassCtx,
   ): Promise<boolean> {
-    const jobs = await jobsOf(e, cur.id);
+    // Null when the read failed: the root's requests are still read, but the turn can't end.
+    const jobs = await e.runningJobs(cur.id).catch(() => null);
     const [pending, page] = await Promise.all([
-      podPending(e, cur.id, jobs),
+      podPending(e, cur.id, jobs ?? []),
       e.messages(cur.id, 10),
     ]);
     const now = this.#now();
@@ -531,11 +530,13 @@ export class RemoteSessions {
           now.getTime() - cur.delivered_at.getTime() >= LIVENESS
         )
           next = stopped(LOST_MESSAGE);
-      } else if (end !== undefined)
-        next =
-          end.outcome === "interrupted"
-            ? stopped("Stopped.")
-            : { ...running, state: "idle" };
+      } else if (end?.outcome === "interrupted") next = stopped("Stopped.");
+      else if (
+        end !== undefined &&
+        jobs !== null &&
+        (await workDone(e, cur.id, jobs))
+      )
+        next = { ...running, state: "idle" };
     }
     const preview = summary.preview ?? cur.preview;
     const latestStep = summary.latestStep ?? cur.latest_step;
@@ -836,6 +837,27 @@ async function turnEnd(
   }
   const idle = msgs.slice(0, i).find((m) => m?.type === "idle");
   return idle?.type === "idle" ? idle : undefined;
+}
+
+/**
+ * S16 as amended by D45: no helper is live, the inbox is empty and a fresh `active` read
+ * doesn't hold the root. A job whose session died in an engine restart isn't live.
+ * A failed read throws, so the row stays running until a clean pass.
+ */
+async function workDone(
+  e: Engine,
+  sid: string,
+  jobs: EngineJob[],
+): Promise<boolean> {
+  const [inbox, active] = await Promise.all([e.inbox(sid), e.active()]);
+  // shortcut: jobs without a childSessionID (background shell, codemode) are ignored as unmeasured; count them once their shape is measured.
+  return (
+    inbox === 0 &&
+    !active.has(sid) &&
+    !jobs.some(
+      (j) => j.childSessionID !== undefined && active.has(j.childSessionID),
+    )
+  );
 }
 
 /** `pass` every 3 s, never overlapping; returns its stop. */

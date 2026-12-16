@@ -561,7 +561,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     const r = await open();
     pod().sessions.set("ses_child", { title: "helper" });
     pod().jobs.set(r.id, [
-      { id: "job_1", kind: "task", childSessionID: "ses_child" },
+      { id: "job_1", kind: "subagent", childSessionID: "ses_child" },
     ]);
     pod().permissions.set("ses_child", [perm]);
     return r;
@@ -641,7 +641,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
   test("pending_reads_root_when_job_read_fails", async () => {
     const r = await helperWaiting();
     pod().permissions.set(r.id, [{ ...perm, id: "per_root" }]);
-    pod().answer = (method, path) =>
+    pod().answer = (_method, path) =>
       path.endsWith("/experimental/job")
         ? new Response(JSON.stringify({ code: "boom" }), { status: 500 })
         : undefined;
@@ -654,7 +654,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
   test("gone_child_does_not_end_the_row", async () => {
     const r = await helperWaiting();
     pod().permissions.set(r.id, [{ ...perm, id: "per_root" }]);
-    pod().answer = (method, path) =>
+    pod().answer = (_method, path) =>
       path.endsWith("/session/ses_child/permission")
         ? new Response(
             JSON.stringify({ code: "session_unavailable", message: "gone" }),
@@ -1012,6 +1012,86 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     await svc.pass();
     expect(fake.calls.some((c) => c.endsWith("limit=100"))).toBe(true);
     expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
+  });
+
+  /** A turn whose root has gone idle, with helper `ses_child` still running as a job. */
+  const idleWithHelper = async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().messages.get(r.id)?.push(idleMsg("msg_i"));
+    pod().jobs.set(r.id, [
+      { id: "job_1", kind: "subagent", childSessionID: "ses_child" },
+    ]);
+    return r;
+  };
+
+  test("stays_running_while_a_helper_runs", async () => {
+    const r = await idleWithHelper();
+    pod().active.add("ses_child");
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("dead_job_after_restart_does_not_block", async () => {
+    const r = await idleWithHelper();
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("idle");
+  });
+
+  test("stays_running_while_inbox_holds_a_background_result", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().messages.get(r.id)?.push(idleMsg("msg_i"));
+    pod().inbox.set(r.id, 1);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("ends_idle_when_helpers_and_inbox_are_done", async () => {
+    const r = await idleWithHelper();
+    pod().active.add("ses_child");
+    pod().inbox.set(r.id, 1);
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("running");
+    pod().active.delete("ses_child");
+    pod().jobs.set(r.id, []);
+    pod().inbox.set(r.id, 0);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
+  });
+
+  test("fresh_active_overrides_cached_snapshot", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered();
+    pod().messages.get(r.id)?.push(idleMsg("msg_i"));
+    // The pass's cached read sees the root idle; the root starts again before the gate reads.
+    let reads = 0;
+    onFetch = async (_method, path) => {
+      if (path.endsWith("/session/active") && ++reads === 2)
+        pod().active.add(r.id);
+    };
+    await svc.pass();
+    expect(reads).toBe(2);
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("failed_job_read_keeps_running", async () => {
+    const r = await idleWithHelper();
+    pod().answer = (_method, path) =>
+      path.endsWith("/experimental/job")
+        ? new Response(JSON.stringify({ code: "boom" }), { status: 500 })
+        : undefined;
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+    pod().answer = undefined;
+    await svc.pass();
+    expect((await row(r.id)).state).toBe("idle");
   });
 
   test("pass_bumps_version_only_on_visible_change", async () => {
