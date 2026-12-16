@@ -14,6 +14,7 @@ import {
 } from "../mcp/tokens.js";
 import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
 import type { LlmKeyService } from "../models/llm-keys.js";
+import { startPassLoop } from "../pass-loop.js";
 import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { type AgentDeps, agentById } from "./service.js";
@@ -459,19 +460,5 @@ export function startAgentLoop(
   turns: TurnRunner,
   log: (line: string) => void,
 ): () => void {
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await turns.pass();
-    } catch (e) {
-      log(`error: agents pass ${errName(e)}`);
-    } finally {
-      running = false;
-    }
-  };
-  const timer = setInterval(() => void tick(), 2_000);
-  timer.unref();
-  return () => clearInterval(timer);
+  return startPassLoop(() => turns.pass(), 2_000, "agents", log);
 }

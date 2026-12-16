@@ -5,6 +5,7 @@ import type {
 } from "@open-cowork/contract";
 import { auditedWrite } from "../admin/audit-write.js";
 import type { ServerDeps } from "../deps.js";
+import { startPassLoop } from "../pass-loop.js";
 import { tryWithUserLock, withUserLock } from "../workspaces/lock.js";
 import {
   type WorkspaceService,
@@ -810,21 +811,7 @@ export function startRemoteSessionLoop(
   s: RemoteSessions,
   log: (line: string) => void,
 ): () => void {
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await s.pass();
-    } catch (e) {
-      log(`error: remote-sessions pass ${errName(e)}`);
-    } finally {
-      running = false;
-    }
-  };
-  const timer = setInterval(() => void tick(), 3_000);
-  timer.unref();
-  return () => clearInterval(timer);
+  return startPassLoop(() => s.pass(), 3_000, "remote-sessions", log);
 }
 
 async function podPending(e: Engine, sid: string): Promise<EnginePending[]> {
