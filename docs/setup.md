@@ -146,7 +146,17 @@ When automations are on, members manage their own automations from the desktop a
 
 To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules running.
 
-Each personal agent keeps its conversation on its own small volume in the automations namespace. Deleting an agent in the desktop keeps that volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
+#### Personal agents
+
+Personal agents are on whenever automations are. The desktop shows its Agents section only then. A member creates an agent, chats with it, and gives it routines. A routine is one of the member's automations, linked to the agent.
+
+- Each chat reply runs as a short job in the automations namespace. It counts toward the same three concurrent runs as automations. A reply that has not finished within 15 minutes fails.
+- Each agent keeps its conversation on its own small volume in the automations namespace. The volume needs the workspace storage class, and the server's role there must be allowed to create, read and delete volume claims.
+- An agent cannot change itself. It proposes a new routine, a paused routine or a new job description, and its owner approves or denies each proposal in the chat.
+- Agents use the default model set in Org config. With none set, or one the organization does not offer, an agent says so in its reply.
+- Images in the chat, agent memory, sharing an agent, and the agent's own computer are not available.
+
+Deleting an agent in the desktop keeps its volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
 
 ### Desktop branding
 
@@ -164,6 +174,7 @@ Each personal agent keeps its conversation on its own small volume in the automa
 | Models and budgets | `CPA_MANAGEMENT_KEY` | |
 | Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
+| Personal agents | Automations on | The workspace storage class and the volume claim permissions in [Personal agents](#personal-agents). |
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
 

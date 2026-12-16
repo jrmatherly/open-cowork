@@ -21,6 +21,14 @@ const features = Object.fromEntries(ORG_FEATURES.map((k) => [k, true]));
 
 export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  app.get("/v1/org", requireUser(deps), (c) => c.json({ features }));
+  // The client keeps only boolean values; its agents UI opens on `personalAgents === true` (S2: only with agents).
+  app.get("/v1/org", requireUser(deps), (c) =>
+    c.json({
+      features:
+        deps.agents === undefined
+          ? features
+          : { ...features, personalAgents: true },
+    }),
+  );
   return app;
 }

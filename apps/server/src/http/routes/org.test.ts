@@ -1,10 +1,21 @@
 import { accepts } from "@open-cowork/contract";
+import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
-import { PUBLIC, seedUser, U1 } from "../../testing/identity.js";
+import { testAgents } from "../../testing/agents.js";
+import {
+  createDesktopSessionRow,
+  PUBLIC,
+  seedUser,
+  U1,
+} from "../../testing/identity.js";
 import { forEachServerEngine, request } from "../../testing/kit.js";
+import { fakeKube } from "../../testing/workspaces.js";
+import { slugFor } from "../../workspaces/render.js";
+import { createWorkspaceService } from "../../workspaces/service.js";
+import { createApp } from "../app.js";
 
-forEachServerEngine("v1 org", ({ deps, db, app }) => {
+forEachServerEngine("v1 org", ({ deps, db, app, config, clock }) => {
   let token: string;
   beforeEach(async () => {
     await db.kysely.deleteFrom("app.sessions_desktop").execute();
@@ -39,6 +50,54 @@ forEachServerEngine("v1 org", ({ deps, db, app }) => {
       },
     });
     expect(accepts.orgFeatures(body)).toBe(true);
+  });
+
+  test("personalAgents is on only with agents configured", async () => {
+    const on = createApp(testAgents({ db, config, now: clock.now }).deps);
+    const read = async (a: typeof app) =>
+      (await (
+        await request(a, "GET", "/v1/org", { host: PUBLIC, bearer: token })
+      ).json()) as { features: Record<string, unknown> };
+    const offBody = await read(app);
+    const onBody = await read(on);
+    expect(onBody.features.personalAgents).toBe(true);
+    expect("personalAgents" in offBody.features).toBe(false);
+    for (const body of [onBody, offBody]) {
+      // The client's getOrgFeatures drops any value that is not a boolean.
+      for (const v of Object.values(body.features)) {
+        expect(typeof v).toBe("boolean");
+      }
+      expect(accepts.orgFeatures(body)).toBe(true);
+      expect(body.features).not.toHaveProperty("conversationMentions");
+      expect(body.features).not.toHaveProperty("toolPermissions");
+    }
+  });
+
+  test("a workspace session cannot read the flag: 404 on its host, 401 on the public host", async () => {
+    const { deps: on, models } = testAgents({
+      db,
+      config: { ...config, workspaces: testWorkspacesConfig },
+      now: clock.now,
+    });
+    on.models = models.models;
+    on.workspaces = createWorkspaceService(on, fakeKube(), {
+      admit: async () => "ok",
+      withAdmissionLock: (fn) => fn(),
+      pollMs: 10,
+    });
+    const onApp = createApp(on);
+    await on.workspaces.ensure(U1);
+    const bearer = await createDesktopSessionRow(db, U1, "workspace");
+    const ws = await request(onApp, "GET", "/api/den/v1/org", {
+      host: `ws-${slugFor(U1)}.test`,
+      bearer,
+    });
+    expect(ws.status).toBe(404);
+    const pub = await request(onApp, "GET", "/v1/org", {
+      host: PUBLIC,
+      bearer,
+    });
+    expect(pub.status).toBe(401);
   });
 
   test("401 without a session", async () => {
