@@ -561,14 +561,34 @@ export class RemoteSessions {
         pending,
       };
     else if (!(await ctx.active()).has(cur.id)) {
+      const live =
+        cur.delivered_at !== null &&
+        now.getTime() - cur.delivered_at.getTime() >= LIVENESS;
       // S16: idle only on an idle message newer than our prompt.
-      const end = await turnEnd(e, cur, page);
+      let end: Awaited<ReturnType<typeof turnEnd>> | "restarted" =
+        await turnEnd(e, cur, page);
+      // FR-I5: a restart ends the turn with no idle and doesn't resume it. The page was read
+      // before workDone's `active`, so a turn that ended in between is read again first.
+      if (
+        end === undefined &&
+        live &&
+        jobs !== null &&
+        (await workDone(e, cur.id, jobs))
+      )
+        end =
+          (await turnEnd(e, cur, await e.messages(cur.id, 10))) ?? "restarted";
       if (end === "lost") {
-        if (
-          cur.delivered_at !== null &&
-          now.getTime() - cur.delivered_at.getTime() >= LIVENESS
-        )
-          next = stopped(LOST_MESSAGE);
+        if (live) next = stopped(LOST_MESSAGE);
+      } else if (end === "restarted") {
+        next =
+          cur.state === "waiting"
+            ? {
+                ...running,
+                state: "error",
+                error_code: "request_expired",
+                error_message: GONE_REQUEST_MESSAGE,
+              }
+            : stopped(RESTARTED_MESSAGE);
       } else if (end?.outcome === "interrupted") {
         await interruptTree(e, cur.id);
         next = stopped("Stopped.");

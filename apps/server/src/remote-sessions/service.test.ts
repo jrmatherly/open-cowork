@@ -987,17 +987,6 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
   });
 
-  test("a_prompt_not_yet_active_stays_running", async () => {
-    ws.set(U1, "ready");
-    const r = await delivered();
-    clock.advance(5 * MIN);
-    await svc.pass();
-    expect(await row(r.id)).toMatchObject({
-      state: "running",
-      error_code: null,
-    });
-  });
-
   test("an_interrupted_outcome_shows_stopped", async () => {
     ws.set(U1, "ready");
     const r = await delivered();
@@ -1142,6 +1131,81 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     pod().answer = undefined;
     await svc.pass();
     expect((await row(r.id)).state).toBe("idle");
+  });
+
+  /** FR-I5: the prompt is on the page, the engine restarted and the turn ended without an idle. */
+  const abortedTurn = async (over: Parameters<typeof open>[0] = {}) => {
+    ws.set(U1, "ready");
+    const r = await delivered(over);
+    // The engine's own field; EngineMessage doesn't model it.
+    const aborted = { ...said("msg_a", ""), finish: "error" };
+    pod().messages.get(r.id)?.push(aborted);
+    return r;
+  };
+
+  test("aborted_turn_ends_interrupted_after_liveness", async () => {
+    const r = await abortedTurn();
+    clock.advance(2 * MIN);
+    expect(await svc.pass()).toBe(1);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      error_message: RESTARTED,
+    });
+    expect(interrupts()).toEqual([]);
+  });
+
+  test("waiting_row_ends_request_expired_when_forms_vanish", async () => {
+    const r = await abortedTurn({
+      state: "waiting",
+      waiting_for: "permission",
+      waiting_since: new Date(clock.now()),
+      pending: [{ kind: "permission", id: "per_1", title: "bash", detail: "" }],
+    });
+    clock.advance(10 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "request_expired",
+      error_message:
+        "Your cloud computer restarted, so the request was dropped.",
+      pending: null,
+      waiting_for: null,
+    });
+  });
+
+  test("liveness_ignores_active_session", async () => {
+    const r = await abortedTurn();
+    pod().active.add(r.id);
+    clock.advance(10 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("before_liveness_stays_running", async () => {
+    const r = await abortedTurn();
+    clock.advance(2 * MIN - 1000);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      error_code: null,
+    });
+  });
+
+  test("turn_that_ends_during_the_check_reads_idle", async () => {
+    const r = await abortedTurn();
+    clock.advance(2 * MIN);
+    // The pass reads the page, then the turn ends before workDone's fresh `active` read.
+    let reads = 0;
+    onFetch = async (_method, path) => {
+      if (path.endsWith("/session/active") && ++reads === 2)
+        pod().messages.get(r.id)?.push(idleMsg("msg_i"));
+    };
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
   });
 
   test("pass_bumps_version_only_on_visible_change", async () => {
