@@ -374,6 +374,12 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       toolPolicy: { tools: { c1: blocks } },
     });
     expect(tooMany.status).toBe(400);
+    const asks = (n: number) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, "ask"]));
+    const tooManyAsks = await s.call("PATCH", path, {
+      toolPolicy: { tools: { c1: asks(101), c2: asks(100) } },
+    });
+    expect(tooManyAsks.status).toBe(400);
     const lone = await s.call("PATCH", path, {
       toolPolicy: { tools: { c1: { "a\uD800": "ask" } } },
     });

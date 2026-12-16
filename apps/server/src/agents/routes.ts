@@ -48,7 +48,7 @@ const ToolPolicy = z
       const blocked = [
         ...Object.values(p.connections ?? {}),
         ...tools.flatMap((t) => Object.values(t)),
-      ].filter((a) => a === "block").length;
+      ].filter((a) => a !== "allow").length; // B5: ask acts as block.
       return (
         Object.keys(p.connections ?? {}).length <= 100 &&
         tools.length <= 100 &&
