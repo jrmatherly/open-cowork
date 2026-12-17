@@ -1,6 +1,6 @@
 import { listAudit } from "@open-cowork/core";
 import type { Hono } from "hono";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { compilePolicy, type Grant } from "../mcp/cedar/compile.js";
 import { internalApp } from "../mcp/internal-app.js";
@@ -516,33 +516,82 @@ forEachServerEngine("cowork-files backend", ({ db, config }) => {
     await drafted(["after"]);
   });
 
+  test("a_policy_that_cannot_be_read_is_logged_and_hides_why", async () => {
+    await db.kysely
+      .updateTable("app.mcp_policy_versions")
+      .set({ cedar_text: "secret broken policy" })
+      .execute();
+    const res = await callRaw({ ...MESSAGE, fileIds: ["a"] });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "internal_error" });
+    expect(logs.join()).toContain("error: internal POST");
+    expect(logs.join()).not.toContain("secret");
+    expect(google.seen).toEqual([]);
+  });
+
   test("unconfirmed_draft_says_to_check_gmail", async () => {
     put("maybe");
     google.fail(/^\/upload\/gmail/, 500);
     expect(await call(["maybe"])).toEqual(refusal(COPY.draftUnconfirmed));
   });
 
-  test("a_caller_that_left_gets_no_draft", async () => {
-    put("left");
-    const gone = new AbortController();
+  test("the_message_is_streamed_and_every_google_call_has_a_time_limit", async () => {
+    put("slow");
+    const bodies: unknown[] = [];
     deps.fetch = (async (url: string, init?: RequestInit) => {
-      gone.abort();
+      init?.signal?.throwIfAborted();
+      if (init?.method === "POST") bodies.push(init.body);
       return google.fetch(url, init);
     }) as typeof fetch;
-    await app.request(
-      new Request(`http://${HOST}${PATH}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}` },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: TOOL, arguments: { ...MESSAGE, fileIds: ["left"] } },
+    await drafted(["slow"]);
+    // One whole buffer of 35 MiB here is copied by `fetch`, which got the server OOM-killed.
+    expect(bodies).toEqual([expect.any(ReadableStream)]);
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(AbortSignal.abort());
+    try {
+      expect((await call(["slow"])).isError).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
+    expect(google.created).toHaveLength(1);
+  });
+
+  test("a_caller_that_leaves_ends_the_google_call_and_gets_no_draft", async () => {
+    put("left", { bytes: new Uint8Array(9 * MIB) });
+    for (const [during, downloads] of [
+      ["alt=media", 1],
+      ["/upload/gmail", 2],
+    ] as const) {
+      google.seen.length = 0;
+      const gone = new AbortController();
+      let sent = 0;
+      deps.fetch = (async (url: string, init?: RequestInit) => {
+        if (url.includes("alt=media")) sent++;
+        if (url.includes(during)) gone.abort();
+        init?.signal?.throwIfAborted();
+        return google.fetch(url, init);
+      }) as typeof fetch;
+      await app.request(
+        new Request(`http://${HOST}${PATH}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}` },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: TOOL,
+              arguments: { ...MESSAGE, fileIds: ["left"] },
+            },
+          }),
+          signal: gone.signal,
         }),
-        signal: gone.signal,
-      }),
-    );
-    expect(media()).toHaveLength(1);
-    expect(google.created).toEqual([]);
+      );
+      expect({ during, sent }).toEqual({ during, sent: downloads });
+      expect(google.created).toEqual([]);
+    }
+    deps.fetch = google.fetch;
+    await drafted(["left"]);
   });
 });

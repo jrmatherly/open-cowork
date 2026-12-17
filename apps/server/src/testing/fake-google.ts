@@ -33,7 +33,10 @@ async function readRelated(req: Request): Promise<FakeCreate> {
   const boundary = /^multipart\/related; boundary=(\S+)$/.exec(
     contentType,
   )?.[1];
-  const body = Buffer.from(await req.arrayBuffer()).toString("latin1");
+  const bytes = Buffer.from(await req.arrayBuffer());
+  if (req.headers.get("content-length") !== String(bytes.length))
+    throw new Error("not the content-length of the upload");
+  const body = bytes.toString("latin1");
   const [before, json, media, after] = `\r\n${body}`.split(`\r\n--${boundary}`);
   const part = (text = "") => {
     const end = text.indexOf("\r\n\r\n");

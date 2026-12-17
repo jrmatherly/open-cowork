@@ -56,7 +56,7 @@ const { $schema: _, ...jsonSchema } = z.toJSONSchema(inputSchema, {
 const TOOL = {
   name: "gmail_draft_with_drive_files",
   description:
-    "Create a Gmail draft with up to ten Google Drive files attached, 25 MiB in all. The files go from Drive to Gmail without passing through this chat. Google Docs, Sheets, Slides and Drawings are attached as PDF. Nothing is sent: the member reviews the draft in Gmail.",
+    "Create a Gmail draft with up to ten Google Drive files attached, 25 MiB in all. The files go from Drive to Gmail without passing through this chat. Google Docs, Sheets, Slides and Drawings are attached as PDF. Cc and Bcc are not supported. Nothing is sent: the member reviews the draft in Gmail.",
   inputSchema: jsonSchema,
   annotations: { readOnlyHint: false },
 };
@@ -108,6 +108,7 @@ async function describeFiles(
 /** Reads every file whole into one buffer of the cap's size, which bounds the memory they take. */
 async function readFiles(
   deps: ServerDeps,
+  google: ServerDeps,
   caller: DirectCaller,
   token: string,
   sources: Source[],
@@ -142,14 +143,14 @@ async function readFiles(
       );
     await about(name, async () => {
       if (how.size === null) {
-        const r = await driveExport(deps, token, file.id, how.mimeType);
+        const r = await driveExport(google, token, file.id, how.mimeType);
         await audit();
         return read(r);
       }
       // F8: content needs a range of at most one chunk; an empty file has none to name.
       for (let n = 0; n < how.size; n += GOOGLE_DRIVE_PULL_CHUNK_BYTES) {
         const end = Math.min(n + GOOGLE_DRIVE_PULL_CHUNK_BYTES, how.size) - 1;
-        const r = await driveMedia(deps, token, file.id, `bytes=${n}-${end}`);
+        const r = await driveMedia(google, token, file.id, `bytes=${n}-${end}`);
         if (n === 0) await audit();
         await read(r);
       }
@@ -182,21 +183,30 @@ async function createDraft(
   await authorizeDirect(deps, caller, "download");
   await authorizeDirect(deps, caller, "draft");
   const token = await googleAccess(deps, caller, {});
-  const sources = await describeFiles(deps, token, fileIds);
-  const reply = await replyHeaders(deps, token, threadId);
-  // Its own function, so the files' bytes are free before Gmail's request body is built.
+  // vMCP gives up after its own timeout and the model may ask again, so Google's calls end with the caller: no second draft, and the tool is free.
+  const google: ServerDeps = {
+    ...deps,
+    fetch: (url, init) =>
+      (deps.fetch ?? fetch)(url, {
+        ...init,
+        signal: AbortSignal.any([
+          signal,
+          ...(init?.signal ? [init.signal] : []),
+        ]),
+      }),
+  };
+  const sources = await describeFiles(google, token, fileIds);
+  const reply = await replyHeaders(google, token, threadId);
+  // Its own function, so nothing holds the files' bytes while the message is sent.
   const build = async () => {
-    const files = await readFiles(deps, caller, token, sources);
+    const files = await readFiles(deps, google, caller, token, sources);
     return {
       mime: buildDraftMime({ ...message, ...reply, files }),
       attached: files.map((f) => ({ name: f.name, size: f.bytes.length })),
     };
   };
   const { mime, attached } = await build();
-  // vMCP may have given up by now, and its caller would ask again: no second draft.
-  if (signal.aborted)
-    throw new HttpError(503, "temporarily_unavailable", COPY.unavailable);
-  const { id } = await gmailCreateDraft(deps, token, mime, threadId);
+  const { id } = await gmailCreateDraft(google, token, mime, threadId);
   await auditCreated(deps, caller, {
     action: "direct.draft",
     targetType: "gmail_draft",
@@ -234,7 +244,9 @@ async function callTool(
       busy = false;
     }
   } catch (e) {
-    if (e instanceof HttpError) return text(e.message, true);
+    // A plain 500 has no text for the model; the internal app logs it.
+    if (e instanceof HttpError && e.status !== 500)
+      return text(e.message, true);
     throw e;
   }
 }

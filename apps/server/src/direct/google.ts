@@ -11,6 +11,7 @@ const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
 const DRIVE_UPLOADS = "https://www.googleapis.com/upload/drive/v3/files";
 const GMAIL = "https://gmail.googleapis.com";
 const TIMEOUT_MS = 90_000;
+const SLICE_BYTES = 64 * 1024;
 
 /** What the client reads from Google's answer to a finished upload. */
 const RECEIPT_FIELDS =
@@ -106,7 +107,8 @@ async function callGoogle(
   init: {
     method?: "POST" | "PATCH";
     headers?: Record<string, string>;
-    body?: string | Uint8Array<ArrayBuffer>;
+    body?: string | ReadableStream<Uint8Array>;
+    duplex?: "half";
   } = {},
   /** For a call that creates something: what a lost answer or a Google fault throws, since it may have been created. */
   unconfirmed?: HttpError,
@@ -232,7 +234,10 @@ async function createWithMedia<T>(
       ? new HttpError(502, "gmail_draft_unconfirmed", COPY.draftUnconfirmed)
       : new HttpError(502, "drive_upload_unconfirmed", COPY.uploadUnconfirmed);
   const boundary = `ocw_${randomUUID()}`;
-  const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${media.type}\r\n\r\n`;
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${media.type}\r\n\r\n`,
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
   const r = await callGoogle(
     deps,
     token,
@@ -240,12 +245,22 @@ async function createWithMedia<T>(
     use,
     {
       method: "POST",
-      headers: { "content-type": `multipart/related; boundary=${boundary}` },
-      body: Buffer.concat([
-        Buffer.from(head),
-        media.bytes,
-        Buffer.from(`\r\n--${boundary}--\r\n`),
-      ]),
+      headers: {
+        "content-type": `multipart/related; boundary=${boundary}`,
+        "content-length": String(
+          head.length + media.bytes.length + tail.length,
+        ),
+      },
+      // In slices: a whole buffer would be copied here and again by `fetch`, and 35 MiB three times over got the server OOM-killed.
+      duplex: "half",
+      body: ReadableStream.from(
+        (function* () {
+          yield head;
+          for (let i = 0; i < media.bytes.length; i += SLICE_BYTES)
+            yield media.bytes.subarray(i, i + SLICE_BYTES);
+          yield tail;
+        })(),
+      ),
     },
     unconfirmed,
   );
