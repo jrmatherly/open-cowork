@@ -26,7 +26,7 @@ const SESSIONS = "/v1/direct-uploads/google-workspace/drive-upload-sessions";
 
 forEachServerEngine("direct transfers", (ctx) => {
   test("every_direct_path_refuses_with_409", async () => {
-    expect(DIRECT_TRANSFER_PATHS).toHaveLength(12);
+    expect(DIRECT_TRANSFER_PATHS).toHaveLength(10);
     for (const entry of DIRECT_TRANSFER_PATHS) {
       const [method = "", path = ""] = entry.split(" ");
       const r = await request(ctx.app, method, path.replaceAll(":id", "x"));
@@ -35,6 +35,15 @@ forEachServerEngine("direct transfers", (ctx) => {
         status: 409,
         body: { error: "direct_transfer_unsupported", message: copyFor(path) },
       });
+    }
+  });
+
+  test("google_downloads_need_a_bearer", async () => {
+    const file = "/v1/direct-downloads/google-workspace/drive-files/x";
+    for (const path of [file, `${file}/content`]) {
+      const r = await request(ctx.app, "GET", path);
+      expect(r.status).toBe(401);
+      expect(await r.json()).toMatchObject({ error: "invalid_token" });
     }
   });
 

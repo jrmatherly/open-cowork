@@ -2,6 +2,7 @@ import { clientCalls as readClientCalls } from "@open-cowork/contract";
 import type { Hono } from "hono";
 import { beforeAll, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
+import { mintDesktopToken } from "../mcp/tokens.js";
 import { fullFeatureApp } from "../testing/full-app.js";
 import { PUBLIC, U1 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
@@ -17,8 +18,6 @@ const TOLERATED = new Set([
   "POST /v1/cloud/instance/retry", // lib/den.ts:3384, falls back to GET /v1/cloud/instance (unserved)
   "GET /v1/computers", // deliberate 404 feature_disabled; engine plugin, every prompt (sandbox-v2); caches off for 5 min on feature_disabled (computers/den.ts:31,68-71)
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3122, unobserved: returns the status only
-  "GET /v1/direct-downloads/google-workspace/drive-files/:p", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
-  "GET /v1/direct-downloads/google-workspace/drive-files/:p/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/microsoft-365/drive-files/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "POST /v1/direct-uploads/google-workspace/drive-files", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
@@ -182,8 +181,8 @@ const REFUSALS = new Set([
 // The client sends only read, send, stop and answer here (lib/den.ts:4100); any other action is unrouted.
 const REMOTE_SESSION_ACTION = "POST /v1/remote-sessions/:p";
 
-/** Each client call, signed in as `bearer`: `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
-async function sweep(app: Hono<AppEnv>, bearer: string) {
+/** Each client call, signed in as `bearer` (the built-in transfers as `mcpToken`, as the desktop sends them): `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
+async function sweep(app: Hono<AppEnv>, bearer: string, mcpToken: string) {
   // Only an unrouted request reaches this handler; a route's own 404 does not.
   app.notFound((c) =>
     c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
@@ -195,7 +194,9 @@ async function sweep(app: Hono<AppEnv>, bearer: string) {
     const id = call === REMOTE_SESSION_ACTION ? "read" : "x";
     const r = await request(app, method, path.replaceAll(":p", id), {
       host: PUBLIC,
-      ...(path.startsWith("/v1/") && { bearer }),
+      ...(path.startsWith("/v1/") && {
+        bearer: path.startsWith("/v1/direct-") ? mcpToken : bearer,
+      }),
     });
     // Better Auth answers every /api/auth/* path, with a 404 for one it lacks.
     const unrouted =
@@ -219,7 +220,8 @@ forEachServerEngine(
     let failed: string[];
     beforeAll(async () => {
       const { app, bearer } = await fullFeatureApp(ctx);
-      ({ served, failed } = await sweep(app, bearer));
+      const { token } = await mintDesktopToken(ctx.db, U1, "s1", ["mcp:read"]);
+      ({ served, failed } = await sweep(app, bearer, token));
     });
 
     test("no swept call is refused for its session or rate, or fails", () => {

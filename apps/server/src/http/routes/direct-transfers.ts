@@ -10,10 +10,8 @@ const COPY = {
     "Direct Slack uploads are not available in this organization. Use the organization's MCP tools for Slack if an administrator has connected them. Nothing was uploaded, created or changed, so this needs no retry.",
 } as const;
 
-/** The desktop's built-in transfer paths (MIT client v0.18.79), each refused with no session: the answer is fixed and reads no data. */
+/** The desktop's built-in transfer paths (MIT client v0.18.81) that we don't serve, each refused with no session: the answer is fixed and reads no data. */
 export const DIRECT_TRANSFER_PATHS = [
-  "GET /v1/direct-downloads/google-workspace/drive-files/:id",
-  "GET /v1/direct-downloads/google-workspace/drive-files/:id/content",
   "GET /v1/direct-downloads/microsoft-365/drive-files",
   "GET /v1/direct-downloads/microsoft-365/drive-files/content",
   "POST /v1/direct-uploads/google-workspace/drive-files",

@@ -12,6 +12,7 @@ import { agentRoutes } from "../agents/routes.js";
 import { agentRoutineRoutes } from "../agents/routine-routes.js";
 import { automationMemberRoutes } from "../automations/member-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { googleDirectRoutes } from "../direct/routes.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
 import { tokenRoute } from "../mcp/token-route.js";
@@ -108,7 +109,13 @@ export function createApp(
     await next();
     // new code: the logo is public and the same for everyone, so it may be cached.
     if (NO_STORE.test(c.req.path) && c.req.path !== BRAND_LOGO_PATH)
-      c.header("cache-control", "no-store");
+      // new code: Envoy compresses a response unless it carries no-transform, which would break the client's exact-length check.
+      c.header(
+        "cache-control",
+        c.res.headers.get("cache-control")?.includes("no-transform")
+          ? "no-store, no-transform"
+          : "no-store",
+      );
   });
 
   // new code: before anything that reads the request, so a wrong host learns nothing but 404.
@@ -189,6 +196,8 @@ export function createApp(
   app.route("/", orgRoutes(deps));
   app.route("/", appVersionRoutes());
   app.route("/", directTransferRoutes());
+  // new code: the Google transfers we do serve.
+  app.route("/", googleDirectRoutes(deps));
   // P4, P5: the rest of v1.
   app.route("/", tokenRoute(deps));
   app.route("/", introspectRoutes(deps));
