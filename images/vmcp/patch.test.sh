@@ -58,7 +58,14 @@ missing_notice_refused() {
   refused "refusing: changed files without the open-cowork notice: $file"
 }
 
-for case in applies_clean wrong_commit_refused stale_patch_refused missing_notice_refused; do
+notices_name_the_pin() {
+  local file
+  for file in "$here/THIRD_PARTY_NOTICES" "$here/../../NOTICE"; do
+    grep -qF "$version" "$file" && grep -qF "$commit" "$file" || return 1
+  done
+}
+
+for case in notices_name_the_pin applies_clean wrong_commit_refused stale_patch_refused missing_notice_refused; do
   tmp="$(mktemp -d "$work/XXXXXX")"
   if "$case"; then
     echo "ok: $case"

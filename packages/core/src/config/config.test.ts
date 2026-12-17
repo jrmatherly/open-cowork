@@ -265,6 +265,9 @@ test.each([
   "bad name=ui://a/v.html",
   "ui://a/v.html",
   'x=ui://a/v"x',
+  "Apps-Stub=ui://apps-stub/v.html",
+  "apps_stub=ui://apps-stub/v.html",
+  "-apps=ui://apps-stub/v.html",
 ])("mcp_app_resources_rejects_wildcards_and_other_schemes: %s", (raw) => {
   expect(() =>
     loadConfig({

@@ -86,7 +86,7 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `MCP_VMCP_NAME` | No | `tools` | Name of the `VirtualMCPServer`. |
 | `MCP_EXCHANGE_CLIENT_SECRET` | No | | Turns on the token exchange endpoint on the internal port, which vMCP uses to reach upstream services as the user. |
 | `INTERNAL_PORT` | No | `8081` | The internal listener for vMCP. |
-| `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets the desktop load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. |
+| `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets the desktop load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member's desktop; only its tools need a grant. |
 
 MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
 

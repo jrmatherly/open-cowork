@@ -13,7 +13,7 @@ This image is ToolHive's vMCP, built from an upstream release tag plus one patch
 | 5 | A tool that declares no UI is listed as model-only (`_meta.ui.visibility: ["model"]`) | ours |
 | 6 | A resource's backend reaches the Cedar check on `resources/read`, the resource and template lists, and template completion, as a tool's backend does | ours |
 
-Part 5 is there because the desktop lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared.
+Part 5 is there because the desktop lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared, on any backend: an unvetted backend can make its own tools callable from an app. Cedar still applies per member, and the desktop asks before a call that is not read-only.
 
 Part 6 is there because vMCP keeps the first backend when two serve the same URI. The org server's read permit names the backend the operator vetted (`resource in Backend::"<backend>"`), so a page from any other backend is refused. A read decision now needs the aggregated view, as a tool call's does. While the aggregation fails (no backend answers), a permit that names a backend refuses the read with a 403. A policy that names no backend decides as it does on the stock image, and the read then fails. No upstream issue or pull request for this was found on 2026-12-17.
 
@@ -43,6 +43,8 @@ When the build refuses:
 
 - **`the LICENSE of <module> changed`**: read the new `LICENSE`. If it is still permissive, put the sha256 from the message in `licences.sh`. If it isn't, don't ship that release.
 - **`<module> is no longer linked`**: delete its line in `licences.sh`, here and in `image-check.sh`.
+- **`go.mod requires go >= <version>`** (the build uses `GOTOOLCHAIN=local`): move the `golang` base tag in the `Dockerfile` to that Go release. Renovate proposes it in a PR of its own.
+- **`notices_name_the_pin` fails in `patch.test.sh`**: put the new version and commit in `THIRD_PARTY_NOTICES` and the root `NOTICE`.
 - **`go-licenses could not classify the licence of <package>`**: go-licenses skipped a licence file it does not recognise. Read that file, then add an exemption if it is permissive.
 - **`a linked module's licence is unknown or not one of ...`**: the lines above it name the module. Read its licence before you change the allow-list or add an exemption.
 

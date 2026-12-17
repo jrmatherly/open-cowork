@@ -61,10 +61,15 @@ jobs:
   policy:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Production runs the stock vMCP until operator.vmcpImage moves, so pushes and PRs test both; a dispatch tests one.
+    strategy:
+      fail-fast: false
+      matrix:
+        vmcp: ${{ fromJSON(inputs.vmcp && format('["{0}"]', inputs.vmcp) || '["patched","stock"]') }}
     env:
       TOOLHIVE_VERSION: ${{ inputs.toolhive_version || '0.80.0' }}
       # Empty means stock, for setup.sh and run.ts alike.
-      VMCP_IMAGE: ${{ (inputs.vmcp || 'patched') == 'patched' && 'ocw-vmcp:smoke' || '' }}
+      VMCP_IMAGE: ${{ matrix.vmcp == 'patched' && 'ocw-vmcp:smoke' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
