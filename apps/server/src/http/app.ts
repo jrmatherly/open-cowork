@@ -24,7 +24,7 @@ import {
   workspaceHostRoutes,
   workspaceLauncherRoutes,
 } from "../workspaces/routes.js";
-import { HttpError, toErrorBody } from "./errors.js";
+import { HttpError, loggedPath, toErrorBody } from "./errors.js";
 import { allowedOrigins, hostGate, isAdminHost } from "./host.js";
 import { adminMeRoutes } from "./routes/admin-me.js";
 import { appVersionRoutes } from "./routes/app-version.js";
@@ -101,7 +101,7 @@ export function createApp(
     const ms = Math.round(performance.now() - start);
     // new code: marks a 404 that no route answered.
     const mark = c.get("unrouted") ? " unrouted" : "";
-    deps.log(`${c.req.method} ${c.req.path} ${c.res.status} ${ms}ms${mark}`);
+    deps.log(`${c.req.method} ${loggedPath(c)} ${c.res.status} ${ms}ms${mark}`);
   });
 
   app.use(async (c, next) => {
@@ -255,7 +255,7 @@ export function createApp(
     const [status, body] = toErrorBody(e);
     // The name only: a message can carry database text or a value.
     if (status === 500) {
-      deps.log(`error: ${c.req.method} ${c.req.path} ${e.name}`);
+      deps.log(`error: ${c.req.method} ${loggedPath(c)} ${e.name}`);
     }
     return c.json(body, status);
   });

@@ -1,6 +1,6 @@
 import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
-import { toErrorBody } from "../http/errors.js";
+import { loggedPath, toErrorBody } from "../http/errors.js";
 import {
   remoteSessionCaller,
   remoteSessionRpc,
@@ -49,7 +49,7 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   app.onError((e, c) => {
     const [status, body] = toErrorBody(e);
     if (status === 500) {
-      deps.log(`error: internal ${c.req.method} ${c.req.path} ${e.name}`);
+      deps.log(`error: internal ${c.req.method} ${loggedPath(c)} ${e.name}`);
     }
     return c.json(body, status);
   });

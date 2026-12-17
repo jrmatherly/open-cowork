@@ -24,6 +24,10 @@ export class HttpError extends Error {
   }
 }
 
+// new code: `c.req.path` is decoded, so an encoded line break in it would start a forged log line.
+export const loggedPath = (c: { req: { url: string } }): string =>
+  new URL(c.req.url).pathname;
+
 /** The JSON body, or 400 naming the fields that failed, never their values. */
 export async function readBody<T>(
   c: { req: { json(): Promise<unknown> } },

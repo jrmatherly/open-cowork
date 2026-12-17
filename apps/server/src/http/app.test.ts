@@ -244,6 +244,19 @@ forEachServerEngine("app", (ctx) => {
     ]);
   });
 
+  test("an encoded line break in a path can't forge a log line", async () => {
+    const lines: string[] = [];
+    const app = createApp(makeTestDeps(ctx, { log: (l) => lines.push(l) }));
+    app.get("/boom/*", () => {
+      throw new Error("x");
+    });
+    await request(app, "GET", "/v1/a%0aGET%20/forged%20200%201ms");
+    await request(app, "GET", "/boom/a%0d%0aforged");
+    expect(lines).toHaveLength(3);
+    expect(lines.join("")).not.toMatch(/[\r\n]/);
+    expect(lines[0]).toContain("/v1/a%0aGET%20/forged");
+  });
+
   test("/admin/ without a web build is 404 JSON", async () => {
     const app = createApp(makeTestDeps(ctx), {
       webRoot: join(tmpdir(), `missing-${randomUUID()}`),
