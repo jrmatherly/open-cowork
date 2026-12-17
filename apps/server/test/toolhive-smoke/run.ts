@@ -993,9 +993,9 @@ try {
       : `wrong names still allow: listed ${names.join(",")}, call ${call.status}`;
   });
 
-  // Measured on 0.79.1 (2026-12-14): without the env, vmcp refuses the http introspection URL
-  // ("is not HTTPS scheme") and t-allow gets 401, so the env stays. Other versions print this until re-measured.
-  if (VERSION !== "0.79.1") {
+  // Measured on 0.79.1 (2026-12-14) and 0.80.0 (2026-12-17): without the env, vmcp refuses the http
+  // introspection URL ("is not HTTPS scheme") and t-allow gets 401, so the env stays. Other versions print this until re-measured.
+  if (!["0.79.1", "0.80.0"].includes(VERSION)) {
     console.log(
       "NOTE introspection_http_without_env: re-deploy without INSECURE_DISABLE_URL_VALIDATION by hand and record whether t-allow gets 200.",
     );
