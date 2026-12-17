@@ -1,5 +1,6 @@
 import type { ServerDeps } from "../deps.js";
 import type { SkillCatalog } from "../skills/catalog.js";
+import { agentIndex } from "./helper-rpc.js";
 import type { PolicyCluster } from "./policy/k8s.js";
 import { sortsBeforeHelper } from "./policy/versions.js";
 import { inSession, type Rpc } from "./session.js";
@@ -12,16 +13,18 @@ export type SkillCanaryState = {
   checkedAt: string;
   index: CanaryIndex;
   absent: CanaryAbsent;
+  /** The same verdict on `agent://index.json`. */
+  agents: CanaryIndex;
+  agentsDetail?: string;
   /** Null when the backend list could not be read. */
   sortsBeforeHelper: string[] | null;
   detail?: string;
 };
 
-type IndexRead =
-  | { kind: "index"; skills: unknown[] }
-  | { kind: "not_found" }
-  | { kind: "error"; detail: string };
-type Read = IndexRead & { absent: CanaryAbsent };
+type Unread = { kind: "not_found" } | { kind: "error"; detail: string };
+type TextRead = { kind: "text"; text: string } | Unread;
+type IndexRead = { kind: "index"; skills: unknown[] } | Unread;
+type Read = IndexRead & { absent: CanaryAbsent; agents: TextRead };
 type Reply = {
   result?: { contents?: { text?: unknown }[] };
   error?: { message?: unknown };
@@ -31,65 +34,85 @@ type Reply = {
 const notFound = (r: Reply) =>
   /not found/i.test(String(r?.error?.message ?? ""));
 
+const thrown = (e: unknown) =>
+  e instanceof SyntaxError ? "not_json" : "network";
+
+function textOf(reply: Reply | number): TextRead {
+  if (typeof reply === "number")
+    return { kind: "error", detail: `read_http_${reply}` };
+  if (notFound(reply)) return { kind: "not_found" };
+  if (reply?.error !== undefined)
+    return { kind: "error", detail: "read_error" };
+  const text = reply?.result?.contents?.[0]?.text;
+  return typeof text === "string"
+    ? { kind: "text", text }
+    : { kind: "error", detail: "index_not_text" };
+}
+
+function skillsOf(read: TextRead): IndexRead {
+  if (read.kind !== "text") return read;
+  let body: { skills?: unknown } | null;
+  try {
+    body = JSON.parse(read.text);
+  } catch {
+    return { kind: "error", detail: "not_json" };
+  }
+  return Array.isArray(body?.skills)
+    ? { kind: "index", skills: body.skills }
+    : { kind: "error", detail: "index_not_skills" };
+}
+
 const EVERY_MS = 5 * 60_000;
 // At boot the catalog is still loading and a rolling update still routes to the old pod, so a first check then reads a false fault.
 const FIRST_MS = 60_000;
 // Mint for the hour a minute ago, so a replica whose clock runs behind ours still accepts it at the turn of the hour.
 const SKEW_MS = 60_000;
 
-/** Reads `skill://index.json`, then `ABSENT_SKILL_URI`, through vMCP as the desktop does: initialize, initialized, resources/read. */
+/** Reads `skill://index.json`, `ABSENT_SKILL_URI` and `agent://index.json` through vMCP as the desktop does: initialize, initialized, resources/read. */
 export async function readSkillIndex(
   url: string,
   bearer: string,
   fetchImpl: typeof fetch,
 ): Promise<Read> {
-  let absent: CanaryAbsent = "unknown";
-  const index = async (rpc: Rpc): Promise<IndexRead> => {
-    const readUri = (id: number, uri: string) =>
-      rpc(id, "resources/read", {
-        uri,
-        _meta: { "io.openwork/skills": { known: {} } },
-      }) as Promise<Reply | number>;
-    const reply = await readUri(2, "skill://index.json");
-    const other = await readUri(3, ABSENT_SKILL_URI).catch(() => null);
-    absent =
+  const readAll = async (rpc: Rpc): Promise<Read> => {
+    const readUri = (id: number, uri: string, extra = {}) =>
+      rpc(id, "resources/read", { uri, ...extra }) as Promise<Reply | number>;
+    const sync = { _meta: { "io.openwork/skills": { known: {} } } };
+    const index = skillsOf(
+      textOf(await readUri(2, "skill://index.json", sync)),
+    );
+    const other = await readUri(3, ABSENT_SKILL_URI, sync).catch(() => null);
+    const absent =
       typeof other === "number" || other === null
         ? "unknown"
         : notFound(other)
           ? "missing"
-          : Array.isArray(other.result?.contents)
+          : Array.isArray(other?.result?.contents)
             ? "served"
             : "unknown";
-    if (typeof reply === "number")
-      return { kind: "error", detail: `read_http_${reply}` };
-    if (notFound(reply)) return { kind: "not_found" };
-    if (reply?.error !== undefined)
-      return { kind: "error", detail: "read_error" };
-    const text = reply?.result?.contents?.[0]?.text;
-    if (typeof text !== "string")
-      return { kind: "error", detail: "index_not_text" };
-    const skills = (JSON.parse(text) as { skills?: unknown } | null)?.skills;
-    return Array.isArray(skills)
-      ? { kind: "index", skills }
-      : { kind: "error", detail: "index_not_skills" };
+    const agents = await readUri(4, "agent://index.json").then(
+      textOf,
+      (e: unknown): TextRead => ({ kind: "error", detail: thrown(e) }),
+    );
+    return { ...index, absent, agents };
   };
+  const failed = (detail: string): Read => ({
+    kind: "error",
+    detail,
+    absent: "unknown",
+    agents: { kind: "error", detail },
+  });
   try {
     const read = await inSession(
       url,
       bearer,
       fetchImpl,
       "open-cowork-skill-canary",
-      index,
+      readAll,
     );
-    return typeof read === "string"
-      ? { kind: "error", detail: read, absent }
-      : { ...read, absent };
+    return typeof read === "string" ? failed(read) : read;
   } catch (e) {
-    return {
-      kind: "error",
-      detail: e instanceof SyntaxError ? "not_json" : "network",
-      absent,
-    };
+    return failed(thrown(e));
   }
 }
 
@@ -125,13 +148,26 @@ export function judgeIndex(
       };
 }
 
+/** Ours when the served text is exactly what our helper serves; not-found is ours only when we have no agents. */
+export function judgeAgents(
+  ours: SkillCatalog,
+  read: TextRead,
+): { agents: CanaryIndex; agentsDetail?: string } {
+  if (read.kind === "error")
+    return { agents: "unreachable", agentsDetail: read.detail };
+  if (read.kind === "not_found")
+    return { agents: ours.agents.length === 0 ? "ours" : "missing" };
+  return { agents: read.text === agentIndex(ours) ? "ours" : "other" };
+}
+
 const isBad = (s: SkillCanaryState) =>
   s.index !== "ours" ||
   s.absent === "served" ||
+  s.agents !== "ours" ||
   s.sortsBeforeHelper === null ||
   s.sortsBeforeHelper.length > 0;
 const signature = (s: SkillCanaryState) =>
-  `index=${s.index} sorts_before_helper=${s.sortsBeforeHelper?.join(",") ?? "unread"}${s.absent === "served" ? " absent=served" : ""}${s.detail ? ` detail=${s.detail}` : ""}`;
+  `index=${s.index} sorts_before_helper=${s.sortsBeforeHelper?.join(",") ?? "unread"}${s.absent === "served" ? " absent=served" : ""}${s.agents === "ours" ? "" : ` agents=${s.agents}`}${s.agentsDetail ? ` agents_detail=${s.agentsDetail}` : ""}${s.detail ? ` detail=${s.detail}` : ""}`;
 
 type CanaryDeps = Pick<
   ServerDeps,
@@ -147,7 +183,7 @@ export type SkillCanary = {
 
 /**
  * Reads the catalog through vMCP as the canary principal, which no user owns
- * and the compiled policy limits to that one read. Undefined when MCP or the
+ * and the compiled policy limits to those reads. Undefined when MCP or the
  * policy cluster is off.
  */
 export function skillCanary(deps: CanaryDeps): SkillCanary | undefined {
@@ -168,9 +204,10 @@ function canaryOn(
     const now = deps.now();
     const bearer = canaryToken(deps.config.keyring, now - SKEW_MS);
     const [judged, sorted] = await Promise.all([
-      readSkillIndex(url, bearer, deps.fetch ?? fetch).then((read) =>
-        judgeIndex(skills.current(), read),
-      ),
+      readSkillIndex(url, bearer, deps.fetch ?? fetch).then((read) => ({
+        ...judgeIndex(skills.current(), read),
+        ...judgeAgents(skills.current(), read.agents),
+      })),
       cluster.listBackends().then(
         (all) =>
           all
@@ -188,7 +225,9 @@ function canaryOn(
     if (isBad(next) && (last === null || signature(last) !== signature(next)))
       deps.log(`warn: skill_canary ${signature(next)}`);
     else if (!isBad(next) && last !== null && isBad(last))
-      deps.log("skill_canary recovered: members get the org skill catalog");
+      deps.log(
+        "skill_canary recovered: members get the org skill catalog and agents",
+      );
     last = next;
     return next;
   }

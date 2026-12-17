@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   capabilityOf,
   EMPTY_CATALOG,
+  type OrgAgent,
   type OrgSkill,
   type SkillCatalog,
   skillUrl,
@@ -30,6 +31,14 @@ const catalog = (...skills: OrgSkill[]): SkillCatalog => ({
   skills,
 });
 
+const AGENT: OrgAgent = {
+  name: "code-review",
+  configObjectId: "cob_codereview",
+  description: "Reviews diffs.",
+  instructions: "Review the diff.",
+  mode: "all",
+};
+
 const backend = (id: string): ClusterBackend => ({
   id,
   kind: "MCPServerEntry",
@@ -54,6 +63,8 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
   let reads: { client: string | null; sub: string | null; uri: string }[];
   /** How vMCP answers the absent URI; "helper" is the helper's not-found. */
   let absent: "helper" | "contents" | 403;
+  /** How vMCP answers the agent index; "helper" is the helper's own answer. */
+  let agentRead: "helper" | "not_found" | "error" | "not_json" | "throws" | 403;
 
   /** vMCP: introspects the bearer like the real one, then answers with the helper's RPC. */
   const vmcp: typeof fetch = async (input, init) => {
@@ -91,7 +102,18 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
           },
           { headers: { "mcp-session-id": "sess-1" } },
         );
-      if (served === null) {
+      const agents = body.params.uri === "agent://index.json";
+      if (agents && agentRead === 403)
+        return new Response(null, { status: 403 });
+      if (agents && agentRead === "throws") throw new TypeError("fetch failed");
+      if (agents && agentRead === "not_json") return new Response("<html>");
+      if (agents && agentRead === "error")
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          error: { code: -32603, message: "backend failed" },
+        });
+      if (served === null || (agents && agentRead === "not_found")) {
         return Response.json({
           jsonrpc: "2.0",
           id: body.id,
@@ -143,6 +165,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     logs = [];
     reads = [];
     absent = "helper";
+    agentRead = "helper";
   });
 
   afterEach(() => {
@@ -193,6 +216,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
       checkedAt: expect.any(String),
       index: "ours",
       absent: "missing",
+      agents: "ours",
       sortsBeforeHelper: [],
     });
     expect(c.state()).toEqual(s);
@@ -200,6 +224,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     expect(reads).toEqual([
       { ...canary, uri: "skill://index.json" },
       { ...canary, uri: "skill://open-cowork-canary-absent/SKILL.md" },
+      { ...canary, uri: "agent://index.json" },
     ]);
     expect(logs).toEqual([]);
   });
@@ -235,6 +260,80 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
       absent: "unknown",
     });
     expect(logs).toEqual([]);
+  });
+
+  test("agents_ours_only_when_the_served_index_matches", async () => {
+    ours = { ...ours, agents: [AGENT] };
+    served = ours;
+    expect(await make().check()).toMatchObject({ agents: "ours" });
+    expect(logs).toEqual([]);
+    for (const agents of [
+      [],
+      [{ ...AGENT, instructions: "Approve the diff." }],
+      [AGENT, { ...AGENT, name: "x", configObjectId: "cob_x" }],
+    ]) {
+      served = { ...ours, agents };
+      expect(await make().check()).toMatchObject({
+        index: "ours",
+        agents: "other",
+      });
+    }
+  });
+
+  test("agents_unreachable_until_the_policy_is_published", async () => {
+    agentRead = 403;
+    const c = make();
+    expect(await c.check()).toMatchObject({
+      index: "ours",
+      agents: "unreachable",
+      agentsDetail: "read_http_403",
+    });
+    await c.check();
+    expect(logs).toEqual([
+      "warn: skill_canary index=ours sorts_before_helper= agents=unreachable agents_detail=read_http_403",
+    ]);
+    agentRead = "helper";
+    const s = await c.check();
+    expect(s.agents).toBe("ours");
+    expect(s).not.toHaveProperty("agentsDetail");
+    expect(logs).toHaveLength(2);
+    expect(logs[1]).toMatch(/^skill_canary recovered/);
+  });
+
+  test("a_failed_agent_read_leaves_the_skills_ours", async () => {
+    for (const [how, agentsDetail] of [
+      ["error", "read_error"],
+      ["not_json", "not_json"],
+      ["throws", "network"],
+    ] as const) {
+      agentRead = how;
+      expect(await make().check()).toMatchObject({
+        index: "ours",
+        absent: "missing",
+        agents: "unreachable",
+        agentsDetail,
+      });
+    }
+  });
+
+  test("agents_not_found_is_missing_unless_we_have_none", async () => {
+    agentRead = "not_found";
+    expect((await make().check()).agents).toBe("ours");
+    ours = { ...ours, agents: [AGENT] };
+    expect(await make().check()).toMatchObject({
+      index: "ours",
+      agents: "missing",
+    });
+  });
+
+  test("a_failed_session_leaves_the_agents_unreachable_too", async () => {
+    const down: typeof fetch = async () => new Response(null, { status: 502 });
+    expect(await make({ fetch: down }).check()).toMatchObject({
+      index: "unreachable",
+      detail: "initialize_http_502",
+      agents: "unreachable",
+      agentsDetail: "initialize_http_502",
+    });
   });
 
   test("an_sse_reply_is_read_too", async () => {
@@ -315,7 +414,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     expect(new Set(reads.map((r) => r.sub))).toEqual(
       new Set(["open-cowork-canary"]),
     );
-    expect(reads).toHaveLength(4);
+    expect(reads).toHaveLength(6);
   });
 
   test("just_after_the_hour_it_presents_the_previous_hours_token", async () => {

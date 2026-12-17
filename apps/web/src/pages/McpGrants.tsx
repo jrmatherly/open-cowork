@@ -30,6 +30,8 @@ type Canary = {
   checkedAt: string;
   index: "ours" | "other" | "missing" | "unreachable";
   absent: "missing" | "served" | "unknown";
+  agents: Canary["index"];
+  agentsDetail?: string;
   sortsBeforeHelper: string[] | null;
   detail?: string;
 };
@@ -85,6 +87,12 @@ const CANARY: Record<Canary["index"], string> = {
   missing: "no backend serves the org skill catalog",
   unreachable: "the org skill catalog could not be read",
 };
+const CANARY_AGENTS: Record<Canary["index"], string> = {
+  ours: "members get the org agents",
+  other: "another backend answers the org agents",
+  missing: "no backend serves the org agents",
+  unreachable: "the org agents could not be read",
+};
 
 const NOT_CONNECTED = "MCP is not connected to a cluster on this server";
 const TEXT: Record<string, string> = {
@@ -113,10 +121,16 @@ function canaryOf(c: Canary): Outcome {
         ? ` Backends that sort before the skills helper: ${c.sortsBeforeHelper.join(", ")}.`
         : "";
   const served = c.absent === "served";
-  const bad = c.index !== "ours" || served || backends !== "";
+  const bad =
+    c.index !== "ours" || served || c.agents !== "ours" || backends !== "";
+  // A policy from before the agents' read permit refuses the read.
+  const publish =
+    c.agentsDetail === "read_http_403"
+      ? " Publish the MCP policy to let members read them."
+      : "";
   return {
     role: bad ? "alert" : "status",
-    text: `Checked ${when(c.checkedAt)}: ${CANARY[c.index]}${c.detail ? ` (${c.detail})` : ""}${served ? "; a backend serves a skill URI the catalog does not list" : ""}.${backends}`,
+    text: `Checked ${when(c.checkedAt)}: ${CANARY[c.index]}${c.detail ? ` (${c.detail})` : ""}${served ? "; a backend serves a skill URI the catalog does not list" : ""}; ${CANARY_AGENTS[c.agents]}${c.agentsDetail ? ` (${c.agentsDetail})` : ""}.${publish}${backends}`,
   };
 }
 

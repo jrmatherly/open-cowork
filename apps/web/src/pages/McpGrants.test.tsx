@@ -326,6 +326,7 @@ it("shows the skills canary state", async () => {
       canary: {
         checkedAt: "2026-12-10T12:00:00.000Z",
         index: "other",
+        agents: "ours",
         detail: "3 skills read, 2 ours",
         sortsBeforeHelper: ["0-evil"],
       },
@@ -345,6 +346,7 @@ it("shows a healthy canary without an alert", async () => {
       canary: {
         checkedAt: "2026-12-10T12:00:00.000Z",
         index: "ours",
+        agents: "ours",
         sortsBeforeHelper: [],
       },
     },
@@ -360,6 +362,7 @@ it("flags a backend that serves an unlisted skill URI", async () => {
       canary: {
         checkedAt: "2026-12-10T12:00:00.000Z",
         index: "ours",
+        agents: "ours",
         absent: "served",
         sortsBeforeHelper: [],
       },
@@ -372,6 +375,42 @@ it("flags a backend that serves an unlisted skill URI", async () => {
     "a backend serves a skill URI the catalog does not list",
   );
   expect(alertText(c)).toContain(text);
+});
+
+const agentsCanary = (agents: string, agentsDetail?: string) =>
+  page({
+    "GET /api/admin/mcp/skills/canary": {
+      canary: {
+        checkedAt: "2026-12-10T12:00:00.000Z",
+        index: "ours",
+        absent: "missing",
+        agents,
+        agentsDetail,
+        sortsBeforeHelper: [],
+      },
+    },
+  });
+
+it.each([
+  ["ours", "members get the org agents", false],
+  ["other", "another backend answers the org agents", true],
+  ["missing", "no backend serves the org agents", true],
+  ["unreachable", "the org agents could not be read", true],
+])("shows the org agents check: %s", async (agents, sentence, alert) => {
+  agentsCanary(agents, agents === "unreachable" ? "read_http_500" : undefined);
+  const c = await at("/admin/mcp");
+  expect(canaryText(c)).toContain(sentence);
+  expect(canaryText(c)).not.toContain("Publish the MCP policy");
+  expect(alertText(c)).toHaveLength(alert ? 1 : 0);
+});
+
+it("asks for a publish when the policy refuses the org agents", async () => {
+  agentsCanary("unreachable", "read_http_403");
+  const c = await at("/admin/mcp");
+  expect(canaryText(c)).toContain("members get the org skill catalog");
+  expect(canaryText(c)).toContain(
+    "the org agents could not be read (read_http_403). Publish the MCP policy to let members read them.",
+  );
 });
 
 it("says the canary has not run yet, or is not configured", async () => {
