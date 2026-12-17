@@ -76,6 +76,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 - Guard self-test: `.claude/hooks/guard.test.sh`.
 - Admin portal end-to-end: `pnpm -C apps/web e2e` (Playwright).
 - Workspace image smoke test: `images/workspace/test.sh` (builds the image unless `IMAGE` is set).
+- vMCP image: `docker build --platform linux/amd64 -t open-cowork-vmcp:dev images/vmcp && images/vmcp/image-check.sh open-cowork-vmcp:dev`.
 - Mac setup for an organization's users: `scripts/install-macos.sh`.
 
 ## Area rules

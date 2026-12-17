@@ -103,6 +103,7 @@ deploy/Dockerfile | deploy/Containerfile | adapted
 .github/workflows/ci.yml | .github/workflows/ci.yml | adapted
 .github/workflows/image.yml | .github/workflows/server-release.yml | adapted
 .github/workflows/workspace-image.yaml | .github/workflows/server-release.yml | adapted
+.github/workflows/vmcp-image.yaml | .github/workflows/server-release.yml | adapted
 
 ================================================================================
 OpenWork MIT client (different-ai/openwork), commit cd51d8030da1aaa88590783ca33d1530ecbe39cb
