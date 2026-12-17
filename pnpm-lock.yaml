@@ -212,6 +212,9 @@ importers:
       '@kubernetes/client-node':
         specifier: 2.0.2
         version: 2.0.2(bare-buffer@3.7.4)
+      '@open-cowork/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@open-cowork/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -240,9 +243,6 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.1
         version: 0.6.1
-      '@open-cowork/contract':
-        specifier: workspace:*
-        version: link:../../packages/contract
 
   apps/web:
     dependencies:

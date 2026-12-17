@@ -27,6 +27,7 @@
     "@cedar-policy/cedar-wasm": "4.15.0",
     "@hono/node-server": "2.1.11",
     "@kubernetes/client-node": "2.0.2",
+    "@open-cowork/contract": "workspace:*",
     "@open-cowork/core": "workspace:*",
     "better-auth": "1.7.29",
     "cron-parser": "5.10.7",
@@ -37,7 +38,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.1",
-    "@open-cowork/contract": "workspace:*"
+    "@electric-sql/pglite": "0.6.1"
   }
 }

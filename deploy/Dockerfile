@@ -21,12 +21,15 @@ COPY packages/contract packages/contract
 COPY apps/server apps/server
 COPY apps/web apps/web
 RUN pnpm -r run build
-# The server and its production dependencies, with @open-cowork/core copied in. Test helpers and sources stay out.
+# The server and its production dependencies, with @open-cowork/core and contract copied in. Test helpers and sources stay out.
+# contract/fixtures stays: the package reads it when it is imported.
 RUN pnpm --filter @open-cowork/server deploy --prod /out/apps/server \
  && cd /out/apps/server \
  && core="$(readlink -f node_modules/@open-cowork/core)" \
+ && contract="$(readlink -f node_modules/@open-cowork/contract)" \
  && rm -rf src dist/testing .turbo tsconfig*.json vitest.config.ts pnpm-lock.yaml pnpm-workspace.yaml \
       "$core/src" "$core/dist/testing" "$core"/tsconfig*.json "$core/vitest.config.ts" \
+      "$contract/src" "$contract/scripts" "$contract"/tsconfig*.json "$contract/vitest.config.ts" \
  && mkdir -p /out/apps/web \
  && cp -r /src/apps/web/dist /out/apps/web/dist
 

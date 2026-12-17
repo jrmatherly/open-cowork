@@ -54,10 +54,11 @@ echo "ok: server sources stripped"
 docker run --rm --platform linux/amd64 --entrypoint sh "$image" -c '
   cd /app/apps/server || exit 1
   core="$(readlink -f node_modules/@open-cowork/core)" || exit 1
-  for p in dist/testing "$core/dist/testing" "$core/src"; do
+  contract="$(readlink -f node_modules/@open-cowork/contract)" || exit 1
+  for p in dist/testing "$core/dist/testing" "$core/src" "$contract/src"; do
     if [ -e "$p" ]; then echo "present: $p" >&2; exit 1; fi
-  done' || fail "test helpers or core sources left in the image"
-echo "ok: dist/testing absent in server and core"
+  done' || fail "test helpers or package sources left in the image"
+echo "ok: dist/testing and package sources absent"
 
 pg_password="$(rand 32)"
 env_file="$work/app.env"
