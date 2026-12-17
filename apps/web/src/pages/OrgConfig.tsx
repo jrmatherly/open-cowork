@@ -170,7 +170,7 @@ export function OrgConfig() {
     // The editor starts from the published config once, never over what was typed.
     if (!filled.current && failed === null) {
       filled.current = true;
-      if (stored !== null) {
+      if (stored !== null && !area.current?.value) {
         fill(pretty(stored.config));
       }
     }
@@ -330,6 +330,11 @@ export function OrgConfig() {
     // With nothing published, an empty editor starts a config. Otherwise it may hide one that did not load.
     const fresh = versions !== null && publishedVersion === undefined;
     const typedText = area.current?.value ?? "";
+    if (!fresh && published === null && typedText.trim() === "") {
+      return refuseAsk(
+        "The published config did not load. Reload the page first.",
+      );
+    }
     const config = parseConfig(
       fresh && typedText.trim() === "" ? "{}" : typedText,
     );
@@ -541,10 +546,16 @@ export function OrgConfig() {
                 Tool (empty for every tool)
                 <input
                   name="tool"
-                  pattern="[^*?]*"
-                  title="One tool's name, with no wildcards"
+                  pattern="[^*?\s]*"
+                  title="One tool's name, with no spaces or wildcards"
+                  aria-describedby="ask-tool-hint"
                 />
               </label>
+              <p className="hint" id="ask-tool-hint">
+                Use the tool's own name, in exact case. For{" "}
+                <code>tools_github_create_issue</code>, type{" "}
+                <code>create_issue</code>.
+              </p>
               <ProblemAlert p={problem} where="ask" />
               <button type="submit" disabled={busy}>
                 Add

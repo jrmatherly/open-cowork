@@ -547,8 +547,29 @@ it("the ask form never starts over when a published config did not load", async 
   });
   const c = await at("/admin/org-config");
   await addAsk(c, "docs", "read");
-  expect(askAlerts(c)).toEqual(["Fix the JSON first."]);
+  expect(askAlerts(c)).toEqual([
+    "The published config did not load. Reload the page first.",
+  ]);
   expect(area(c).value).toBe("");
+});
+
+it("a later load never replaces text typed after a failed one", async () => {
+  let down = true;
+  page({
+    "GET /api/admin/org-config/versions/2": () =>
+      down
+        ? refuse(500, "internal_error")
+        : Response.json({ version: 2, config: V2 }),
+    "POST /api/admin/org-config/versions": () =>
+      Response.json({ version: 3 }, { status: 201 }),
+  });
+  const c = await at("/admin/org-config");
+  const typed = '{"instructions": ["c.md"]}';
+  await typeConfig(c, typed);
+  down = false;
+  await click(button(c, "Save draft"));
+  expect(statusText(c)).toContain("Saved version 3. It is not published.");
+  expect(area(c).value).toBe(typed);
 });
 
 it("the ask form starts a config when nothing is published", async () => {
@@ -596,13 +617,16 @@ it("the ask form falls back to a typed backend id", async () => {
   expect(alertText(c)).toEqual([]);
 });
 
-// askKey would turn a typed pattern into a key that matches no tool.
-it("the ask form takes no wildcard in a tool name", async () => {
-  page(BACKENDS);
-  const c = await at("/admin/org-config");
-  await addAsk(c, "docs", "read_*");
-  expect(askList(c)).toEqual([]);
-});
+// askKey would turn a typed pattern into a key that matches no tool, and only spaces into every tool.
+it.each(["read_*", "  "])(
+  "the ask form takes no wildcard or space in a tool name: %j",
+  async (tool) => {
+    page(BACKENDS);
+    const c = await at("/admin/org-config");
+    await addAsk(c, "docs", tool);
+    expect(askList(c)).toEqual([]);
+  },
+);
 
 it("replacing the editor text asks first after an ask form edit", async () => {
   page(BACKENDS);
