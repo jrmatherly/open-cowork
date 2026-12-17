@@ -955,6 +955,20 @@ forEachServerEngine(
         expect(anon.status).toBe(401);
       },
     );
+
+    test("computers_answers_feature_disabled", async () => {
+      const r = await request(app, "GET", "/v1/computers", {
+        host: PUBLIC,
+        bearer: token,
+      });
+      expect(r.status).toBe(404);
+      expect(await json(r)).toEqual({
+        error: "feature_disabled",
+        message: "Computers aren't available on this server.",
+      });
+      const anon = await request(app, "GET", "/v1/computers", { host: PUBLIC });
+      expect(anon.status).toBe(401);
+    });
   },
   {
     idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],

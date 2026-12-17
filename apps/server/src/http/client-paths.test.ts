@@ -15,7 +15,7 @@ const TOLERATED = new Set([
   "POST /v1/automations", // lib/den.ts:3626, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:235 shows our message
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3681, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "POST /v1/cloud/instance/retry", // lib/den.ts:3384, falls back to GET /v1/cloud/instance (unserved)
-  "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
+  "GET /v1/computers", // deliberate 404 feature_disabled; engine plugin, every prompt (sandbox-v2); caches off for 5 min on feature_disabled (computers/den.ts:31,68-71)
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3122, unobserved: returns the status only
   "GET /v1/direct-downloads/google-workspace/drive-files/:p", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/google-workspace/drive-files/:p/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
