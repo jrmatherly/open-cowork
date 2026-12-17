@@ -13,6 +13,7 @@ import {
 import { usableConnections } from "../../upstream/connections-route.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
+import { TESTED_DESKTOP_VERSION } from "./app-version.js";
 import { BRAND_LOGO_PATH, readLogo } from "./public.js";
 
 const text = (raw: unknown, name: string): string | undefined => {
@@ -125,6 +126,11 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
             },
             // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1542-1573, managed-desktop-policy.ts:302).
             opencodeV2Only: true,
+            // The client has no admin exemption, so the role is resolved here.
+            allowCustomProviders: p.isAdmin,
+            allowLocalModels: p.isAdmin,
+            // The alpha channel ignores /v1/app-version; only this list caps it.
+            allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
           };
     const brand = config.desktop;
     const extras = {

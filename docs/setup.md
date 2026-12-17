@@ -218,6 +218,8 @@ People in the organization install the OpenWork desktop app and point it at `PUB
 
 The server holds every desktop on OpenWork's newer chat engine (v2).
 
+Members use only the organization's models. Admins may also add their own providers and local models. Desktops update in-app only to the version this server was tested with. A desktop on the alpha channel may go one patch past it.
+
 Connectors are enabled in the admin portal. In the desktop, "Add connector" answers with a message that says where connectors are managed.
 
 Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMIT`. Workspaces fetch them at start, and the desktop agent reads the same pinned skills through the organization's cloud tools (`list_skills` and `get_skill`). Three limits apply:

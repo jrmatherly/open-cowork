@@ -191,6 +191,13 @@ export const accepts = {
       ).success) &&
     (body.opencodeV2Only === undefined ||
       typeof body.opencodeV2Only === "boolean") &&
+    (body.allowCustomProviders === undefined ||
+      typeof body.allowCustomProviders === "boolean") &&
+    (body.allowLocalModels === undefined ||
+      typeof body.allowLocalModels === "boolean") &&
+    (body.allowedDesktopVersions === undefined ||
+      (Array.isArray(body.allowedDesktopVersions) &&
+        body.allowedDesktopVersions.every((v) => typeof v === "string"))) &&
     desktopBrandFieldsSchema.safeParse(body).success,
   // This reader throws on any bad provider, so it never drops one.
   gatewayProviders: (body: unknown) =>

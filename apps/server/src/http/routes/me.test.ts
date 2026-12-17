@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { accepts, isSessionEnding } from "@open-cowork/contract";
 import { BRAND_ACCENTS, publish, saveDraft, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
 import type { OrgSkill, SkillCatalog } from "../../skills/catalog.js";
 import {
@@ -13,13 +20,16 @@ import {
   lastAuditOf,
   PUBLIC,
   poll,
+  seedUser,
   sessionRow,
   startBody,
   U1,
+  U2,
 } from "../../testing/identity.js";
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import { runLogin } from "../../testing/mock-idp.js";
 import { seedProviders } from "../../upstream/providers.js";
+import { TESTED_DESKTOP_VERSION } from "./app-version.js";
 import { GOOGLE_TOOLS_PROMPT } from "./me.js";
 
 function logoFile(bytes: Buffer): string {
@@ -44,6 +54,9 @@ const DESKTOP_ONLY = {
     memberId: U1,
   },
   opencodeV2Only: true,
+  allowCustomProviders: false,
+  allowLocalModels: false,
+  allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
 };
 
 const skill = (name: string, description: string) =>
@@ -323,6 +336,104 @@ forEachServerEngine(
         false,
       );
       expect(accepts.desktopConfigFields({ opencodeV2Only: true })).toBe(true);
+    });
+
+    const desktopConfig = (bearer: string, wsOwner?: string) =>
+      json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer,
+          ...(wsOwner && { env: { wsOwner } }),
+        }),
+      );
+    beforeAll(() =>
+      seedUser(db, U2, { groups: ["cowork_users", "cowork_admins"] }),
+    );
+    const adminToken = async (via: "handoff" | "workspace" = "handoff") =>
+      (
+        await createDesktopSession(deps, {
+          userId: U2,
+          orgId: deps.config.org.id,
+          via,
+        })
+      ).token;
+
+    test("a browser session gets the same desktop-only keys", async () => {
+      const r = await request(app, "GET", "/v1/me/desktop-config", {
+        host: PUBLIC,
+        cookie,
+      });
+      expect(await json(r)).toEqual({ ...BASE, ...DESKTOP_ONLY });
+    });
+
+    test("desktop_config_restricts_members_to_org_models", async () => {
+      const body = await desktopConfig(token);
+      expect(body.allowCustomProviders).toBe(false);
+      expect(body.allowLocalModels).toBe(false);
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+    });
+
+    test("desktop_config_lets_admins_add_providers", async () => {
+      const body = await desktopConfig(await adminToken());
+      expect(body.allowCustomProviders).toBe(true);
+      expect(body.allowLocalModels).toBe(true);
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+    });
+
+    test("desktop_config_pins_allowed_versions_to_tested", async () => {
+      for (const bearer of [token, await adminToken()])
+        expect((await desktopConfig(bearer)).allowedDesktopVersions).toEqual([
+          TESTED_DESKTOP_VERSION,
+        ]);
+    });
+
+    test("workspace_sessions_get_no_model_access_or_version_keys", async () => {
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      for (const body of [
+        await desktopConfig(ws.token, U1),
+        await desktopConfig(await adminToken("workspace"), U2),
+      ]) {
+        expect(body.connectEnabled).toBe(true);
+        expect(body).not.toHaveProperty("allowCustomProviders");
+        expect(body).not.toHaveProperty("allowLocalModels");
+        expect(body).not.toHaveProperty("allowedDesktopVersions");
+      }
+    });
+
+    test("desktop_config_never_sends_a_sandbox_rule", async () => {
+      for (const bearer of [token, await adminToken()]) {
+        const body = await desktopConfig(bearer);
+        expect(body.connectEnabled).toBe(true);
+        expect(body).not.toHaveProperty("agentPermissions");
+        // Keep this check if agentPermissions is ever sent: no rule may carry these actions.
+        const actions = (body.agentPermissions?.rules ?? []).map(
+          (rule: { action: string }) => rule.action,
+        );
+        for (const action of [
+          "sandbox_opt_out",
+          "host_execution",
+          "browser_upload",
+          "file_send",
+          "private_value_fill",
+        ])
+          expect(actions).not.toContain(action);
+      }
+    });
+
+    test("desktopConfigFields refuses malformed model access and version keys", () => {
+      for (const bad of [
+        { allowCustomProviders: "no" },
+        { allowLocalModels: "no" },
+        { allowedDesktopVersions: "0.18.81" },
+        { allowedDesktopVersions: [18] },
+      ])
+        expect(accepts.desktopConfigFields(bad), JSON.stringify(bad)).toBe(
+          false,
+        );
     });
 
     test("desktop-config never sends fileSendPermissions", async () => {
