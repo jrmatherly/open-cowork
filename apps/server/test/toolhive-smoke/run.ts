@@ -16,7 +16,7 @@ import {
 const NS = "smoke";
 const HOST = "cowork.example.com";
 const PORT = Number(process.env.SMOKE_PORT ?? 18080);
-const VERSION = process.env.TOOLHIVE_VERSION ?? "0.79.1";
+const VERSION = process.env.TOOLHIVE_VERSION ?? "0.80.0";
 const AGENT = "/mcp/agent";
 const TOOLS = "/mcp/agent/connections/tools";
 
@@ -600,7 +600,7 @@ try {
       : `served under FIXTURE: ${JSON.stringify(got.result)}`;
   });
 
-  // S6. Asserts what 0.79.1 does: vMCP lists the tool but drops its `_meta`. See docs/superpowers/results/phase-b/vmcp-spike.md.
+  // S6. Asserts what 0.79.1 and 0.80.0 do: vMCP lists the tool but drops its `_meta`. See docs/superpowers/results/phase-b/vmcp-spike.md.
   await check("tool_meta_dropped", async () => {
     const { body } = await (await opened(AGENT, "t-allow")).call("tools/list");
     const tools =
@@ -1022,7 +1022,7 @@ try {
   });
 
   // Runs last: while these entries exist, 0-decoy owns skill://index.json and skill_index_not_shadowed would fail.
-  // Asserts the gap as 0.79.1 has it: a resource read is authorized by URI alone, with no Backend parent, so
+  // Asserts the gap as 0.79.1 and 0.80.0 have it: a resource read is authorized by URI alone, with no Backend parent, so
   // org-skills-read cannot tell the helper's skill:// URIs from another backend's. A FAIL means vMCP changed that.
   await check("skill_shadow", async () => {
     execFileSync("kubectl", ["-n", NS, "apply", "-f", "-"], {
