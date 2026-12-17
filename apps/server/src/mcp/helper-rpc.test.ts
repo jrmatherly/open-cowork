@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { expect, test } from "vitest";
 import {
+  AGENT_PLUGIN_ID,
+  AGENT_PLUGIN_NAME,
+  type OrgAgent,
   type OrgSkill,
   type SkillCatalog,
   type SkillFile,
@@ -51,6 +54,22 @@ const TDD_FILES = [
   file("tdd", "docs/with space.md", BOM_TEXT),
   file("tdd", "notes.txt", PLAIN),
 ];
+const AGENTS: OrgAgent[] = [
+  {
+    name: "code-review",
+    configObjectId: "cob_codereview",
+    description: "Reviews diffs.",
+    instructions: "Review the diff.",
+    mode: "primary",
+  },
+  {
+    name: "test-writer",
+    configObjectId: "cob_testwriter",
+    description: "",
+    instructions: 'Write "tests".\n\nThen run them. \u2713',
+    mode: "subagent",
+  },
+];
 const CATALOG: SkillCatalog = {
   revision: "r1",
   pluginName: "Org skills",
@@ -67,7 +86,7 @@ const CATALOG: SkillCatalog = {
       "\ufeff---\r\nname: unslop\r\n---\r\nUNSLOP-BODY\r\n",
     ),
   ],
-  agents: [],
+  agents: AGENTS,
   skippedAgents: [],
 };
 
@@ -313,10 +332,11 @@ test("initialize_advertises_resources", () => {
   ).toEqual({ tools: {}, resources: {} });
 });
 
-test("resources_list_has_the_index_each_skill_and_each_file", () => {
+test("resources_list_has_both_indexes_each_skill_and_each_file", () => {
   const { resources } = rpc("resources/list", {}, 1, CATALOG).body.result;
   expect(resources.map((r: { uri: string }) => r.uri)).toEqual([
     "skill://index.json",
+    "agent://index.json",
     "skill://tdd/SKILL.md",
     "skill://tdd/bin/blob.bin",
     "skill://tdd/docs/with%20space.md",
@@ -324,7 +344,12 @@ test("resources_list_has_the_index_each_skill_and_each_file", () => {
     "skill://unslop/SKILL.md",
   ]);
   expect(resources[0].mimeType).toBe("application/json");
-  expect(resources[1].mimeType).toBe("text/markdown");
+  expect(resources[1]).toEqual({
+    uri: "agent://index.json",
+    name: "agents.json",
+    mimeType: "application/json",
+  });
+  expect(resources[2].mimeType).toBe("text/markdown");
 });
 
 test("skill_index_is_accepted_by_the_client_schema", () => {
@@ -379,7 +404,12 @@ test("a_binary_file_is_served_as_a_blob", () => {
 });
 
 test("an_unknown_resource_is_error_32002", () => {
-  for (const uri of ["skill://nope/SKILL.md", "stub://x", undefined]) {
+  for (const uri of [
+    "skill://nope/SKILL.md",
+    "agent://code-review",
+    "stub://x",
+    undefined,
+  ]) {
     expect(read(uri as string).error).toEqual({
       code: -32002,
       message: "Resource not found",
@@ -414,5 +444,41 @@ test("an_empty_catalog_serves_an_empty_index", () => {
     rpc("resources/list").body.result.resources.map(
       (r: { uri: string }) => r.uri,
     ),
-  ).toEqual(["skill://index.json"]);
+  ).toEqual(["skill://index.json", "agent://index.json"]);
+});
+
+test("agent_index_is_accepted_by_the_client_schema", () => {
+  const got = content("agent://index.json");
+  expect(got.uri).toBe("agent://index.json");
+  expect(got.mimeType).toBe("application/json");
+  const body = JSON.parse(got.text);
+  expect(accepts.pluginAgentIndex(body)).toBe(true);
+  // Exact: the client reads these seven keys and no others.
+  expect(body).toEqual({
+    agents: AGENTS.map((a) => ({
+      pluginId: AGENT_PLUGIN_ID,
+      configObjectId: a.configObjectId,
+      name: a.name,
+      pluginName: AGENT_PLUGIN_NAME,
+      description: a.description,
+      instructions: a.instructions,
+      mode: a.mode,
+    })),
+  });
+});
+
+test("agent_index_carries_a_32_KiB_body_unchanged", () => {
+  const instructions = "\u00e9\n".repeat(32 * 1024).slice(0, 32 * 1024);
+  const catalog = {
+    ...CATALOG,
+    agents: [{ ...AGENTS[0], instructions } as OrgAgent],
+  };
+  const { agents } = JSON.parse(content("agent://index.json", catalog).text);
+  expect(agents[0].instructions).toBe(instructions);
+});
+
+test("an_empty_catalog_serves_no_agents", () => {
+  const { contents } = rpc("resources/read", { uri: "agent://index.json" }).body
+    .result;
+  expect(contents[0].text).toBe('{"agents":[]}');
 });

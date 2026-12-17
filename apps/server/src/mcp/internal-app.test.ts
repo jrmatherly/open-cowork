@@ -1,8 +1,9 @@
+import { accepts } from "@open-cowork/contract";
 import type { Config } from "@open-cowork/core";
 import { expect, test } from "vitest";
 import { startListeners } from "../main.js";
 import { RemoteSessions } from "../remote-sessions/service.js";
-import type { SkillCatalog } from "../skills/catalog.js";
+import { agentObjectId, type SkillCatalog } from "../skills/catalog.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { internalApp } from "./internal-app.js";
@@ -53,7 +54,7 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     expect(await other.json()).toEqual({ error: "not_found" });
   });
 
-  test("internal_app_answers_get_skill_from_the_catalog", async () => {
+  test("internal_app_answers_skills_and_agents_from_the_catalog", async () => {
     const markdown = "---\nname: tdd\n---\nTDD-BODY";
     const catalog: SkillCatalog = {
       revision: "r1",
@@ -70,32 +71,42 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
           files: [],
         },
       ],
-      agents: [],
+      agents: ["code-review", "test-writer"].map((name) => ({
+        name,
+        configObjectId: agentObjectId(name),
+        description: "d",
+        instructions: "i",
+        mode: "all",
+      })),
       skippedAgents: [],
     };
-    const res = await request(
-      internalApp(
-        makeTestDeps(
-          { db, config: withMcp(config) },
-          { skills: { current: () => catalog } },
-        ),
+    const withCatalog = internalApp(
+      makeTestDeps(
+        { db, config: withMcp(config) },
+        { skills: { current: () => catalog } },
       ),
-      "POST",
-      "/mcp/helper",
-      {
-        host: INTERNAL,
-        body: {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "get_skill", arguments: { name: "tdd" } },
-        },
-      },
     );
-    const body = (await res.json()) as {
-      result: { content: { text: string }[] };
+    const rpc = async (method: string, params: object) => {
+      const res = await request(withCatalog, "POST", "/mcp/helper", {
+        host: INTERNAL,
+        body: { jsonrpc: "2.0", id: 1, method, params },
+      });
+      return (await res.json()) as {
+        result: { content: { text: string }[]; contents: { text: string }[] };
+      };
     };
-    expect(body.result.content[0]?.text).toBe(markdown);
+    const skill = await rpc("tools/call", {
+      name: "get_skill",
+      arguments: { name: "tdd" },
+    });
+    expect(skill.result.content[0]?.text).toBe(markdown);
+    const index = await rpc("resources/read", { uri: "agent://index.json" });
+    const body = JSON.parse(index.result.contents[0]?.text ?? "");
+    expect(accepts.pluginAgentIndex(body)).toBe(true);
+    expect(body.agents.map((a: { name: string }) => a.name)).toEqual([
+      "code-review",
+      "test-writer",
+    ]);
   });
 
   test("the_route_is_absent_without_remote_sessions", async () => {

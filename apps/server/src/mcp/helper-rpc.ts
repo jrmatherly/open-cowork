@@ -8,6 +8,7 @@ import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
  * neither tool dispatches anything: each tells the model to call the listed tool.
  * `get_skill` and `list_skills` answer from the org skill catalog, which is
  * also served as `skill://` resources for the desktop's native skill sync.
+ * `agent://index.json` gives the desktop the org's agents.
  */
 
 export const HELPER_PROTOCOL_VERSIONS = [
@@ -186,6 +187,7 @@ function executeCapability(
 }
 
 const INDEX_URI = "skill://index.json";
+const AGENT_INDEX_URI = "agent://index.json";
 const INDEX_SCHEMA =
   "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
 
@@ -215,9 +217,27 @@ function skillIndex(catalog: SkillCatalog): string {
   });
 }
 
+/** The body the stock client reads at `agent://index.json`. */
+export function agentIndex(catalog: SkillCatalog): string {
+  return JSON.stringify({
+    agents: catalog.agents.map((a) => ({
+      // AGENT_PLUGIN_ID and AGENT_PLUGIN_NAME, repeated because this file imports only types.
+      pluginId: "plg_orgagents",
+      configObjectId: a.configObjectId,
+      name: a.name,
+      pluginName: "Org agents",
+      description: a.description,
+      instructions: a.instructions,
+      mode: a.mode,
+    })),
+  });
+}
+
 function listResources(catalog: SkillCatalog): object[] {
   return [
     { uri: INDEX_URI, name: "index.json", mimeType: "application/json" },
+    // Always listed: vMCP routes a read only to a backend that lists the URI.
+    { uri: AGENT_INDEX_URI, name: "agents.json", mimeType: "application/json" },
     ...catalog.skills.flatMap((s) => [
       { uri: s.url, name: s.name, mimeType: "text/markdown" },
       ...s.files.map((f) => ({ uri: f.url, name: f.path })),
@@ -228,6 +248,8 @@ function listResources(catalog: SkillCatalog): object[] {
 function readResource(uri: unknown, catalog: SkillCatalog): object | null {
   if (uri === INDEX_URI)
     return { uri, mimeType: "application/json", text: skillIndex(catalog) };
+  if (uri === AGENT_INDEX_URI)
+    return { uri, mimeType: "application/json", text: agentIndex(catalog) };
   for (const s of catalog.skills) {
     if (uri === s.url)
       return { uri, mimeType: "text/markdown", text: s.markdown };
