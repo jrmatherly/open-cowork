@@ -157,7 +157,15 @@ export function judgeAgents(
     return { agents: "unreachable", agentsDetail: read.detail };
   if (read.kind === "not_found")
     return { agents: ours.agents.length === 0 ? "ours" : "missing" };
-  return { agents: read.text === agentIndex(ours) ? "ours" : "other" };
+  if (read.text === agentIndex(ours)) return { agents: "ours" };
+  let count: unknown;
+  try {
+    count = JSON.parse(read.text)?.agents?.length;
+  } catch {}
+  return {
+    agents: "other",
+    agentsDetail: `${typeof count === "number" ? count : "no"} agents read, ${ours.agents.length} ours`,
+  };
 }
 
 const isBad = (s: SkillCanaryState) =>

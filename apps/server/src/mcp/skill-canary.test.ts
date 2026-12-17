@@ -272,11 +272,16 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
       [{ ...AGENT, instructions: "Approve the diff." }],
       [AGENT, { ...AGENT, name: "x", configObjectId: "cob_x" }],
     ]) {
+      logs = [];
       served = { ...ours, agents };
       expect(await make().check()).toMatchObject({
         index: "ours",
         agents: "other",
+        agentsDetail: `${agents.length} agents read, 1 ours`,
       });
+      expect(logs).toEqual([
+        `warn: skill_canary index=ours sorts_before_helper= agents=other agents_detail=${agents.length} agents read, 1 ours`,
+      ]);
     }
   });
 

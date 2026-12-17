@@ -2,8 +2,6 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import {
-  AGENT_PLUGIN_ID,
-  AGENT_PLUGIN_NAME,
   agentObjectId,
   capabilityOf,
   EMPTY_CATALOG,
@@ -495,8 +493,6 @@ test("a_repo_without_agents_has_none", () => {
   expect(cat.skippedAgents).toEqual([]);
 });
 
-test("agent_plugin_ids", () => {
-  expect(AGENT_PLUGIN_ID).toBe("plg_orgagents");
-  expect(AGENT_PLUGIN_NAME).toBe("Org agents");
+test("an_agent_object_id_has_no_hyphens", () => {
   expect(agentObjectId("a-b-c")).toBe("cob_abc");
 });

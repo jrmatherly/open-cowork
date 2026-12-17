@@ -221,7 +221,6 @@ function skillIndex(catalog: SkillCatalog): string {
 export function agentIndex(catalog: SkillCatalog): string {
   return JSON.stringify({
     agents: catalog.agents.map((a) => ({
-      // AGENT_PLUGIN_ID and AGENT_PLUGIN_NAME, repeated because this file imports only types.
       pluginId: "plg_orgagents",
       configObjectId: a.configObjectId,
       name: a.name,

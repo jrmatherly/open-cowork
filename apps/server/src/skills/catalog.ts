@@ -58,8 +58,6 @@ export const EMPTY_CATALOG: SkillCatalog = {
   agents: [],
   skippedAgents: [],
 };
-export const AGENT_PLUGIN_ID = "plg_orgagents";
-export const AGENT_PLUGIN_NAME = "Org agents";
 
 export const capabilityOf = (name: string) =>
   `plugin:${SKILL_PLUGIN_ID}:${name}`;
@@ -218,10 +216,7 @@ function readAgent(
   if (instructions === "") return "empty";
   const description = keys.get("description");
   return {
-    description:
-      typeof description === "string"
-        ? description.trim().slice(0, MAX_DESCRIPTION)
-        : "",
+    description: typeof description === "string" ? description.trim() : "",
     instructions,
     mode,
   };

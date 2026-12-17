@@ -248,17 +248,17 @@ Review the diff. List the bugs first, then the missing tests.
 ```
 
 - **Name:** lowercase letters, digits and single hyphens, at most 64 characters. Two names that differ only in their hyphens count as the same agent, and the server keeps the first by name.
-- **Settings used:** `description` and `mode`. Other settings, such as `model` and `temperature`, are ignored. An agent that a member picks runs on the member's chosen model.
+- **Settings used:** `description` and `mode`. Other settings, such as `model`, `temperature` and `hidden`, are ignored. An agent that a member picks runs on the member's chosen model.
 - **Mode:** members can pick a `primary` or `all` agent. Other organization agents can hand work to a `subagent` or `all` agent. The default is `all`. The desktop's Library lists a `subagent` too, although members can't pick it.
 - **Restricted agents are skipped.** The server skips a file that sets `tools`, `permission`, `permissions`, `disable` or `disabled`. The desktop can't receive those limits, so the agent would run without them.
 - **Valid YAML only.** The server skips a file when it can't read the settings at the top. Put quotes around a description that contains a colon and a space, or that starts with a bracket.
-- **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`.
+- **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`. Every other `.md` file in `agents/` becomes an agent, so keep a `readme.md` elsewhere.
 
 Every signed-in member gets every organization agent, on the desktop only. Workspaces, cloud runs, automations and personal agents don't get them.
 
 When the skills repository loads, the server logs `org agents loaded: <count> agents at <commit>`. If it skipped any files, a second line, `warn: org agents skipped:`, names the first 20 and the reason for each.
 
-After you upgrade to the first release with organization agents, publish once on the **MCP Grants** page. Until then the desktop can't read the agents. The same page shows whether members can read them.
+After you upgrade to the first release with organization agents, publish once on the **MCP Grants** page. Until then the desktop can't read the agents. The same page shows whether members can read them. That check runs every five minutes, so the page can ask for the publish for a few minutes after you publish. If you go back to an older server version later, publish again from that version.
 
 ### Desktop text settings
 

@@ -198,6 +198,10 @@ test("a_skipped_agent_name_cannot_forge_or_flood_the_log", async () => {
   expect(forged[2]).toBe(
     "warn: org agents skipped: x%0Aerror%3A%20forged%1B%20(name)%2C%20y (name)",
   );
+  const long = await linesAfterLoad({ [" ".repeat(30)]: "x" });
+  expect(long[2]).toBe(
+    `warn: org agents skipped: ${"%20".repeat(30).slice(0, 64)} (name)`,
+  );
   const many = await linesAfterLoad(
     Object.fromEntries(
       Array.from({ length: 1000 }, (_, i) => [`B${1000 + i}`, "x"]),

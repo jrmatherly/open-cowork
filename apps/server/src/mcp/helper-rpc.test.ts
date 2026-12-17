@@ -2,8 +2,6 @@ import { createHash } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { expect, test } from "vitest";
 import {
-  AGENT_PLUGIN_ID,
-  AGENT_PLUGIN_NAME,
   type OrgAgent,
   type OrgSkill,
   type SkillCatalog,
@@ -456,10 +454,10 @@ test("agent_index_is_accepted_by_the_client_schema", () => {
   // Exact: the client reads these seven keys and no others.
   expect(body).toEqual({
     agents: AGENTS.map((a) => ({
-      pluginId: AGENT_PLUGIN_ID,
+      pluginId: "plg_orgagents",
       configObjectId: a.configObjectId,
       name: a.name,
-      pluginName: AGENT_PLUGIN_NAME,
+      pluginName: "Org agents",
       description: a.description,
       instructions: a.instructions,
       mode: a.mode,

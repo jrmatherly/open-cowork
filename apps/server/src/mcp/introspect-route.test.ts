@@ -307,6 +307,17 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     expect(findActiveMcpToken).toHaveBeenCalledTimes(1);
   });
 
+  test("canary_inactive_under_a_looser_forbid", async () => {
+    const { text } = compilePolicy([], []);
+    const looser = text.replace(
+      'resource.uri == "skill://index.json"',
+      'resource.uri like "*"',
+    );
+    expect(looser).not.toBe(text);
+    await applied(looser, T0);
+    expect(await canaryActive()).toBe(false);
+  });
+
   test("member_tokens_never_read_the_policy", async () => {
     const { token } = await mintCliToken(db, U1);
     expect((await introspect(token)).active).toBe(true);
