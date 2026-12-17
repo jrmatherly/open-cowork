@@ -66,7 +66,13 @@ const TOOLS = [
   },
 ];
 
-const EMPTY: SkillCatalog = { revision: null, pluginName: "", skills: [] };
+const EMPTY: SkillCatalog = {
+  revision: null,
+  pluginName: "",
+  skills: [],
+  agents: [],
+  skippedAgents: [],
+};
 const SEARCH_HEAD =
   "Your organization's tools are already listed on this server. Call them by their listed names";
 const SEARCH_TEXT = `${SEARCH_HEAD}; this search has nothing more to add.`;

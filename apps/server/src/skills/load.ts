@@ -3,12 +3,14 @@ import {
   parseSkillArchive,
   SkillArchiveError,
   type SkillCatalog,
+  type SkippedAgent,
 } from "./catalog.js";
 
 type Pin = { repo: string; commit: string; path: string };
 
 const MAX_DOWNLOAD = 4 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
+const MAX_LOGGED_SKIPS = 20;
 
 /** The GitHub and Gitea archive form; other hosts are not supported. */
 export const archiveUrl = (repo: string, commit: string) =>
@@ -46,6 +48,16 @@ export async function loadSkillCatalog(
   return parseSkillArchive(Buffer.concat(chunks), pin);
 }
 
+/** File stems are percent-encoded, so one with a line break can't start a forged log line. */
+function skippedLine(skipped: readonly SkippedAgent[]): string {
+  const shown = skipped
+    .slice(0, MAX_LOGGED_SKIPS)
+    .map((s) => `${encodeURIComponent(s.name).slice(0, 64)} (${s.reason})`);
+  const more = skipped.length - shown.length;
+  if (more > 0) shown.push(`and ${more} more`);
+  return `warn: org agents skipped: ${shown.join(", ")}`;
+}
+
 /**
  * Loads the catalog in the background and fails open: until a load succeeds,
  * `current()` is empty and a retry runs every `retryMs`.
@@ -63,9 +75,10 @@ export function startSkillCatalog(
       (c) => {
         if (stopped) return;
         catalog = c;
-        log(
-          `org skills loaded: ${c.skills.length} skills at ${p.commit.slice(0, 12)}`,
-        );
+        const at = p.commit.slice(0, 12);
+        log(`org skills loaded: ${c.skills.length} skills at ${at}`);
+        log(`org agents loaded: ${c.agents.length} agents at ${at}`);
+        if (c.skippedAgents.length > 0) log(skippedLine(c.skippedAgents));
       },
       (e: unknown) => {
         if (stopped) return;

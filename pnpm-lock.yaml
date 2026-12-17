@@ -227,6 +227,9 @@ importers:
       jose:
         specifier: 6.3.0
         version: 6.3.0
+      js-yaml:
+        specifier: 5.5.1
+        version: 5.5.1
       oauth4webapi:
         specifier: 3.8.9
         version: 3.8.9

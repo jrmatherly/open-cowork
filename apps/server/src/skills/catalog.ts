@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { load } from "js-yaml";
 
 export type SkillFile = {
   path: string;
@@ -18,11 +19,34 @@ export type OrgSkill = {
   size: number;
   files: readonly SkillFile[];
 };
-/** `skills` is sorted by name. */
+export type OrgAgent = {
+  name: string;
+  configObjectId: string;
+  description: string;
+  instructions: string;
+  mode: "primary" | "subagent" | "all";
+};
+/** `name` is the raw file stem; encode it before logging. */
+export type SkippedAgent = {
+  name: string;
+  reason:
+    | "name"
+    | "too_large"
+    | "not_utf8"
+    | "frontmatter"
+    | "mode"
+    | "unsupported_key"
+    | "empty"
+    | "id_collision"
+    | "over_limit";
+};
+/** Every list is sorted by name. */
 export type SkillCatalog = {
   revision: string | null;
   pluginName: string;
   skills: readonly OrgSkill[];
+  agents: readonly OrgAgent[];
+  skippedAgents: readonly SkippedAgent[];
 };
 
 export const SKILL_PLUGIN_ID = "org-skills";
@@ -31,13 +55,20 @@ export const EMPTY_CATALOG: SkillCatalog = {
   revision: null,
   pluginName: SKILL_PLUGIN_NAME,
   skills: [],
+  agents: [],
+  skippedAgents: [],
 };
+export const AGENT_PLUGIN_ID = "plg_orgagents";
+export const AGENT_PLUGIN_NAME = "Org agents";
 
 export const capabilityOf = (name: string) =>
   `plugin:${SKILL_PLUGIN_ID}:${name}`;
 export const skillUrl = (name: string) => `skill://${name}/SKILL.md`;
 export const skillFileUrl = (name: string, path: string) =>
   `skill://${[name, ...path.split("/")].map(encodeURIComponent).join("/")}`;
+// The client's schema allows only [a-z0-9] after the prefix.
+export const agentObjectId = (name: string) =>
+  `cob_${name.replaceAll("-", "")}`;
 
 export class SkillArchiveError extends Error {
   override name = "SkillArchiveError";
@@ -51,8 +82,11 @@ const MAX_FILES = 500;
 const MAX_FILE = MiB;
 const MAX_FILE_PATH = 255;
 const MAX_DESCRIPTION = 1024;
+const MAX_AGENTS = 32;
+const MAX_AGENT_MD = 32 * 1024;
 // The client's schema refuses any other skill name.
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const validName = (name: string) => NAME.test(name) && name.length <= 64;
 
 const latin = new TextDecoder("latin1");
 const field = (h: Uint8Array, at: number, len: number) =>
@@ -128,7 +162,91 @@ function descriptionOf(markdown: string): string {
   return "";
 }
 
-/** Parses the commit's `.tar.gz`; a skill is `<top folder>/<pin.path>/<name>/SKILL.md`. */
+const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/;
+// The client's contract can't carry a restriction, so the agent would run without it. v1 and v2 spellings.
+const RESTRICTIONS = [
+  "tools",
+  "permission",
+  "permissions",
+  "disable",
+  "disabled",
+];
+
+const KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/** The frontmatter's top-level keys; `null` when it isn't a YAML mapping we can read in full. */
+function frontmatterOf(text: string): Map<string, unknown> | null {
+  if (text.trim() === "") return new Map();
+  let value: unknown;
+  try {
+    value = load(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const keys = new Map(Object.entries(value));
+  // OpenCode reads a merge key, a key with odd characters and a BOM differently, so any of them could hide a restriction.
+  return text.includes("\uFEFF") || [...keys.keys()].some((k) => !KEY.test(k))
+    ? null
+    : keys;
+}
+
+/** An agent file's content, or why it can't be served. */
+function readAgent(
+  raw: Uint8Array,
+):
+  | Pick<OrgAgent, "description" | "instructions" | "mode">
+  | SkippedAgent["reason"] {
+  if (raw.length > MAX_AGENT_MD) return "too_large";
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  } catch {
+    return "not_utf8";
+  }
+  const fm = FRONTMATTER.exec(text);
+  // Blank lines above the opener are refused too: its keys would be served as instructions.
+  if (fm === null && text.trimStart().startsWith("---")) return "frontmatter";
+  const keys = frontmatterOf(fm?.[1] ?? "");
+  if (keys === null) return "frontmatter";
+  if (RESTRICTIONS.some((k) => keys.has(k))) return "unsupported_key";
+  const mode = keys.has("mode") ? keys.get("mode") : "all";
+  if (mode !== "primary" && mode !== "subagent" && mode !== "all")
+    return "mode";
+  const instructions = text.slice(fm?.[0].length ?? 0).trim();
+  if (instructions === "") return "empty";
+  const description = keys.get("description");
+  return {
+    description:
+      typeof description === "string"
+        ? description.trim().slice(0, MAX_DESCRIPTION)
+        : "",
+    instructions,
+    mode,
+  };
+}
+
+function parseAgents(
+  files: Map<string, Uint8Array>,
+): Pick<SkillCatalog, "agents" | "skippedAgents"> {
+  const agents: OrgAgent[] = [];
+  const skippedAgents: SkippedAgent[] = [];
+  for (const [name, raw] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const configObjectId = agentObjectId(name);
+    let agent = validName(name) ? readAgent(raw) : "name";
+    if (typeof agent !== "string") {
+      if (agents.some((a) => a.configObjectId === configObjectId))
+        agent = "id_collision";
+      else if (agents.length === MAX_AGENTS) agent = "over_limit";
+    }
+    if (typeof agent === "string") skippedAgents.push({ name, reason: agent });
+    else agents.push({ name, configObjectId, ...agent });
+  }
+  return { agents, skippedAgents };
+}
+
+/** Parses the commit's `.tar.gz`; a skill is `<top folder>/<pin.path>/<name>/SKILL.md`, an agent `<top folder>/agents/<name>.md`. */
 export function parseSkillArchive(
   tgz: Uint8Array,
   pin: { commit: string; path: string },
@@ -143,10 +261,14 @@ export function parseSkillArchive(
   }
   // Each skill folder's files by their path inside it.
   const byName = new Map<string, Map<string, Uint8Array>>();
+  const agentFiles = new Map<string, Uint8Array>();
   const root = `${pin.path}/`;
   for (const [full, bytes] of readTar(tar, pin.commit)) {
     const rel = full.slice(full.indexOf("/") + 1);
-    if (!full.includes("/") || !rel.startsWith(root)) continue;
+    if (!full.includes("/")) continue;
+    const stem = /^agents\/([^/]*)\.md$/.exec(rel)?.[1];
+    if (stem !== undefined) agentFiles.set(stem, bytes);
+    if (!rel.startsWith(root)) continue;
     const inRoot = rel.slice(root.length);
     const slash = inRoot.indexOf("/");
     if (slash <= 0) continue;
@@ -161,8 +283,7 @@ export function parseSkillArchive(
     const folder = byName.get(name);
     const raw = folder?.get("SKILL.md");
     if (folder === undefined || raw === undefined) continue;
-    if (!NAME.test(name) || name.length > 64 || raw.length > MAX_SKILL_MD)
-      continue;
+    if (!validName(name) || raw.length > MAX_SKILL_MD) continue;
     let markdown: string;
     try {
       // ignoreBOM keeps a BOM, so the text re-encodes to the bytes the digest covers.
@@ -199,5 +320,10 @@ export function parseSkillArchive(
       files,
     });
   }
-  return { revision: pin.commit, pluginName: SKILL_PLUGIN_NAME, skills };
+  return {
+    revision: pin.commit,
+    pluginName: SKILL_PLUGIN_NAME,
+    skills,
+    ...parseAgents(agentFiles),
+  };
 }

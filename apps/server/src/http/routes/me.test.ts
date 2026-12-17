@@ -68,6 +68,8 @@ const catalog: SkillCatalog = {
     skill("pdf-forms", "Fill PDF forms."),
     skill("tdd", "Write the test first."),
   ],
+  agents: [],
+  skippedAgents: [],
 };
 
 forEachServerEngine(

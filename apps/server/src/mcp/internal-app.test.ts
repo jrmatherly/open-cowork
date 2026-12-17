@@ -70,6 +70,8 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
           files: [],
         },
       ],
+      agents: [],
+      skippedAgents: [],
     };
     const res = await request(
       internalApp(

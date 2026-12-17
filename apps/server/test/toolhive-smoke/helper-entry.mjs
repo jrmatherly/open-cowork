@@ -22,6 +22,8 @@ const CATALOG = {
       files: [],
     },
   ],
+  agents: [],
+  skippedAgents: [],
 };
 
 createServer((req, res) => {

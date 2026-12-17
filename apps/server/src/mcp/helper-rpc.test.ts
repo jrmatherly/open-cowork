@@ -67,6 +67,8 @@ const CATALOG: SkillCatalog = {
       "\ufeff---\r\nname: unslop\r\n---\r\nUNSLOP-BODY\r\n",
     ),
   ],
+  agents: [],
+  skippedAgents: [],
 };
 
 const rpc = (

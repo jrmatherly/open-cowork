@@ -21,8 +21,8 @@ function block(name: string, size: number, type: string): Buffer {
   return h;
 }
 
-/** One skill, `alpha`, at `commit`. */
-function archive(): Uint8Array {
+/** One skill, `alpha`, at `commit`, and an agent file per given stem. */
+function archive(agents: Record<string, string> = {}): Uint8Array {
   const comment = `comment=${commit}\n`;
   const pax = Buffer.from(`${comment.length + 3} ${comment}`);
   const md = Buffer.from("---\ndescription: A\n---\n");
@@ -35,6 +35,11 @@ function archive(): Uint8Array {
       block(`skills-${commit}/skills/alpha/SKILL.md`, md.length, "0"),
       md,
       pad(md.length),
+      ...Object.entries(agents).flatMap(([stem, text]) => [
+        block(`skills-${commit}/agents/${stem}.md`, text.length, "0"),
+        Buffer.from(text),
+        pad(text.length),
+      ]),
       Buffer.alloc(1024),
     ]),
   );
@@ -153,6 +158,54 @@ test("a_failed_load_leaves_the_catalog_empty_and_retries", async () => {
   await vi.advanceTimersByTimeAsync(retryMs * 3);
   expect(calls).toHaveLength(2);
   s.stop();
+});
+
+async function linesAfterLoad(agents: Record<string, string>) {
+  const lines: string[] = [];
+  const s = startSkillCatalog({
+    pin,
+    log: (l) => lines.push(l),
+    fetch: fakeFetch(() => new Response(archive(agents))).f,
+  });
+  await vi.waitFor(() => expect(s.current().revision).toBe(commit));
+  s.stop();
+  return lines;
+}
+
+test("logs_agents_and_skips_after_a_load", async () => {
+  expect(
+    await linesAfterLoad({
+      ok: "x",
+      Bad: "x",
+      tooled: "---\ntools: {}\n---\nx",
+    }),
+  ).toEqual([
+    "org skills loaded: 1 skills at 0123456789ab",
+    "org agents loaded: 1 agents at 0123456789ab",
+    "warn: org agents skipped: Bad (name), tooled (unsupported_key)",
+  ]);
+  expect(await linesAfterLoad({})).toEqual([
+    "org skills loaded: 1 skills at 0123456789ab",
+    "org agents loaded: 0 agents at 0123456789ab",
+  ]);
+});
+
+test("a_skipped_agent_name_cannot_forge_or_flood_the_log", async () => {
+  const forged = await linesAfterLoad({
+    "x\nerror: forged\x1b (name), y": "x",
+  });
+  expect(forged).toHaveLength(3);
+  expect(forged[2]).toBe(
+    "warn: org agents skipped: x%0Aerror%3A%20forged%1B%20(name)%2C%20y (name)",
+  );
+  const many = await linesAfterLoad(
+    Object.fromEntries(
+      Array.from({ length: 1000 }, (_, i) => [`B${1000 + i}`, "x"]),
+    ),
+  );
+  expect(many[2]).toMatch(
+    /^warn: org agents skipped: B1000 \(name\), .*B1019 \(name\), and 980 more$/,
+  );
 });
 
 test("no_pin_means_no_fetch", async () => {

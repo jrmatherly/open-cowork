@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import {
+  AGENT_PLUGIN_ID,
+  AGENT_PLUGIN_NAME,
+  agentObjectId,
   capabilityOf,
   EMPTY_CATALOG,
   parseSkillArchive,
@@ -104,6 +107,8 @@ test("a_parsed_catalog_names_its_plugin", () => {
     revision: null,
     pluginName: SKILL_PLUGIN_NAME,
     skills: [],
+    agents: [],
+    skippedAgents: [],
   });
 });
 
@@ -253,4 +258,245 @@ test("skill_archive_error_names_itself", () => {
 test("urls_and_capabilities", () => {
   expect(skillFileUrl("tdd", "refs/a b.md")).toBe("skill://tdd/refs/a%20b.md");
   expect(capabilityOf("tdd")).toBe("plugin:org-skills:tdd");
+});
+
+const agentsOf = (files: Record<string, string | Uint8Array>) =>
+  parseSkillArchive(
+    tarGz(
+      Object.entries(files).map(([name, data]) => ({
+        path: `agents/${name}`,
+        data,
+      })),
+    ),
+    pin,
+  );
+/** Why `a.md` with this text is skipped; `undefined` when it is served. */
+const skipOf = (text: string) => {
+  const cat = agentsOf({ "a.md": text });
+  expect(cat.agents.length + cat.skippedAgents.length).toBe(1);
+  return cat.skippedAgents[0]?.reason;
+};
+
+test("parses_agents_beside_the_skills", () => {
+  const alpha = { path: "skills/alpha/SKILL.md", data: md("Alpha") };
+  const cat = parseSkillArchive(
+    tarGz([
+      alpha,
+      {
+        path: "agents/code-review.md",
+        data: "---\ndescription: Reviews diffs.\nmode: subagent\n---\nReview the diff.\n",
+      },
+    ]),
+    pin,
+  );
+  expect(cat.agents).toEqual([
+    {
+      name: "code-review",
+      configObjectId: "cob_codereview",
+      description: "Reviews diffs.",
+      instructions: "Review the diff.",
+      mode: "subagent",
+    },
+  ]);
+  expect(cat.skippedAgents).toEqual([]);
+  expect(cat.skills).toEqual(parseSkillArchive(tarGz([alpha]), pin).skills);
+});
+
+test("an_agent_without_frontmatter_is_mode_all", () => {
+  expect(agentsOf({ "a.md": "\nBe brief.\n\n---\nAlways.\n" }).agents).toEqual([
+    {
+      name: "a",
+      configObjectId: "cob_a",
+      description: "",
+      instructions: "Be brief.\n\n---\nAlways.",
+      mode: "all",
+    },
+  ]);
+});
+
+test("crlf_and_bom_frontmatter_parse", () => {
+  const [a] = agentsOf({
+    "a.md":
+      "\uFEFF---\r\ndescription: 'Crlf'\r\nmode: primary\r\n---\r\nOne\r\nTwo\r\n",
+  }).agents;
+  expect(a).toMatchObject({
+    description: "Crlf",
+    mode: "primary",
+    instructions: "One\r\nTwo",
+  });
+});
+
+test("skips_each_bad_agent_and_keeps_the_rest", () => {
+  const cat = agentsOf({
+    "Bad_Name.md": "x",
+    "helper.md": "---\nmode: helper\n---\nx",
+    "blank.md": "---\ndescription: d\n---\n\n",
+    "big.md": "x".repeat(32 * 1024 + 1),
+    "bytes.md": new Uint8Array([0xff, 0xfe, 0]),
+    "ok.md": "x".repeat(32 * 1024),
+  });
+  expect(cat.agents.map((a) => a.name)).toEqual(["ok"]);
+  expect(cat.skippedAgents).toEqual([
+    { name: "Bad_Name", reason: "name" },
+    { name: "big", reason: "too_large" },
+    { name: "blank", reason: "empty" },
+    { name: "bytes", reason: "not_utf8" },
+    { name: "helper", reason: "mode" },
+  ]);
+});
+
+test("skips_an_agent_whose_name_is_over_64_chars", () => {
+  // A pax path, because a ustar name field holds only 100 bytes.
+  const long = (stem: string): Entry[] => [
+    { path: "pax", type: "x", data: `1 path=${TOP}/agents/${stem}.md\n` },
+    { path: "short", data: "x" },
+  ];
+  const cat = parseSkillArchive(
+    tarGz([...long("a".repeat(64)), ...long("b".repeat(65))]),
+    pin,
+  );
+  expect(cat.agents.map((a) => a.name)).toEqual(["a".repeat(64)]);
+  expect(cat.skippedAgents).toEqual([{ name: "b".repeat(65), reason: "name" }]);
+});
+
+test("skips_an_agent_that_restricts_tools_or_permissions", () => {
+  for (const line of [
+    "tools: {bash: false}",
+    "tools:\n  bash: false",
+    "permission: {edit: deny}",
+    "permissions: []",
+    "permissions:\n- deny",
+    "disable: true",
+    "disabled: true",
+    '"permissions": []',
+    "'permissions': []",
+    "permissions : []",
+    "permissions\t: []",
+  ])
+    for (const fm of [line, `description: d\n${line}`, `${line}\nmode: bad`])
+      expect(skipOf(`---\n${fm}\n---\nReview.\n`), fm).toBe("unsupported_key");
+  expect(skipOf("---\nmodel: some/model\n---\nReview.\n")).toBeUndefined();
+});
+
+test("never_serves_a_restriction_however_it_is_written", () => {
+  for (const fm of [
+    "description: d\n  permission: {edit: deny}",
+    "description: d\n\t'tools' : {}",
+    // A lost line break: OpenCode's parser reads a second key after a closed value.
+    'description: "Reviews diffs." permission: {edit: deny}',
+    "description: 'Reviews diffs.' tools: {bash: false}",
+    "tags: [a, b] permission: {edit: deny}",
+    "model: {a: b} tools: {bash: false}",
+    "{tools: {bash: false}}",
+    "  description: d\n  tools: {}",
+    "? tools\n: {}",
+    "? [tools]\n: {bash: false}",
+    "description: d\n!!binary dG9vbHM=: {bash: false}",
+    '"tool\\x73": {}',
+    "description: d\n\t!!str tools: {}",
+    "description: d\n\t? permission\n\t: {edit: deny}",
+    "<<: {permission: {edit: deny}}",
+    "base: &b {tools: {}}\n<<: *b",
+    "permission\u00a0: !!str y: [a]",
+    "\u00a0tools: {}",
+    "\uFEFF#x: 'd' permission: {edit: deny}\nmodel: m",
+    "model: m\n---x\ntools: {}",
+    "model: m\rtools: {}",
+    "# note\rtools: {}",
+    "\r---permission: {edit: deny}\n",
+  ])
+    expect(skipOf(`---\n${fm}\n---\nx`), JSON.stringify(fm)).toMatch(
+      /^(frontmatter|unsupported_key)$/,
+    );
+  for (const text of ["---yaml\ntools: {}\n---\nx", "\n---\ntools: {}\n---\nx"])
+    expect(skipOf(text), JSON.stringify(text)).toBe("frontmatter");
+});
+
+test("reads_mode_and_description_as_yaml", () => {
+  for (const line of [
+    "mode: primary",
+    '"mode": primary',
+    "mode : 'primary'",
+    "mode: primary # note",
+  ])
+    expect(agentsOf({ "a.md": `---\n${line}\n---\nx` }).agents[0]?.mode).toBe(
+      "primary",
+    );
+  for (const line of ["mode:", "mode: [primary]", "mode: Primary"])
+    expect(skipOf(`---\n${line}\n---\nx`), line).toBe("mode");
+  for (const [line, want] of [
+    ['description: "a: b" # c', "a: b"],
+    ["description: >\n  folded\n  text", "folded text"],
+    ["description: 7", ""],
+  ])
+    expect(
+      agentsOf({ "a.md": `---\n${line}\ntags:\n- a\n---\nx` }).agents[0]
+        ?.description,
+      line,
+    ).toBe(want);
+});
+
+test("skips_an_agent_whose_frontmatter_never_closes", () => {
+  expect(skipOf("---\ntools: {}\nReview.\n")).toBe("frontmatter");
+});
+
+test("skips_frontmatter_that_is_not_a_yaml_mapping", () => {
+  for (const fm of ["- a", "just text", "description: a: b"])
+    expect(skipOf(`---\n${fm}\n---\nx`), fm).toBe("frontmatter");
+});
+
+test("accepts_trailing_spaces_on_the_frontmatter_fences", () => {
+  expect(
+    agentsOf({ "a.md": "---  \ndescription: d\n--- \t\nx" }).agents[0],
+  ).toMatchObject({ description: "d", instructions: "x" });
+  expect(skipOf("---  \npermissions: []\n---  \nx")).toBe("unsupported_key");
+  expect(
+    agentsOf({ "a.md": "---\n---\nx\n---\ny" }).agents[0]?.instructions,
+  ).toBe("x\n---\ny");
+});
+
+test("keeps_the_first_of_two_names_with_one_id", () => {
+  for (let i = 0; i < 2; i++) {
+    const cat = agentsOf({ "codereview.md": "b", "code-review.md": "a" });
+    expect(cat.agents.map((a) => a.name)).toEqual(["code-review"]);
+    expect(cat.skippedAgents).toEqual([
+      { name: "codereview", reason: "id_collision" },
+    ]);
+  }
+});
+
+test("keeps_the_first_32_agents_by_name", () => {
+  const cat = agentsOf(
+    Object.fromEntries(
+      Array.from({ length: 33 }, (_, i) => [
+        `a${String(32 - i).padStart(2, "0")}.md`,
+        "x",
+      ]),
+    ),
+  );
+  expect(cat.agents).toHaveLength(32);
+  expect(cat.agents[0]?.name).toBe("a00");
+  expect(cat.agents[31]?.name).toBe("a31");
+  expect(cat.skippedAgents).toEqual([{ name: "a32", reason: "over_limit" }]);
+});
+
+test("ignores_files_below_agents_subfolders", () => {
+  const cat = agentsOf({ "team/a.md": "x", "notes.txt": "x" });
+  expect(cat.agents).toEqual([]);
+  expect(cat.skippedAgents).toEqual([]);
+});
+
+test("a_repo_without_agents_has_none", () => {
+  const cat = parseSkillArchive(
+    tarGz([{ path: "skills/alpha/SKILL.md", data: md("A") }]),
+    pin,
+  );
+  expect(cat.agents).toEqual([]);
+  expect(cat.skippedAgents).toEqual([]);
+});
+
+test("agent_plugin_ids", () => {
+  expect(AGENT_PLUGIN_ID).toBe("plg_orgagents");
+  expect(AGENT_PLUGIN_NAME).toBe("Org agents");
+  expect(agentObjectId("a-b-c")).toBe("cob_abc");
 });
