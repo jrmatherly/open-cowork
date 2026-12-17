@@ -83,6 +83,15 @@ test("installer_drops_the_old_servers_fields_on_a_switch_only", () => {
   expect(from(ORIGIN)).toEqual({ ...SET, ...scoped, x: 1 });
 });
 
+// Activation turns this on in the app; a later rewrite must not turn it off.
+test("installer_keeps_required_sign_in_for_the_same_server_only", () => {
+  const { mergeBootstrap } = installer();
+  const from = (baseUrl: string) =>
+    mergeBootstrap({ baseUrl, requireSignin: true }, ORIGIN, ORIGIN, NOW);
+  expect(from(ORIGIN)).toEqual({ ...SET, requireSignin: true });
+  expect(from("https://old.example.test")).toEqual(SET);
+});
+
 test("bootstrap_needs_write_without_require_activation", () => {
   const { bootstrapNeedsWrite } = installer();
   const doc = { baseUrl: ORIGIN, apiBaseUrl: ORIGIN };

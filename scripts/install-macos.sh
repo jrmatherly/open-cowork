@@ -103,7 +103,9 @@ function mergeBootstrap(doc, origin, api, now) {
   if (kept.baseUrl !== origin) {
     for (const k of ["brandAppName", "brandLogoUrl", "brandIconUrl", "claimLinks", "handoff", "prepared"]) delete kept[k];
   }
-  return { ...kept, baseUrl: origin, apiBaseUrl: api, requireSignin: false, requireActivation: true, writtenAt: now };
+  // Activation turns requireSignin on, so it stays on for the same server.
+  const requireSignin = kept.baseUrl === origin && kept.requireSignin === true;
+  return { ...kept, baseUrl: origin, apiBaseUrl: api, requireSignin, requireActivation: true, writtenAt: now };
 }
 function run(argv) {
   const [path, out, origin, api] = argv;
@@ -126,7 +128,7 @@ JS
 
 hide_openwork_models() { # <app path>
   local app=$1 envfile result
-  envfile="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/env.json"
+  envfile="$settings/env.json"
   local next="$envfile.ocw-tmp"
   mkdir -p "$(dirname "$envfile")"
   result=$(merge_env "$envfile" "")
@@ -160,7 +162,9 @@ main() {
   [[ $(sysctl -n hw.optional.arm64 2>/dev/null || echo 0) == 1 ]] && arch=arm64
 
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  settings="${XDG_CONFIG_HOME:-$HOME/.config}/openwork"
+  # The merged copies can hold sign-in tokens, so a stopped run leaves none behind.
+  trap 'rm -rf "$tmp" "$settings/desktop-bootstrap.json.ocw-tmp" "$settings/env.json.ocw-tmp"' EXIT
 
   # 1. The organization server: typed by the person, then checked before anything is installed.
   local server=${OCW_SERVER:-}
@@ -236,7 +240,7 @@ main() {
 
   # 3. Point OpenWork at the organization and turn on its own activation step. The app reads this file when it starts.
   local config current="" result
-  config="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/desktop-bootstrap.json"
+  config="$settings/desktop-bootstrap.json"
   local next="$config.ocw-tmp"
   mkdir -p "$(dirname "$config")"
   [[ -f $config ]] && current=$(plutil -extract baseUrl raw -o - "$config" 2>/dev/null || true)
@@ -262,7 +266,7 @@ main() {
       if [[ -n $current && $current != "$origin" ]]; then
         say "OpenWork now points at $origin. If it was linked to another server it may not ask again."
       else
-        say "If OpenWork asks you to link it to $origin, sign in, then confirm Link OpenWork Enterprise. If you cancel, quit OpenWork and open it again before you retry."
+        say "OpenWork now points at $origin. If it asks you to link it, sign in, then confirm Link OpenWork Enterprise. If you cancel, quit OpenWork and open it again before you retry."
       fi
       ;;
     *)
