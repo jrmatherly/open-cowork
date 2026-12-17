@@ -30,21 +30,40 @@ const failure = (status: number, reason: string) =>
     { status },
   );
 
+/** In every session URL the fake gives, so a test can look for it where it must not be (F5). */
+export const FAKE_UPLOAD_ID = "fake-upload-secret";
+
 /** Google Drive over `files`; it answers with only the `fields` asked for, as Drive does. */
 export function fakeGoogle(): {
   fetch: typeof globalThis.fetch;
   files: Map<string, FakeDriveFile>;
   seen: Seen[];
+  /** Makes every later upload session answer this `Location` (none for null) instead of a valid one. */
+  sessionLocation(value: string | null): void;
   /** Every later request whose path matches answers `status`, with `reason` as Google's. */
   fail(path: RegExp, status: number, reason?: string): void;
 } {
   const files = new Map<string, FakeDriveFile>();
   const failures: { path: RegExp; status: number; reason: string }[] = [];
+  let location: string | null | undefined;
+  const session = (path: string) => {
+    const url = `https://www.googleapis.com${path}?uploadType=resumable&upload_id=${FAKE_UPLOAD_ID}`;
+    const value = location === undefined ? url : location;
+    return new Response(null, {
+      headers: value === null ? {} : { location: value },
+    });
+  };
   const { fetch, seen } = fakeAs((app) => {
     app.use(async (c, next) => {
       const f = failures.find(({ path }) => path.test(c.req.path));
       return f === undefined ? next() : failure(f.status, f.reason);
     });
+    app.post("/upload/drive/v3/files", (c) => session(c.req.path));
+    app.patch("/upload/drive/v3/files/:id", (c) =>
+      files.has(c.req.param("id"))
+        ? session(c.req.path)
+        : failure(404, "notFound"),
+    );
     app.get("/drive/v3/files/:id/export", (c) => {
       const file = files.get(c.req.param("id"));
       if (file === undefined) return failure(404, "notFound");
@@ -86,6 +105,9 @@ export function fakeGoogle(): {
     fetch,
     files,
     seen,
+    sessionLocation: (value) => {
+      location = value;
+    },
     fail: (path, status, reason = "backendError") =>
       void failures.push({ path, status, reason }),
   };

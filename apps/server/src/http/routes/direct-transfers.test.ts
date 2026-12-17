@@ -22,11 +22,11 @@ function copyFor(path: string): string {
   return SLACK;
 }
 
-const SESSIONS = "/v1/direct-uploads/google-workspace/drive-upload-sessions";
+const SESSIONS = "/v1/direct-uploads/microsoft-365/drive-upload-sessions";
 
 forEachServerEngine("direct transfers", (ctx) => {
   test("every_direct_path_refuses_with_409", async () => {
-    expect(DIRECT_TRANSFER_PATHS).toHaveLength(10);
+    expect(DIRECT_TRANSFER_PATHS).toHaveLength(9);
     for (const entry of DIRECT_TRANSFER_PATHS) {
       const [method = "", path = ""] = entry.split(" ");
       const r = await request(ctx.app, method, path.replaceAll(":id", "x"));
@@ -45,6 +45,17 @@ forEachServerEngine("direct transfers", (ctx) => {
       expect(r.status).toBe(401);
       expect(await r.json()).toMatchObject({ error: "invalid_token" });
     }
+  });
+
+  test("google_upload_sessions_need_a_bearer", async () => {
+    const r = await request(
+      ctx.app,
+      "POST",
+      "/v1/direct-uploads/google-workspace/drive-upload-sessions",
+      { body: {} },
+    );
+    expect(r.status).toBe(401);
+    expect(await r.json()).toMatchObject({ error: "invalid_token" });
   });
 
   test("large_upload_session_is_409_not_404", async () => {

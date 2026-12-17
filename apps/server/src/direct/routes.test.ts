@@ -6,20 +6,31 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import { compilePolicy, type Grant } from "../mcp/cedar/compile.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
-import { type FakeDriveFile, fakeGoogle } from "../testing/fake-google.js";
+import {
+  FAKE_UPLOAD_ID,
+  type FakeDriveFile,
+  fakeGoogle,
+} from "../testing/fake-google.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { seedProviders } from "../upstream/providers.js";
 import { disconnect, saveConnection, storeDepsOf } from "../upstream/store.js";
 import { COPY } from "./copy.js";
+import { DRIVE_FULL_SCOPE } from "./policy.js";
 
 const MIB = 1024 * 1024;
 const APPS = "application/vnd.google-apps.";
 const DOCX =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const SHEET = `${APPS}spreadsheet`;
+const XLSX =
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const RECEIPT =
+  "id,name,mimeType,modifiedTime,webViewLink,size,md5Checksum,headRevisionId,version";
+const SIZE = 12 * MIB;
 const PDF_BYTES = new Uint8Array(20 * MIB).map((_, i) => (i * 7) % 251);
 
-forEachServerEngine("direct downloads", ({ db, config }) => {
+forEachServerEngine("direct Google transfers", ({ db, config }) => {
   const logs: string[] = [];
   let google: ReturnType<typeof fakeGoogle>;
   let deps: ServerDeps;
@@ -57,6 +68,29 @@ forEachServerEngine("direct downloads", ({ db, config }) => {
     (await listAudit(db, { limit: 100, action: "direct.download" })).filter(
       (r) => r.targetId === id,
     );
+
+  const open = (body: unknown) =>
+    request(
+      app,
+      "POST",
+      "/v1/direct-uploads/google-workspace/drive-upload-sessions",
+      { bearer, body },
+    );
+  const file = { name: "Plan.pdf", size: SIZE, mimeType: "application/pdf" };
+  const replace = (fileId: string, baseRevision = "rev1") =>
+    open({ ...file, fileId, baseRevision });
+  const sessions = () =>
+    listAudit(db, { limit: 100, action: "direct.upload_session" });
+
+  const connect = (scopes: string[] = []) =>
+    saveConnection(storeDepsOf(deps), U1, "google", {
+      accessToken: "google-access",
+      accessExpiresAt: new Date(Date.now() + 3_600_000),
+      refreshToken: null,
+      refreshExpiresAt: null,
+      scopes,
+      account: { id: null, label: null },
+    });
 
   async function publish(...more: Partial<Grant>[]): Promise<void> {
     const grants = [{}, ...more].map(
@@ -124,14 +158,7 @@ forEachServerEngine("direct downloads", ({ db, config }) => {
     };
     app = createApp(deps);
     await publish();
-    await saveConnection(storeDepsOf(deps), U1, "google", {
-      accessToken: "google-access",
-      accessExpiresAt: new Date(Date.now() + 3_600_000),
-      refreshToken: null,
-      refreshExpiresAt: null,
-      scopes: [],
-      account: { id: null, label: null },
-    });
+    await connect();
     ({ token: bearer } = await mintDesktopToken(db, U1, "s1", ["mcp:read"]));
     runs += 1;
     pdf = `pdf-${runs}`;
@@ -422,6 +449,270 @@ forEachServerEngine("direct downloads", ({ db, config }) => {
         status: 403,
         error: "tool_not_permitted",
       });
+    expect(google.seen).toEqual([]);
+  });
+
+  test("session_for_new_file", async () => {
+    const r = await open({
+      ...file,
+      folderId: "folder1",
+      connectionId: "google-workspace",
+    });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    const body = await r.json();
+    expect(accepts.driveUploadSession(body, SIZE)).toBe(true);
+    expect(body).not.toHaveProperty("replaces");
+    expect(google.seen).toHaveLength(1);
+    const [call] = google.seen;
+    expect(call?.method).toBe("POST");
+    expect(call?.url.origin).toBe("https://www.googleapis.com");
+    expect(call?.url.pathname).toBe("/upload/drive/v3/files");
+    expect(Object.fromEntries(call?.url.searchParams ?? [])).toEqual({
+      uploadType: "resumable",
+      supportsAllDrives: "true",
+      fields: RECEIPT,
+    });
+    expect(Object.fromEntries(call?.headers ?? [])).toMatchObject({
+      authorization: "Bearer google-access",
+      "content-type": "application/json; charset=UTF-8",
+      "x-upload-content-type": "application/pdf",
+      "x-upload-content-length": String(SIZE),
+    });
+    expect(call?.json).toEqual({ name: "Plan.pdf", parents: ["folder1"] });
+    const [row] = await sessions();
+    expect(row).toMatchObject({
+      actorSub: U1,
+      targetType: "drive_file",
+      targetId: null,
+      after: { mode: "create", size: SIZE },
+      result: "ok",
+    });
+  });
+
+  test("session_without_folder_names_no_parent", async () => {
+    expect((await open(file)).status).toBe(200);
+    expect(google.seen[0]?.json).toEqual({ name: "Plan.pdf" });
+  });
+
+  test("session_keeps_a_type_with_parameters", async () => {
+    const mimeType = "text/html; charset=utf-8";
+    expect((await open({ ...file, mimeType })).status).toBe(200);
+    expect(google.seen[0]?.headers.get("x-upload-content-type")).toBe(mimeType);
+  });
+
+  test("session_copy_converts", async () => {
+    const r = await open({
+      name: "Plan (edited)",
+      size: SIZE,
+      mimeType: XLSX,
+      convertTo: SHEET,
+    });
+    expect(r.status).toBe(200);
+    const [call] = google.seen;
+    expect(call?.json).toEqual({ name: "Plan (edited)", mimeType: SHEET });
+    expect(call?.headers.get("x-upload-content-type")).toBe(XLSX);
+    expect(call?.url.searchParams.get("fields")).toBe(
+      "id,name,mimeType,modifiedTime,webViewLink,headRevisionId,version",
+    );
+    expect((await sessions())[0]).toMatchObject({
+      targetId: null,
+      after: { mode: "copy", size: SIZE },
+    });
+  });
+
+  test("session_replace", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    const r = await replace(pdf);
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(accepts.driveUploadSession(body, SIZE)).toBe(true);
+    expect(body).toMatchObject({ replaces: { previousRevision: "rev1" } });
+    const call = google.seen.at(-1);
+    expect(call?.method).toBe("PATCH");
+    expect(call?.url.pathname).toBe(`/upload/drive/v3/files/${pdf}`);
+    expect(Object.fromEntries(call?.url.searchParams ?? [])).toEqual({
+      uploadType: "resumable",
+      supportsAllDrives: "true",
+      fields: RECEIPT,
+    });
+    expect(call?.json).toEqual({});
+    expect((await sessions())[0]).toMatchObject({
+      targetId: pdf,
+      after: { mode: "replace", size: SIZE },
+    });
+  });
+
+  test("replace_conflict", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    expect(await refusal(await replace(pdf, "rev0"))).toEqual({
+      status: 409,
+      error: "drive_conflict",
+      message: COPY.conflict,
+      currentRevision: "rev1",
+      modifiedTime: "2026-12-17T00:00:00.000Z",
+    });
+    expect(google.seen.map((s) => s.method)).toEqual(["GET"]);
+  });
+
+  test("replace_needs_full_drive", async () => {
+    expect(await refusal(await replace(pdf))).toMatchObject({
+      status: 409,
+      error: "drive_scope_missing",
+    });
+    expect(google.seen).toEqual([]);
+  });
+
+  test("replace_refusals", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    add("binned", { headRevisionId: "rev1", trashed: true });
+    for (const [id, status, error, message] of [
+      // replace_native
+      [
+        `doc-${runs}`,
+        400,
+        "native_file_replace_unsupported",
+        COPY.nativeReplace,
+      ],
+      ["binned", 409, "drive_file_trashed", COPY.trashed],
+      // session_never_404
+      ["gone", 409, "drive_file_not_found", COPY.notFound],
+    ] as const)
+      expect({ id, ...(await refusal(await replace(id))) }).toEqual({
+        id,
+        status,
+        error,
+        message,
+      });
+    expect(google.seen.map((s) => s.method)).toEqual(["GET", "GET", "GET"]);
+  });
+
+  test("session_google_404_is_409", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    google.fail(/^\/upload\//, 404, "notFound");
+    for (const r of [
+      await open({ ...file, folderId: "gone" }),
+      await replace(pdf),
+    ])
+      expect(await refusal(r)).toEqual({
+        status: 409,
+        error: "drive_file_not_found",
+        message: COPY.notFound,
+      });
+  });
+
+  test("session_network_failure_is_503", async () => {
+    deps.fetch = (() => Promise.reject(new Error("reset"))) as typeof fetch;
+    expect(await refusal(await open(file))).toEqual({
+      status: 503,
+      error: "temporarily_unavailable",
+      message: COPY.unavailable,
+    });
+  });
+
+  test("forbid_on_update_file_refuses_only_a_replace", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    await publish({ tool: "update_file", effect: "forbid" });
+    expect(await refusal(await replace(pdf))).toMatchObject({
+      status: 403,
+      error: "tool_not_permitted",
+    });
+    expect(google.seen).toEqual([]);
+    expect((await open(file)).status).toBe(200);
+  });
+
+  test("forbid_on_create_file_refuses_only_a_new_file", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    await publish({ tool: "create_file", effect: "forbid" });
+    expect(await refusal(await open(file))).toMatchObject({
+      status: 403,
+      error: "tool_not_permitted",
+    });
+    expect(google.seen).toEqual([]);
+    expect((await replace(pdf)).status).toBe(200);
+  });
+
+  test("invalid_session_url_from_google", async () => {
+    const before = (await sessions()).length;
+    for (const location of [
+      `https://evil.example/x?upload_id=${FAKE_UPLOAD_ID}`,
+      null,
+    ]) {
+      google.sessionLocation(location);
+      expect(await refusal(await open(file))).toEqual({
+        status: 502,
+        error: "invalid_upload_session",
+        message: COPY.unavailable,
+      });
+    }
+    expect(await sessions()).toHaveLength(before);
+  });
+
+  test("session_url_never_in_logs_or_audit", async () => {
+    await connect([DRIVE_FULL_SCOPE]);
+    const opened = await (await open(file)).text();
+    expect(opened).toContain(FAKE_UPLOAD_ID);
+    expect((await replace(pdf)).status).toBe(200);
+    google.sessionLocation(
+      `https://evil.example/x?upload_id=${FAKE_UPLOAD_ID}`,
+    );
+    const refused = await (await open(file)).text();
+    const rows = await db.kysely
+      .selectFrom("app.audit_log")
+      .selectAll()
+      .execute();
+    expect(rows.length).toBeGreaterThan(0);
+    expect(logs.length).toBeGreaterThan(0);
+    const kept = JSON.stringify([refused, logs, rows], (_, v) =>
+      typeof v === "bigint" ? String(v) : v,
+    );
+    expect(kept).not.toContain("upload_id");
+    expect(kept).not.toContain(FAKE_UPLOAD_ID);
+  });
+
+  test("invalid_session_bodies", async () => {
+    const id = { fileId: pdf, baseRevision: "rev1" };
+    for (const [body, fields] of [
+      // file_id_with_folder_id_is_invalid
+      [{ ...file, ...id, folderId: "folder1" }, "fileId"],
+      [{ ...file, ...id, convertTo: SHEET }, "fileId"],
+      [{ ...file, fileId: pdf }, "fileId"],
+      [{ ...file, fileId: "a/b", baseRevision: "rev1" }, "fileId"],
+      [{ ...file, folderId: "a/b" }, "folderId"],
+      [{ ...file, convertTo: "text/plain" }, "convertTo"],
+      [{ ...file, mimeType: "text/plain\r\nx: y" }, "mimeType"],
+      [{ ...file, mimeType: "text/plain;\r\nx: y" }, "mimeType"],
+      [{ ...file, name: "" }, "name"],
+      [{ ...file, size: 0 }, "size"],
+      [{ ...file, size: 1.5 }, "size"],
+      [{ ...file, size: 5 * 1024 ** 4 + 1 }, "size"],
+      [{}, "name, size, mimeType"],
+      [[], "body"],
+    ] as const)
+      expect({ fields, ...(await refusal(await open(body))) }).toEqual({
+        fields,
+        status: 400,
+        error: "invalid_payload",
+        message: COPY.invalidPayload(fields),
+      });
+    const text = await app.request(
+      new Request(
+        new URL(
+          "/v1/direct-uploads/google-workspace/drive-upload-sessions",
+          config.publicUrl,
+        ),
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}` },
+          body: "{",
+        },
+      ),
+    );
+    expect(await refusal(text)).toEqual({
+      status: 400,
+      error: "invalid_payload",
+      message: COPY.invalidPayload("body"),
+    });
     expect(google.seen).toEqual([]);
   });
 });

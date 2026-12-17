@@ -1,3 +1,4 @@
+import { isGoogleDriveUploadSessionUrl } from "@open-cowork/contract";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
@@ -5,10 +6,13 @@ import { COPY } from "./copy.js";
 import type { DirectUse } from "./policy.js";
 
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
+const DRIVE_UPLOADS = "https://www.googleapis.com/upload/drive/v3/files";
 const TIMEOUT_MS = 90_000;
 
-export const FILE_FIELDS =
-  "id,name,mimeType,modifiedTime,webViewLink,size,md5Checksum,headRevisionId,version,parents,trashed";
+/** What the client reads from Google's answer to a finished upload. */
+const RECEIPT_FIELDS =
+  "id,name,mimeType,modifiedTime,webViewLink,size,md5Checksum,headRevisionId,version";
+export const FILE_FIELDS = `${RECEIPT_FIELDS},parents,trashed`;
 /** Google's own limit on an export. */
 export const EXPORT_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -27,6 +31,10 @@ const driveFileSchema = z.object({
   trashed: z.boolean().optional(),
 });
 export type DriveFile = z.infer<typeof driveFileSchema>;
+
+/** The revision the client keeps from a pull and sends back on a replace. */
+export const revisionOf = (file: DriveFile): string | null =>
+  file.headRevisionId ?? file.version ?? null;
 
 /** Our answer to a refusal by Google; `reason` is the one its error body gives. */
 export function googleFailure(
@@ -87,12 +95,17 @@ async function callGoogle(
   token: string,
   url: string,
   use: DirectUse,
-  headers: Record<string, string> = {},
+  init: {
+    method?: "POST" | "PATCH";
+    headers?: Record<string, string>;
+    body?: string;
+  } = {},
 ): Promise<Response> {
   let r: Response;
   try {
     r = await (deps.fetch ?? fetch)(url, {
-      headers: { ...headers, authorization: `Bearer ${token}` },
+      ...init,
+      headers: { ...init.headers, authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
@@ -131,7 +144,7 @@ export function driveMedia(
     token,
     `${DRIVE_FILES}/${fileId}?alt=media&supportsAllDrives=true`,
     "download",
-    { range },
+    { headers: { range } },
   );
 }
 
@@ -148,4 +161,42 @@ export function driveExport(
     `${DRIVE_FILES}/${fileId}/export?${new URLSearchParams({ mimeType })}`,
     "download",
   );
+}
+
+/** Opens a resumable session, replacing `fileId` when given, and returns the URL the desktop sends the bytes to. */
+export async function driveOpenSession(
+  deps: ServerDeps,
+  token: string,
+  s: {
+    fileId?: string;
+    metadata: Record<string, unknown>;
+    mimeType: string;
+    size: number;
+  },
+): Promise<string> {
+  // A converted file has its own size, which the client would take for a failed upload.
+  const fields =
+    s.metadata.mimeType === undefined
+      ? RECEIPT_FIELDS
+      : RECEIPT_FIELDS.replace(",size,md5Checksum", "");
+  const r = await callGoogle(
+    deps,
+    token,
+    `${DRIVE_UPLOADS}${s.fileId === undefined ? "" : `/${s.fileId}`}?uploadType=resumable&supportsAllDrives=true&fields=${fields}`,
+    s.fileId === undefined ? "create" : "replace",
+    {
+      method: s.fileId === undefined ? "POST" : "PATCH",
+      headers: {
+        "content-type": "application/json; charset=UTF-8",
+        "x-upload-content-type": s.mimeType,
+        "x-upload-content-length": String(s.size),
+      },
+      body: JSON.stringify(s.metadata),
+    },
+  );
+  const url = r.headers.get("location") ?? "";
+  // F5: the URL is a credential, so neither this error nor any log line names it.
+  if (!isGoogleDriveUploadSessionUrl(url))
+    throw new HttpError(502, "invalid_upload_session", COPY.unavailable);
+  return url;
 }

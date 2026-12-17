@@ -15,7 +15,6 @@ export const DIRECT_TRANSFER_PATHS = [
   "GET /v1/direct-downloads/microsoft-365/drive-files",
   "GET /v1/direct-downloads/microsoft-365/drive-files/content",
   "POST /v1/direct-uploads/google-workspace/drive-files",
-  "POST /v1/direct-uploads/google-workspace/drive-upload-sessions",
   "POST /v1/direct-uploads/google-workspace/gmail-drafts",
   "POST /v1/direct-uploads/microsoft-365/drive-upload-sessions",
   "PUT /v1/direct-uploads/microsoft-365/drive-upload-sessions/content",

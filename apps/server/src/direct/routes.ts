@@ -1,9 +1,12 @@
 import {
+  GOOGLE_DRIVE_CONVERTIBLE_MIME_TYPES,
   GOOGLE_DRIVE_EXPORT_FORMATS,
   GOOGLE_DRIVE_PULL_CHUNK_BYTES,
   GOOGLE_DRIVE_PULL_MAX_BYTES,
+  GOOGLE_DRIVE_UPLOAD_MAX_BYTES,
 } from "@open-cowork/contract";
 import { type Context, Hono } from "hono";
+import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { type DirectCaller, directCaller } from "./caller.js";
@@ -13,11 +16,58 @@ import {
   driveExport,
   driveFile,
   driveMedia,
+  driveOpenSession,
   EXPORT_MAX_BYTES,
+  revisionOf,
 } from "./google.js";
-import { authorizeDirect, directAuditHourly, googleAccess } from "./policy.js";
+import {
+  authorizeDirect,
+  directAudit,
+  directAuditHourly,
+  googleAccess,
+} from "./policy.js";
 
 const FILE_ID = /^[A-Za-z0-9_-]{1,512}$/;
+/** Parameters allowed: a push sends back the type Drive reported, such as `text/html; charset=utf-8`. */
+export const MIME_TYPE = /^[\w.+-]+\/[\w.+-]+(?:;[ -~]*)?$/;
+
+const sessionSchema = z
+  .object({
+    name: z.string().min(1).max(1024),
+    size: z.number().int().min(1).max(GOOGLE_DRIVE_UPLOAD_MAX_BYTES),
+    mimeType: z.string().max(255).regex(MIME_TYPE),
+    folderId: z.string().regex(FILE_ID).optional(),
+    fileId: z.string().regex(FILE_ID).optional(),
+    baseRevision: z.string().min(1).max(512).optional(),
+    convertTo: z.enum(GOOGLE_DRIVE_CONVERTIBLE_MIME_TYPES).optional(),
+    connectionId: z.string().optional(),
+  })
+  .refine(
+    (b) =>
+      b.fileId === undefined ||
+      (b.baseRevision !== undefined &&
+        b.folderId === undefined &&
+        b.convertTo === undefined),
+    { path: ["fileId"] },
+  );
+
+/** `text` as the JSON `schema` describes, or 400 naming the fields that failed, never their values. */
+function parsePayload<T>(text: string, schema: z.ZodType<T>): T {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "invalid_payload", COPY.invalidPayload("body"));
+  }
+  const r = schema.safeParse(raw);
+  if (r.success) return r.data;
+  const fields = new Set(r.error.issues.map((i) => i.path[0] ?? "body"));
+  throw new HttpError(
+    400,
+    "invalid_payload",
+    COPY.invalidPayload([...fields].join(", ")),
+  );
+}
 
 /** How `file` is pulled, or the refusal; `format` is the one the client asked for. */
 function downloadOf(file: DriveFile, format: string | undefined) {
@@ -118,7 +168,7 @@ export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
         name: file.name,
         mimeType: file.mimeType,
         native: how.exported,
-        revision: file.headRevisionId ?? file.version ?? null,
+        revision: revisionOf(file),
         md5Checksum: file.md5Checksum ?? null,
         size: file.size ?? null,
         webViewLink: file.webViewLink ?? null,
@@ -160,6 +210,66 @@ export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
     }
     return streamed(r, headers);
   });
+
+  app.post(
+    "/v1/direct-uploads/google-workspace/drive-upload-sessions",
+    async (c) => {
+      const caller = await directCaller(deps, c.req.header("authorization"));
+      const body = parsePayload(await c.req.text(), sessionSchema);
+      const { name, size, mimeType, folderId, fileId, convertTo } = body;
+      const replacing = fileId !== undefined;
+      await authorizeDirect(deps, caller, replacing ? "replace" : "create");
+      const token = await googleAccess(deps, caller, {
+        connectionId: body.connectionId,
+        fullDrive: replacing,
+      });
+      if (replacing) {
+        const file = await driveFile(deps, token, fileId);
+        if (file.trashed)
+          throw new HttpError(409, "drive_file_trashed", COPY.trashed);
+        if (file.mimeType.startsWith("application/vnd.google-apps."))
+          throw new HttpError(
+            400,
+            "native_file_replace_unsupported",
+            COPY.nativeReplace,
+          );
+        const revision = revisionOf(file);
+        if (revision !== body.baseRevision)
+          throw new HttpError(409, "drive_conflict", COPY.conflict, {
+            currentRevision: revision ?? "",
+            modifiedTime: file.modifiedTime ?? "",
+          });
+      }
+      const uploadUrl = await driveOpenSession(deps, token, {
+        fileId,
+        // Empty on a replace, so it never renames the file.
+        metadata: replacing
+          ? {}
+          : {
+              name,
+              ...(folderId !== undefined && { parents: [folderId] }),
+              ...(convertTo !== undefined && { mimeType: convertTo }),
+            },
+        mimeType,
+        size,
+      });
+      const mode = replacing ? "replace" : convertTo ? "copy" : "create";
+      await directAudit(deps, caller, {
+        action: "direct.upload_session",
+        targetType: "drive_file",
+        targetId: fileId ?? null,
+        after: { mode, size },
+      });
+      // F5: the only place the session URL goes.
+      return c.json({
+        uploadUrl,
+        size,
+        ...(replacing && {
+          replaces: { previousRevision: body.baseRevision },
+        }),
+      });
+    },
+  );
 
   return app;
 }
