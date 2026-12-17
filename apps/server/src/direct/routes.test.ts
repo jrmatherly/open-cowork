@@ -251,6 +251,32 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
       error: "drive_file_trashed",
       message: COPY.trashed,
     });
+    add("binned-doc", { mimeType: `${APPS}document`, trashed: true });
+    expect(
+      await refusal(await get("binned-doc/content?format=docx")),
+    ).toMatchObject({ error: "drive_file_trashed" });
+  });
+
+  // The client describes the file again and restarts only for this code (drive-files.ts:606).
+  test("file_that_shrank_between_chunks_is_retried", async () => {
+    add("shrunk", { bytes: new Uint8Array(3) });
+    expect(await refusal(await chunk("shrunk", "8-10"))).toMatchObject({
+      status: 502,
+      error: "google_api_error",
+    });
+  });
+
+  test("every_google_call_has_a_time_limit", async () => {
+    const signals: unknown[] = [];
+    deps.fetch = ((url: string, init: RequestInit) => {
+      signals.push(init.signal);
+      return google.fetch(url, init);
+    }) as typeof fetch;
+    await get(pdf);
+    await chunk(pdf, "0-9");
+    await open(file);
+    expect(signals).toHaveLength(3);
+    for (const s of signals) expect(s).toBeInstanceOf(AbortSignal);
   });
 
   test("content_chunk_is_exact_206_no_transform", async () => {
@@ -305,10 +331,6 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
     ])
       expect(await refusal(await chunk(pdf, range))).toEqual(invalid);
     expect(google.seen).toEqual([]);
-    // Past the end of this file, which only Google knows.
-    expect(
-      await refusal(await chunk(pdf, `${20 * MIB}-${20 * MIB + 1}`)),
-    ).toEqual(invalid);
   });
 
   test("export_streams_without_range", async () => {
@@ -424,12 +446,16 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
       status: 409,
       error: "google_reconnect_required",
     });
+    expect(await at(400)).toMatchObject({
+      status: 502,
+      error: "google_api_error",
+      message: COPY.googleRefused,
+    });
     expect(await at(429)).toEqual(down);
     expect(await at(500)).toEqual(down);
     expect(await answers(() => Promise.reject(new Error("reset")))).toEqual(
       down,
     );
-    expect(await at(400)).toEqual(odd);
     expect(await at(200)).toEqual(odd);
     // The newer error body names the reason only in `details`.
     expect(
@@ -601,6 +627,13 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
       });
   });
 
+  test("session_for_another_connection_is_409", async () => {
+    expect(
+      await refusal(await open({ ...file, connectionId: "emc_x" })),
+    ).toMatchObject({ status: 409, error: "connection_unavailable" });
+    expect(google.seen).toEqual([]);
+  });
+
   test("session_network_failure_is_503", async () => {
     deps.fetch = (() => Promise.reject(new Error("reset"))) as typeof fetch;
     expect(await refusal(await open(file))).toEqual({
@@ -644,6 +677,7 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
         error: "invalid_upload_session",
         message: COPY.unavailable,
       });
+      expect(logs).toContain("direct: google gave no usable upload session");
     }
     expect(await sessions()).toHaveLength(before);
   });

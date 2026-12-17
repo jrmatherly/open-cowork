@@ -20,8 +20,6 @@ const TOLERATED = new Set([
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3122, unobserved: returns the status only
   "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/microsoft-365/drive-files/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
-  "POST /v1/direct-uploads/google-workspace/drive-files", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
-  "POST /v1/direct-uploads/google-workspace/gmail-drafts", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
   "POST /v1/direct-uploads/microsoft-365/drive-upload-sessions", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "PUT /v1/direct-uploads/microsoft-365/drive-upload-sessions/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:815-820 throws our message as the tool's error
   "POST /v1/direct-uploads/microsoft-365/mail-drafts", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix

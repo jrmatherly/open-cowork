@@ -6,30 +6,35 @@ import {
   GOOGLE_DRIVE_UPLOAD_MAX_BYTES,
 } from "@open-cowork/contract";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
+import { drainBody } from "../http/routes/direct-transfers.js";
 import { type DirectCaller, directCaller } from "./caller.js";
 import { COPY } from "./copy.js";
 import {
   type DriveFile,
+  driveCreateMultipart,
   driveExport,
   driveFile,
   driveMedia,
   driveOpenSession,
   EXPORT_MAX_BYTES,
+  gmailCreateDraft,
+  gmailThreadHeaders,
   revisionOf,
 } from "./google.js";
+import { buildDraftMime, MIME_TYPE, ONE_LINE, RECIPIENTS } from "./mime.js";
 import {
   authorizeDirect,
+  type DirectUse,
   directAudit,
   directAuditHourly,
   googleAccess,
 } from "./policy.js";
 
 const FILE_ID = /^[A-Za-z0-9_-]{1,512}$/;
-/** Parameters allowed: a push sends back the type Drive reported, such as `text/html; charset=utf-8`. */
-export const MIME_TYPE = /^[\w.+-]+\/[\w.+-]+(?:;[ -~]*)?$/;
 
 const sessionSchema = z
   .object({
@@ -51,23 +56,90 @@ const sessionSchema = z
     { path: ["fileId"] },
   );
 
-/** `text` as the JSON `schema` describes, or 400 naming the fields that failed, never their values. */
-function parsePayload<T>(text: string, schema: z.ZodType<T>): T {
+/** The client's cap on the files of one request. */
+export const DIRECT_FILES_MAX_BYTES = 4 * 1024 * 1024;
+/** Room for the part headers and the `payload` field too. */
+export const DIRECT_MULTIPART_MAX_BYTES = DIRECT_FILES_MAX_BYTES + 512 * 1024;
+const DRAFT_BODY_MAX_BYTES = 256 * 1024;
+
+const uploadSchema = z.object({
+  file: z.instanceof(File),
+  folderId: z.string().regex(FILE_ID).optional(),
+  connectionId: z.string().optional(),
+});
+const draftFormSchema = z.object({
+  // `parseBody` gives one file alone and several as an array.
+  file: z.preprocess(
+    (v) => [v].flat(),
+    z
+      .array(z.instanceof(File))
+      .min(1)
+      .max(10)
+      .refine((files) => files.every((f) => ONE_LINE.test(f.name))),
+  ),
+  payload: z.string(),
+});
+const recipients = z.string().max(4000).regex(RECIPIENTS);
+const draftSchema = z.object({
+  to: recipients.min(1),
+  cc: recipients.optional(),
+  bcc: recipients.optional(),
+  subject: z.string().max(998).regex(ONE_LINE),
+  body: z.string().refine((s) => Buffer.byteLength(s) <= DRAFT_BODY_MAX_BYTES),
+  threadId: z
+    .string()
+    .regex(/^[A-Za-z0-9]{1,64}$/)
+    .optional(),
+  connectionId: z.string().optional(),
+});
+
+const invalidPayload = (fields: string) =>
+  new HttpError(400, "invalid_payload", COPY.invalidPayload(fields));
+const tooLarge = () =>
+  new HttpError(413, "payload_too_large", COPY.tooLargeUpload);
+
+/** `raw` as `schema` describes, or 400 naming the fields that failed, never their values; `whole` names the input itself. */
+function parseInput<T>(raw: unknown, schema: z.ZodType<T>, whole = "body"): T {
+  const r = schema.safeParse(raw);
+  if (r.success) return r.data;
+  const fields = new Set(r.error.issues.map((i) => i.path[0] ?? whole));
+  throw invalidPayload([...fields].join(", "));
+}
+
+/** `parseInput` of JSON text. */
+function parsePayload<T>(
+  text: string,
+  schema: z.ZodType<T>,
+  whole?: string,
+): T {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new HttpError(400, "invalid_payload", COPY.invalidPayload("body"));
+    throw invalidPayload(whole ?? "body");
   }
-  const r = schema.safeParse(raw);
-  if (r.success) return r.data;
-  const fields = new Set(r.error.issues.map((i) => i.path[0] ?? "body"));
-  throw new HttpError(
-    400,
-    "invalid_payload",
-    COPY.invalidPayload([...fields].join(", ")),
-  );
+  return parseInput(raw, schema, whole);
 }
+
+/** The files' total size, or 413 over the client's cap. */
+function totalSize(files: File[]): number {
+  const size = files.reduce((n, f) => n + f.size, 0);
+  if (size > DIRECT_FILES_MAX_BYTES) throw tooLarge();
+  return size;
+}
+
+const readFile = async (f: File) => ({
+  name: f.name,
+  type: f.type,
+  bytes: new Uint8Array(await f.arrayBuffer()),
+});
+
+const multipartLimit = bodyLimit({
+  maxSize: DIRECT_MULTIPART_MAX_BYTES,
+  onError: () => {
+    throw tooLarge();
+  },
+});
 
 /** How `file` is pulled, or the refusal; `format` is the one the client asked for. */
 function downloadOf(file: DriveFile, format: string | undefined) {
@@ -209,6 +281,90 @@ export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
       if (value !== null) headers[name] = value;
     }
     return streamed(r, headers);
+  });
+
+  /** The caller and their form. `parseBody` holds the form in memory, so token, policy and size come first; a refusal still reads the body, unkept. */
+  async function multipart(c: Context<AppEnv>, use: DirectUse) {
+    try {
+      const caller = await directCaller(deps, c.req.header("authorization"));
+      await authorizeDirect(deps, caller, use);
+      await multipartLimit(c, async () => {});
+      const form = await c.req.parseBody({ all: true }).catch(() => {
+        throw invalidPayload("body");
+      });
+      return { caller, form };
+    } finally {
+      await drainBody(c);
+    }
+  }
+
+  /** For after Google's success: the file or draft exists, so a failed audit is logged, as a 500 would invite a duplicate. */
+  const auditCreated = (
+    caller: DirectCaller,
+    e: Parameters<typeof directAudit>[2],
+  ) =>
+    directAudit(deps, caller, e).catch((err: Error) =>
+      deps.log(
+        `direct: no audit row for ${e.action} ${e.targetId}: ${err.name}`,
+      ),
+    );
+
+  app.post("/v1/direct-uploads/google-workspace/drive-files", async (c) => {
+    const { caller, form } = await multipart(c, "create");
+    const { file, folderId, connectionId } = parseInput(form, uploadSchema);
+    const size = totalSize([file]);
+    const token = await googleAccess(deps, caller, { connectionId });
+    const created = await driveCreateMultipart(deps, token, {
+      ...(await readFile(file)),
+      folderId,
+    });
+    await auditCreated(caller, {
+      action: "direct.upload",
+      targetType: "drive_file",
+      targetId: created.id,
+      after: { size },
+    });
+    return c.json({
+      ok: true,
+      file: {
+        id: created.id,
+        name: created.name,
+        mimeType: created.mimeType,
+        webViewLink: created.webViewLink ?? null,
+      },
+    });
+  });
+
+  app.post("/v1/direct-uploads/google-workspace/gmail-drafts", async (c) => {
+    const { caller, form } = await multipart(c, "draft");
+    const { file, payload } = parseInput(form, draftFormSchema);
+    const { threadId, connectionId, ...message } = parsePayload(
+      payload,
+      draftSchema,
+      "payload",
+    );
+    const size = totalSize(file);
+    const token = await googleAccess(deps, caller, { connectionId });
+    const thread =
+      threadId === undefined
+        ? undefined
+        : await gmailThreadHeaders(deps, token, threadId);
+    const mime = buildDraftMime({
+      ...message,
+      ...(thread && {
+        inReplyTo: thread.messageId,
+        references: `${thread.references ?? ""} ${thread.messageId}`.trim(),
+      }),
+      files: await Promise.all(file.map(readFile)),
+    });
+    const draft = await gmailCreateDraft(deps, token, mime, threadId);
+    await auditCreated(caller, {
+      action: "direct.draft",
+      targetType: "gmail_draft",
+      targetId: draft.id,
+      after: { attachments: file.length, size },
+    });
+    return c.json({ ok: true, draft });
   });
 
   app.post(

@@ -28,6 +28,10 @@ export const COPY = {
     "This Drive file is in the trash. Restore it in Drive, then ask again. Nothing was moved or changed.",
   driveRefused:
     "Drive refused this for your account; the owner may restrict downloading or editing this file. Nothing was moved or changed.",
+  gmailRefused:
+    "Gmail refused this for your account; your Google administrator may restrict it. No draft was created.",
+  googleRefused:
+    "Google did not accept this request. Check the recipients, the folder or the file, then ask again. Nothing was moved or changed.",
   storageFull: "Your Google Drive storage is full. Nothing was uploaded.",
   threadNotFound:
     "Gmail has no conversation with that id in your mailbox. No draft was created.",

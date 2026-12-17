@@ -9,15 +9,12 @@ import {
   directTransferRoutes,
 } from "./direct-transfers.js";
 
-const GOOGLE =
-  "Direct Drive and Gmail transfers are not available in this organization. Use the organization's google-drive tools instead (download_file_content to read a file, create_file to create one) and the google-gmail create_draft tool for drafts. Large files cannot be moved into or out of the workspace here. Nothing was uploaded, created or changed, so this needs no retry.";
 const MICROSOFT =
   "Direct Microsoft 365 transfers are not available in this organization. Use the organization's MCP tools for Microsoft 365 if an administrator has connected them. Nothing was uploaded, created or changed, so this needs no retry.";
 const SLACK =
   "Direct Slack uploads are not available in this organization. Use the organization's MCP tools for Slack if an administrator has connected them. Nothing was uploaded, created or changed, so this needs no retry.";
 
 function copyFor(path: string): string {
-  if (path.includes("/google-workspace/")) return GOOGLE;
   if (path.includes("/microsoft-365/")) return MICROSOFT;
   return SLACK;
 }
@@ -26,7 +23,7 @@ const SESSIONS = "/v1/direct-uploads/microsoft-365/drive-upload-sessions";
 
 forEachServerEngine("direct transfers", (ctx) => {
   test("every_direct_path_refuses_with_409", async () => {
-    expect(DIRECT_TRANSFER_PATHS).toHaveLength(9);
+    expect(DIRECT_TRANSFER_PATHS).toHaveLength(7);
     for (const entry of DIRECT_TRANSFER_PATHS) {
       const [method = "", path = ""] = entry.split(" ");
       const r = await request(ctx.app, method, path.replaceAll(":id", "x"));
@@ -47,15 +44,21 @@ forEachServerEngine("direct transfers", (ctx) => {
     }
   });
 
-  test("google_upload_sessions_need_a_bearer", async () => {
-    const r = await request(
-      ctx.app,
-      "POST",
-      "/v1/direct-uploads/google-workspace/drive-upload-sessions",
-      { body: {} },
-    );
-    expect(r.status).toBe(401);
-    expect(await r.json()).toMatchObject({ error: "invalid_token" });
+  test("google_uploads_need_a_bearer", async () => {
+    for (const path of [
+      "drive-upload-sessions",
+      "drive-files",
+      "gmail-drafts",
+    ]) {
+      const r = await request(
+        ctx.app,
+        "POST",
+        `/v1/direct-uploads/google-workspace/${path}`,
+        { body: {} },
+      );
+      expect(r.status).toBe(401);
+      expect(await r.json()).toMatchObject({ error: "invalid_token" });
+    }
   });
 
   test("large_upload_session_is_409_not_404", async () => {
@@ -159,7 +162,7 @@ test("refusal_copy_is_safe_for_the_desktop", () => {
   expect(bad.map((b) => MISFILED.some((re) => re.test(b)))).toEqual(
     bad.map(() => true),
   );
-  for (const message of [GOOGLE, MICROSOFT, SLACK]) {
+  for (const message of [MICROSOFT, SLACK]) {
     expect(MISFILED.filter((re) => re.test(message))).toEqual([]);
   }
 });
