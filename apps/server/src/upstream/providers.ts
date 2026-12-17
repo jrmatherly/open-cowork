@@ -50,6 +50,7 @@ const GOOGLE_SCOPES = [
     "gmail.modify",
     "drive.readonly",
     "drive.file",
+    "drive",
     "documents",
     "spreadsheets",
     "calendar.calendarlist.readonly",

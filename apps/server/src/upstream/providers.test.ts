@@ -113,9 +113,8 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
       "google-docs",
       "google-sheets",
     ]);
-    expect(r.scopes).toContain(
-      "https://www.googleapis.com/auth/gmail.readonly",
-    );
+    for (const scope of ["gmail.readonly", "drive"])
+      expect(r.scopes).toContain(`https://www.googleapis.com/auth/${scope}`);
     expect(r.issuer).toBe("https://accounts.google.com");
   });
 

@@ -98,7 +98,29 @@ Users connect their own accounts, and vMCP uses those connections through the to
 
 Atlassian, Notion and Linear need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
-The desktop's built-in Drive, Gmail, Outlook and Slack transfer tools are not served. Each call is refused with a message that points the agent to the organization's own tools. A file larger than those tools accept cannot be moved into or out of the agent's workspace. In the desktop's newer engine, the member approves an upload or draft before the refusal shows.
+#### File transfers
+
+The desktop has built-in tools that move whole files. The server serves them for Google: pulling a Drive file into the workspace, pushing or uploading a local file to Drive, and creating a Gmail draft with attachments. Microsoft 365 and Slack transfers are still refused, with a message that points the agent to the organization's own tools.
+
+The server checks each request against the policy published on the **MCP Grants** page, as if the member had called the matching tool. It uses the member's own Google connection and records the transfer in the audit log (`direct.*`).
+
+| Transfer | Tool that decides |
+|---|---|
+| Pull a Drive file, or check its status | `download_file_content` on `google-drive` |
+| Upload a new file, or push a copy | `create_file` on `google-drive` |
+| Push over an existing file | `update_file` on `google-drive` |
+| Gmail draft with attachments | `create_draft` on `google-gmail` |
+
+- A push or a status check reads the file first, so it also needs `download_file_content`. A member who may create or update files but not download them cannot push.
+- A pull takes files up to 250 MiB. Google exports Docs, Sheets, Slides and Drawings up to 10 MB.
+- Uploads through the server, and Gmail attachments, take up to 4 MiB per request. The desktop sends a larger Drive upload straight to Google.
+- Each request to Google has 90 seconds. On a link slower than about 1 Mbit/s, one part of a pull (8 MiB) or a large export can run out of time.
+- Pushing over an existing Drive file needs full Drive access. Members who connected Google before the server asked for it must reconnect once; everything else works until then. If an admin has changed the Google scopes in the portal, add `https://www.googleapis.com/auth/drive` there first.
+- A web application firewall in front of the server must let multipart POST bodies up to 4.5 MiB through on `/v1/direct-uploads/google-workspace/drive-files` and `/v1/direct-uploads/google-workspace/gmail-drafts`.
+
+The desktop asks the member before it sends a file. The member can allow that one send. For files in the workspace folder, they can also allow the same tool and Google account for the chat, or always. "Always" lasts until the member removes it in Settings, and the desktop offers it only when the agent names the Google account. Once the desktop has read this setting, it refuses to send whenever it cannot read it again.
+
+#### Provider variables
 
 | Variable | Meaning |
 |---|---|
@@ -270,7 +292,7 @@ The org config, edited on the admin portal's Org config page, can carry an `ocw_
 | `onboardingPrompts` | 2 or 3 strings, each 1 to 500 characters. | The desktop's onboarding prompts, sent to desktops and workspaces. |
 | `onboardingPromptDescriptions` | 2 or 3 strings of at most 120 characters, one for each onboarding prompt. Needs `onboardingPrompts`. | A short description of each onboarding prompt, in the same order. |
 
-With MCP tools on, members who can use the Google provider also get a fixed instruction, after the organization's prompt, that steers Google work to the organization's tools.
+With MCP tools on, members who can use the Google provider also get a fixed instruction, after the organization's prompt, that points the agent to the organization's tools for Google content and to the built-in transfer tools for whole files.
 
 Any other key inside `ocw_desktop` is refused when the config is saved, and the org config's rules on strings apply to these fields too. For example:
 

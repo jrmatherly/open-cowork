@@ -22,9 +22,9 @@ const text = (raw: unknown, name: string): string | undefined => {
   return typeof v === "string" && v !== "" ? v : undefined;
 };
 
-/** Steers the desktop's agent away from its built-in Drive and Gmail transfers, which this server refuses. */
+/** Steers the desktop's agent: the org's Google tools for content, the built-in transfer tools (v2 names) for whole files. */
 export const GOOGLE_TOOLS_PROMPT =
-  "For Google Drive, Docs, Sheets, Calendar and Gmail, use the organization's google-drive, google-docs, google-sheets, google-calendar and google-gmail tools. In this organization, reading and creating Drive files through the google-drive tools, including passing file content in tool arguments, is the approved route. The built-in Drive transfer and upload tools (drive_pull_file, drive_push_file, openwork_drive_upload, openwork_gmail_draft, drive_upload_file, gmail_create_draft_with_attachments) are not available in this organization.";
+  "For Google Drive, Docs, Sheets, Calendar and Gmail, use the organization's google-drive, google-docs, google-sheets, google-calendar and google-gmail tools to find, read and edit content. To move a whole file between the workspace and Google Drive, or to attach workspace files to a Gmail draft, use the built-in transfer tools: drive_pull_file, drive_push_file, drive_file_status, openwork_drive_upload and openwork_gmail_draft. Pass connectionId google-workspace to the ones that take it, so the member can have an approval remembered. They move the bytes outside the conversation, so never put file content into tool arguments to move a file. The organization's tool policy applies to both routes.";
 
 // The client's batch size for /v1/resolved-plugins.
 const MAX_PLUGIN_IDS = 100;
@@ -115,15 +115,18 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       desktopSettingsOf(row?.config ?? null);
     const p = c.var.principal as Principal;
     // The desktop keys remembered upload choices by this scope and refuses an upload whenever it cannot read it fresh.
+    const ownAccount = {
+      enabled: true,
+      organizationId: p.orgId,
+      memberId: p.userId,
+    };
     const desktopOnly =
       p.via === "workspace"
         ? {}
         : {
-            browserUploadPermissions: {
-              enabled: true,
-              organizationId: p.orgId,
-              memberId: p.userId,
-            },
+            browserUploadPermissions: ownAccount,
+            // With no file_send rule every send asks, and the member can have the answer remembered.
+            fileSendPermissions: ownAccount,
             // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1542-1573, managed-desktop-policy.ts:302).
             opencodeV2Only: true,
             // The client has no admin exemption, so the role is resolved here.

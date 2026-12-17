@@ -53,6 +53,11 @@ const DESKTOP_ONLY = {
     organizationId: "org_cowork",
     memberId: U1,
   },
+  fileSendPermissions: {
+    enabled: true,
+    organizationId: "org_cowork",
+    memberId: U1,
+  },
   opencodeV2Only: true,
   allowCustomProviders: false,
   allowLocalModels: false,
@@ -311,6 +316,64 @@ forEachServerEngine(
         }),
       );
       expect(body).not.toHaveProperty("browserUploadPermissions");
+      expect(body).not.toHaveProperty("fileSendPermissions");
+    });
+
+    // The client refuses every send with 403 when these ids are not its session's (managed-desktop-policy.ts:862).
+    test("file_send_scope_matches_the_session_org", async () => {
+      withSkills();
+      const as = { host: PUBLIC, bearer: token };
+      const get = (path: string) => json(request(app, "GET", path, as));
+      const { fileSendPermissions } = await get("/v1/me/desktop-config");
+      const me = await get("/v1/me");
+      expect(fileSendPermissions).toEqual({
+        enabled: true,
+        organizationId: me.session.activeOrganizationId,
+        memberId: me.user.id,
+      });
+      const minted = await json(
+        request(app, "POST", "/v1/mcp/token", { ...as, body: {} }),
+      );
+      expect(fileSendPermissions.organizationId).toBe(minted.organizationId);
+    });
+
+    // Once a desktop has seen sends enabled, a body it cannot parse refuses every send with 503 (managed-desktop-policy.ts:851-856).
+    test("desktop_config_passes_the_client_schema", async () => {
+      const publishConfig = (cfg: object) =>
+        withTx(db, async (t) => {
+          const { version } = await saveDraft(t, deps.config.org.id, cfg, U1);
+          await publish(t, deps.config.org.id, version, U1);
+        });
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      const check = async () => {
+        for (const body of [
+          await desktopConfig(token),
+          await desktopConfig(ws.token, U1),
+        ]) {
+          expect(accepts.desktopConfigStrict(body)).toBe(true);
+          // No rule for a send, an upload or a private value: every send asks, with the remember options (D35).
+          expect(body).not.toHaveProperty("agentPermissions");
+        }
+      };
+      await check();
+      await publishConfig({ model: "ocw-llms/claude-haiku-5-5" });
+      expect(await desktopConfig(token)).toHaveProperty("defaultModel");
+      await check();
+      deps.config.desktop = {
+        brandAccent: "teal",
+        brandLogoFile: logoFile(Buffer.from("png")),
+      };
+      try {
+        expect(await desktopConfig(token)).toHaveProperty("brandLogoUrl");
+        await check();
+      } finally {
+        deps.config.desktop = undefined;
+        await publishConfig({});
+      }
     });
 
     test("desktop_config_turns_on_v2_only_for_desktops", async () => {
@@ -444,16 +507,6 @@ forEachServerEngine(
         expect(accepts.desktopConfigFields(bad), JSON.stringify(bad)).toBe(
           false,
         );
-    });
-
-    test("desktop-config never sends fileSendPermissions", async () => {
-      const body = await json(
-        request(app, "GET", "/v1/me/desktop-config", {
-          host: PUBLIC,
-          bearer: token,
-        }),
-      );
-      expect(body).not.toHaveProperty("fileSendPermissions");
     });
 
     test("desktop-config turns automations on only when they are configured", async () => {

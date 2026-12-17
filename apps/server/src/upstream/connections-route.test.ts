@@ -12,7 +12,11 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { providerRow } from "../testing/upstream.js";
-import { seedProviders } from "./providers.js";
+import {
+  loadProvider,
+  PROVIDER_CATALOGUE,
+  seedProviders,
+} from "./providers.js";
 import { saveConnection } from "./store.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
@@ -198,6 +202,58 @@ forEachServerEngine("v1 mcp connections", ({ db, config, app }) => {
       needsReconnect: false,
       credentialHealth: "ready",
     });
+  });
+
+  const DRIVE = "https://www.googleapis.com/auth/drive";
+  /** A Google connection from before the catalogue asked for full Drive. */
+  const googleBeforeFullDrive = async () => {
+    await enable("google");
+    await grant("google-drive");
+    const old = PROVIDER_CATALOGUE.google.scopes.filter((s) => s !== DRIVE);
+    await saveConnection(
+      {
+        db,
+        keyring: config.keyring,
+        providers: async () => providerRow("google"),
+        log: () => {},
+      },
+      U1,
+      "google",
+      {
+        accessToken: "a",
+        accessExpiresAt: null,
+        refreshToken: null,
+        refreshExpiresAt: null,
+        scopes: old,
+        account: { id: "acct", label: "Acme" },
+      },
+      old,
+    );
+    return old;
+  };
+  const googleItem = async () =>
+    (await list()).connections.find((c: { id: string }) => c.id === "google");
+
+  test("existing_google_connection_asks_to_reconnect", async () => {
+    await googleBeforeFullDrive();
+    expect(await googleItem()).toMatchObject({
+      needsReconnect: true,
+      connectedForMe: true,
+    });
+  });
+
+  // An admin's override replaces the default, so the new scope never arrives there by itself.
+  test("override_without_drive_shows_no_reconnect", async () => {
+    const old = await googleBeforeFullDrive();
+    await db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ scopes_override: old })
+      .where("id", "=", "google")
+      .execute();
+    expect(await googleItem()).toMatchObject({ needsReconnect: false });
+    expect((await loadProvider(db, config, "google")).scopes).not.toContain(
+      DRIVE,
+    );
   });
 
   test("connect_start_needs_auth_returns_one_time_ticket_url", async () => {
