@@ -1,41 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import {
-  testAutomationsConfig,
-  testCpaConfig,
-  testWorkspacesConfig,
-} from "@open-cowork/core/testing";
 import type { Hono } from "hono";
 import { beforeAll, expect, test } from "vitest";
-import { AgentService } from "../agents/service.js";
-import { TurnRunner } from "../agents/turns.js";
-import { AutomationService } from "../automations/service.js";
 import type { AppEnv } from "../deps.js";
-import { recordLogin } from "../identity/login.js";
-import { listOfferedModels } from "../models/offered.js";
-import { RemoteSessions } from "../remote-sessions/service.js";
-import { fakePolicyCluster } from "../testing/e2e-server.js";
-import { fakeEngine } from "../testing/fake-engine.js";
-import { fakeWorkspaces } from "../testing/fake-workspaces.js";
-import {
-  ADMIN,
-  createDesktopSessionRow,
-  PUBLIC,
-  U1,
-  U2,
-} from "../testing/identity.js";
-import {
-  FakeAutomationCluster,
-  forEachServerEngine,
-  makeTestDeps,
-  request,
-} from "../testing/kit.js";
-import { runLogin } from "../testing/mock-idp.js";
-import { withModels } from "../testing/models.js";
-import { fakeKube } from "../testing/workspaces.js";
-import { seedProviders } from "../upstream/providers.js";
-import { createWorkspaceService } from "../workspaces/service.js";
-import { createApp } from "./app.js";
+import { fullFeatureApp } from "../testing/full-app.js";
+import { ADMIN, PUBLIC, U1, U2 } from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
 import { DIRECT_TRANSFER_PATHS } from "./routes/direct-transfers.js";
 
 // /v1 routes that answer without a session by design. Every other /v1 route must answer 401.
@@ -103,7 +73,8 @@ async function fieldsOf(r: Response): Promise<string[]> {
 
 forEachServerEngine(
   "every registered route",
-  ({ deps: kitDeps, idp, db, clock }) => {
+  (ctx) => {
+    const { clock } = ctx;
     let app: Hono<AppEnv>;
     let routes: Route[];
     let adminCookie: string;
@@ -111,89 +82,12 @@ forEachServerEngine(
     let publicCookie: string;
     let bearer: string;
     beforeAll(async () => {
-      // Every optional feature on, over fakes, so no route answers 503 before it reads its input.
-      const config = {
-        ...kitDeps.config,
-        mcp: {
-          introspection: {
-            clientId: "vmcp-tools",
-            clientSecret: "intro-secret",
-          },
-          namespace: "mcp",
-          policyName: "mcp-policy",
-          vmcpName: "tools",
-          internalPort: 8081,
-        },
-        cpa: testCpaConfig,
-        workspaces: testWorkspacesConfig,
-        automations: testAutomationsConfig,
-      };
-      const { deps, cpa, billing, models } = withModels(
-        makeTestDeps(
-          { db, config },
-          { now: clock.now, policyCluster: fakePolicyCluster() },
-          { onLogin: (c) => recordLogin(deps, c) },
-        ),
-      );
-      billing.prices = cpa.models.map((model_id) => ({
-        model_id,
-        input_per_1m: 1,
-        output_per_1m: 2,
-        source: "reference",
-        in_models: true,
-      }));
-      deps.workspaces = createWorkspaceService(deps, fakeKube(), {
-        admit: async () => "ok",
-        withAdmissionLock: (fn) => fn(),
-        pollMs: 10,
-      });
-      const cluster = new FakeAutomationCluster();
-      deps.automations = {
-        cluster,
-        service: new AutomationService({
-          db,
-          config,
-          cluster,
-          keys: models.keys,
-          offered: () => listOfferedModels(deps),
-          now: clock.now,
-          log: () => {},
-        }),
-      };
-      // Without it the sweep stops at agentsOn's 503 and never reaches an agent handler.
-      const agentDeps = {
-        db,
-        config,
-        now: clock.now,
-        log: () => {},
-        automations: deps.automations,
-      };
-      deps.agents = {
-        service: new AgentService(agentDeps),
-        turns: new TurnRunner({
-          ...agentDeps,
-          keys: models.keys,
-          offered: () => listOfferedModels(deps),
-        }),
-      };
-      // Without it the sweep stops at remoteSessionsOn's 503.
-      deps.remoteSessions = new RemoteSessions({
-        ...deps,
-        fetch: fakeEngine().fetch,
-        workspaces: fakeWorkspaces(),
-      });
-      await seedProviders(db, config);
-      app = createApp(deps);
+      const full = await fullFeatureApp(ctx);
+      ({ app, bearer } = full);
       routes = routesOf(app);
-      const login = async (host: string, sub: string) => {
-        const { cookie } = await runLogin(app, idp, { host, sub });
-        if (cookie === null) throw new Error(`${sub} did not sign in`);
-        return cookie;
-      };
-      adminCookie = await login(ADMIN, U1);
-      memberCookie = await login(ADMIN, U2);
-      publicCookie = await login(PUBLIC, U1);
-      bearer = await createDesktopSessionRow(db, U1);
+      adminCookie = await full.login(ADMIN, U1);
+      memberCookie = await full.login(ADMIN, U2);
+      publicCookie = await full.login(PUBLIC, U1);
     });
 
     test("every admin route is 401 without a session and 403 for a member", async () => {

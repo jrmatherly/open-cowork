@@ -82,6 +82,12 @@ const ACTIONS = {
   ]),
 };
 
+/** An action this server lacks is unrouted, so the log and the path inventory show it as a gap. */
+const knownAction: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!Object.hasOwn(ACTIONS, c.req.param("action") ?? "")) return c.notFound();
+  await next();
+};
+
 const POLL_MS = 1_000;
 const realSleep = (ms: number) =>
   new Promise<void>((r) => setTimeout(r, ms).unref());
@@ -95,6 +101,7 @@ export function remoteSessionRoutes(
   const sleep = opts.sleep ?? realSleep;
   // Per route, not on a prefix, so only served paths count as served.
   const guard = [requireDesktop(deps), remoteSessionsOn(deps)] as const;
+  const actionGuard = [guard[0], knownAction, guard[1]] as const;
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const svc = (): RemoteSessions => deps.remoteSessions!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
@@ -143,8 +150,9 @@ export function remoteSessionRoutes(
     });
   });
 
-  app.post("/v1/remote-sessions/:action", ...guard, async (c) => {
-    const action = c.req.param("action");
+  app.post("/v1/remote-sessions/:action", ...actionGuard, async (c) => {
+    // knownAction has checked it.
+    const action = c.req.param("action") as keyof typeof ACTIONS;
     const userId = caller(c);
     const owned = async (sessionId: string) => {
       const r = await svc().owned(userId, sessionId);
@@ -173,7 +181,7 @@ export function remoteSessionRoutes(
         return c.json(await svc().answer(await owned(sessionId), answer));
       }
       default:
-        throw new HttpError(404, "not_found");
+        throw new Error(action satisfies never);
     }
   });
 

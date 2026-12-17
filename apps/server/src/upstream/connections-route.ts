@@ -135,7 +135,7 @@ export function connectionsRoute(deps: ServerDeps): Hono<AppEnv> {
 
   app.get("/v1/mcp-connections/presets", user, (c) => c.json({ presets: [] }));
 
-  // The desktop shows the body's message, so "Add connector" says where to go instead of a bare 404.
+  // The desktop shows the create call's message, so "Add connector" says where to go instead of a bare 404. It shows its own text when discover fails, then lets the member go on to create.
   app.on(
     "POST",
     ["/v1/mcp-connections", "/v1/mcp-connections/discover"],

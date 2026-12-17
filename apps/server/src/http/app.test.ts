@@ -8,6 +8,7 @@ import { APIError } from "better-auth/api";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { migrateAll } from "../migrate-all.js";
+import { PUBLIC } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { createApp } from "./app.js";
 import { HttpError, readBody } from "./errors.js";
@@ -222,6 +223,25 @@ forEachServerEngine("app", (ctx) => {
     await request(app, "GET", "/healthz?token=secret");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^GET \/healthz 200 \d+ms$/);
+  });
+
+  test("an unrouted 404 is logged with its path and marked", async () => {
+    const lines: string[] = [];
+    const app = createApp(makeTestDeps(ctx, { log: (l) => lines.push(l) }));
+    await request(app, "GET", "/v1/nope?token=abc");
+    expect(lines).toEqual([
+      expect.stringMatching(/^GET \/v1\/nope 404 \d+ms unrouted$/),
+    ]);
+    expect(lines.join()).not.toContain("abc");
+  });
+
+  test("a route's own 404 is logged unmarked", async () => {
+    const lines: string[] = [];
+    const app = createApp(makeTestDeps(ctx, { log: (l) => lines.push(l) }));
+    await request(app, "GET", "/v1/brand/logo", { host: PUBLIC });
+    expect(lines).toEqual([
+      expect.stringMatching(/^GET \/v1\/brand\/logo 404 \d+ms$/),
+    ]);
   });
 
   test("/admin/ without a web build is 404 JSON", async () => {

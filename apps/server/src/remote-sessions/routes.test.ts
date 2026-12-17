@@ -54,7 +54,10 @@ forEachServerEngine(
           },
         }),
       );
-      app.notFound((c) => c.json({ error: "not_found" }, 404));
+      // Only an unrouted request reaches this handler; a route's own 404 does not.
+      app.notFound((c) =>
+        c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
+      );
       app.onError((e, c) => {
         const [status, body] = toErrorBody(e);
         return c.json(body, status);
@@ -428,6 +431,15 @@ forEachServerEngine(
       }
     });
 
+    test("an unknown action is unrouted after the session check", async () => {
+      const path = act("registered");
+      const out = await call(path, {});
+      expect(out.status).toBe(404);
+      expect(out.headers.get("x-unrouted")).toBe("1");
+      const none = await request(app, "POST", path, { host: PUBLIC, body: {} });
+      expect(none.status).toBe(401);
+    });
+
     test("a_browser_cookie_is_refused", async () => {
       const r = await open();
       for (const path of [STATUS, act("read")]) {
@@ -449,6 +461,9 @@ forEachServerEngine(
           error: "remote_sessions_not_configured",
         });
       }
+      const unknown = await call(act("registered"), {});
+      expect(unknown.status).toBe(404);
+      expect(unknown.headers.get("x-unrouted")).toBe("1");
     });
 
     test("hostile_bodies_are_400", async () => {

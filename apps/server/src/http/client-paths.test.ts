@@ -1,25 +1,48 @@
 import { clientCalls as readClientCalls } from "@open-cowork/contract";
-import { expect, test } from "vitest";
+import type { Hono } from "hono";
+import { beforeAll, expect, test } from "vitest";
+import type { AppEnv } from "../deps.js";
+import { fullFeatureApp } from "../testing/full-app.js";
+import { PUBLIC, U1 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { createApp } from "./app.js";
 
 const clientCalls = readClientCalls();
 
-// The client handles a 404 from these, at v0.18.81 (MIT client source).
+// The client handles the 404 or refusal from these, at v0.18.81 (MIT client source).
 const TOLERATED = new Set([
   "GET /v1/automation-runners/presence", // lib/den.ts:3587 -> null
-  "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
+  "POST /v1/automations", // lib/den.ts:3626, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:235 shows our message
+  "PUT /v1/automations/:p/sharing", // lib/den.ts:3681, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "POST /v1/cloud/instance/retry", // lib/den.ts:3384, falls back to GET /v1/cloud/instance (unserved)
+  "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
   "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3122, unobserved: returns the status only
+  "GET /v1/direct-downloads/google-workspace/drive-files/:p", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
+  "GET /v1/direct-downloads/google-workspace/drive-files/:p/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
+  "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
+  "GET /v1/direct-downloads/microsoft-365/drive-files/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
+  "POST /v1/direct-uploads/google-workspace/drive-files", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
+  "POST /v1/direct-uploads/google-workspace/drive-upload-sessions", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:384 and drive-files.ts:401-406 throw our message as the tool's error
+  "POST /v1/direct-uploads/google-workspace/gmail-drafts", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
+  "POST /v1/direct-uploads/microsoft-365/drive-upload-sessions", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
+  "PUT /v1/direct-uploads/microsoft-365/drive-upload-sessions/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:815-820 throws our message as the tool's error
+  "POST /v1/direct-uploads/microsoft-365/mail-drafts", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
+  "POST /v1/direct-uploads/slack/files", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message as the tool's error
   "GET /v1/inference-providers/inventory/events", // opencode-plugin inventory-events.ts:225-226: a 404 not "organization_not_found" ends the stream; plugin.ts:491 still polls
+  "POST /v1/mcp-connections", // lib/den.ts:4388, deliberate 404 feature_disabled; the client shows our message
   "GET /v1/mcp-connections/access-requests", // lib/den.ts:4350 -> null
+  "POST /v1/mcp-connections/discover", // lib/den.ts:4374, deliberate 404 feature_disabled; add-library-item-page.tsx:387-388,478 shows the client's own "couldn't check this server"
   "GET /v1/me/activation", // lib/den.ts:3205 -> null
   "POST /v1/me/activation/events", // lib/den.ts:3214 -> null
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:570,472 allowUnavailableResource
   "GET /v1/org/inventory-revision", // lib/den.ts:4530 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3955 -> null
+  "POST /v1/plugins", // lib/den.ts:4597, deliberate 404 feature_disabled; the client shows our message
+  "POST /v1/remote-devices", // lib/den.ts:3245, deliberate 404 feature_disabled; the client shows our message
+  "PUT /v1/remote-devices/this-computer", // lib/den.ts:3269, deliberate 404 feature_disabled; device-report.ts:106,175 stops reporting
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync
   "POST /v1/session-runners/token", // automation-runner-bridge.tsx:102-105: a 404 disconnects the runner
+  "POST /v1/shared-automations/:p/copy", // lib/den.ts:3693, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
 ]);
 
 // Known gaps: Den features this server does not offer. How the desktop takes each 404 is not
@@ -138,6 +161,7 @@ const UNSERVED = new Set([
   "POST /v1/remote-session-requests/:p/complete",
   "GET /v1/remote-session-requests/pending",
   "GET /v1/remote-sessions/bound",
+  "POST /v1/remote-sessions/registered", // lib/den.ts:4080; needs org feature "computers", off
   "GET /v1/remote-sessions/stream",
   "GET /v1/remote-sessions/tail/:p",
   "PUT /v1/session-runners/sessions",
@@ -148,94 +172,144 @@ const UNSERVED = new Set([
   "GET /v1/workflows/:p",
 ]);
 
-forEachServerEngine("client paths", (ctx) => {
-  test("every path the desktop calls is served, tolerated or a known gap", async () => {
-    const app = createApp(ctx.deps);
-    // Only an unrouted request reaches this handler; a route's own 404 does not.
-    app.notFound((c) =>
-      c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
-    );
-    const served = new Set<string>();
-    for (const call of clientCalls) {
-      const [method = "", path = ""] = call.split(" ");
-      const r = await request(app, method, path.replaceAll(":p", "x"));
-      // Better Auth answers every /api/auth/* path, with a 404 for one it lacks.
-      const unrouted =
-        r.headers.get("x-unrouted") === "1" ||
-        (path.startsWith("/api/auth/") && r.status === 404);
-      if (!unrouted) served.add(call);
-    }
-    const listed = [...TOLERATED, ...UNSERVED];
-    expect({
-      unanswered: [...clientCalls].filter(
-        (c) => !served.has(c) && !TOLERATED.has(c) && !UNSERVED.has(c),
-      ),
-      nowServed: listed.filter((c) => served.has(c)),
-      noLongerCalled: listed.filter((c) => !clientCalls.has(c)),
-    }).toEqual({ unanswered: [], nowServed: [], noLongerCalled: [] });
-  });
+// A route's own refusal, whatever its status: the call reached us and the feature is not there.
+const REFUSALS = new Set([
+  "feature_disabled",
+  "direct_transfer_unsupported",
+  "automation_desktop_disabled",
+]);
 
-  test("the runner-only run paths stay unserved", async () => {
-    const app = createApp(ctx.deps);
-    app.notFound((c) =>
-      c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
-    );
-    for (const op of ["claim", "complete", "events", "heartbeat"]) {
-      expect(UNSERVED.has(`POST /v1/automation-runs/:p/${op}`)).toBe(true);
-      const r = await request(app, "POST", `/v1/automation-runs/x/${op}`);
-      expect(r.headers.get("x-unrouted")).toBe("1");
-    }
-  });
+// The client sends only read, send, stop and answer here (lib/den.ts:4100); any other action is unrouted.
+const REMOTE_SESSION_ACTION = "POST /v1/remote-sessions/:p";
 
-  test("the 18 agent paths are served and the rest stay known gaps", () => {
-    // The 18th is GET /v1/org with personalAgents (routes/org.test.ts).
-    const served = [
-      "GET /v1/personal-agents",
-      "POST /v1/personal-agents",
-      "PATCH /v1/personal-agents/:p",
-      "DELETE /v1/personal-agents/:p",
-      "PUT /v1/personal-agents/:p/chat",
-      "GET /v1/personal-agents/:p/tools",
-      "GET /v1/personal-agents/:p/memory",
-      "GET /v1/personal-agents/:p/standing-chat",
-      "POST /v1/personal-agents/:p/standing-chat",
-      "POST /v1/personal-agents/:p/standing-chat/stop",
-      "POST /v1/personal-agents/:p/routines",
-      "PATCH /v1/personal-agents/:p/routines/:p",
-      "POST /v1/personal-agents/:p/run",
-      "GET /v1/personal-agents/:p/runs",
-      "GET /v1/personal-agents/:p/runs/:p",
-      "GET /v1/personal-agents/:p/requests",
-      "POST /v1/personal-agents/:p/requests/:p/decision",
-    ];
-    const gaps = [
-      "GET /v1/personal-agents/:p/chat",
-      "POST /v1/personal-agents/:p/duplicate",
-      "PUT /v1/personal-agents/:p/memory",
-      "POST /v1/personal-agents/:p/memory/notes",
-      "POST /v1/personal-agents/:p/requests",
-      "GET /v1/personal-agents/:p/routines",
-      "PUT /v1/personal-agents/:p/shared-logins/:p",
-      "GET /v1/personal-agents/:p/shares",
-      "DELETE /v1/personal-agents/:p/shares/:p",
-      "PUT /v1/personal-agents/:p/shares/:p",
-      "PUT /v1/personal-agents/:p/skills/:p",
-      "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
-      "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
-      "POST /v1/personal-agents/:p/standing-chat/desktop/action",
-      "POST /v1/personal-agents/:p/standing-chat/desktop/viewer",
-      "GET /v1/personal-agents/:p/standing-chat/files/:p",
-      "GET /v1/personal-agents/:p/standing-chat/files/:p/preview/:p",
-      "POST /v1/personal-agents/:p/standing-chat/images",
-      "GET /v1/sessions",
-      "GET /v1/tool-approvals",
-    ];
-    expect(served.filter((c) => !clientCalls.has(c))).toEqual([]);
-    expect(served.filter((c) => UNSERVED.has(c) || TOLERATED.has(c))).toEqual(
-      [],
-    );
-    expect(gaps.filter((c) => !UNSERVED.has(c) && !TOLERATED.has(c))).toEqual(
-      [],
-    );
-  });
-});
+/** Each client call, signed in as `bearer`: `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
+async function sweep(app: Hono<AppEnv>, bearer: string) {
+  // Only an unrouted request reaches this handler; a route's own 404 does not.
+  app.notFound((c) =>
+    c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
+  );
+  const served = new Set<string>();
+  const failed: string[] = [];
+  for (const call of clientCalls) {
+    const [method = "", path = ""] = call.split(" ");
+    const id = call === REMOTE_SESSION_ACTION ? "read" : "x";
+    const r = await request(app, method, path.replaceAll(":p", id), {
+      host: PUBLIC,
+      ...(path.startsWith("/v1/") && { bearer }),
+    });
+    // Better Auth answers every /api/auth/* path, with a 404 for one it lacks.
+    const unrouted =
+      r.headers.get("x-unrouted") === "1" ||
+      (path.startsWith("/api/auth/") && r.status === 404);
+    if ([401, 403, 429].includes(r.status) || r.status >= 500) {
+      failed.push(`${call} ${r.status}`);
+    }
+    const body = (await r.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    if (!unrouted && !REFUSALS.has(body?.error ?? "")) served.add(call);
+  }
+  return { served, failed };
+}
+
+forEachServerEngine(
+  "client paths",
+  (ctx) => {
+    let served: Set<string>;
+    let failed: string[];
+    beforeAll(async () => {
+      const { app, bearer } = await fullFeatureApp(ctx);
+      ({ served, failed } = await sweep(app, bearer));
+    });
+
+    test("no swept call is refused for its session or rate, or fails", () => {
+      expect(failed).toEqual([]);
+    });
+
+    test("every path the desktop calls is served, tolerated or a known gap", () => {
+      const listed = [...TOLERATED, ...UNSERVED];
+      expect({
+        unanswered: [...clientCalls].filter(
+          (c) => !served.has(c) && !TOLERATED.has(c) && !UNSERVED.has(c),
+        ),
+        nowServed: listed.filter((c) => served.has(c)),
+        noLongerCalled: listed.filter((c) => !clientCalls.has(c)),
+      }).toEqual({ unanswered: [], nowServed: [], noLongerCalled: [] });
+    });
+
+    test("registered_is_unserved", () => {
+      const call = "POST /v1/remote-sessions/registered";
+      expect({ listed: UNSERVED.has(call), served: served.has(call) }).toEqual({
+        listed: true,
+        served: false,
+      });
+    });
+
+    test("the runner-only run paths stay unserved", async () => {
+      const app = createApp(ctx.deps);
+      app.notFound((c) =>
+        c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
+      );
+      for (const op of ["claim", "complete", "events", "heartbeat"]) {
+        expect(UNSERVED.has(`POST /v1/automation-runs/:p/${op}`)).toBe(true);
+        const r = await request(app, "POST", `/v1/automation-runs/x/${op}`);
+        expect(r.headers.get("x-unrouted")).toBe("1");
+      }
+    });
+
+    test("the 18 agent paths are served and the rest stay known gaps", () => {
+      // The 18th is GET /v1/org with personalAgents (routes/org.test.ts).
+      const served = [
+        "GET /v1/personal-agents",
+        "POST /v1/personal-agents",
+        "PATCH /v1/personal-agents/:p",
+        "DELETE /v1/personal-agents/:p",
+        "PUT /v1/personal-agents/:p/chat",
+        "GET /v1/personal-agents/:p/tools",
+        "GET /v1/personal-agents/:p/memory",
+        "GET /v1/personal-agents/:p/standing-chat",
+        "POST /v1/personal-agents/:p/standing-chat",
+        "POST /v1/personal-agents/:p/standing-chat/stop",
+        "POST /v1/personal-agents/:p/routines",
+        "PATCH /v1/personal-agents/:p/routines/:p",
+        "POST /v1/personal-agents/:p/run",
+        "GET /v1/personal-agents/:p/runs",
+        "GET /v1/personal-agents/:p/runs/:p",
+        "GET /v1/personal-agents/:p/requests",
+        "POST /v1/personal-agents/:p/requests/:p/decision",
+      ];
+      const gaps = [
+        "GET /v1/personal-agents/:p/chat",
+        "POST /v1/personal-agents/:p/duplicate",
+        "PUT /v1/personal-agents/:p/memory",
+        "POST /v1/personal-agents/:p/memory/notes",
+        "POST /v1/personal-agents/:p/requests",
+        "GET /v1/personal-agents/:p/routines",
+        "PUT /v1/personal-agents/:p/shared-logins/:p",
+        "GET /v1/personal-agents/:p/shares",
+        "DELETE /v1/personal-agents/:p/shares/:p",
+        "PUT /v1/personal-agents/:p/shares/:p",
+        "PUT /v1/personal-agents/:p/skills/:p",
+        "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
+        "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
+        "POST /v1/personal-agents/:p/standing-chat/desktop/action",
+        "POST /v1/personal-agents/:p/standing-chat/desktop/viewer",
+        "GET /v1/personal-agents/:p/standing-chat/files/:p",
+        "GET /v1/personal-agents/:p/standing-chat/files/:p/preview/:p",
+        "POST /v1/personal-agents/:p/standing-chat/images",
+        "GET /v1/sessions",
+        "GET /v1/tool-approvals",
+      ];
+      expect(served.filter((c) => !clientCalls.has(c))).toEqual([]);
+      expect(served.filter((c) => UNSERVED.has(c) || TOLERATED.has(c))).toEqual(
+        [],
+      );
+      expect(gaps.filter((c) => !UNSERVED.has(c) && !TOLERATED.has(c))).toEqual(
+        [],
+      );
+    });
+  },
+  {
+    idp: [{ sub: U1, email: "a@x.test", name: "A", groups: ["cowork_users"] }],
+  },
+);

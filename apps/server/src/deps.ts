@@ -65,5 +65,6 @@ export type ServerDeps = {
 export type AppEnv = {
   // wsOwner: the user whose ws- host this request reached, set only by that host's dispatch.
   Bindings: { wsOwner?: string };
-  Variables: { principal?: Principal };
+  // new code: `unrouted` is set when no route answered, so the log line can say so.
+  Variables: { principal?: Principal; unrouted?: true };
 };

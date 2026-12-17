@@ -92,14 +92,16 @@ export function createApp(
     }
   });
 
-  // Method, path, status and duration: never a body, a query string or a header.
+  // Method, path, status, duration and whether no route answered: never a body, a query string or a header.
   app.use(async (c, next) => {
     // A ws- host's re-dispatched call was logged once already, under its outer path.
     if (c.env?.wsOwner !== undefined) return next();
     const start = performance.now();
     await next();
     const ms = Math.round(performance.now() - start);
-    deps.log(`${c.req.method} ${c.req.path} ${c.res.status} ${ms}ms`);
+    // new code: marks a 404 that no route answered.
+    const mark = c.get("unrouted") ? " unrouted" : "";
+    deps.log(`${c.req.method} ${c.req.path} ${c.res.status} ${ms}ms${mark}`);
   });
 
   app.use(async (c, next) => {
@@ -244,7 +246,11 @@ export function createApp(
     );
   }
 
-  app.notFound((c) => c.json({ error: "not_found" }, 404));
+  app.notFound((c) => {
+    // new code: the request log reads it.
+    c.set("unrouted", true);
+    return c.json({ error: "not_found" }, 404);
+  });
   app.onError((e, c) => {
     const [status, body] = toErrorBody(e);
     // The name only: a message can carry database text or a value.
