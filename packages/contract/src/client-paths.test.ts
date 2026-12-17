@@ -41,6 +41,29 @@ test("a listed helper's method or an override wins", () => {
   ).toEqual([["POST", "/v1/telemetry/ingest", `${telemetry}:1`]]);
 });
 
+test("the four method fixes read as POST", () => {
+  const freeAuto = "packages/free-auto/src/protocol.ts";
+  expect(
+    pathsIn(
+      freeAuto,
+      'export const MEMBER_FREE_CREDENTIAL_PATH = "/v1/inference/free/credential";',
+    ),
+  ).toEqual([["POST", "/v1/inference/free/credential", `${freeAuto}:1`]]);
+  const fills = "packages/types/src/den/private-value-fills.ts";
+  for (const path of [
+    "/v1/me/private-value-fills",
+    "/v1/me/private-value-events",
+  ])
+    expect(pathsIn(fills, `export const PATH = "${path}";`)).toEqual([
+      ["POST", path, `${fills}:1`],
+    ]);
+  const release =
+    "apps/server/src/opencode-plugins/cloud-coding-turn-release.ts";
+  expect(
+    pathsIn(release, 'const PATH = "/v1/cloud-coding/gateway/release";'),
+  ).toEqual([["POST", "/v1/cloud-coding/gateway/release", `${release}:1`]]);
+});
+
 const script = fileURLToPath(
   new URL("../scripts/client-paths.mjs", import.meta.url),
 );

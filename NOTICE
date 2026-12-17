@@ -140,6 +140,18 @@ packages/contract/src/openwork-client/automations.ts | packages/types/src/automa
 packages/contract/src/openwork-client/personal-agents.ts | packages/types/src/den/personal-agents.ts | verbatim function bodies
 
 ================================================================================
+OpenWork MIT client (different-ai/openwork), tag v0.18.81, commit 83b3dcb63fc11078c889e70a7db321b344fa58ff
+Copyright (c) 2026 Different AI. MIT License.
+Only apps/app, apps/desktop, apps/server and packages/* are used; never ee/.
+================================================================================
+
+destination | source | mode
+packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
+packages/contract/src/openwork-client/mcp-registration.ts | packages/types/src/den/mcp-registration.ts | verbatim function bodies
+packages/contract/src/openwork-client/automations.ts | packages/types/src/automations.ts | verbatim function bodies
+packages/contract/src/openwork-client/gateway-member-usage.ts | packages/types/src/den/gateway-member-usage.ts | verbatim function bodies
+
+================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this
 repository. The image installs openwork-server and OpenCode unmodified; their
 notices are in images/workspace/THIRD_PARTY_NOTICES, which the image ships at

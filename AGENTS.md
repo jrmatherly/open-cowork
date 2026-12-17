@@ -21,7 +21,7 @@ Infrastructure lives in a separate GitOps repo, `home-cluster`. It is deployed b
 
 Each rule names what enforces it. A rule that is only written down is a candidate for enforcement. `guard.sh` and `settings.json` bind Claude Code sessions only; other agents have no such hook and keep those rules by hand.
 
-1. **Clean room.** Never open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or clone of it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`) at tag `v0.18.79` (the desktop release in use; earlier copies were taken at `cd51d80`, identical there), its public docs, and the copied parsers in `packages/contract`. If you have seen `ee/` code, say so and don't write the matching server code. *Enforced by: `.claude/hooks/guard.sh`, plus the repo-rules test against `ee/` references in code.*
+1. **Clean room.** Never open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or clone of it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`) at tag `v0.18.81` (the desktop release in use; earlier copies were taken at `cd51d80` and `v0.18.79`, identical there), its public docs, and the copied parsers in `packages/contract`. If you have seen `ee/` code, say so and don't write the matching server code. *Enforced by: `.claude/hooks/guard.sh`, plus the repo-rules test against `ee/` references in code.*
 2. **No licence workarounds.** We don't run, patch or copy OpenWork EE/Den code, and we never bypass licence, plan or enterprise-activation checks. Completing the MIT client's documented activation opt-in is not a bypass: the bootstrap file sets `requireActivation: true` and the member confirms the client's own activation against our server. We never write the activation record ourselves. We build the org side of the MIT client's contract (spec D25).
 3. **AI-OS-MultiUser is read-only.** We copy MIT files from it with a header and a `NOTICE` row; we never edit it or run its scripts. *Enforced by: the `settings.json` deny rule, `guard.sh`, and the repo-rules NOTICE test.*
 4. **Secrets.** Agents never run `op read`, `op inject`, `op run`, `op item get` or `op document get`. Never print a token, key or secret value. Steps marked **Jason runs** belong to the owner. *Enforced by: `settings.json` deny rules and `guard.sh`.*
@@ -71,7 +71,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 - `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`.
 - PostgreSQL tests: `TEST_PG_URL=postgres://… pnpm test`.
-- Contract drift against the MIT client: `OPENWORK_SRC=<openwork export at v0.18.79> pnpm --filter @open-cowork/contract test drift`.
+- Contract drift against the MIT client: `OPENWORK_SRC=<openwork export at v0.18.81> pnpm --filter @open-cowork/contract test drift`.
 - Image: `docker build --platform linux/amd64 -f deploy/Dockerfile -t open-cowork:dev . && deploy/image-check.sh open-cowork:dev`.
 - Guard self-test: `.claude/hooks/guard.test.sh`.
 - Admin portal end-to-end: `pnpm -C apps/web e2e` (Playwright).

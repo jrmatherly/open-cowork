@@ -1,11 +1,16 @@
 // Copied from different-ai/openwork apps/app/src/app/lib/den.ts @ cd51d80 (verbatim function bodies).
 // Copied from different-ai/openwork apps/app/src/react-app/domains/connections/connection-sign-in-problem.ts @ cd51d80 (verbatim function bodies).
 // Copied from different-ai/openwork packages/types/src/den/connection-state.ts @ cd51d80 (verbatim function bodies).
+// Re-copied at v0.18.81: DenExternalMcpPreset; the connection, preset and connect-start parsers.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Local stubs for the sources' imports: isRecord (den.ts's own, from ./den-parsers) and
 // ConnectionRepairFacts (declared in connection-state.ts above the copied function).
 import { isRecord } from "./den-parsers.js";
+import {
+  type McpRegistrationStatus,
+  mcpRegistrationStatusSchema,
+} from "./mcp-registration.js";
 
 // new code: local stub for the type connection-state.ts declares above the copied function.
 type ConnectionRepairFacts = {
@@ -46,6 +51,7 @@ export type DenExternalMcpConnection = {
 };
 
 export type DenExternalMcpPreset = {
+  registrationStatus?: McpRegistrationStatus;
   presetId: string;
   displayName: string;
   description: string;
@@ -150,7 +156,9 @@ function parseDenExternalMcpPreset(value: unknown): DenExternalMcpPreset | null 
     return null;
   }
 
+  const registration = mcpRegistrationStatusSchema.safeParse(value.registrationStatus);
   return {
+    ...(registration.success ? { registrationStatus: registration.data } : {}),
     presetId: value.presetId,
     displayName: value.displayName,
     description: value.description,

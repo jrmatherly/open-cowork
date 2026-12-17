@@ -16,7 +16,7 @@ set -euo pipefail
 OPENWORK_TEAM=F5DJWB4CCV
 OPENWORK_RELEASES=https://github.com/different-ai/openwork/releases
 # The release this server is tested with, used when the server's /v1/app-version is missing or not N.N.N. The server may name another version.
-OPENWORK_VERSION=0.18.79
+OPENWORK_VERSION=0.18.81
 # An https origin and nothing else: no path, quote or control byte reaches the JSON or the terminal.
 ORIGIN_RE='^https://[A-Za-z0-9.-]+(:[0-9]+)?$'
 

@@ -6,16 +6,16 @@ paths:
 # Client contract (`@open-cowork/contract`)
 
 - This package is the only allowed source for "what the stock OpenWork desktop app accepts".
-  - Function bodies are copied **verbatim** from the MIT client at the pinned tag `v0.18.79` (earlier copies at `cd51d80`, identical there), with only local stubs for imports. List each stub in a comment.
+  - Function bodies are copied **verbatim** from the MIT client at the pinned tag `v0.18.81` (earlier copies were taken at `cd51d80` and `v0.18.79`, identical there), with only local stubs for imports. List each stub in a comment.
   - Never rewrite a copied body to make a test pass. Fix the server response instead.
 - **`accepts.*`** functions take one body, with two exceptions:
-  - `meForDevice(me, orgs)` checks `/v1/me` and `/v1/me/orgs` together, matching `den-device-login.ts:115-123`.
+  - `meForDevice(me, orgs)` checks `/v1/me` and `/v1/me/orgs` together, matching `den-device-login.ts:119-126`.
   - `llmProviderConnect(connect, listed)` checks a connect body against the provider the list returned, matching `cloud-provider-sync.ts` `parseProviderConnection`.
 - **`desktopConfig`** checks `isRecord` only. `normalizeDesktopConfig` isn't self-contained, so it isn't copied.
 - **`remoteDevices`** checks `isRecord` and a `devices` array only, for the same reason: `remoteDeviceListResponseSchema` imports two other `@openwork/types` modules.
 - **Fixtures** use placeholder hosts (`*.example.test`) and never real tokens.
 - **Drift:**
-  - `OPENWORK_SRC=<export at v0.18.79> pnpm --filter @open-cowork/contract test drift` must report 0 differences. Export only the allowed paths: `git archive v0.18.79 apps/app apps/server packages | tar -x -C <dir>`.
+  - `OPENWORK_SRC=<export at v0.18.81> pnpm --filter @open-cowork/contract test drift` must report 0 differences. Export only the allowed paths: `git archive v0.18.81 apps/app apps/server packages | tar -x -C <dir>`.
   - On a desktop version bump, repoint the pinned commit, rerun drift, and re-run gate G3 (live desktop check) before trusting the change.
 - **Client paths:**
   - `OPENWORK_GIT=<git clone with the tag> pnpm --filter @open-cowork/contract test client-paths` checks the tsv is current.

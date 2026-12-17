@@ -5,18 +5,19 @@ import { createApp } from "./app.js";
 
 const clientCalls = readClientCalls();
 
-// The client handles a 404 from these, at v0.18.79 (MIT client source).
+// The client handles a 404 from these, at v0.18.81 (MIT client source).
 const TOLERATED = new Set([
-  "GET /v1/automation-runners/presence", // lib/den.ts:3471 -> null
+  "GET /v1/automation-runners/presence", // lib/den.ts:3587 -> null
   "GET /v1/computers", // devices-view.tsx:118-119, only with org feature "computers", off: not in ORG_FEATURES
-  "POST /v1/cloud/instance/retry", // lib/den.ts:3325, falls back to GET /v1/cloud/instance (unserved)
-  "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3063, unobserved: returns the status only
+  "POST /v1/cloud/instance/retry", // lib/den.ts:3384, falls back to GET /v1/cloud/instance (unserved)
+  "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3122, unobserved: returns the status only
   "GET /v1/inference-providers/inventory/events", // opencode-plugin inventory-events.ts:225-226: a 404 not "organization_not_found" ends the stream; plugin.ts:491 still polls
-  "GET /v1/me/activation", // lib/den.ts:3146 -> null
-  "POST /v1/me/activation/events", // lib/den.ts:3155 -> null
-  "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:568,470 allowUnavailableResource
-  "GET /v1/org/inventory-revision", // lib/den.ts:4291 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
-  "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3839 -> null
+  "GET /v1/mcp-connections/access-requests", // lib/den.ts:4350 -> null
+  "GET /v1/me/activation", // lib/den.ts:3205 -> null
+  "POST /v1/me/activation/events", // lib/den.ts:3214 -> null
+  "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:570,472 allowUnavailableResource
+  "GET /v1/org/inventory-revision", // lib/den.ts:4530 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
+  "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:3955 -> null
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync
   "POST /v1/session-runners/token", // automation-runner-bridge.tsx:102-105: a 404 disconnects the runner
 ]);
@@ -47,8 +48,17 @@ const UNSERVED = new Set([
   "GET /v1/cloud-coding/approvals",
   "GET /v1/cloud-coding/approvals/:p",
   "POST /v1/cloud-coding/approvals/:p/decision",
-  "GET /v1/cloud-coding/gateway/release",
+  "POST /v1/cloud-coding/gateway/release",
   "POST /v1/cloud-coding/github/link/start",
+  "GET /v1/cloud/chats", // cloud chats wait for Wave 2, with org feature "cloudChats" off
+  "POST /v1/cloud/chats",
+  "GET /v1/cloud/chats/:p/computer",
+  "PUT /v1/cloud/chats/:p/computer",
+  "GET /v1/cloud/chats/:p/live",
+  "GET /v1/cloud/chats/:p/messages/:p/files/:p",
+  "GET /v1/cloud/chats/:p/runs",
+  "GET /v1/cloud/chats/composer",
+  "GET /v1/cloud/chats/computers",
   "GET /v1/cloud/instance",
   "POST /v1/cloud/instance/update",
   "POST /v1/computer-commands/:p",
@@ -68,10 +78,12 @@ const UNSERVED = new Set([
   "GET /v1/inference-providers/:p/credential-sets",
   "PATCH /v1/inference-providers/:p/credential-sets/:p",
   "GET /v1/inference-providers/:p/oauth/start",
+  "POST /v1/inference-providers/test-connection", // team providers, Wave 3
   "GET /v1/inference/analytics/:p",
-  "GET /v1/inference/free/credential",
+  "POST /v1/inference/free/credential",
   "GET /v1/install-config",
   "POST /v1/install-connect/:p",
+  "GET /v1/llm-provider-catalog/:p", // team providers, Wave 3
   "GET /v1/managed-deployments/:p/runs/:p/approval-check",
   "GET /v1/marketplaces/:p/resolved",
   "GET /v1/mcp-apps",
@@ -81,8 +93,9 @@ const UNSERVED = new Set([
   "POST /v1/mcp-connections/:p/check",
   "PUT /v1/mcp-connections/:p/my-credential",
   "PUT /v1/mcp-connections/:p/shared-credential",
-  "GET /v1/me/private-value-events",
-  "GET /v1/me/private-value-fills",
+  "POST /v1/mcp-connections/access-requests", // the access request queue, Wave 2
+  "POST /v1/me/private-value-events",
+  "POST /v1/me/private-value-fills",
   "GET /v1/notifications",
   "POST /v1/notifications/:p/desktop-claim",
   "POST /v1/org/feature-usage",

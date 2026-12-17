@@ -83,8 +83,8 @@ jobs:
     permissions:
       contents: read
     env:
-      OPENWORK_TAG: v0.18.79
-      OPENWORK_COMMIT: 06b12b4e7d54f434e443ac61c998729b5784a846
+      OPENWORK_TAG: v0.18.81
+      OPENWORK_COMMIT: 83b3dcb63fc11078c889e70a7db321b344fa58ff
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

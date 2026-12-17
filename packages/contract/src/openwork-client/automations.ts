@@ -1,4 +1,5 @@
 // Copied from different-ai/openwork packages/types/src/automations.ts @ v0.18.79 (verbatim function bodies).
+// Re-copied at v0.18.81: updateAutomationSchema.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, and the remote-session status, read, pending and answer schemas, are copied. No local stubs.
@@ -285,7 +286,7 @@ export const sharedAutomationListSchema = z.object({
 }).meta({ ref: "SharedAutomationList" })
 
 export const updateAutomationSchema = z.object({
-  maximumRuntimeMs: automationRevisionSchema.shape.maximumRuntimeMs.optional().describe("Maximum Cloud agent run time in milliseconds, from 10 seconds to 60 minutes. Requires automationHourRuntime. Omitting it preserves the saved limit."),
+  maximumRuntimeMs: automationRevisionSchema.shape.maximumRuntimeMs.optional().describe("Maximum Cloud agent run time in milliseconds, from 10 seconds to 60 minutes. Available by default on OpenWork Cloud and self-hosted deployments. Self-hosted deployments can disable runtime edits with automationHourRuntime. Omitting it preserves the saved limit."),
   name: z.string().trim().min(1).max(120).optional(),
   instructions: z.string().trim().min(1).max(100_000).optional(),
   schedule: automationScheduleSchema.optional(),
