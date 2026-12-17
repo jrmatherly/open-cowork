@@ -1,23 +1,17 @@
-import {
-  type AuthorizationAnswer,
-  type EntityJson,
-  isAuthorized,
-  policyToJson,
-} from "@cedar-policy/cedar-wasm/nodejs";
+import { policyToJson } from "@cedar-policy/cedar-wasm/nodejs";
 import type { Db } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import { liveGroups } from "../../identity/access.js";
 import { CEDAR_ACTIONS } from "../cedar/actions.js";
 import { COMPOSITE_TOOLS, compilePolicy } from "../cedar/compile.js";
+import {
+  type Annotations,
+  type CedarPrincipal,
+  callHints,
+  evaluateTool,
+} from "../cedar/evaluate.js";
 import { type ClientKind, clientIdFor } from "../tokens.js";
 import { appliedCedar, grantableBackends, grantFromRow } from "./versions.js";
-
-export type Annotations = {
-  readOnlyHint?: boolean;
-  destructiveHint?: boolean;
-  idempotentHint?: boolean;
-  openWorldHint?: boolean;
-};
 
 export type DryRunInput = {
   userId: string;
@@ -39,8 +33,6 @@ export type DryRunResult = {
 };
 
 const SCOPES = ["mcp:read", "mcp:write"];
-// The serverName ToolHive puts on every tool's MCP parent: the VirtualMCPServer's name.
-const SERVER = "tools";
 
 async function policyText(
   db: Db,
@@ -63,17 +55,6 @@ async function policyText(
   return row.cedar_text;
 }
 
-/** The policy set keyed by each statement's `@id`, as cedar-go reports them (cedar-wasm would say policy0…). */
-function byId(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  text.split("\n").forEach((p, i) => {
-    if (p.trim() === "") return;
-    const id = /^@id\("((?:[^"\\]|\\.)*)"\)/.exec(p)?.[1];
-    out[id === undefined ? `policy${i}` : JSON.parse(`"${id}"`)] = p;
-  });
-  return out;
-}
-
 /** ToolHive's `readToolPolicySet`: only policies whose action scope names read_tool. */
 function readToolSubset(text: string): string {
   return text
@@ -94,22 +75,9 @@ function readToolSubset(text: string): string {
     .join("\n");
 }
 
-/** Fills the MCP defaults for a call: an unhinted tool counts as a destructive write. */
-function callHints(a: Annotations): Required<Annotations> {
-  const readOnlyHint = a.readOnlyHint ?? false;
-  return {
-    readOnlyHint,
-    destructiveHint: a.destructiveHint ?? !readOnlyHint,
-    idempotentHint: a.idempotentHint ?? false,
-    openWorldHint: a.openWorldHint ?? true,
-  };
-}
-
 /**
- * Evaluates the stored Cedar against ToolHive's entity model: principal
- * `Client::"<sub>"` in its live `THVGroup`s with `claim_*` and `thv_*`
- * attributes; resource `Tool::"<backend>_<tool>"` under `MCP::"tools"` and
- * `Backend::"<backend>"`. `read` copies ToolHive's `authorizeToolRead`.
+ * Evaluates the stored Cedar for a member with their live groups. `read`
+ * copies ToolHive's `authorizeToolRead`.
  */
 export async function dryRunAsUser(
   db: Db,
@@ -134,70 +102,27 @@ export async function dryRunAsUser(
   const groups = [...(await liveGroups(db, input.userId))].sort();
   const text = await policyText(db, input.version);
 
-  const clientId = clientIdFor({
-    client_kind: input.clientKind,
-    subject_ref: input.automationId ?? null,
-    user_id: input.userId,
-  });
-  const claims = {
-    claim_sub: input.userId,
-    claim_email: user.email,
-    claim_name: user.name ?? "",
-    claim_client_id: clientId,
-    claim_scope: SCOPES.join(" "),
-    thv_client_id: clientId,
-    thv_claim_source: "request",
+  const who: CedarPrincipal = {
+    sub: input.userId,
+    email: user.email,
+    name: user.name ?? "",
+    clientId: clientIdFor({
+      client_kind: input.clientKind,
+      subject_ref: input.automationId ?? null,
+      user_id: input.userId,
+    }),
+    scopes: SCOPES,
+    groups,
   };
-  const toolName =
-    input.backend === null ? input.tool : `${input.backend}_${input.tool}`;
-  const parents = [{ type: "MCP", id: SERVER }];
-  if (input.backend !== null)
-    parents.push({ type: "Backend", id: input.backend });
-
-  const evaluate = (
-    policies: string,
-    action: string,
-    hints: Annotations,
-    operation: string,
-  ): AuthorizationAnswer => {
-    const entities: EntityJson[] = [
-      {
-        uid: { type: "Client", id: input.userId },
-        attrs: { ...claims, thv_scopes: SCOPES },
-        parents: groups.map((id) => ({ type: "THVGroup", id })),
-      },
-      {
-        uid: { type: "Tool", id: toolName },
-        attrs: { ...hints, name: toolName, operation, feature: "tool" },
-        parents,
-      },
-    ];
-    return isAuthorized({
-      principal: { type: "Client", id: input.userId },
-      action: { type: "Action", id: action },
-      resource: { type: "Tool", id: toolName },
-      context: claims,
-      policies: { staticPolicies: byId(policies) },
-      entities,
-    });
-  };
-  const outcome = (a: AuthorizationAnswer) => {
-    if (a.type !== "success") {
-      throw new HttpError(500, "internal_error");
-    }
-    // Deny with reasons: a forbid matched. Deny without: no permit matched.
-    const { decision, diagnostics } = a.response;
-    return {
-      allowed: decision === "allow",
-      forbidden: decision === "deny" && diagnostics.reason.length > 0,
-      reasons: diagnostics.reason,
-    };
-  };
-
   const given = input.annotations ?? {};
   if (input.action === "call") {
-    const r = outcome(
-      evaluate(text, CEDAR_ACTIONS.call, callHints(given), "call"),
+    const r = evaluateTool(
+      text,
+      who,
+      input,
+      CEDAR_ACTIONS.call,
+      callHints(given),
+      "call",
     );
     return {
       decision: r.allowed ? "allow" : "deny",
@@ -205,9 +130,21 @@ export async function dryRunAsUser(
       groups,
     };
   }
-  const call = outcome(evaluate(text, CEDAR_ACTIONS.call, given, "call"));
-  const read = outcome(
-    evaluate(readToolSubset(text), CEDAR_ACTIONS.read, given, "read"),
+  const call = evaluateTool(
+    text,
+    who,
+    input,
+    CEDAR_ACTIONS.call,
+    given,
+    "call",
+  );
+  const read = evaluateTool(
+    readToolSubset(text),
+    who,
+    input,
+    CEDAR_ACTIONS.read,
+    given,
+    "read",
   );
   const listed =
     (call.allowed && !read.forbidden) || (read.allowed && !call.forbidden);
