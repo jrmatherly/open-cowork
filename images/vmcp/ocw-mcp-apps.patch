@@ -1,3 +1,144 @@
+diff --git a/pkg/authz/authorizers/cedar/core.go b/pkg/authz/authorizers/cedar/core.go
+index d7e0f1a..74b2549 100644
+--- a/pkg/authz/authorizers/cedar/core.go
++++ b/pkg/authz/authorizers/cedar/core.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ // Package cedar provides authorization utilities using Cedar policies.
+ package cedar
+@@ -1598,18 +1599,10 @@ func (a *Authorizer) toolRequest(
+ 		"operation": operation,
+ 		"feature":   "tool",
+ 	})
+-	resourceParents := func() []cedar.EntityUID {
+-		if resourceMetadata.BackendID == "" {
+-			return nil
+-		}
+-		return []cedar.EntityUID{
+-			cedar.NewEntityUID(EntityTypeBackend, cedar.String(resourceMetadata.BackendID)),
+-		}
+-	}()
+ 
+ 	// Create Cedar entities
+ 	entities, err = a.entityFactory.CreateEntitiesForRequest(
+-		principal, action, resource, claimsMap, attributes, groups, a.serverName, resourceParents...,
++		principal, action, resource, claimsMap, attributes, groups, a.serverName, backendParents(resourceMetadata)...,
+ 	)
+ 	if err != nil {
+ 		return "", "", nil, nil, fmt.Errorf("failed to create Cedar entities: %w", err)
+@@ -1619,6 +1612,15 @@ func (a *Authorizer) toolRequest(
+ 	return principal, resource, contextMap, entities, nil
+ }
+ 
++// backendParents returns the Backend parent of a request's resource, or none
++// when its backend is unknown, so backend-scoped permits fail closed.
++func backendParents(metadata authorizers.ResourceMetadata) []cedar.EntityUID {
++	if metadata.BackendID == "" {
++		return nil
++	}
++	return []cedar.EntityUID{cedar.NewEntityUID(EntityTypeBackend, cedar.String(metadata.BackendID))}
++}
++
+ // authorizePromptGet authorizes a prompt get operation.
+ // This method is used when a client tries to get a specific prompt.
+ // It checks if the client is authorized to access the prompt with the given context.
+@@ -1661,7 +1663,9 @@ func (a *Authorizer) authorizePromptGet(
+ // authorizeResourceRead authorizes a resource read operation.
+ // This method is used when a client tries to read a specific resource.
+ // It checks if the client is authorized to read the resource.
++// The backend parent comes from the context, as for a tool.
+ func (a *Authorizer) authorizeResourceRead(
++	ctx context.Context,
+ 	clientID, resourceURI string,
+ 	claimsMap map[string]interface{},
+ 	attrsMap map[string]interface{},
+@@ -1695,8 +1699,9 @@ func (a *Authorizer) authorizeResourceRead(
+ 	}, attrsMap)
+ 
+ 	// Create Cedar entities
++	resourceMetadata, _ := authorizers.ResourceMetadataFromContext(ctx)
+ 	entities, err := a.entityFactory.CreateEntitiesForRequest(
+-		principal, action, resource, claimsMap, attributes, groups, a.serverName,
++		principal, action, resource, claimsMap, attributes, groups, a.serverName, backendParents(resourceMetadata)...,
+ 	)
+ 	if err != nil {
+ 		return false, fmt.Errorf("failed to create Cedar entities: %w", err)
+@@ -1866,7 +1871,7 @@ func (a *Authorizer) AuthorizeWithJWTClaims(
+ 		return a.authorizeGet(clientID, feature, resourceID, processedClaims, processedArgs, groups)
+ 	case authorizers.MCPOperationRead:
+ 		if feature == authorizers.MCPFeatureResource {
+-			return a.authorizeResourceRead(clientID, resourceID, processedClaims, processedArgs, groups)
++			return a.authorizeResourceRead(ctx, clientID, resourceID, processedClaims, processedArgs, groups)
+ 		}
+ 		if feature == authorizers.MCPFeatureTool {
+ 			return a.authorizeToolRead(ctx, clientID, resourceID, processedClaims, processedArgs, groups)
+diff --git a/pkg/authz/authorizers/cedar/resource_backend_test.go b/pkg/authz/authorizers/cedar/resource_backend_test.go
+new file mode 100644
+index 0000000..baa650a
+--- /dev/null
++++ b/pkg/authz/authorizers/cedar/resource_backend_test.go
+@@ -0,0 +1,58 @@
++// SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
++// SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
++
++package cedar
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"github.com/stacklok/toolhive/pkg/auth"
++	"github.com/stacklok/toolhive/pkg/authz/authorizers"
++)
++
++func TestAuthorizeResourceRead_BackendParent(t *testing.T) {
++	t.Parallel()
++
++	const uri = "ui://board/view.html"
++	const scoped = `permit(principal, action == Action::"read_resource", resource in Backend::"b");`
++	const unscoped = `permit(principal, action == Action::"read_resource", resource == Resource::"` + uri + `");`
++	const onServer = `permit(principal, action == Action::"read_resource", resource in MCP::"vmcp");`
++
++	tests := []struct {
++		name     string
++		policy   string
++		metadata *authorizers.ResourceMetadata
++		want     bool
++	}{
++		{"scoped permit allows its backend", scoped, &authorizers.ResourceMetadata{BackendID: "b"}, true},
++		{"scoped permit denies another backend", scoped, &authorizers.ResourceMetadata{BackendID: "a"}, false},
++		{"scoped permit denies an empty backend", scoped, &authorizers.ResourceMetadata{}, false},
++		{"scoped permit denies without metadata", scoped, nil, false},
++		{"unscoped permit allows any backend", unscoped, &authorizers.ResourceMetadata{BackendID: "a"}, true},
++		{"unscoped permit allows without metadata", unscoped, nil, true},
++		{"the MCP parent is kept beside the backend", onServer, &authorizers.ResourceMetadata{BackendID: "b"}, true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			authorizer, err := NewCedarAuthorizer(ConfigOptions{Policies: []string{tt.policy}, EntitiesJSON: "[]"}, "vmcp")
++			require.NoError(t, err)
++			ctx := auth.WithIdentity(t.Context(), &auth.Identity{
++				PrincipalInfo: auth.PrincipalInfo{Subject: "u1", Claims: map[string]any{"sub": "u1"}},
++			})
++			if tt.metadata != nil {
++				ctx = authorizers.WithResourceMetadata(ctx, *tt.metadata)
++			}
++
++			got, err := authorizer.AuthorizeWithJWTClaims(
++				ctx, authorizers.MCPFeatureResource, authorizers.MCPOperationRead, uri, nil)
++
++			require.NoError(t, err)
++			assert.Equal(t, tt.want, got)
++		})
++	}
++}
 diff --git a/pkg/vmcp/aggregator/aggregator.go b/pkg/vmcp/aggregator/aggregator.go
 index cfa0cae..9bea151 100644
 --- a/pkg/vmcp/aggregator/aggregator.go
@@ -460,6 +601,377 @@ index 7708598..14a8305 100644
  }
  
  func TestContentArrayToMap(t *testing.T) {
+diff --git a/pkg/vmcp/core/admission.go b/pkg/vmcp/core/admission.go
+index 244f8e7..e0c36aa 100644
+--- a/pkg/vmcp/core/admission.go
++++ b/pkg/vmcp/core/admission.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package core
+ 
+@@ -232,7 +233,8 @@ func (a *cedarAdmission) FilterResources(
+ 	filtered := make([]vmcp.Resource, 0, len(resources))
+ 	for i := range resources {
+ 		allowed, err := a.authorizer.AuthorizeWithJWTClaims(
+-			ctx, authorizers.MCPFeatureResource, authorizers.MCPOperationRead, resources[i].URI, nil)
++			authorizers.WithResourceMetadata(ctx, authorizers.ResourceMetadata{BackendID: resources[i].BackendID}),
++			authorizers.MCPFeatureResource, authorizers.MCPOperationRead, resources[i].URI, nil)
+ 		if err != nil {
+ 			a.logger.Warn("admission: resource authorization check failed, skipping",
+ 				"resource", resources[i].URI, "error", err)
+@@ -265,6 +267,7 @@ func (a *cedarAdmission) AllowResourceRead(
+ 		return false, err
+ 	}
+ 	ctx = auth.WithIdentity(ctx, identity)
++	ctx = authorizers.WithResourceMetadata(ctx, authorizers.ResourceMetadata{BackendID: resource.BackendID})
+ 	return a.authorizer.AuthorizeWithJWTClaims(
+ 		ctx, authorizers.MCPFeatureResource, authorizers.MCPOperationRead, resource.URI, nil)
+ }
+@@ -291,6 +294,7 @@ func (a *cedarAdmission) AllowResourceTemplateRead(
+ 		return false, err
+ 	}
+ 	ctx = auth.WithIdentity(ctx, identity)
++	ctx = authorizers.WithResourceMetadata(ctx, authorizers.ResourceMetadata{BackendID: tmpl.BackendID})
+ 	return a.authorizer.AuthorizeWithJWTClaims(
+ 		ctx, authorizers.MCPFeatureResource, authorizers.MCPOperationRead, tmpl.URITemplate, nil)
+ }
+diff --git a/pkg/vmcp/core/core_calls.go b/pkg/vmcp/core/core_calls.go
+index 24ef3f7..848f813 100644
+--- a/pkg/vmcp/core/core_calls.go
++++ b/pkg/vmcp/core/core_calls.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package core
+ 
+@@ -284,7 +285,7 @@ func (c *coreVMCP) ReadResource(
+ 		return nil, err
+ 	}
+ 
+-	if err := c.authorizeResourceRead(ctx, identity, uri); err != nil {
++	if err := c.authorizeResourceRead(ctx, identity, uri, servingBackend(ctx, agg.RoutingTable, uri)); err != nil {
+ 		return nil, err
+ 	}
+ 
+@@ -388,7 +389,8 @@ func (c *coreVMCP) Complete(
+ 		return c.backendClient.Complete(ctx, target, ref, argName, argValue, contextArgs)
+ 
+ 	case vmcp.CompletionRefTypeResource:
+-		if err := c.authorizeResourceTemplateRead(ctx, identity, ref.URI); err != nil {
++		backendID := servingBackend(ctx, agg.RoutingTable, ref.URI)
++		if err := c.authorizeResourceTemplateRead(ctx, identity, ref.URI, backendID); err != nil {
+ 			return nil, err
+ 		}
+ 		// RouteResource matches the URI against concrete resources first, then the
+diff --git a/pkg/vmcp/core/core_checks.go b/pkg/vmcp/core/core_checks.go
+index 326085a..d2771e5 100644
+--- a/pkg/vmcp/core/core_checks.go
++++ b/pkg/vmcp/core/core_checks.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package core
+ 
+@@ -10,6 +11,7 @@ import (
+ 
+ 	"github.com/stacklok/toolhive/pkg/auth"
+ 	"github.com/stacklok/toolhive/pkg/vmcp"
++	"github.com/stacklok/toolhive/pkg/vmcp/router"
+ )
+ 
+ // CheckToolCall runs the CallTool admission decision without invoking the tool.
+@@ -47,12 +49,28 @@ func (c *coreVMCP) CheckToolCall(ctx context.Context, identity *auth.Identity, n
+ }
+ 
+ // CheckResourceRead runs the ReadResource admission decision without reading the
+-// resource. It needs no aggregated view (the URI alone identifies the decision),
+-// so it works even when the aggregator is failing. identity is never logged.
++// resource. The aggregated view names the backend that would serve uri. When the
++// aggregator is failing the decision runs without a backend: a permit that names
++// one denies the read, and one that names none decides as before, leaving
++// ReadResource to report the failure. identity is never logged.
+ func (c *coreVMCP) CheckResourceRead(ctx context.Context, identity *auth.Identity, uri string) error {
+ 	ctx = withExplicitIdentity(ctx, identity)
+ 
+-	return c.authorizeResourceRead(ctx, identity, uri)
++	var backendID string
++	if agg, err := c.aggregatedView(ctx); err == nil {
++		backendID = servingBackend(ctx, agg.RoutingTable, uri)
++	}
++	return c.authorizeResourceRead(ctx, identity, uri, backendID)
++}
++
++// servingBackend returns the backend rt routes uri to, or "" when none does, so
++// that backend-scoped permits fail closed.
++func servingBackend(ctx context.Context, rt *vmcp.RoutingTable, uri string) string {
++	target, err := router.NewSessionRouter(rt).RouteResource(ctx, uri)
++	if err != nil {
++		return ""
++	}
++	return target.WorkloadID
+ }
+ 
+ // CheckPromptGet runs the GetPrompt admission decision without retrieving the
+@@ -112,25 +130,28 @@ func (c *coreVMCP) authorizeToolCall(
+ 
+ // authorizeResourceRead runs the read-side admission decision for uri, mirroring
+ // ListResources' filter for the single read. Resources carry no annotations, so
+-// the URI alone identifies the decision — it needs no aggregated view. An
+-// authorizer error fails closed, classified as ErrAuthorizationFailed (see
+-// authorizeToolCall). Shared by ReadResource and CheckResourceRead.
+-func (c *coreVMCP) authorizeResourceRead(ctx context.Context, identity *auth.Identity, uri string) error {
++// the URI and its backend identify the decision. An authorizer error fails
++// closed, classified as ErrAuthorizationFailed (see authorizeToolCall). Shared
++// by ReadResource and CheckResourceRead.
++func (c *coreVMCP) authorizeResourceRead(ctx context.Context, identity *auth.Identity, uri, backendID string) error {
+ 	if err := refusedAfterExpiry(identity, "resource", ""); err != nil {
+ 		return err
+ 	}
+-	allowed, err := c.admission.AllowResourceRead(ctx, identity, &vmcp.Resource{URI: uri})
++	allowed, err := c.admission.AllowResourceRead(ctx, identity, &vmcp.Resource{URI: uri, BackendID: backendID})
+ 	return resourceReadDecisionError(uri, allowed, err)
+ }
+ 
+ // authorizeResourceTemplateRead is authorizeResourceRead for a completion on a
+ // resource template: the string is a template, not a concrete URI, so admission
+ // applies its template check instead of the canonical-form check.
+-func (c *coreVMCP) authorizeResourceTemplateRead(ctx context.Context, identity *auth.Identity, tmpl string) error {
++func (c *coreVMCP) authorizeResourceTemplateRead(
++	ctx context.Context, identity *auth.Identity, tmpl, backendID string,
++) error {
+ 	if err := refusedAfterExpiry(identity, "resource template", ""); err != nil {
+ 		return err
+ 	}
+-	allowed, err := c.admission.AllowResourceTemplateRead(ctx, identity, &vmcp.ResourceTemplate{URITemplate: tmpl})
++	allowed, err := c.admission.AllowResourceTemplateRead(
++		ctx, identity, &vmcp.ResourceTemplate{URITemplate: tmpl, BackendID: backendID})
+ 	return resourceReadDecisionError(tmpl, allowed, err)
+ }
+ 
+diff --git a/pkg/vmcp/core/core_checks_test.go b/pkg/vmcp/core/core_checks_test.go
+index 9011ebb..c34b350 100644
+--- a/pkg/vmcp/core/core_checks_test.go
++++ b/pkg/vmcp/core/core_checks_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package core
+ 
+@@ -19,7 +20,7 @@ import (
+ 
+ // checkCore builds a *coreVMCP wired with the given admission and the base mocks,
+ // bypassing New so tests can inject a specific admission seam directly. The tool
+-// checks call aggregatedView; resource/prompt checks do not.
++// and resource checks call aggregatedView; prompt checks do not.
+ func checkCore(m *coreMocks, adm Admission) *coreVMCP {
+ 	return &coreVMCP{
+ 		aggregator:      m.agg,
+@@ -91,12 +92,12 @@ func TestCheckToolCall_AggregationError_NotAuthzDenial(t *testing.T) {
+ 			"(the gate would otherwise convert an infra fault into a 403)")
+ }
+ 
+-func TestCheckResourceRead_AllowDenyFailClosed_NoAggregation(t *testing.T) {
++func TestCheckResourceRead_AllowDenyFailClosed_AggregationFails(t *testing.T) {
+ 	t.Parallel()
+-	// No aggregation expectations are set: if CheckResourceRead ever aggregated, the
+-	// gomock controller would fail on the unexpected reg.List/AggregateCapabilities
+-	// call. This proves the read check has no aggregation dependency.
++	// The aggregator fails, so the check decides without a backend, never with an infrastructure error.
+ 	_, m := baseConfig(t)
++	m.reg.EXPECT().List(gomock.Any()).Return(nil).AnyTimes()
++	m.agg.EXPECT().AggregateCapabilities(gomock.Any(), gomock.Any()).Return(nil, errors.New("backend down")).AnyTimes()
+ 
+ 	authorizer := &mockAuthorizer{results: map[string]mockResult{
+ 		"res://ok":   {authorized: true},
+@@ -130,6 +131,7 @@ func TestCheckResourceRead_OversizedURIErrorDoesNotEchoURI(t *testing.T) {
+ 			c := checkCore(m, newCedarAdmission(&mockAuthorizer{
+ 				results: map[string]mockResult{uri: tc.result},
+ 			}))
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{})
+ 
+ 			err := c.CheckResourceRead(t.Context(), cedarIdentity(), uri)
+ 
+@@ -253,7 +255,7 @@ func TestCheckToolCall_AntiDrift(t *testing.T) {
+ // TestCheckResourceRead_AntiDrift pairs CheckResourceRead with ReadResource: the
+ // check errors with ErrAuthorizationFailed iff the read does. ReadResource
+ // aggregates before authorizing (allowed reads fall through to routing →
+-// ErrNotFound); the check does not aggregate, so aggregation is wired AnyTimes.
++// ErrNotFound), and so does the check, so aggregation is wired AnyTimes.
+ func TestCheckResourceRead_AntiDrift(t *testing.T) {
+ 	t.Parallel()
+ 
+@@ -343,5 +345,5 @@ func TestChecksRefuseAdmittedAfterExpiry(t *testing.T) {
+ 	assert.ErrorIs(t, c.CheckToolCall(t.Context(), admitted, "echo", nil), vmcp.ErrAuthorizationFailed)
+ 	assert.ErrorIs(t, c.CheckResourceRead(t.Context(), admitted, "res://ok"), vmcp.ErrAuthorizationFailed)
+ 	assert.ErrorIs(t, c.CheckPromptGet(t.Context(), admitted, "review"), vmcp.ErrAuthorizationFailed)
+-	assert.ErrorIs(t, c.authorizeResourceTemplateRead(t.Context(), admitted, "res://{x}"), vmcp.ErrAuthorizationFailed)
++	assert.ErrorIs(t, c.authorizeResourceTemplateRead(t.Context(), admitted, "res://{x}", ""), vmcp.ErrAuthorizationFailed)
+ }
+diff --git a/pkg/vmcp/core/resource_backend_test.go b/pkg/vmcp/core/resource_backend_test.go
+new file mode 100644
+index 0000000..0300ada
+--- /dev/null
++++ b/pkg/vmcp/core/resource_backend_test.go
+@@ -0,0 +1,131 @@
++// SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
++// SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
++
++package core
++
++import (
++	"errors"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"go.uber.org/mock/gomock"
++
++	"github.com/stacklok/toolhive/pkg/vmcp"
++	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
++)
++
++const (
++	appURI      = "ui://board/view.html"
++	appTemplate = "ui://board/{page}"
++
++	permitOnBackendB = `permit(principal, action == Action::"read_resource", resource in Backend::"b");`
++	permitAnyRead    = `permit(principal, action == Action::"read_resource", resource);`
++	forbidOnBackendA = `forbid(principal, action == Action::"read_resource", resource in Backend::"a");`
++)
++
++// TestResourceRead_DecidesOnTheServingBackend checks that the pre-flight check, the read, the completion and the
++// list filters all decide on the backend the routing table names.
++func TestResourceRead_DecidesOnTheServingBackend(t *testing.T) {
++	t.Parallel()
++
++	tests := []struct {
++		name     string
++		policies []string
++		servedBy string
++		allowed  bool
++	}{
++		{"scoped permit allows its backend", []string{permitOnBackendB}, "b", true},
++		{"scoped permit denies the same URI from another backend", []string{permitOnBackendB}, "a", false},
++		{"unscoped permit still allows", []string{permitAnyRead}, "a", true},
++		{"scoped forbid denies its backend", []string{permitAnyRead, forbidOnBackendA}, "a", false},
++		{"scoped forbid leaves another backend", []string{permitAnyRead, forbidOnBackendA}, "b", true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			_, m := baseConfig(t)
++			c := checkCore(m, cedarAdmissionWith(t, tt.policies...))
++			target := &vmcp.BackendTarget{WorkloadID: tt.servedBy}
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
++				Resources:         []vmcp.Resource{{URI: appURI, BackendID: tt.servedBy}},
++				ResourceTemplates: []vmcp.ResourceTemplate{{URITemplate: appTemplate, BackendID: tt.servedBy}},
++				RoutingTable: &vmcp.RoutingTable{
++					Resources:         map[string]*vmcp.BackendTarget{appURI: target},
++					ResourceTemplates: map[string]*vmcp.BackendTarget{appTemplate: target},
++				},
++			})
++			ref := vmcp.CompletionRef{Type: vmcp.CompletionRefTypeResource, URI: appTemplate}
++			id := cedarIdentity()
++			if tt.allowed {
++				m.client.EXPECT().ReadResource(gomock.Any(), target, gomock.Any()).
++					DoAndReturn(func(any, any, any) (*vmcp.ResourceReadResult, error) {
++						return &vmcp.ResourceReadResult{}, nil
++					}).Times(2)
++				m.client.EXPECT().Complete(gomock.Any(), target, ref, "page", "v", gomock.Any()).
++					Return(&vmcp.CompletionResult{}, nil)
++			}
++			decided := func(err error) {
++				t.Helper()
++				if tt.allowed {
++					require.NoError(t, err)
++				} else {
++					require.ErrorIs(t, err, vmcp.ErrAuthorizationFailed)
++				}
++			}
++
++			// The second URI is routed by the template.
++			for _, uri := range []string{appURI, "ui://board/other"} {
++				decided(c.CheckResourceRead(t.Context(), id, uri))
++				_, err := c.ReadResource(t.Context(), id, uri)
++				decided(err)
++			}
++			_, err := c.Complete(t.Context(), id, ref, "page", "v", nil)
++			decided(err)
++
++			resources, err := c.ListResources(t.Context(), id)
++			require.NoError(t, err)
++			assert.Equal(t, tt.allowed, len(resources) == 1)
++			templates, err := c.ListResourceTemplates(t.Context(), id)
++			require.NoError(t, err)
++			assert.Equal(t, tt.allowed, len(templates) == 1)
++		})
++	}
++}
++
++// TestResourceRead_Unrouted checks that a URI no backend routes is denied by a backend-scoped permit, and is
++// allowed, then not found, under an unscoped one.
++func TestResourceRead_Unrouted(t *testing.T) {
++	t.Parallel()
++
++	for policy, want := range map[string]error{
++		permitOnBackendB: vmcp.ErrAuthorizationFailed,
++		permitAnyRead:    vmcp.ErrNotFound,
++	} {
++		t.Run(want.Error(), func(t *testing.T) {
++			t.Parallel()
++			_, m := baseConfig(t)
++			c := checkCore(m, cedarAdmissionWith(t, policy))
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{RoutingTable: &vmcp.RoutingTable{}})
++
++			checkErr := c.CheckResourceRead(t.Context(), cedarIdentity(), appURI)
++			_, readErr := c.ReadResource(t.Context(), cedarIdentity(), appURI)
++
++			assert.Equal(t, isAuthErr(want), isAuthErr(checkErr))
++			assert.ErrorIs(t, readErr, want)
++		})
++	}
++}
++
++// TestCheckResourceRead_ScopedPermitFailsClosedWithoutAggregation checks that a backend-scoped permit refuses a
++// read while no aggregated view can name the backend.
++func TestCheckResourceRead_ScopedPermitFailsClosedWithoutAggregation(t *testing.T) {
++	t.Parallel()
++	_, m := baseConfig(t)
++	m.reg.EXPECT().List(gomock.Any()).Return(nil).AnyTimes()
++	m.agg.EXPECT().AggregateCapabilities(gomock.Any(), gomock.Any()).Return(nil, errors.New("backend down")).AnyTimes()
++	c := checkCore(m, cedarAdmissionWith(t, permitOnBackendB))
++
++	assert.ErrorIs(t, c.CheckResourceRead(t.Context(), cedarIdentity(), appURI), vmcp.ErrAuthorizationFailed)
++}
+diff --git a/pkg/vmcp/core/resource_uri_test.go b/pkg/vmcp/core/resource_uri_test.go
+index af95c0d..0d13492 100644
+--- a/pkg/vmcp/core/resource_uri_test.go
++++ b/pkg/vmcp/core/resource_uri_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package core
+ 
+@@ -166,6 +167,7 @@ func TestCedarAdmission_ReadsRefuseNonCanonicalURIsWithoutEvaluatingPolicy(t *te
+ 			authorizer := &mockAuthorizer{results: map[string]mockResult{uri: {authorized: true}}}
+ 			_, m := baseConfig(t)
+ 			c := checkCore(m, newCedarAdmission(authorizer))
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{})
+ 
+ 			assert.ErrorIs(t, c.CheckResourceRead(context.Background(), cedarIdentity(), uri), vmcp.ErrAuthorizationFailed)
+ 			assert.Empty(t, authorizer.calls, "no policy may be evaluated for a rejected URI")
 diff --git a/pkg/vmcp/list_meta_test.go b/pkg/vmcp/list_meta_test.go
 new file mode 100644
 index 0000000..0fcd44e

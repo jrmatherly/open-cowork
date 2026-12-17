@@ -18,6 +18,8 @@ changed file carries a "Modified by open-cowork" notice.
    a backend.
 5. A tool that declares no UI is listed with _meta.ui.visibility ["model"], so
    a rendered app cannot call it.
+6. A resource read or listing passes the resource's backend to the Cedar
+   policy check, as a tool call does.
 Nothing else in vMCP is changed.
 
 This image is built by the open-cowork project. It is not a Stacklok release.

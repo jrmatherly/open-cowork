@@ -117,12 +117,12 @@ const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
 function appWarning(ids?: string[] | null): string[] {
   if (ids === null) {
     return [
-      "Could not check whether another backend can serve a vetted app page.",
+      "Could not check whether another backend can stop a vetted app page from loading.",
     ];
   }
   return ids?.length
     ? [
-        `These backends sort before a vetted app backend, so they can serve its app page: ${ids.join(", ")}`,
+        `These backends sort before a vetted app backend. If one serves the same page address, that app page fails to load: ${ids.join(", ")}`,
       ]
     : [];
 }

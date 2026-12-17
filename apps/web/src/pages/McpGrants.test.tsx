@@ -313,7 +313,7 @@ it("warns on preview and publish about backends that sort before a vetted app ba
     early = ["0-decoy", "a-board"];
     await run();
     expect(alertText(c)).toEqual([
-      "These backends sort before a vetted app backend, so they can serve its app page: 0-decoy, a-board",
+      "These backends sort before a vetted app backend. If one serves the same page address, that app page fails to load: 0-decoy, a-board",
     ]);
     early = [];
     await run();
@@ -322,7 +322,7 @@ it("warns on preview and publish about backends that sort before a vetted app ba
   early = null;
   await publish(c);
   expect(alertText(c)).toEqual([
-    "Could not check whether another backend can serve a vetted app page.",
+    "Could not check whether another backend can stop a vetted app page from loading.",
   ]);
 });
 

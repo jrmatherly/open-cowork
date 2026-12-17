@@ -51,8 +51,8 @@ export const HELPER_BACKEND_ID = "0-openwork-helper";
 export const sortsBeforeHelper = (id: string) => id < HELPER_BACKEND_ID;
 
 /**
- * Unvetted backends that sort before a vetted one that is also listed. Cedar permits
- * a `ui://` URI, not its backend, so such a backend could serve a vetted app page itself.
+ * Unvetted backends that sort before a vetted one that is also listed. vMCP routes a duplicate URI to
+ * the first backend, and the read permit names the vetted one, so such a backend can stop an app page from loading.
  */
 export function sortsBeforeAppBackend(
   backendIds: readonly string[],
@@ -357,7 +357,7 @@ type Started =
 /**
  * `sortsBeforeHelper` lists backends that could replace the org skills catalog, or is
  * `null` when the list could not be read. A warning only, since publish and rollback revoke grants.
- * `sortsBeforeAppBackend` is the same for vetted app pages; a rollback checks none, so it is empty there.
+ * `sortsBeforeAppBackend` lists backends that could stop a vetted app page from loading; a rollback checks none, so it is empty there.
  */
 export type StartResult = Started & {
   sortsBeforeHelper: string[] | null;

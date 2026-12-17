@@ -249,7 +249,7 @@ test("app_ui_read_exact_text_for_synced_backends_only", () => {
   );
   const agents = policies.indexOf(SEED[6] as string);
   expect(policies.slice(agents + 1, agents + 3)).toEqual([
-    '@id("app-ui-read-apps-stub") permit(principal, action == Action::"read_resource", resource) when { principal has thv_client_id && principal.thv_client_id == "openwork-desktop" && resource has uri && (resource.uri == "ui://apps-stub/view.html") };',
+    '@id("app-ui-read-apps-stub") permit(principal, action == Action::"read_resource", resource in Backend::"apps-stub") when { principal has thv_client_id && principal.thv_client_id == "openwork-desktop" && resource has uri && (resource.uri == "ui://apps-stub/view.html") };',
     SKILL_CANARY_ONLY,
   ]);
   expect(
@@ -271,15 +271,29 @@ test("app_ui_read_is_one_permit_per_backend_whatever_the_input_order", () => {
   expect(compilePolicy([], ids, [other, b, APP_VIEW]).sha256).toBe(out.sha256);
 });
 
-test("app_ui_read_is_exact_and_desktop_only", () => {
-  const ask = asker(compilePolicy([], ["apps-stub"], [APP_VIEW]).text);
-  const read = (clientId: string, uri: string) =>
-    ask({ sub: "u1", clientId }, "read_resource", uri);
-  expect(read("openwork-desktop", APP_VIEW.uri)).toBe("allow");
-  expect(read("openwork-desktop", "ui://apps-stub/other.html")).toBe("deny");
-  expect(read("openwork-desktop", `${APP_VIEW.uri}/x`)).toBe("deny");
+test("app_ui_read_is_exact_and_desktop_only_and_bound_to_its_backend", () => {
+  const board = { backend: "a-board", uri: "ui://a-board/v.html" };
+  const ask = asker(
+    compilePolicy([], ["apps-stub", "a-board"], [APP_VIEW, board]).text,
+  );
+  const read = (clientId: string, uri: string, backend?: string) =>
+    ask({ sub: "u1", clientId }, "read_resource", uri, backend);
+  const desktop = (uri: string, backend?: string) =>
+    read("openwork-desktop", uri, backend);
+  expect(desktop(APP_VIEW.uri, "apps-stub")).toBe("allow");
+  expect(desktop("ui://apps-stub/other.html", "apps-stub")).toBe("deny");
+  expect(desktop(`${APP_VIEW.uri}/x`, "apps-stub")).toBe("deny");
+  // Another backend serving the vetted URI, vetted itself or not; and stock vMCP, which names no backend.
+  for (const backend of ["0-decoy", "a-board", undefined])
+    expect([backend, desktop(APP_VIEW.uri, backend)]).toEqual([
+      backend,
+      "deny",
+    ]);
   for (const client of ["automation:a1", "workspace:w1", "opencode-cli"])
-    expect([client, read(client, APP_VIEW.uri)]).toEqual([client, "deny"]);
+    expect([client, read(client, APP_VIEW.uri, "apps-stub")]).toEqual([
+      client,
+      "deny",
+    ]);
 });
 
 test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", () => {

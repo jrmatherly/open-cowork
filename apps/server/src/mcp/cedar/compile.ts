@@ -163,6 +163,7 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
     : `${head} when { ${when.join(" && ")} };`;
 }
 
+// Only the patched vMCP (images/vmcp) gives a resource its Backend parent, so a stock one denies every app page.
 function appUiRead(
   backend: string,
   appResources: readonly McpAppResource[],
@@ -174,7 +175,7 @@ function appUiRead(
     .sort()
     .map((uri) => `resource.uri == ${literal(backend, uri)}`)
     .join(" || ");
-  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { principal has thv_client_id && ${CLIENT_CONDITION.desktop} && resource has uri && (${any}) };`;
+  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource in Backend::"${backend}") when { principal has thv_client_id && ${CLIENT_CONDITION.desktop} && resource has uri && (${any}) };`;
 }
 
 /**

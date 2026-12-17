@@ -18,7 +18,7 @@ ARG TARGETARCH
 # The binary redistributes every module it links, so their notices ship with it.
 RUN --mount=type=cache,id=ocw-vmcp-go,target=/root/.cache/go-build GOOS=linux GOARCH=${TARGETARCH} /ocw/licences.sh /out/licenses/modules
 # Native platform on purpose, so the tests also run on an arm64 machine.
-RUN --mount=type=cache,id=ocw-vmcp-go,target=/root/.cache/go-build go test ./pkg/vmcp/...
+RUN --mount=type=cache,id=ocw-vmcp-go,target=/root/.cache/go-build go test ./pkg/vmcp/... ./pkg/authz/...
 ARG VMCP_VERSION=${TOOLHIVE_VERSION}-ocw.dev
 RUN --mount=type=cache,id=ocw-vmcp-go,target=/root/.cache/go-build GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
   -ldflags "-s -w -X github.com/stacklok/toolhive/pkg/versions.Version=${VMCP_VERSION} -X github.com/stacklok/toolhive/pkg/versions.Commit=${TOOLHIVE_COMMIT}" \

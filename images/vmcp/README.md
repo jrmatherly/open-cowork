@@ -1,6 +1,6 @@
 # The open-cowork-vmcp image
 
-This image is ToolHive's vMCP, built from an upstream release tag plus one patch file, `ocw-mcp-apps.patch`. Stock vMCP drops the metadata that MCP Apps need, so a backend's app never renders in the desktop. The patch passes that metadata through. Only the vMCP image is ours: the ToolHive operator stays stock and picks this image up from its chart value `operator.vmcpImage`. The image is built by the open-cowork project and is not a Stacklok release.
+This image is ToolHive's vMCP, built from an upstream release tag plus one patch file, `ocw-mcp-apps.patch`. Stock vMCP drops the metadata that MCP Apps need, so a backend's app never renders in the desktop. The patch passes that metadata through, and limits what an app can reach. Only the vMCP image is ours: the ToolHive operator stays stock and picks this image up from its chart value `operator.vmcpImage`. The image is built by the open-cowork project and is not a Stacklok release.
 
 ## What the patch changes
 
@@ -11,8 +11,11 @@ This image is ToolHive's vMCP, built from an upstream release tag plus one patch
 | 3 | A tool's `_meta` is carried through the aggregator's conflict resolution | ours |
 | 4 | vMCP declares the `io.modelcontextprotocol/ui` extension when it initializes a backend | ours |
 | 5 | A tool that declares no UI is listed as model-only (`_meta.ui.visibility: ["model"]`) | ours |
+| 6 | A resource's backend reaches the Cedar check on `resources/read`, the resource and template lists, and template completion, as a tool's backend does | ours |
 
 Part 5 is there because the desktop lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared.
+
+Part 6 is there because vMCP keeps the first backend when two serve the same URI. The org server's read permit names the backend the operator vetted (`resource in Backend::"<backend>"`), so a page from any other backend is refused. A read decision now needs the aggregated view, as a tool call's does. While the aggregation fails (no backend answers), a permit that names a backend refuses the read with a 403. A policy that names no backend decides as it does on the stock image, and the read then fails. No upstream issue or pull request for this was found on 2026-12-17.
 
 Upstream closed #7660 in favour of [#7546](https://github.com/stacklok/toolhive/pull/7546), which fixes the same issue and covers part 3 too. #7546 is the pull request to watch.
 
@@ -23,7 +26,7 @@ docker build --platform linux/amd64 -t open-cowork-vmcp:dev images/vmcp
 images/vmcp/image-check.sh open-cowork-vmcp:dev
 ```
 
-The build clones the pinned tag, refuses a tag that isn't at the pinned commit, applies the patch, and runs `go test ./pkg/vmcp/...` before it compiles. It also checks the linked modules' licences, described below. `image-check.sh <image> <version>` also checks the exact version the binary reports.
+The build clones the pinned tag, refuses a tag that isn't at the pinned commit, applies the patch, and runs `go test ./pkg/vmcp/... ./pkg/authz/...` before it compiles. It also checks the linked modules' licences, described below. `image-check.sh <image> <version>` also checks the exact version the binary reports.
 
 `images/vmcp/patch.test.sh` tests the patch script.
 
@@ -48,7 +51,7 @@ When the build refuses:
 ```bash
 images/vmcp/patch.sh /tmp/thv          # clone the pinned tag and apply the patch
 cd /tmp/thv                            # edit, then:
-go test ./pkg/vmcp/...
+go test ./pkg/vmcp/... ./pkg/authz/...
 cd -
 images/vmcp/patch.sh --save /tmp/thv   # write the changes back to ocw-mcp-apps.patch
 ```
@@ -67,7 +70,7 @@ The git tag `vmcp-v<toolhive>-ocw.<n>` on `main`, such as `vmcp-v0.80.0-ocw.1`, 
 
 ## Exit
 
-Parts 1 to 4 go away one by one as upstream ships the same behaviour. Part 5 is our own policy, described below. Run these at each ToolHive bump, with the new tag for `<tag>`:
+Parts 1 to 4 and 6 go away one by one as upstream ships the same behaviour. Part 5 is our own policy, described below. Run these at each ToolHive bump, with the new tag for `<tag>`:
 
 ```bash
 gh pr view 7546 -R stacklok/toolhive --json state,mergedAt      # parts 1 and 3; open on 2026-12-17
@@ -79,8 +82,12 @@ gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents
 gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents/pkg/vmcp/aggregator/aggregator.go?ref=<tag>" | awk '/^type ResolvedTool struct/,/^}/' | grep -c '^\s*Meta '
 # Part 4: 0 at v0.80.0, 1 with the patch
 gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents/pkg/vmcp/client/client.go?ref=<tag>" | grep -c Extensions
+# Part 6: 0 at v0.80.0, 1 with the patch
+gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents/pkg/vmcp/core/admission.go?ref=<tag>" | awk '/^func \(a \*cedarAdmission\) AllowResourceRead/,/^}/' | grep -c BackendID
 ```
 
-Part 5 stays until upstream vMCP or the desktop treats a tool without a `visibility` as model-only, or the owner accepts that an app can call every tool the member can. Don't drop it because parts 1 to 4 have landed upstream: the stock image would then render apps without this limit.
+Part 5 stays until upstream vMCP or the desktop treats a tool without a `visibility` as model-only, or the owner accepts that an app can call every tool the member can. Don't drop it because the other parts have landed upstream: the stock image would then render apps without this limit.
 
-When a release carries one of parts 1 to 4 (its count reaches the patched value, or its pull request is merged in that release), drop that part's hunks. With no hunk left, set `operator.vmcpImage` back to the chart default first. Then delete `images/vmcp`, its workflow and Renovate entries, the `NOTICE` section and the smoke test's `VMCP_IMAGE` mode, and keep the smoke's `tool_meta_kept` as the check on the stock image.
+Without part 6 every app page is denied, because the org server's permit names a backend that the check never sees. So move to an image without it only when that release passes the backend itself.
+
+When a release carries one of parts 1 to 4 or 6 (its count reaches the patched value, or its pull request is merged in that release), drop that part's hunks. With no hunk left, set `operator.vmcpImage` back to the chart default first. Then delete `images/vmcp`, its workflow and Renovate entries, the `NOTICE` section and the smoke test's `VMCP_IMAGE` mode, and keep the smoke's `tool_meta_kept` as the check on the stock image.
