@@ -13,9 +13,12 @@ on:
         required: true
   pull_request:
     paths:
+      - apps/server/package.json
+      - apps/server/src/direct/policy.ts
       - apps/server/src/mcp/cedar/**
       - apps/server/src/mcp/policy/**
       - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/src/mcp/introspect-route.ts
       - apps/server/src/mcp/session.ts
       - apps/server/src/mcp/skill-canary.ts
       - apps/server/src/mcp/tokens.ts
@@ -25,9 +28,12 @@ on:
   push:
     branches: [main]
     paths:
+      - apps/server/package.json
+      - apps/server/src/direct/policy.ts
       - apps/server/src/mcp/cedar/**
       - apps/server/src/mcp/policy/**
       - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/src/mcp/introspect-route.ts
       - apps/server/src/mcp/session.ts
       - apps/server/src/mcp/skill-canary.ts
       - apps/server/src/mcp/tokens.ts

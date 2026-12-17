@@ -11,7 +11,9 @@ node --experimental-strip-types apps/server/test/toolhive-smoke/exchange/run.ts
 kind delete cluster --name thv-smoke
 ```
 
-`run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay`, `strict_probe_replay`, `helper_down_hides_composites`, `agent_index_through_vmcp`, `agent_read_exact_only`, `agent_index_not_shadowed` or `canary_reads_only_the_index` blocks the ToolHive pin.
+`run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay`, `strict_probe_replay`, `helper_down_hides_composites`, `agent_index_through_vmcp`, `agent_read_exact_only`, `agent_index_not_shadowed`, `canary_reads_only_the_index` or `cedar_inprocess_parity` blocks the ToolHive pin.
+
+`cedar_inprocess_parity` gives our own Cedar evaluator (`mcp/cedar/evaluate.ts`) the claims vMCP gets and compares the answers: the desktop's direct transfers never pass vMCP, so the server decides them itself. Automation tokens are left out because they cannot use those routes.
 
 The stubs are read from the `smoke-stubs` ConfigMap, so a cluster built before a stub changed needs that ConfigMap re-created from the files and the stub Deployments restarted.
 

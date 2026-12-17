@@ -5,7 +5,13 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { KubeConfig } from "@kubernetes/client-node";
+import { CEDAR_ACTIONS } from "../../dist/mcp/cedar/actions.js";
 import { compilePolicy, type Grant } from "../../dist/mcp/cedar/compile.js";
+import {
+  callHints,
+  evaluateTool,
+  principalFromIntrospection,
+} from "../../dist/mcp/cedar/evaluate.js";
 import { k8sPolicyCluster } from "../../dist/mcp/policy/k8s.js";
 import {
   replayAgentIndexRead,
@@ -1079,6 +1085,99 @@ try {
     if (down.ok || down.failure !== "cloud_tools_missing")
       return `with the helper down: ${JSON.stringify(down)}`;
     return up.ok ? true : `after scale-up: ${JSON.stringify(up)}`;
+  });
+
+  // The desktop's direct transfers never pass vMCP: our server decides them with evaluateTool, so the two must agree.
+  await check("cedar_inprocess_parity", async () => {
+    const { policies, text } = compilePolicy(
+      [
+        ...FIXTURE,
+        g({
+          id: "p-alice",
+          subjectType: "user",
+          subject: "u-alice",
+          tool: "echo",
+          effect: "forbid",
+          actions: ["call"],
+        }),
+        g({
+          id: "p-bob",
+          subjectType: "user",
+          subject: "u-bob",
+          actions: ["call"],
+        }),
+        g({
+          id: "p-deny",
+          subjectType: "user",
+          subject: "u-deny",
+          backend: "resource-stub",
+          actions: ["call"],
+          conditions: { clientKind: "desktop" },
+        }),
+      ],
+      BACKENDS,
+    );
+    const applied = await applyAndWait(policies);
+    if (applied !== true) return applied;
+    // The claims vMCP gets, from the endpoint it asks.
+    const claimsOf = (token: string) =>
+      JSON.parse(
+        kubectl(
+          "exec",
+          "deploy/stub-introspect",
+          "--",
+          "node",
+          "-e",
+          `fetch("http://127.0.0.1:8080/oauth/introspect", {
+            method: "POST",
+            headers: { authorization: "Basic " + btoa("vmcp-tools:smoke-secret") },
+            body: new URLSearchParams({ token: "${token}" }),
+          }).then((r) => r.text()).then(console.log)`,
+        ),
+      );
+    // [yardstick_echo, resource-stub_show_app]: without it, two evaluators that allow everything would agree.
+    const want: Record<string, [string, string]> = {
+      "t-allow": ["allow", "allow"],
+      "t-deny": ["deny", "allow"],
+      "t-alice": ["deny", "allow"],
+      "t-bob": ["allow", "deny"],
+      "t-block-backend": ["allow", "deny"],
+    };
+    const bad: string[] = [];
+    try {
+      for (const [token, expected] of Object.entries(want)) {
+        const who = principalFromIntrospection(claimsOf(token));
+        for (const [i, target] of [
+          { backend: "yardstick", tool: "echo" },
+          { backend: "resource-stub", tool: "show_app" },
+        ].entries()) {
+          const name = `${target.backend}_${target.tool}`;
+          const status = await callStatus(token, name);
+          const vmcp =
+            status === 200 ? "allow" : status === 403 ? "deny" : `${status}`;
+          const ours = evaluateTool(
+            text,
+            who,
+            target,
+            CEDAR_ACTIONS.call,
+            callHints({}),
+            "call",
+          ).allowed
+            ? "allow"
+            : "deny";
+          const line = `${token}/${name} vmcp=${vmcp} ours=${ours}`;
+          console.log(`RECORD cedar_inprocess_parity ${line}`);
+          if (vmcp !== ours || ours !== expected[i])
+            bad.push(`${line} want=${expected[i]}`);
+        }
+      }
+    } finally {
+      const restored = await applyAndWait(
+        compilePolicy(FIXTURE, BACKENDS).policies,
+      );
+      if (restored !== true) bad.push(`restore: ${restored}`);
+    }
+    return bad.length === 0 ? true : bad.join("; ");
   });
 
   // Runs last: while these entries exist, 0-decoy owns both indexes and the two not_shadowed checks would fail.
