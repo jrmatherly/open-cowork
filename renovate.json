@@ -22,7 +22,7 @@
     {
       "customType": "regex",
       "description": "The BuildKit image in setup-buildx-action's driver-opts, which the github-actions manager does not read",
-      "managerFilePatterns": ["/^\\.github/workflows/(ci|image|workspace-image)\\.ya?ml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/(ci|image|workspace-image|vmcp-image)\\.ya?ml$/"],
       "matchStrings": [
         "image=(?<depName>docker\\.io/moby/buildkit)@(?<currentDigest>sha256:[a-f0-9]{64}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
@@ -46,6 +46,29 @@
       ],
       "datasourceTemplate": "github-release-attachments",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "The ToolHive tag our vMCP image is built from, with the commit it points at",
+      "managerFilePatterns": ["/^images/vmcp/Dockerfile$/"],
+      "matchStrings": [
+        "ARG TOOLHIVE_VERSION=(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\nARG TOOLHIVE_COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "stacklok/toolhive",
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The ToolHive chart version the smoke test installs, which moves with the vMCP image",
+      "managerFilePatterns": ["/^\\.github/workflows/toolhive-smoke\\.yaml$/"],
+      "matchStrings": [
+        "default: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "inputs\\.toolhive_version \\|\\| '(?<currentValue>\\d+\\.\\d+\\.\\d+)'"
+      ],
+      "matchStringsStrategy": "any",
+      "depNameTemplate": "stacklok/toolhive",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "packageRules": [
@@ -77,7 +100,18 @@
     {
       "description": "Docker Hub refuses anonymous paging past 1,000 tags and Renovate then drops every release date for these images (renovatebot/renovate#46925), which would hold their updates forever under minimumReleaseAge. Until that is fixed they are not age-checked.",
       "matchDatasources": ["docker"],
-      "matchDepNames": ["docker.io/library/node", "postgres", "docker.io/library/postgres"],
+      "matchDepNames": [
+        "docker.io/library/node",
+        "docker.io/library/golang",
+        "postgres",
+        "docker.io/library/postgres"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "The vMCP image's base has only the tag `latest`, which has no version to age against, so its digest updates would be held forever",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["cgr.dev/chainguard/static"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
@@ -105,6 +139,15 @@
       "matchDepNames": ["opencode", "anomalyco/opencode"],
       "groupName": "OpenCode 2.x",
       "semanticCommitType": "build"
+    },
+    {
+      "description": "ToolHive: the patched vMCP image and the smoke test's chart move together",
+      "matchDepNames": ["stacklok/toolhive"],
+      "groupName": "ToolHive",
+      "semanticCommitType": "build",
+      "prBodyNotes": [
+        "CI builds the patched image (the patch must still apply and its Go tests pass) and runs the smoke test on it. Before merging: move the version in `images/vmcp/THIRD_PARTY_NOTICES`, the root `NOTICE` and the local defaults in `apps/server/test/toolhive-smoke/{setup.sh,run.ts,README.md}`, re-measure `run.ts`'s `introspection_http_without_env` list, and run the Exit checks in `images/vmcp/README.md`. After merging, the owner tags `vmcp-v<toolhive>-ocw.1`; the deployment then moves the operator chart, the CRD chart and `operator.vmcpImage` in one commit. For a security advisory, bump by hand without waiting for the release age."
+      ]
     },
     {
       "description": "openwork-server waits for approval: a bump changes the engine pins it expects and the anchors images/workspace/patch-web-ui.mjs edits",
