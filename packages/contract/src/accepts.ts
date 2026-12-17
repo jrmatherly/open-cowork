@@ -38,6 +38,7 @@ import {
 import {
   desktopBrandFieldsSchema,
   desktopBrowserUploadPermissionsSchema,
+  desktopConfigSchema,
   onboardingPromptDescriptionsSchema,
   onboardingPromptsSchema,
 } from "./openwork-client/desktop-policies.js";
@@ -48,8 +49,10 @@ import {
   enrollChecks,
 } from "./openwork-client/device-login.js";
 import { deviceShareOptionsSchema } from "./openwork-client/device-provider-share.js";
+import { parseDownloadInfo } from "./openwork-client/drive-files.js";
 import { gatewayMemberUsageResponseSchema } from "./openwork-client/gateway-member-usage.js";
 import { gatewayUsageStatusSchema } from "./openwork-client/gateway-usage-limits.js";
+import { isGoogleDriveUploadSessionUrl } from "./openwork-client/google-drive-upload.js";
 import {
   getDenExternalMcpConnections,
   getDenMcpConnectionConnectStart,
@@ -200,6 +203,33 @@ export const accepts = {
       (Array.isArray(body.allowedDesktopVersions) &&
         body.allowedDesktopVersions.every((v) => typeof v === "string"))) &&
     desktopBrandFieldsSchema.safeParse(body).success,
+  desktopConfigStrict: parses(desktopConfigSchema),
+  // Stricter than the client, which quietly turns a missing or mistyped field into null, false or [].
+  driveDescribe: (body: unknown) =>
+    isRecord(body) &&
+    passes(() => {
+      const read = parseDownloadInfo(body);
+      for (const part of ["file", "download"] as const) {
+        const sent = body[part] as Record<string, unknown>;
+        // Google files have no driveId; the parser fills it in.
+        for (const [key, value] of Object.entries(read[part]))
+          if (
+            key !== "driveId" &&
+            JSON.stringify(value) !== JSON.stringify(sent[key])
+          )
+            throw new Error(`${part}.${key} was changed`);
+      }
+    }),
+  // `size` is the byte count the client asked to upload.
+  driveUploadSession: (body: unknown, size: number) =>
+    isRecord(body) &&
+    typeof body.uploadUrl === "string" &&
+    isGoogleDriveUploadSessionUrl(body.uploadUrl) &&
+    body.size === size &&
+    (body.replaces === undefined ||
+      (isRecord(body.replaces) &&
+        (body.replaces.previousRevision === null ||
+          typeof body.replaces.previousRevision === "string"))),
   // This reader throws on any bad provider, so it never drops one.
   gatewayProviders: (body: unknown) =>
     passes(() => getDenOrgGatewayProviders(body)),

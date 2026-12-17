@@ -26,6 +26,14 @@ export type {
   GatewayUsageBucket,
   GatewayUsageStatus,
 } from "./openwork-client/gateway-usage-limits.js";
+export {
+  GOOGLE_DRIVE_CONVERTIBLE_MIME_TYPES,
+  GOOGLE_DRIVE_EXPORT_FORMATS,
+  GOOGLE_DRIVE_PULL_CHUNK_BYTES,
+  GOOGLE_DRIVE_PULL_MAX_BYTES,
+  GOOGLE_DRIVE_UPLOAD_MAX_BYTES,
+  isGoogleDriveUploadSessionUrl,
+} from "./openwork-client/google-drive-upload.js";
 export { parseDenAuthDeepLink } from "./openwork-client/links.js";
 export {
   connectionNeedsReconnect,
