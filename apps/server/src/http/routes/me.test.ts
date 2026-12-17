@@ -132,6 +132,14 @@ forEachServerEngine(
       );
     });
 
+    // Client apps/desktop/electron/desktop-bootstrap-ipc.mjs:62: the bare-origin form its activation accepts.
+    test("runtime_config_passes_the_activation_check", async () => {
+      const r = await request(app, "GET", "/api/runtime-config", {
+        host: PUBLIC,
+      });
+      expect((await json(r)).denApiUrl).toMatch(/^https:\/\/[^/?#]+\/?$/);
+    });
+
     test("features answers exactly the device-login flag", async () => {
       const r = await request(app, "GET", "/v1/features", { host: PUBLIC });
       expect(await r.json()).toEqual({

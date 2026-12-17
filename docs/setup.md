@@ -216,6 +216,13 @@ The server logs a line at startup for a feature that is configured but cannot ru
 
 People in the organization install the OpenWork desktop app and point it at `PUBLIC_URL`. On a Mac, `scripts/install-macos.sh` does both; its header lists the variables for an unattended run.
 
+The installer also turns on OpenWork's own activation step, so the app stays locked until the member links it to the organization:
+
+1. On first open, the page shows the organization's server already filled in. The member continues in the browser and signs in.
+2. OpenWork asks "Link OpenWork Enterprise". The member confirms. After a cancel, the member quits OpenWork and opens it again before retrying.
+
+Running the installer again keeps the link. If the app was already linked to another server, it may not ask again.
+
 The server holds every desktop on OpenWork's newer chat engine (v2).
 
 Members use only the organization's models. Admins may also add their own providers and local models. Desktops update in-app only to the version this server was tested with. A desktop on the alpha channel may go one patch past it.

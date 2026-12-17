@@ -87,6 +87,43 @@ JS
   ) || echo failed
 }
 
+# OpenWork writes its own record of a finished activation into this file, so merge and never replace.
+# Prints same, changed or failed. With an empty <out> it only checks.
+merge_bootstrap() { # <config> <out> <origin> <api>
+  (
+    umask 077
+    /usr/bin/osascript -l JavaScript - "$@" <<'JS'
+ObjC.import("Foundation");
+function bootstrapNeedsWrite(doc, origin, api) {
+  return !(doc && doc.baseUrl === origin && doc.apiBaseUrl === api && doc.requireActivation === true);
+}
+function mergeBootstrap(doc, origin, api, now) {
+  const kept = doc && typeof doc === "object" && !Array.isArray(doc) ? { ...doc } : {};
+  // The app drops these itself when its server changes: they belong to the old one.
+  if (kept.baseUrl !== origin) {
+    for (const k of ["brandAppName", "brandLogoUrl", "brandIconUrl", "claimLinks", "handoff", "prepared"]) delete kept[k];
+  }
+  return { ...kept, baseUrl: origin, apiBaseUrl: api, requireSignin: false, requireActivation: true, writtenAt: now };
+}
+function run(argv) {
+  const [path, out, origin, api] = argv;
+  let doc = {};
+  if ($.NSFileManager.defaultManager.fileExistsAtPath(path)) {
+    const text = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null));
+    // Unreadable is not malformed: it may hold the app's record.
+    if (typeof text !== "string") return "failed";
+    try { doc = JSON.parse(text); } catch (e) { doc = {}; }
+  }
+  if (!bootstrapNeedsWrite(doc, origin, api)) return "same";
+  if (!out) return "changed";
+  const next = mergeBootstrap(doc, origin, api, new Date().toISOString());
+  const ok = $(JSON.stringify(next, null, 2) + "\n").writeToFileAtomicallyEncodingError(out, false, $.NSUTF8StringEncoding, null);
+  return ok ? "changed" : "failed";
+}
+JS
+  ) || echo failed
+}
+
 hide_openwork_models() { # <app path>
   local app=$1 envfile result
   envfile="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/env.json"
@@ -102,7 +139,7 @@ hide_openwork_models() { # <app path>
     same) say "OpenWork already hides its own free models." ;;
     changed)
       chmod 600 "$next"
-      mv "$next" "$envfile"
+      mv -f "$next" "$envfile"
       say "OpenWork now offers only your organization's models."
       ;;
     malformed) say "Warning: $envfile is not valid OpenWork settings; left it alone. OpenWork may still offer its own free models." ;;
@@ -197,26 +234,42 @@ main() {
     say "Installed OpenWork $version in $apps."
   fi
 
-  # 3. Point OpenWork at the organization. The app reads this file when it starts.
-  local config current=""
+  # 3. Point OpenWork at the organization and turn on its own activation step. The app reads this file when it starts.
+  local config current="" result
   config="${XDG_CONFIG_HOME:-$HOME/.config}/openwork/desktop-bootstrap.json"
+  local next="$config.ocw-tmp"
+  mkdir -p "$(dirname "$config")"
   [[ -f $config ]] && current=$(plutil -extract baseUrl raw -o - "$config" 2>/dev/null || true)
-  if [[ $current == "$origin" ]]; then
-    say "OpenWork already points at $origin."
-  else
-    if [[ -n $current ]]; then
+  result=$(merge_bootstrap "$config" "" "$origin" "$api")
+  if [[ $result == changed ]]; then
+    if [[ -n $current && $current != "$origin" ]]; then
       yes_to "$(ask "OpenWork points at another server. Switch it to $origin? [y/N] " n)" ||
         die "left OpenWork pointing at its current server"
     fi
-    quit_openwork "$target" "so it picks up the new server"
-    mkdir -p "$(dirname "$config")"
-    (
-      umask 077
-      printf '{\n  "baseUrl": "%s",\n  "apiBaseUrl": "%s",\n  "requireSignin": false,\n  "writtenAt": "%s"\n}\n' \
-        "$origin" "$api" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$config"
-    )
-    say "OpenWork now points at $origin."
+    # Quit first, then merge the file as the app left it.
+    quit_openwork "$target" "so it picks up the new settings"
+    result=$(merge_bootstrap "$config" "$next" "$origin" "$api")
   fi
+  case $result in
+    same) say "OpenWork already points at $origin." ;;
+    changed)
+      chmod 600 "$next"
+      # -f: without it mv asks about a read-only file, and a "no" looks like success.
+      mv -f "$next" "$config" || {
+        rm -f "$next"
+        die "could not update $config; left it as it was"
+      }
+      if [[ -n $current && $current != "$origin" ]]; then
+        say "OpenWork now points at $origin. If it was linked to another server it may not ask again."
+      else
+        say "If OpenWork asks you to link it to $origin, sign in, then confirm Link OpenWork Enterprise. If you cancel, quit OpenWork and open it again before you retry."
+      fi
+      ;;
+    *)
+      rm -f "$next"
+      die "could not update $config; left it as it was"
+      ;;
+  esac
   hide_openwork_models "$target"
 
   # 4. The OpenCode CLI (optional).
@@ -250,9 +303,9 @@ main() {
 
   say ""
   if [[ ${OCW_NO_OPEN:-} == 1 ]]; then
-    say "Done. Next: open OpenWork, click Sign in and use your passkey."
+    say "Done. Next: open OpenWork and sign in with your passkey."
   else
-    say "Done. Next: in OpenWork, click Sign in and use your passkey."
+    say "Done. Next: in OpenWork, sign in with your passkey."
     open "$target"
   fi
 }
