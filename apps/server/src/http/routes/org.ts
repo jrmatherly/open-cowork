@@ -3,8 +3,9 @@ import type { AppEnv, ServerDeps } from "../../deps.js";
 import { requireUser } from "../principal.js";
 
 /**
- * Client-only desktop features, audited at v0.18.79: none calls an org route we don't serve,
+ * Client-only desktop features, audited at v0.18.81: none calls an org route we don't serve,
  * except the fire-and-forget usage ping (POST /v1/org/feature-usage), whose 404 the client ignores.
+ * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes.
  */
 export const ORG_FEATURES: readonly string[] = [
   "sideQuestions",
@@ -15,6 +16,7 @@ export const ORG_FEATURES: readonly string[] = [
   "composerPasteLinks",
   "unifiedFileActions",
   "assistantProseClipboard",
+  "compactChatActivity",
 ];
 
 const features = Object.fromEntries(ORG_FEATURES.map((k) => [k, true]));
@@ -22,12 +24,14 @@ const features = Object.fromEntries(ORG_FEATURES.map((k) => [k, true]));
 export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // The client keeps only boolean values; its agents UI opens on `personalAgents === true` (S2: only with agents).
+  // The simple review card creates cloud automations; with no runner answer it tries a desktop one, which we refuse with a message.
   app.get("/v1/org", requireUser(deps), (c) =>
     c.json({
-      features:
-        deps.agents === undefined
-          ? features
-          : { ...features, personalAgents: true },
+      features: {
+        ...features,
+        ...(deps.automations !== undefined && { automationSimpleReview: true }),
+        ...(deps.agents !== undefined && { personalAgents: true }),
+      },
     }),
   );
   return app;

@@ -47,6 +47,7 @@ forEachServerEngine("v1 org", ({ deps, db, app, config, clock }) => {
         composerPasteLinks: true,
         unifiedFileActions: true,
         assistantProseClipboard: true,
+        compactChatActivity: true,
       },
     });
     expect(accepts.orgFeatures(body)).toBe(true);
@@ -71,6 +72,22 @@ forEachServerEngine("v1 org", ({ deps, db, app, config, clock }) => {
       expect(body.features).not.toHaveProperty("conversationMentions");
       expect(body.features).not.toHaveProperty("toolPermissions");
     }
+  });
+
+  test("automationSimpleReview is on only with automations configured", async () => {
+    const { deps: withAgents } = testAgents({ db, config, now: clock.now });
+    const on = createApp({ ...withAgents, agents: undefined });
+    const read = async (a: typeof app) =>
+      (await (
+        await request(a, "GET", "/v1/org", { host: PUBLIC, bearer: token })
+      ).json()) as { features: Record<string, unknown> };
+    const onBody = await read(on);
+    expect(onBody.features.automationSimpleReview).toBe(true);
+    expect(onBody.features).not.toHaveProperty("personalAgents");
+    expect(accepts.orgFeatures(onBody)).toBe(true);
+    expect((await read(app)).features).not.toHaveProperty(
+      "automationSimpleReview",
+    );
   });
 
   test("a workspace session cannot read the flag: 404 on its host, 401 on the public host", async () => {
