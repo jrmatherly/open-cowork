@@ -150,6 +150,7 @@ packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/app/lib/
 packages/contract/src/openwork-client/mcp-registration.ts | packages/types/src/den/mcp-registration.ts | verbatim function bodies
 packages/contract/src/openwork-client/automations.ts | packages/types/src/automations.ts | verbatim function bodies
 packages/contract/src/openwork-client/gateway-member-usage.ts | packages/types/src/den/gateway-member-usage.ts | verbatim function bodies
+packages/contract/src/openwork-client/plugin-agents.ts | apps/server/src/opencode-plugins/openwork-cloud-agents-v2.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

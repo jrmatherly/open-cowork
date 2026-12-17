@@ -67,6 +67,7 @@ import {
   personalAgentStandingChatSchema,
   personalAgentToolCatalogSchema,
 } from "./openwork-client/personal-agents.js";
+import { pluginAgentSchema } from "./openwork-client/plugin-agents.js";
 import { memberPromptsSchema } from "./openwork-client/prompts.js";
 import { skillIndexSchema } from "./openwork-client/skill-catalog.js";
 
@@ -230,6 +231,11 @@ export const accepts = {
   remoteDevices: (body: unknown) =>
     isRecord(body) && Array.isArray(body.devices),
   skillIndex: (body: unknown) => skillIndexSchema.safeParse(body).success,
+  // Stricter than the client, which drops a bad entry silently; a server test must catch it.
+  pluginAgentIndex: (body: unknown) =>
+    isRecord(body) &&
+    Array.isArray(body.agents) &&
+    body.agents.every((agent) => pluginAgentSchema.safeParse(agent).success),
   automationList: (body: unknown) =>
     automationListSchema.safeParse(body).success,
   automationDetail: (body: unknown) =>

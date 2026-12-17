@@ -1108,6 +1108,13 @@ const COPIES = [
     784,
     "personalAgentMemorySchema",
   ],
+  [
+    "plugin-agents.ts",
+    "apps/server/src/opencode-plugins/openwork-cloud-agents-v2.ts",
+    4,
+    12,
+    "agentSchema",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

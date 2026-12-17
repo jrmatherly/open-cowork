@@ -708,3 +708,34 @@ test("remote-session answers the client refuses", () => {
     }),
   ).toBe(false);
 });
+
+const pluginAgent = {
+  pluginId: "plg_orgagents",
+  configObjectId: "cob_codereview",
+  name: "code-review",
+  pluginName: "Org agents",
+  description: "",
+  instructions: "Review.",
+  mode: "all",
+};
+
+test("org agent indexes the client accepts", () => {
+  expect(accepts.pluginAgentIndex({ agents: [pluginAgent] })).toBe(true);
+  expect(accepts.pluginAgentIndex({ agents: [] })).toBe(true);
+});
+
+test.each([
+  ["a hyphen in the object id", { configObjectId: "cob_code-review" }],
+  ["an unknown mode", { mode: "helper" }],
+  ["blank instructions", { instructions: "  " }],
+])("org agent index refuses %s, which the client would drop", (_, change) => {
+  expect(
+    accepts.pluginAgentIndex({
+      agents: [pluginAgent, { ...pluginAgent, ...change }],
+    }),
+  ).toBe(false);
+});
+
+test("org agent index refuses a body without an agents array", () => {
+  expect(accepts.pluginAgentIndex({})).toBe(false);
+});
