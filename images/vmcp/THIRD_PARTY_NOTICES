@@ -1,0 +1,25 @@
+Third-party software in the open-cowork-vmcp image
+
+vMCP, built from stacklok/toolhive v0.80.0 (cmd/vmcp, commit
+66e87580bdb6f09567284c303f450b1ac643016f).
+Apache License 2.0, in LICENSE next to this file.
+Copyright 2025 Stacklok, Inc.
+
+Modified in this image: the build applies ocw-mcp-apps.patch from the
+open-cowork repository (images/vmcp), so MCP Apps pass through vMCP. Each
+changed file carries a "Modified by open-cowork" notice.
+1. A backend tool's _meta is read at discovery and published in tools/list,
+   without the reserved keys. From stacklok/toolhive pull request #7660 by
+   RealBhupesh.
+2. Each resource content's own _meta is kept on resources/read, without the
+   reserved keys. From stacklok/toolhive pull request #6790 by suantea.
+3. A tool's _meta is carried through the aggregator's conflict resolution.
+4. vMCP declares the io.modelcontextprotocol/ui extension when it initializes
+   a backend.
+Nothing else in vMCP is changed.
+
+This image is built by the open-cowork project. It is not a Stacklok release.
+
+The licence and notice files of every Go module linked into the binary are in
+modules/, by module path. The modules under the Mozilla Public License 2.0 are
+there with their source. The Go standard library's licence is in go/LICENSE.

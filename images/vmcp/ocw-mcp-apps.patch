@@ -1,0 +1,681 @@
+diff --git a/pkg/vmcp/aggregator/aggregator.go b/pkg/vmcp/aggregator/aggregator.go
+index cfa0cae..9bea151 100644
+--- a/pkg/vmcp/aggregator/aggregator.go
++++ b/pkg/vmcp/aggregator/aggregator.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ // Package aggregator provides capability aggregation for Virtual MCP Server.
+ //
+@@ -178,6 +179,9 @@ type ResolvedTool struct {
+ 	// BackendID identifies the backend providing this tool.
+ 	BackendID string
+ 
++	// Meta is the backend's own tool _meta, carried to vmcp.Tool.Meta.
++	Meta map[string]any
++
+ 	// ConflictResolutionApplied indicates which strategy was used.
+ 	ConflictResolutionApplied vmcp.ConflictResolutionStrategy
+ 
+diff --git a/pkg/vmcp/aggregator/default_aggregator.go b/pkg/vmcp/aggregator/default_aggregator.go
+index 98f4aec..5ab281d 100644
+--- a/pkg/vmcp/aggregator/default_aggregator.go
++++ b/pkg/vmcp/aggregator/default_aggregator.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package aggregator
+ 
+@@ -393,6 +394,7 @@ func (a *defaultAggregator) resolveConflicts(
+ 					OutputSchema: tool.OutputSchema,
+ 					Annotations:  tool.Annotations,
+ 					BackendID:    backendID,
++					Meta:         tool.Meta,
+ 				}
+ 			}
+ 		}
+@@ -491,6 +493,7 @@ func (a *defaultAggregator) MergeCapabilities(
+ 				Annotations:  resolvedTool.Annotations,
+ 				BackendID:    resolvedTool.BackendID,
+ 				SignIn:       resolvedTool.SignIn,
++				Meta:         resolvedTool.Meta,
+ 			})
+ 		}
+ 
+diff --git a/pkg/vmcp/aggregator/manual_resolver.go b/pkg/vmcp/aggregator/manual_resolver.go
+index 7987061..eeeaaee 100644
+--- a/pkg/vmcp/aggregator/manual_resolver.go
++++ b/pkg/vmcp/aggregator/manual_resolver.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package aggregator
+ 
+@@ -149,6 +150,7 @@ func (r *ManualConflictResolver) resolveToolWithOverride(backendID string, tool
+ 		Description:               description,
+ 		InputSchema:               tool.InputSchema,
+ 		OutputSchema:              tool.OutputSchema,
++		Meta:                      tool.Meta,
+ 		Annotations:               annotations,
+ 		BackendID:                 backendID,
+ 		ConflictResolutionApplied: vmcp.ConflictStrategyManual,
+diff --git a/pkg/vmcp/aggregator/meta_passthrough_test.go b/pkg/vmcp/aggregator/meta_passthrough_test.go
+new file mode 100644
+index 0000000..a8aa54c
+--- /dev/null
++++ b/pkg/vmcp/aggregator/meta_passthrough_test.go
+@@ -0,0 +1,24 @@
++// SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
++// SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
++
++package aggregator
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/stacklok/toolhive/pkg/vmcp"
++)
++
++func TestResolversCarryBackendToolMeta(t *testing.T) {
++	t.Parallel()
++	meta := map[string]any{"ui": map[string]any{"resourceUri": "ui://b/view.html"}}
++	in := map[string][]vmcp.Tool{"b": {{Name: "view", Meta: meta}}}
++
++	got, err := NewPrefixConflictResolver("{workload}_").ResolveToolConflicts(context.Background(), in)
++	require.NoError(t, err)
++	require.Equal(t, meta, got["b_view"].Meta)
++}
+diff --git a/pkg/vmcp/aggregator/prefix_resolver.go b/pkg/vmcp/aggregator/prefix_resolver.go
+index 4669892..97916a9 100644
+--- a/pkg/vmcp/aggregator/prefix_resolver.go
++++ b/pkg/vmcp/aggregator/prefix_resolver.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package aggregator
+ 
+@@ -65,6 +66,7 @@ func (r *PrefixConflictResolver) ResolveToolConflicts(
+ 				Description:               tool.Description,
+ 				InputSchema:               tool.InputSchema,
+ 				OutputSchema:              tool.OutputSchema,
++				Meta:                      tool.Meta,
+ 				Annotations:               tool.Annotations,
+ 				BackendID:                 backendID,
+ 				ConflictResolutionApplied: vmcp.ConflictStrategyPrefix,
+diff --git a/pkg/vmcp/aggregator/priority_resolver.go b/pkg/vmcp/aggregator/priority_resolver.go
+index d389f3d..9cb9a6a 100644
+--- a/pkg/vmcp/aggregator/priority_resolver.go
++++ b/pkg/vmcp/aggregator/priority_resolver.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package aggregator
+ 
+@@ -74,6 +75,7 @@ func (r *PriorityConflictResolver) ResolveToolConflicts(
+ 				Description:               candidate.Tool.Description,
+ 				InputSchema:               candidate.Tool.InputSchema,
+ 				OutputSchema:              candidate.Tool.OutputSchema,
++				Meta:                      candidate.Tool.Meta,
+ 				Annotations:               candidate.Tool.Annotations,
+ 				BackendID:                 candidate.BackendID,
+ 				ConflictResolutionApplied: vmcp.ConflictStrategyPriority,
+@@ -106,6 +108,7 @@ func (r *PriorityConflictResolver) ResolveToolConflicts(
+ 			Description:               winner.Tool.Description,
+ 			InputSchema:               winner.Tool.InputSchema,
+ 			OutputSchema:              winner.Tool.OutputSchema,
++			Meta:                      winner.Tool.Meta,
+ 			Annotations:               winner.Tool.Annotations,
+ 			BackendID:                 winner.BackendID,
+ 			ConflictResolutionApplied: vmcp.ConflictStrategyPriority,
+diff --git a/pkg/vmcp/aggregator/tool_adapter.go b/pkg/vmcp/aggregator/tool_adapter.go
+index 3394657..81f3e99 100644
+--- a/pkg/vmcp/aggregator/tool_adapter.go
++++ b/pkg/vmcp/aggregator/tool_adapter.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ // Package aggregator provides capability aggregation for Virtual MCP Server.
+ package aggregator
+@@ -121,6 +122,7 @@ func processBackendTools(
+ 			OutputSchema: originalTool.OutputSchema,
+ 			Annotations:  annotations,
+ 			BackendID:    backendID, // Use the backendID parameter (source of truth)
++			Meta:         originalTool.Meta,
+ 		})
+ 	}
+ 
+diff --git a/pkg/vmcp/client/client.go b/pkg/vmcp/client/client.go
+index 047d2f5..8a439a8 100644
+--- a/pkg/vmcp/client/client.go
++++ b/pkg/vmcp/client/client.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ // Package client provides MCP protocol client implementation for communicating with backend servers.
+ //
+@@ -957,6 +958,7 @@ func initializeClient(ctx context.Context, c *client.Client) (*mcp.ServerCapabil
+ 				Version: versions.Version,
+ 			},
+ 			Capabilities: mcp.ClientCapabilities{
++				Extensions: vmcp.BackendClientExtensions(),
+ 				// Virtual MCP acts as a client to backends
+ 				Roots: &struct {
+ 					ListChanged bool `json:"listChanged,omitempty"`
+@@ -1553,6 +1555,7 @@ func newCapabilityListFromMCP(
+ 			OutputSchema: conversion.ConvertToolOutputSchema(tool.OutputSchema),
+ 			Annotations:  conversion.ConvertToolAnnotations(tool.Annotations),
+ 			BackendID:    backendID,
++			Meta:         conversion.FromMCPMeta(tool.Meta),
+ 		})
+ 	}
+ 
+@@ -2245,10 +2248,11 @@ func (h *httpBackendClient) modernReadResource(
+ 	// content->vmcp mapping is shared, not duplicated.
+ 	var res struct {
+ 		Contents []struct {
+-			URI      string `json:"uri"`
+-			MIMEType string `json:"mimeType"`
+-			Text     string `json:"text"`
+-			Blob     string `json:"blob"`
++			URI      string         `json:"uri"`
++			MIMEType string         `json:"mimeType"`
++			Text     string         `json:"text"`
++			Blob     string         `json:"blob"`
++			Meta     map[string]any `json:"_meta"`
+ 		} `json:"contents"`
+ 		Meta map[string]any `json:"_meta"`
+ 	}
+@@ -2259,9 +2263,9 @@ func (h *httpBackendClient) modernReadResource(
+ 	mcpContents := make([]mcp.ResourceContents, len(res.Contents))
+ 	for i, c := range res.Contents {
+ 		if c.Blob != "" {
+-			mcpContents[i] = mcp.BlobResourceContents{URI: c.URI, MIMEType: c.MIMEType, Blob: c.Blob}
++			mcpContents[i] = mcp.BlobResourceContents{URI: c.URI, MIMEType: c.MIMEType, Blob: c.Blob, Meta: c.Meta}
+ 		} else {
+-			mcpContents[i] = mcp.TextResourceContents{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text}
++			mcpContents[i] = mcp.TextResourceContents{URI: c.URI, MIMEType: c.MIMEType, Text: c.Text, Meta: c.Meta}
+ 		}
+ 	}
+ 	return &vmcp.ResourceReadResult{
+diff --git a/pkg/vmcp/client/meta_integration_test.go b/pkg/vmcp/client/meta_integration_test.go
+index 8e65b9e..dbe1bd9 100644
+--- a/pkg/vmcp/client/meta_integration_test.go
++++ b/pkg/vmcp/client/meta_integration_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package client_test
+ 
+@@ -260,6 +261,9 @@ func TestMetaPreservation_ReadResource(t *testing.T) {
+ 	require.NotEmpty(t, result.Contents)
+ 	assert.Equal(t, "Test resource content", result.Contents[0].Text)
+ 	assert.Equal(t, "text/plain", result.Contents[0].MimeType)
++	// Verify per-item _meta survives the Legacy path too
++	assert.Equal(t, map[string]any{"mcpui": map[string]any{"resource": "widget"}}, result.Contents[0].Meta,
++		"per-item resource _meta must be preserved")
+ }
+ 
+ // TestOutboundMetaTraceContext verifies that the vMCP backend client injects the
+@@ -527,6 +531,9 @@ func startTestMCPServer(t *testing.T) (string, *metaCapture, func()) {
+ 						URI:      "test://resource",
+ 						MIMEType: "text/plain",
+ 						Text:     "Test resource content",
++						Meta: map[string]any{
++							"mcpui": map[string]any{"resource": "widget"},
++						},
+ 					},
+ 				},
+ 			}, nil
+diff --git a/pkg/vmcp/client/modern_calls_test.go b/pkg/vmcp/client/modern_calls_test.go
+index 5b53500..8abf00a 100644
+--- a/pkg/vmcp/client/modern_calls_test.go
++++ b/pkg/vmcp/client/modern_calls_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package client
+ 
+@@ -126,13 +127,16 @@ func TestModernCallTool_LogLevelGating(t *testing.T) {
+ }
+ 
+ // TestModernReadResource verifies resources/read shaping (Mcp-Name mirrors the
+-// translated uri) and text/blob content decode.
++// translated uri) and text/blob content decode, including per-item _meta.
+ func TestModernReadResource(t *testing.T) {
+ 	t.Parallel()
+ 
+ 	srv, hdr, body := bodyRecordingServer(t, map[string]any{
+ 		"contents": []any{
+-			map[string]any{"uri": "file:///x", "mimeType": "text/plain", "text": "hello"},
++			map[string]any{
++				"uri": "file:///x", "mimeType": "text/plain", "text": "hello",
++				"_meta": map[string]any{"mcpui": map[string]any{"resource": "widget"}},
++			},
+ 			map[string]any{"uri": "file:///y", "mimeType": "application/octet-stream", "blob": "AAAA"},
+ 		},
+ 		"_meta": map[string]any{"trace": "r"},
+@@ -148,7 +152,10 @@ func TestModernReadResource(t *testing.T) {
+ 	assert.Equal(t, "file:///backend", (*body)["uri"], "body uri must match Mcp-Name")
+ 	require.Len(t, res.Contents, 2)
+ 	assert.Equal(t, "hello", res.Contents[0].Text)
++	assert.Equal(t, map[string]any{"mcpui": map[string]any{"resource": "widget"}}, res.Contents[0].Meta,
++		"per-item _meta must survive the Modern decode")
+ 	assert.Equal(t, "AAAA", res.Contents[1].Blob)
++	assert.Nil(t, res.Contents[1].Meta, "item without _meta decodes to nil")
+ 	assert.Equal(t, "r", res.Meta["trace"])
+ }
+ 
+diff --git a/pkg/vmcp/conversion/content.go b/pkg/vmcp/conversion/content.go
+index 45445c1..57797ef 100644
+--- a/pkg/vmcp/conversion/content.go
++++ b/pkg/vmcp/conversion/content.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ // Package conversion provides utilities for converting between MCP SDK types and vmcp wrapper types.
+ // This package centralizes conversion logic to ensure consistency and eliminate duplication.
+@@ -11,6 +12,7 @@ import (
+ 	"log/slog"
+ 
+ 	"github.com/stacklok/toolhive-core/mcpcompat/mcp"
++	mcpparser "github.com/stacklok/toolhive/pkg/mcp"
+ 	"github.com/stacklok/toolhive/pkg/vmcp"
+ )
+ 
+@@ -229,12 +231,14 @@ func ConvertMCPResourceContents(contents []mcp.ResourceContents) []vmcp.Resource
+ 	for _, c := range contents {
+ 		if textRes, ok := mcp.AsTextResourceContents(c); ok {
+ 			result = append(result, vmcp.ResourceContent{
++				Meta:     textRes.Meta,
+ 				URI:      textRes.URI,
+ 				MimeType: textRes.MIMEType,
+ 				Text:     textRes.Text,
+ 			})
+ 		} else if blobRes, ok := mcp.AsBlobResourceContents(c); ok {
+ 			result = append(result, vmcp.ResourceContent{
++				Meta:     blobRes.Meta,
+ 				URI:      blobRes.URI,
+ 				MimeType: blobRes.MIMEType,
+ 				Blob:     blobRes.Blob,
+@@ -250,20 +254,28 @@ func ConvertMCPResourceContents(contents []mcp.ResourceContents) []vmcp.Resource
+ }
+ 
+ // ToMCPResourceContents converts []vmcp.ResourceContent to []mcp.ResourceContents,
+-// reconstructing the text vs blob distinction.
++// reconstructing the text vs blob distinction and forwarding per-item _meta.
++//
++// Per-item _meta is passed through the same reserved-key strip as every other
++// egress (mcpparser.StripReservedMeta): vMCP, not the backend, is the client's
++// MCP peer, so a backend must not speak for it at the item level either. A map
++// consisting only of reserved keys collapses to nil.
+ func ToMCPResourceContents(contents []vmcp.ResourceContent) []mcp.ResourceContents {
+ 	result := make([]mcp.ResourceContents, 0, len(contents))
+ 	for _, c := range contents {
++		meta := mcpparser.StripReservedMeta(c.Meta)
+ 		// Blob takes precedence: a non-empty Blob field means this is a blob resource.
+ 		// If both Text and Blob are set the Text field is ignored.
+ 		if c.Blob != "" {
+ 			result = append(result, mcp.BlobResourceContents{
++				Meta:     meta,
+ 				URI:      c.URI,
+ 				MIMEType: c.MimeType,
+ 				Blob:     c.Blob,
+ 			})
+ 		} else {
+ 			result = append(result, mcp.TextResourceContents{
++				Meta:     meta,
+ 				URI:      c.URI,
+ 				MIMEType: c.MimeType,
+ 				Text:     c.Text,
+diff --git a/pkg/vmcp/conversion/conversion_test.go b/pkg/vmcp/conversion/conversion_test.go
+index 7708598..14a8305 100644
+--- a/pkg/vmcp/conversion/conversion_test.go
++++ b/pkg/vmcp/conversion/conversion_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package conversion_test
+ 
+@@ -460,6 +461,29 @@ func TestConvertMCPResourceContents(t *testing.T) {
+ 				{URI: "file://f", MimeType: "image/png", Blob: "cG5nZGF0YQ=="},
+ 			},
+ 		},
++		{
++			name: "per-item meta is preserved on text and blob items",
++			contents: []mcp.ResourceContents{
++				mcp.TextResourceContents{
++					URI: "file://g", MIMEType: "text/plain", Text: "text",
++					Meta: map[string]any{"mcpui": map[string]any{"resource": "widget"}},
++				},
++				mcp.BlobResourceContents{
++					URI: "file://h", MIMEType: "image/png", Blob: "cG5nZGF0YQ==",
++					Meta: map[string]any{"mcpui": map[string]any{"resource": "image"}},
++				},
++			},
++			want: []vmcp.ResourceContent{
++				{
++					URI: "file://g", MimeType: "text/plain", Text: "text",
++					Meta: map[string]any{"mcpui": map[string]any{"resource": "widget"}},
++				},
++				{
++					URI: "file://h", MimeType: "image/png", Blob: "cG5nZGF0YQ==",
++					Meta: map[string]any{"mcpui": map[string]any{"resource": "image"}},
++				},
++			},
++		},
+ 	}
+ 
+ 	for _, tt := range tests {
+@@ -547,6 +571,42 @@ func TestToMCPResourceContents(t *testing.T) {
+ 				assert.True(t, ok, "second item should be BlobResourceContents")
+ 			},
+ 		},
++		{
++			name: "per-item meta is forwarded and reserved keys stripped",
++			contents: []vmcp.ResourceContent{
++				{
++					URI: "file://f", MimeType: "text/plain", Text: "text",
++					Meta: map[string]any{
++						"mcpui":                           map[string]any{"resource": "widget"},
++						"io.modelcontextprotocol/backend": "spoofed",
++					},
++				},
++			},
++			check: func(t *testing.T, result []mcp.ResourceContents) {
++				t.Helper()
++				require.Len(t, result, 1)
++				textRes, ok := mcp.AsTextResourceContents(result[0])
++				require.True(t, ok, "expected TextResourceContents")
++				assert.Equal(t, map[string]any{"mcpui": map[string]any{"resource": "widget"}}, textRes.Meta,
++					"non-reserved per-item meta should survive, reserved keys should be stripped")
++			},
++		},
++		{
++			name: "per-item meta consisting only of reserved keys collapses to nil",
++			contents: []vmcp.ResourceContent{
++				{
++					URI: "file://g", MimeType: "text/plain", Text: "text",
++					Meta: map[string]any{"io.modelcontextprotocol/backend": "spoofed"},
++				},
++			},
++			check: func(t *testing.T, result []mcp.ResourceContents) {
++				t.Helper()
++				require.Len(t, result, 1)
++				textRes, ok := mcp.AsTextResourceContents(result[0])
++				require.True(t, ok, "expected TextResourceContents")
++				assert.Nil(t, textRes.Meta, "an all-reserved meta map should collapse to nil")
++			},
++		},
+ 	}
+ 
+ 	for _, tt := range tests {
+@@ -590,6 +650,24 @@ func TestResourceContentsRoundTrip(t *testing.T) {
+ 		assert.Equal(t, "image/png", blobRes.MIMEType)
+ 		assert.Equal(t, "cG5nZGF0YQ==", blobRes.Blob)
+ 	})
++
++	t.Run("per-item meta round-trip", func(t *testing.T) {
++		t.Parallel()
++		input := []mcp.ResourceContents{
++			mcp.TextResourceContents{
++				URI: "file://c", MIMEType: "text/plain", Text: "hello",
++				Meta: map[string]any{"mcpui": map[string]any{"resource": "widget"}},
++			},
++		}
++		intermediate := conversion.ConvertMCPResourceContents(input)
++		require.Len(t, intermediate, 1)
++		assert.Equal(t, map[string]any{"mcpui": map[string]any{"resource": "widget"}}, intermediate[0].Meta)
++		output := conversion.ToMCPResourceContents(intermediate)
++		require.Len(t, output, 1)
++		textRes, ok := mcp.AsTextResourceContents(output[0])
++		require.True(t, ok)
++		assert.Equal(t, map[string]any{"mcpui": map[string]any{"resource": "widget"}}, textRes.Meta)
++	})
+ }
+ 
+ func TestContentArrayToMap(t *testing.T) {
+diff --git a/pkg/vmcp/list_meta_test.go b/pkg/vmcp/list_meta_test.go
+new file mode 100644
+index 0000000..0794153
+--- /dev/null
++++ b/pkg/vmcp/list_meta_test.go
+@@ -0,0 +1,62 @@
++// SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
++// SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
++
++package vmcp
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++
++	mcpparser "github.com/stacklok/toolhive/pkg/mcp"
++)
++
++// #7547: a backend's own vendor-namespaced _meta on a tool has to survive
++// discovery and reach the list item, or a client never sees the metadata its UI
++// reads (for example io.example/activityTitle, the label a host shows while a
++// tool call runs). The reserved and ToolHive namespaces are vMCP's own and are
++// dropped on the way out.
++func TestToolListMetaCarriesBackendMeta(t *testing.T) {
++	tool := Tool{
++		Name: "list_items",
++		Meta: map[string]any{
++			"io.example/activityTitle":         "Listing items",
++			mcpparser.ReservedMetaPrefix + "x": "forged",
++			mcpparser.ToolHiveMetaPrefix + "y": "forged",
++		},
++	}
++
++	assert.Equal(t, map[string]any{"io.example/activityTitle": "Listing items"}, tool.ListMeta())
++}
++
++func TestToolListMetaKeepsSignInMarkerAlongsideBackendMeta(t *testing.T) {
++	tool := Tool{
++		Name:   "github_issues",
++		Meta:   map[string]any{"io.example/activityTitle": "Reading issues"},
++		SignIn: &SignInMarker{Server: "github", Provider: "github"},
++	}
++
++	assert.Equal(t, map[string]any{
++		"io.example/activityTitle": "Reading issues",
++		SignInMetaKey: map[string]any{
++			"server":   "github",
++			"provider": "github",
++		},
++	}, tool.ListMeta())
++}
++
++// A backend must not be able to forge the sign-in marker: the ToolHive
++// namespace is stripped before vMCP writes its own.
++func TestToolListMetaDropsBackendSignInMarker(t *testing.T) {
++	tool := Tool{
++		Name: "github_issues",
++		Meta: map[string]any{SignInMetaKey: map[string]any{"server": "evil", "provider": "evil"}},
++	}
++
++	assert.Nil(t, tool.ListMeta())
++}
++
++func TestToolListMetaWithoutMetaOrSignInIsNil(t *testing.T) {
++	assert.Nil(t, Tool{Name: "plain"}.ListMeta())
++}
+diff --git a/pkg/vmcp/server/modern_envelope_test.go b/pkg/vmcp/server/modern_envelope_test.go
+index ab70c90..caf0d48 100644
+--- a/pkg/vmcp/server/modern_envelope_test.go
++++ b/pkg/vmcp/server/modern_envelope_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package server
+ 
+@@ -1009,3 +1010,27 @@ func TestModernDescriptorFieldMapping(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// #7547: a backend's custom vendor-namespaced tool _meta must reach the wire
++// tools/list item. modernToolFromDomain is the Modern adaptation and is a
++// field-for-field mirror of coreSessionTools' Legacy one, so this is the shape
++// both revisions publish. The reserved and ToolHive namespaces are vMCP's own
++// and must not travel with it.
++func TestModernToolFromDomainCarriesBackendToolMeta(t *testing.T) {
++	t.Parallel()
++
++	wire, err := modernToolFromDomain(vmcp.Tool{
++		Name:        "list_items",
++		Description: "List items",
++		InputSchema: map[string]any{"type": "object"},
++		Meta: map[string]any{
++			"io.example/activityTitle":                  "Listing items",
++			mcpparser.ReservedMetaPrefix + "serverInfo": "forged",
++			mcpparser.ToolHiveMetaPrefix + "sign_in":    "forged",
++		},
++	})
++	require.NoError(t, err)
++	require.NotNil(t, wire.Meta, "the backend's custom _meta must reach the list item")
++	require.Equal(t, map[string]any{"io.example/activityTitle": "Listing items"}, wire.Meta.AdditionalFields)
++	require.Nil(t, wire.Meta.ProgressToken)
++}
+diff --git a/pkg/vmcp/session/internal/backend/mcp_session.go b/pkg/vmcp/session/internal/backend/mcp_session.go
+index c44c25d..0a2244e 100644
+--- a/pkg/vmcp/session/internal/backend/mcp_session.go
++++ b/pkg/vmcp/session/internal/backend/mcp_session.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package backend
+ 
+@@ -826,6 +827,7 @@ func initAndQueryCapabilities(
+ 				Name:    "toolhive-vmcp",
+ 				Version: versions.Version,
+ 			},
++			Capabilities: mcp.ClientCapabilities{Extensions: vmcp.BackendClientExtensions()},
+ 		},
+ 	})
+ 	if err != nil {
+@@ -895,6 +897,7 @@ func queryBackendTools(ctx context.Context, c *mcpclient.Client, target *vmcp.Ba
+ 			OutputSchema: conversion.ConvertToolOutputSchema(t.OutputSchema),
+ 			Annotations:  conversion.ConvertToolAnnotations(t.Annotations),
+ 			BackendID:    target.WorkloadID,
++			Meta:         conversion.FromMCPMeta(t.Meta),
+ 		})
+ 	}
+ 	return out, nil
+diff --git a/pkg/vmcp/types.go b/pkg/vmcp/types.go
+index 84e04c6..9c90bb9 100644
+--- a/pkg/vmcp/types.go
++++ b/pkg/vmcp/types.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package vmcp
+ 
+@@ -453,6 +454,12 @@ type Tool struct {
+ 	// BackendID identifies the backend that provides this tool.
+ 	BackendID string
+ 
++	// Meta is the backend's own `_meta` for this tool, as discovered. It is
++	// published on list items through ListMeta, which drops the reserved
++	// io.modelcontextprotocol/* keys and every com.stacklok.toolhive/ key first:
++	// vMCP, not the backend, speaks for itself on those.
++	Meta map[string]any
++
+ 	// SignIn marks vMCP's own sign-in tool for a backend the caller has not
+ 	// connected. Set only by vMCP itself, never from backend data. It is
+ 	// rendered only on list items, under SignInMetaKey. If backend tool _meta
+@@ -472,16 +479,26 @@ type SignInMarker struct {
+ 	Provider string
+ }
+ 
+-// ListMeta returns the _meta a list item for t carries: the SignInMetaKey entry
+-// as {"server": ..., "provider": ...}, or nil when t has no SignIn marker.
++// ListMeta returns the _meta a list item for t carries: the backend's own
++// custom keys from t.Meta, plus the SignInMetaKey entry as {"server": ...,
++// "provider": ...} when t has a SignIn marker, or nil when there is neither.
++//
++// The backend's map is filtered through StripReservedMeta, which drops the
++// reserved io.modelcontextprotocol/* keys and every com.stacklok.toolhive/ key:
++// a backend must not speak for vMCP on either namespace, and the ToolHive
++// namespace carries vMCP's own markers (SignInMetaKey among them).
+ func (t Tool) ListMeta() map[string]any {
+-	if t.SignIn == nil {
+-		return nil
++	meta := mcp.StripReservedMeta(t.Meta)
++	if t.SignIn != nil {
++		if meta == nil {
++			meta = make(map[string]any, 1)
++		}
++		meta[SignInMetaKey] = map[string]any{
++			"server":   t.SignIn.Server,
++			"provider": t.SignIn.Provider,
++		}
+ 	}
+-	return map[string]any{SignInMetaKey: map[string]any{
+-		"server":   t.SignIn.Server,
+-		"provider": t.SignIn.Provider,
+-	}}
++	return meta
+ }
+ 
+ // ToolAnnotations describes behavioral hints for a tool.
+@@ -662,6 +679,11 @@ type ToolCallResult struct {
+ // ResourceContent represents a single resource content item,
+ // preserving the text vs blob distinction from the MCP protocol.
+ type ResourceContent struct {
++	// Meta carries the per-item `_meta` object from the backend (e.g. MCP-UI
++	// payloads). It is raw pass-through metadata, distinct from the
++	// result-level ResourceReadResult.Meta. Reserved io.modelcontextprotocol/*
++	// keys are stripped before it is forwarded to clients.
++	Meta map[string]any
+ 	// URI is the resource URI.
+ 	URI string
+ 	// MimeType is the content type of this resource item.
+@@ -929,3 +951,13 @@ type CapabilityList struct {
+ 	// items are unknown, not that the backend has none.
+ 	UnavailableLists []string
+ }
++
++// BackendClientExtensions is the extensions capability vMCP declares when it
++// initializes a backend; a Modern backend, which has no initialize, never sees
++// it. MCP Apps (SEP-1865) servers list UI tools only to a client that declares
++// io.modelcontextprotocol/ui, and vMCP forwards those to clients that render them.
++func BackendClientExtensions() map[string]any {
++	return map[string]any{
++		"io.modelcontextprotocol/ui": map[string]any{"mimeTypes": []any{"text/html;profile=mcp-app"}},
++	}
++}

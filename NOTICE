@@ -174,3 +174,15 @@ fsGroupChangePolicy OnRootMismatch, empty supplementalGroups with
 supplementalGroupsPolicy Strict, and the RuntimeDefault seccomp profile. It
 drops OpenShell's sysctls and dnsPolicy: None. No file is copied. The Apache
 License 2.0 is at https://www.apache.org/licenses/LICENSE-2.0.
+
+================================================================================
+stacklok/toolhive, tag v0.80.0 (commit 66e87580bdb6f09567284c303f450b1ac643016f).
+Copyright 2025 Stacklok, Inc. Apache License 2.0.
+================================================================================
+
+images/vmcp/ocw-mcp-apps.patch modifies ToolHive's vMCP, and images/vmcp builds
+an image from the tag above with that patch applied. Each file the patch changes
+carries a modification notice. Parts of the patch, test files included, come
+from stacklok/toolhive pull requests #7660 (RealBhupesh) and #6790 (suantea).
+The image ships ToolHive's licence and the third-party notices at
+/usr/share/licenses/open-cowork-vmcp/.
