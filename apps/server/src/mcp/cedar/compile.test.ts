@@ -8,7 +8,10 @@ import {
   compilePolicy,
   type Grant,
   GrantError,
+  ORG_AGENTS_READ_ID,
+  SKILL_CANARY_ONLY,
   SKILL_CANARY_ONLY_ID,
+  SKILL_CANARY_ONLY_PREVIOUS,
 } from "./compile.js";
 import { validateCedar } from "./validate.js";
 
@@ -31,13 +34,14 @@ const SEED = [
   '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");',
   '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");',
   '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };',
-  '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };',
+  '@id("org-agents-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri == "agent://index.json" };',
+  '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent/SKILL.md" || resource.uri == "agent://index.json") };',
   '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
   '@id("agent-block-tool") forbid(principal, action == Action::"call_tool", resource) when { principal has thv_scopes && resource has name && principal.thv_scopes.contains(resource.name) };',
 ];
 
-// The anchor, the composite permits, the skill read permit and the canary forbid come first, then the guardrail, the agent block forbids, then the grants.
-const GUARD = 3 + COMPOSITE_TOOLS.length;
+// The anchor, the composite permits, the skill and agent read permits and the canary forbid come first, then the guardrail, the agent block forbids, then the grants.
+const GUARD = 4 + COMPOSITE_TOOLS.length;
 const FIRST_GRANT = GUARD + 2;
 
 /** Cedar's decision for a call to `tool` (parents MCP::"tools" and, unless null, Backend::"<backend>") by a client of `clientId`. */
@@ -75,7 +79,7 @@ function decide(
 
 test("empty_grants_compile_to_anchor_composite_permits_guardrail_and_tool_block", () => {
   expect(compilePolicy([], []).policies).toEqual(SEED); // byte-equal to Task 3's Git seed
-  expect(compilePolicy([], []).policies).toHaveLength(9);
+  expect(compilePolicy([], []).policies).toHaveLength(10);
   expect(CEDAR_ACTIONS).toEqual({
     call: "call_tool",
     read: "read_tool",
@@ -135,7 +139,31 @@ test("org_skills_read_permit_always_present", async () => {
   ).toHaveLength(1);
 });
 
-test("canary_principal_may_only_read_the_skill_index", () => {
+test("org_agents_read_permit_always_present", async () => {
+  const { policies, text } = compilePolicy([], []);
+  const skills = policies.findIndex((p) =>
+    p.startsWith('@id("org-skills-read")'),
+  );
+  expect(policies[skills + 1]).toBe(
+    '@id("org-agents-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri == "agent://index.json" };',
+  );
+  expect(ORG_AGENTS_READ_ID).toBe("org-agents-read");
+  expect((await validateCedar(text)).ok).toBe(true);
+});
+
+test("canary_forbid_allows_the_agent_index", () => {
+  expect(SKILL_CANARY_ONLY).toBe(
+    '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent/SKILL.md" || resource.uri == "agent://index.json") };',
+  );
+});
+
+test("previous_canary_forbid_is_the_released_text", () => {
+  expect(SKILL_CANARY_ONLY_PREVIOUS).toBe(
+    '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };',
+  );
+});
+
+test("canary_principal_may_only_read_the_indexes", () => {
   const grants = [
     g({ id: "all", subjectType: "all", subject: null, backend: "github" }),
     g({ id: "eng", subject: "eng", backend: "linear" }),
@@ -182,8 +210,10 @@ test("canary_principal_may_only_read_the_skill_index", () => {
   const canary = { sub: "open-cowork-canary", clientId: "open-cowork-canary" };
   expect(ask(canary, "read_resource", "skill://index.json")).toBe("allow");
   expect(
-    ask(canary, "read_resource", "skill://open-cowork-canary-absent"),
+    ask(canary, "read_resource", "skill://open-cowork-canary-absent/SKILL.md"),
   ).toBe("allow");
+  expect(ask(canary, "read_resource", "agent://index.json")).toBe("allow");
+  expect(ask(canary, "read_resource", "agent://stub/other.json")).toBe("deny");
   expect(ask(canary, "read_resource", "skill://x/SKILL.md")).toBe("deny");
   expect(ask(canary, "read_resource", "stub://probe.txt")).toBe("deny");
   for (const t of COMPOSITE_TOOLS)
@@ -192,6 +222,8 @@ test("canary_principal_may_only_read_the_skill_index", () => {
   // Members are untouched by it.
   const member = { sub: "u1", clientId: "openwork-desktop", groups: ["eng"] };
   expect(ask(member, "read_resource", "skill://x/SKILL.md")).toBe("allow");
+  expect(ask(member, "read_resource", "agent://index.json")).toBe("allow");
+  expect(ask(member, "read_resource", "agent://stub/other.json")).toBe("deny");
   expect(ask(member, "call_tool", "get_skill")).toBe("allow");
   expect(ask(member, "call_tool", "github_x", "github")).toBe("allow");
   expect(ask(member, "call_tool", "linear_x", "linear")).toBe("allow");
@@ -361,7 +393,7 @@ test("allowlist_entry_grants_nothing_by_itself", () => {
     }),
   ];
   const out = compilePolicy(allow, []);
-  expect(out.policies).toHaveLength(9);
+  expect(out.policies).toHaveLength(10);
   expect(out.policies.some((p) => p.includes("grant-"))).toBe(false);
   expect(
     decide(
@@ -434,7 +466,7 @@ test("compile_escapes_quotes_and_rejects_newlines", async () => {
     [],
   );
   expect((await validateCedar(out.text)).ok).toBe(true);
-  expect(out.policies).toHaveLength(10); // anchor, four composite permits, the skill read permit, the canary forbid, the guardrail, the tool block forbid, the grant
+  expect(out.policies).toHaveLength(11); // anchor, four composite permits, the skill read permit, the agent read permit, the canary forbid, the guardrail, the tool block forbid, the grant
   expect(out.policies[FIRST_GRANT]).toContain(
     'THVGroup::"Domain \\"Admins\\"\\\\x"',
   );

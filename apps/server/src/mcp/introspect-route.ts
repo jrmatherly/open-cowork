@@ -4,7 +4,10 @@ import { Hono } from "hono";
 import { agentBlockScopes } from "../agents/tool-scopes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
-import { SKILL_CANARY_ONLY } from "./cedar/compile.js";
+import {
+  SKILL_CANARY_ONLY,
+  SKILL_CANARY_ONLY_PREVIOUS,
+} from "./cedar/compile.js";
 import { appliedCedar, grantableBackends } from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
@@ -115,9 +118,11 @@ function canaryWindow(config: Config, token: string, now: Date): number | null {
   return found;
 }
 
-/** Whether the live policy holds the forbid; a rollback to an older version would not. */
+/** Whether the live policy holds the forbid, this release's or the last one's; a rollback to an older version would not. */
 const forbidIsLive = async (db: Db) =>
-  (await appliedCedar(db)).split("\n").includes(SKILL_CANARY_ONLY);
+  (await appliedCedar(db))
+    .split("\n")
+    .some((p) => p === SKILL_CANARY_ONLY || p === SKILL_CANARY_ONLY_PREVIOUS);
 
 /** RFC 7662 answer for `token`, with live groups; inactive unless the owner is a current member or it is the canary's. */
 export async function introspectionResponse(

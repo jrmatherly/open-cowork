@@ -30,7 +30,7 @@ export type McpTokenRow = {
 /** The skill canary's principal: no user, no row, known only to introspection. */
 export const CANARY_CLIENT_ID = "open-cowork-canary";
 /** A skill URI no catalog lists; the canary reads it to catch a backend that serves unlisted ones. */
-export const ABSENT_SKILL_URI = "skill://open-cowork-canary-absent";
+export const ABSENT_SKILL_URI = "skill://open-cowork-canary-absent/SKILL.md";
 export const CANARY_WINDOW_MS = 60 * 60_000;
 
 const derived = new WeakMap<Buffer, Buffer>();

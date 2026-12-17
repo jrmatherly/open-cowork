@@ -125,7 +125,7 @@ spec:
   selector: { app: resource-stub-hidden }
   ports: [{ port: 8082, targetPort: 8082 }]
 ---
-# Lists skill://index.json under a letter-first name, which sorts after 0-openwork-helper: skill_index_not_shadowed checks it cannot replace the catalog.
+# Lists both indexes under a letter-first name, which sorts after 0-openwork-helper: skill_index_not_shadowed and agent_index_not_shadowed check it cannot replace them.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: aa-stub, namespace: smoke }
@@ -187,7 +187,7 @@ spec:
         - name: stub
           image: docker.io/library/node:24-slim
           command: [node, /stubs/resource-stub.mjs]
-          env: [{ name: STUB_TEMPLATE, value: "skill://{name}" }]
+          env: [{ name: STUB_TEMPLATE, value: "skill://{name}/SKILL.md" }]
           ports: [{ containerPort: 8082 }]
           volumeMounts: [{ name: stubs, mountPath: /stubs }]
       volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
@@ -279,7 +279,8 @@ spec:
       - '@id("composite-list_skills") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"list_skills");'
       - '@id("composite-search_capabilities") permit(principal, action in [Action::"call_tool", Action::"read_tool"], resource == Tool::"search_capabilities");'
       - '@id("org-skills-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri like "skill://*" };'
-      - '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };'
+      - '@id("org-agents-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri == "agent://index.json" };'
+      - '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent/SKILL.md" || resource.uri == "agent://index.json") };'
       - '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };'
       - '@id("agent-block-tool") forbid(principal, action == Action::"call_tool", resource) when { principal has thv_scopes && resource has name && principal.thv_scopes.contains(resource.name) };'
     entities_json: "[]"

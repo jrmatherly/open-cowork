@@ -4,7 +4,11 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
 import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
-import { compilePolicy } from "./cedar/compile.js";
+import {
+  compilePolicy,
+  SKILL_CANARY_ONLY,
+  SKILL_CANARY_ONLY_PREVIOUS,
+} from "./cedar/compile.js";
 import { introspectionResponse } from "./introspect-route.js";
 import { appliedCedar, grantableBackends } from "./policy/versions.js";
 import {
@@ -256,32 +260,51 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     expect(token).not.toBe(`ocw_m_${raw}`);
   });
 
-  test("canary_token_needs_the_forbid_in_the_live_policy", async () => {
-    const token = canaryToken(cfg().keyring, T0.getTime());
-    const applied = (text: string, at: Date) =>
-      db.kysely
-        .insertInto("app.mcp_policy_versions")
-        .values({
-          cedar_text: text,
-          sha256: Buffer.alloc(32),
-          status: "applied",
-          applied_at: at,
-          created_by: "admin",
-        })
-        .execute();
+  const applied = (text: string, when: Date) =>
+    db.kysely
+      .insertInto("app.mcp_policy_versions")
+      .values({
+        cedar_text: text,
+        sha256: Buffer.alloc(32),
+        status: "applied",
+        applied_at: when,
+        created_by: "admin",
+      })
+      .execute();
+  const canaryActive = async () =>
+    (
+      await introspectionResponse(
+        db,
+        cfg(),
+        canaryToken(cfg().keyring, T0.getTime()),
+        T0,
+      )
+    ).active;
+
+  test("canary_active_under_the_current_forbid", async () => {
+    await applied(compilePolicy([], []).text, T0);
+    expect(await canaryActive()).toBe(true);
+  });
+
+  test("canary_active_under_the_previous_forbid", async () => {
+    const { text } = compilePolicy([], []);
+    const released = text.replace(
+      SKILL_CANARY_ONLY,
+      SKILL_CANARY_ONLY_PREVIOUS,
+    );
+    expect(released).not.toBe(text);
+    await applied(released, T0);
+    expect(await canaryActive()).toBe(true);
+  });
+
+  test("canary_inactive_without_either_forbid", async () => {
     const withoutForbid = compilePolicy([], [])
       .policies.filter((p) => !p.startsWith('@id("skill-canary-only")'))
       .join("\n");
     // A rollback to a version published before the forbid existed.
-    await applied(withoutForbid, at(-MIN));
-    expect(await introspectionResponse(db, cfg(), token, T0)).toEqual({
-      active: false,
-    });
+    await applied(withoutForbid, T0);
+    expect(await canaryActive()).toBe(false);
     expect(findActiveMcpToken).toHaveBeenCalledTimes(1);
-    await applied(compilePolicy([], []).text, T0);
-    expect((await introspectionResponse(db, cfg(), token, T0)).active).toBe(
-      true,
-    );
   });
 
   test("member_tokens_never_read_the_policy", async () => {

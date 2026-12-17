@@ -199,7 +199,7 @@ forEachServerEngine("skill catalog canary", ({ db, deps }) => {
     const canary = { client: "open-cowork-canary", sub: "open-cowork-canary" };
     expect(reads).toEqual([
       { ...canary, uri: "skill://index.json" },
-      { ...canary, uri: "skill://open-cowork-canary-absent" },
+      { ...canary, uri: "skill://open-cowork-canary-absent/SKILL.md" },
     ]);
     expect(logs).toEqual([]);
   });

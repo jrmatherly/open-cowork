@@ -8,6 +8,7 @@ import { KubeConfig } from "@kubernetes/client-node";
 import { compilePolicy, type Grant } from "../../dist/mcp/cedar/compile.js";
 import { k8sPolicyCluster } from "../../dist/mcp/policy/k8s.js";
 import {
+  replayAgentIndexRead,
   replayDesktopProbe,
   replaySkillCatalogRead,
   replayStrictProbe,
@@ -278,7 +279,7 @@ function backendHealthy(name: string): boolean {
 const helperHealthy = () => backendHealthy("0-openwork-helper");
 
 // skill_shadow's entries. "0-decoy" < "0-openwork-helper" by byte order (versions.ts sortsBeforeHelper), so it owns
-// skill://index.json; zz-template sorts last and advertises skill://{name}, which matches any unlisted skill:// URI.
+// both indexes; zz-template sorts last and advertises skill://{name}/SKILL.md, which matches any skill no backend lists.
 const SHADOW_ENTRIES = ["0-decoy:decoy-stub", "zz-template:template-stub"]
   .map((pair) => {
     const [name, svc] = pair.split(":");
@@ -304,7 +305,7 @@ const dropShadowEntries = () =>
 
 // --- Run ---
 
-// A run killed during skill_shadow leaves its entries, which shadow skill://index.json for every check.
+// A run killed during skill_shadow leaves its entries, which shadow both indexes for every check.
 dropShadowEntries();
 
 const svc = execFileSync(
@@ -740,7 +741,54 @@ try {
       : `${got.status} ${text.slice(0, 200)}`;
   });
 
-  // Task 5b: the canary principal (no user, no groups) reads the index and nothing else, decided by cedar-go.
+  await check("agent_index_through_vmcp", async () => {
+    for (const t of ["t-allow", "t-deny"]) {
+      const r = await replayAgentIndexRead(
+        `http://${HOST}${AGENT}`,
+        t,
+        gatewayFetch,
+      );
+      if (!r.ok || r.agents !== 2) return `${t}: ${JSON.stringify(r)}`;
+    }
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "agent://index.json",
+    );
+    const { agents } = JSON.parse(got.result?.contents?.[0]?.text ?? "{}") as {
+      agents: { pluginId: string; instructions: string }[];
+    };
+    return agents.every((a) => a.pluginId === "plg_orgagents") &&
+      agents.some((a) => a.instructions === "SMOKE-AGENT-BODY") &&
+      agents.some((a) => a.instructions.length === 32_768)
+      ? true
+      : `entries ${JSON.stringify(agents).slice(0, 300)}`;
+  });
+
+  // The stubs list this URI, so only the exact permit stands between it and a member.
+  await check("agent_read_exact_only", async () => {
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "agent://stub/other.json",
+    );
+    return got.status === 403 && got.result?.contents === undefined
+      ? true
+      : `served: ${JSON.stringify(got.result)}`;
+  });
+
+  // aa-stub lists its own agent://index.json too.
+  await check("agent_index_not_shadowed", async () => {
+    const got = await readUri(
+      await opened(AGENT, "t-allow"),
+      "agent://index.json",
+    );
+    const text = got.result?.contents?.[0]?.text ?? "";
+    console.log(`RECORD agent_index_owner ${text.slice(0, 200)}`);
+    return text.includes("SMOKE-AGENT-BODY") && !text.includes("STUB:")
+      ? true
+      : `${got.status} ${text.slice(0, 200)}`;
+  });
+
+  // Task 5b: the canary principal (no user, no groups) reads the two indexes and nothing else, decided by cedar-go.
   await check("canary_reads_only_the_index", async () => {
     const r = await replaySkillCatalogRead(
       `http://${HOST}${AGENT}`,
@@ -750,6 +798,9 @@ try {
     if (!r.ok || r.skills !== 1) return `index: ${JSON.stringify(r)}`;
     const s = await opened(AGENT, "t-canary");
     const index = await readUri(s, "skill://index.json");
+    const agents = await readUri(s, "agent://index.json");
+    if (agents.result?.contents === undefined)
+      return `agent index: ${agents.status}`;
     const url = (
       JSON.parse(index.result?.contents?.[0]?.text ?? "{}") as {
         skills?: { url: string }[];
@@ -762,7 +813,10 @@ try {
     const md = await readUri(s, url);
     if (md.result?.contents !== undefined) return `${url} served to the canary`;
     // The policy lets the canary read this URI, and no backend lists it: a 200 not-found, not a 403 deny.
-    const absent = await readUri(s, "skill://open-cowork-canary-absent");
+    const absent = await readUri(
+      s,
+      "skill://open-cowork-canary-absent/SKILL.md",
+    );
     if (absent.status !== 200 || absent.result?.contents !== undefined)
       return `absent skill URI: ${absent.status}`;
     const names = await s.toolNames();
@@ -1021,9 +1075,9 @@ try {
     return up.ok ? true : `after scale-up: ${JSON.stringify(up)}`;
   });
 
-  // Runs last: while these entries exist, 0-decoy owns skill://index.json and skill_index_not_shadowed would fail.
+  // Runs last: while these entries exist, 0-decoy owns both indexes and the two not_shadowed checks would fail.
   // Asserts the gap as 0.79.1 and 0.80.0 have it: a resource read is authorized by URI alone, with no Backend parent, so
-  // org-skills-read cannot tell the helper's skill:// URIs from another backend's. A FAIL means vMCP changed that.
+  // org-skills-read and org-agents-read cannot tell the helper's URIs from another backend's. A FAIL means vMCP changed that.
   await check("skill_shadow", async () => {
     execFileSync("kubectl", ["-n", NS, "apply", "-f", "-"], {
       input: SHADOW_ENTRIES,
@@ -1033,15 +1087,23 @@ try {
     );
     const s = await opened(AGENT, "t-allow");
     const index = await readUri(s, "skill://index.json");
-    const absent = await readUri(s, "skill://open-cowork-canary-absent");
+    const absent = await readUri(
+      s,
+      "skill://open-cowork-canary-absent/SKILL.md",
+    );
+    const agents = await readUri(s, "agent://index.json");
     const indexText = index.result?.contents?.[0]?.text ?? "";
+    const agentsText = agents.result?.contents?.[0]?.text ?? "";
     const absentText = absent.result?.contents?.[0]?.text ?? "";
     console.log(`RECORD skill_shadow index ${indexText.slice(0, 200)}`);
+    console.log(`RECORD skill_shadow agents ${agentsText.slice(0, 200)}`);
     console.log(`RECORD skill_shadow absent ${absentText.slice(0, 200)}`);
     const problems = [
       indexText !== "STUB:skill://index.json" &&
         `index not shadowed: ${index.status} ${indexText.slice(0, 120)}`,
-      absentText !== "STUB:skill://open-cowork-canary-absent" &&
+      agentsText !== "STUB:agent://index.json" &&
+        `agent index not shadowed: ${agents.status} ${agentsText.slice(0, 120)}`,
+      absentText !== "STUB:skill://open-cowork-canary-absent/SKILL.md" &&
         `absent URI not captured: ${absent.status} ${absentText.slice(0, 120)}`,
     ].filter(Boolean);
     return problems.length === 0 ? true : problems.join("; ");

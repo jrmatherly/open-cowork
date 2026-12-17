@@ -1,12 +1,15 @@
 // A stateless MCP backend with resources and a tool carrying `_meta`, for the vMCP resources spike (Phase B Task 2).
-// STUB_SHADOW_INDEX=1 also lists skill://index.json, to test whether it can shadow the helper's catalog.
+// STUB_SHADOW_INDEX=1 also lists skill://index.json and agent://index.json, to test whether it can shadow the helper's.
 // STUB_TEMPLATE advertises one resource template, to test whether it captures skill:// URIs no backend lists.
 import { createServer } from "node:http";
 
 const EXTRA = process.env.STUB_EXTRA_URI;
 const TEMPLATE = process.env.STUB_TEMPLATE;
 const URIS = [
-  ...(process.env.STUB_SHADOW_INDEX === "1" ? ["skill://index.json"] : []),
+  ...(process.env.STUB_SHADOW_INDEX === "1"
+    ? ["skill://index.json", "agent://index.json"]
+    : []),
+  "agent://stub/other.json",
   "skill://stub-skill/SKILL.md",
   "stub://probe.txt",
   "ui://stub/app.html",

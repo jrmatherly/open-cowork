@@ -42,6 +42,7 @@ const AGENT_BLOCK_TOOL = `@id("agent-block-tool") forbid(principal, action == Ac
 const agentBlockBackend = (b: string) =>
   `@id("agent-block-backend-${b}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in Backend::"${b}") when { principal has thv_scopes && principal.thv_scopes.contains("${BLOCK_BACKEND_SCOPE}${b}") };`;
 export const ORG_SKILLS_READ_ID = "org-skills-read";
+export const ORG_AGENTS_READ_ID = "org-agents-read";
 export const SKILL_CANARY_ONLY_ID = "skill-canary-only";
 
 const ANCHOR =
@@ -49,8 +50,13 @@ const ANCHOR =
 const BOTH_ACTIONS = `action in [Action::"${CEDAR_ACTIONS.call}", Action::"${CEDAR_ACTIONS.read}"]`;
 // The helper serves the org skills catalog to every member, so every principal may read it.
 const ORG_SKILLS_READ = `@id("${ORG_SKILLS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri like "skill://*" };`;
-// The canary principal has no user and no groups; it may read the skill index and one URI no catalog lists, and nothing else.
-export const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "${CANARY_CLIENT_ID}" } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "${ABSENT_SKILL_URI}") };`;
+// Exact, not a wildcard: the helper serves no other agent:// URI, so a wider permit would only open other backends' (D53).
+const ORG_AGENTS_READ = `@id("${ORG_AGENTS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri == "agent://index.json" };`;
+// The canary principal has no user and no groups; it may read the skill and agent indexes and one URI no catalog lists, and nothing else.
+export const SKILL_CANARY_ONLY = `@id("${SKILL_CANARY_ONLY_ID}") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "${CANARY_CLIENT_ID}" } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "${ABSENT_SKILL_URI}" || resource.uri == "agent://index.json") };`;
+// The forbid of the last release, live until the first publish after the upgrade. Remove it in the first release after that publish.
+export const SKILL_CANARY_ONLY_PREVIOUS =
+  '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };';
 const IS_AUTOMATION =
   'principal has thv_client_id && principal.thv_client_id like "automation:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
@@ -156,9 +162,9 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
 
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
- * composite permits, the org skills read permit, the skill canary forbid, the
- * automation guardrail (P8 R14), the agent tool block forbid and one block
- * forbid per name in `backends` (D47), then the grants by id.
+ * composite permits, the org skills and org agents read permits, the skill
+ * canary forbid, the automation guardrail (P8 R14), the agent tool block forbid
+ * and one block forbid per name in `backends` (D47), then the grants by id.
  * Automation allow-list entries compile into no permit of their own; they only
  * exempt tools from the guardrail and from `readOnlyOnly` forbids.
  */
@@ -191,6 +197,7 @@ export function compilePolicy(
         `@id("composite-${t}") permit(principal, ${BOTH_ACTIONS}, resource == Tool::"${t}");`,
     ),
     ORG_SKILLS_READ,
+    ORG_AGENTS_READ,
     SKILL_CANARY_ONLY,
     `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
     AGENT_BLOCK_TOOL,

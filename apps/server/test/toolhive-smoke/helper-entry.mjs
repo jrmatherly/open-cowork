@@ -22,7 +22,22 @@ const CATALOG = {
       files: [],
     },
   ],
-  agents: [],
+  agents: [
+    {
+      configObjectId: "cob_smokeagent",
+      name: "smoke-agent",
+      description: "The smoke test's agent.",
+      instructions: "SMOKE-AGENT-BODY",
+      mode: "all",
+    },
+    {
+      configObjectId: "cob_bigagent",
+      name: "big-agent",
+      description: "An agent at the size cap.",
+      instructions: "B".repeat(32 * 1024),
+      mode: "subagent",
+    },
+  ],
   skippedAgents: [],
 };
 

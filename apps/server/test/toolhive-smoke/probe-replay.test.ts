@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { replaySkillCatalogRead, replayStrictProbe } from "./probe-replay.ts";
+import {
+  replayAgentIndexRead,
+  replaySkillCatalogRead,
+  replayStrictProbe,
+} from "./probe-replay.ts";
 
 type Sent = {
   method: string;
@@ -267,6 +271,41 @@ describe("replaySkillCatalogRead", () => {
     });
     expect(await replaySkillCatalogRead(URL_, "tok", fetchImpl)).toMatchObject({
       ok: false,
+      failure: "resources_read_http_403",
+    });
+  });
+});
+
+describe("replayAgentIndexRead", () => {
+  it("agent_read_passes_a_conforming_server", async () => {
+    const text = JSON.stringify({ agents: [{ name: "smoke-agent" }] });
+    const { fetchImpl, sent } = fakeServer({
+      list: (req) => ({
+        body: rpc(req.body?.id, {
+          contents: [{ uri: "agent://index.json", text }],
+        }),
+      }),
+    });
+    expect(await replayAgentIndexRead(URL_, "tok", fetchImpl)).toEqual({
+      ok: true,
+      agents: 1,
+    });
+    const init = sent[0]?.body as {
+      params: { clientInfo: { name: string } };
+    };
+    expect(init.params.clientInfo.name).toBe("openwork-server-skill-catalog");
+    const read = sent.find((r) => r.body?.method === "resources/read");
+    expect(read?.body?.params).toEqual({ uri: "agent://index.json" });
+    expect(read?.headers.get("mcp-session-id")).toBe("sess-1");
+  });
+
+  it("agent_read_fails_when_refused", async () => {
+    const { fetchImpl } = fakeServer({
+      list: () => ({ body: "", status: 403 }),
+    });
+    expect(await replayAgentIndexRead(URL_, "tok", fetchImpl)).toEqual({
+      ok: false,
+      agents: 0,
       failure: "resources_read_http_403",
     });
   });
