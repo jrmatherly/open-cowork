@@ -189,6 +189,8 @@ export const accepts = {
       desktopBrowserUploadPermissionsSchema.safeParse(
         body.browserUploadPermissions,
       ).success) &&
+    (body.opencodeV2Only === undefined ||
+      typeof body.opencodeV2Only === "boolean") &&
     desktopBrandFieldsSchema.safeParse(body).success,
   // This reader throws on any bad provider, so it never drops one.
   gatewayProviders: (body: unknown) =>

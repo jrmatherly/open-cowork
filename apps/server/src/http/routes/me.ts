@@ -114,7 +114,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       desktopSettingsOf(row?.config ?? null);
     const p = c.var.principal as Principal;
     // The desktop keys remembered upload choices by this scope and refuses an upload whenever it cannot read it fresh.
-    const uploads =
+    const desktopOnly =
       p.via === "workspace"
         ? {}
         : {
@@ -123,6 +123,8 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
               organizationId: p.orgId,
               memberId: p.userId,
             },
+            // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1542-1573, managed-desktop-policy.ts:302).
+            opencodeV2Only: true,
           };
     const brand = config.desktop;
     const extras = {
@@ -132,7 +134,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       desktopAutomationsEnabled: false,
       onboardingPrompts,
       onboardingPromptDescriptions,
-      ...uploads,
+      ...desktopOnly,
       ...(brand?.brandAccent && { brandAccentColor: brand.brandAccent }),
       ...(brand?.brandLogoFile &&
         (await logoServed(brand.brandLogoFile)) && {

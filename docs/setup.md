@@ -216,6 +216,8 @@ The server logs a line at startup for a feature that is configured but cannot ru
 
 People in the organization install the OpenWork desktop app and point it at `PUBLIC_URL`. On a Mac, `scripts/install-macos.sh` does both; its header lists the variables for an unattended run.
 
+The server holds every desktop on OpenWork's newer chat engine (v2).
+
 Connectors are enabled in the admin portal. In the desktop, "Add connector" answers with a message that says where connectors are managed.
 
 Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMIT`. Workspaces fetch them at start, and the desktop agent reads the same pinned skills through the organization's cloud tools (`list_skills` and `get_skill`). Three limits apply:

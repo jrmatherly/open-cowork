@@ -36,13 +36,14 @@ const json = async (r: Response | Promise<Response>): Promise<any> =>
 // What desktop-config sends every session.
 const BASE = { connectEnabled: true, desktopAutomationsEnabled: false };
 
-// What desktop-config sends a member's desktop session.
-const UPLOADS = {
+// What desktop-config sends a member's desktop session and never a workspace's.
+const DESKTOP_ONLY = {
   browserUploadPermissions: {
     enabled: true,
     organizationId: "org_cowork",
     memberId: U1,
   },
+  opencodeV2Only: true,
 };
 
 const skill = (name: string, description: string) =>
@@ -257,7 +258,7 @@ forEachServerEngine(
       expect(r.status).toBe(200);
       expect(await r.json()).toEqual({
         ...BASE,
-        ...UPLOADS,
+        ...DESKTOP_ONLY,
       });
     });
 
@@ -287,6 +288,41 @@ forEachServerEngine(
         }),
       );
       expect(body).not.toHaveProperty("browserUploadPermissions");
+    });
+
+    test("desktop_config_turns_on_v2_only_for_desktops", async () => {
+      const body = await json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer: token,
+        }),
+      );
+      expect(body.opencodeV2Only).toBe(true);
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+    });
+
+    test("workspace_sessions_get_no_v2_only", async () => {
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      const body = await json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer: ws.token,
+          env: { wsOwner: U1 },
+        }),
+      );
+      expect(body.connectEnabled).toBe(true);
+      expect(body).not.toHaveProperty("opencodeV2Only");
+    });
+
+    test("desktopConfigFields refuses a non-boolean opencodeV2Only", () => {
+      expect(accepts.desktopConfigFields({ opencodeV2Only: "yes" })).toBe(
+        false,
+      );
+      expect(accepts.desktopConfigFields({ opencodeV2Only: true })).toBe(true);
     });
 
     test("desktop-config never sends fileSendPermissions", async () => {
@@ -353,7 +389,7 @@ forEachServerEngine(
           ...BASE,
           brandAccentColor: "teal",
           brandLogoUrl: `${deps.config.publicUrl}/v1/brand/logo`,
-          ...UPLOADS,
+          ...DESKTOP_ONLY,
         });
         expect(accepts.desktopConfigFields(body)).toBe(true);
         expect(body).not.toHaveProperty("brandAppName");
@@ -383,7 +419,7 @@ forEachServerEngine(
           expect(body, brandLogoFile).toEqual({
             ...BASE,
             brandAccentColor: "teal",
-            ...UPLOADS,
+            ...DESKTOP_ONLY,
           });
         }
         const warns = lines.filter((l) => l.startsWith("warn: "));
@@ -428,17 +464,17 @@ forEachServerEngine(
           modelID: "claude-haiku-5-5",
           source: "organization",
         },
-        ...UPLOADS,
+        ...DESKTOP_ONLY,
       });
       await publishConfig({ model: "ocw-llms/" });
       expect(await get()).toEqual({
         ...BASE,
-        ...UPLOADS,
+        ...DESKTOP_ONLY,
       });
       await publishConfig({});
       expect(await get()).toEqual({
         ...BASE,
-        ...UPLOADS,
+        ...DESKTOP_ONLY,
       });
     });
 
@@ -479,7 +515,7 @@ forEachServerEngine(
       expect(bodies[0]).toEqual({
         ...BASE,
         ...onboarding,
-        ...UPLOADS,
+        ...DESKTOP_ONLY,
       });
       expect(bodies[1]).toEqual({
         ...BASE,
@@ -513,7 +549,7 @@ forEachServerEngine(
         ),
       ).toEqual({
         ...BASE,
-        ...UPLOADS,
+        ...DESKTOP_ONLY,
       });
     });
 
