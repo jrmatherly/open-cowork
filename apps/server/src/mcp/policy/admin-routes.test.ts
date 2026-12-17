@@ -179,6 +179,7 @@ forEachServerEngine(
         expect(body).toEqual({
           versionId: expect.any(Number),
           status: "pending",
+          sortsBeforeAppBackend: [],
           warnings,
         });
         expect((await settled(body.versionId)).status).toBe("applied");
@@ -200,6 +201,47 @@ forEachServerEngine(
       }
     });
 
+    test("publish_compiles_the_configured_app_resources", async () => {
+      const entry = (id: string): ClusterBackend => ({
+        id,
+        kind: "MCPServerEntry",
+        crName: id,
+        title: id,
+      });
+      const config = deps.config;
+      deps.config = {
+        ...config,
+        mcp: {
+          ...(config.mcp as NonNullable<typeof config.mcp>),
+          appResources: [
+            { backend: "apps-stub", uri: "ui://apps-stub/view.html" },
+          ],
+        },
+      };
+      try {
+        for (const [ids, early] of [
+          [["apps-stub", "context7"], []],
+          [["0-decoy", "apps-stub", "context7"], ["0-decoy"]],
+        ] as const) {
+          deps.policyCluster = fakeCluster(ids.map(entry));
+          await call("POST", "/api/admin/mcp/backends/sync");
+          const res = await retry("/api/admin/mcp/policy/publish");
+          expect(res.status).toBe(202);
+          const body = await json(res);
+          expect(body.sortsBeforeAppBackend).toEqual(early);
+          expect((await settled(body.versionId)).status).toBe("applied");
+          const { cedar_text } = await db.kysely
+            .selectFrom("app.mcp_policy_versions")
+            .select("cedar_text")
+            .where("version", "=", body.versionId)
+            .executeTakeFirstOrThrow();
+          expect(cedar_text).toContain('@id("app-ui-read-apps-stub")');
+        }
+      } finally {
+        deps.config = config;
+      }
+    });
+
     test("publish_returns_202_pending_then_versions_show_applied", async ({
       skip,
     }) => {
@@ -215,6 +257,7 @@ forEachServerEngine(
       expect(body).toEqual({
         versionId: expect.any(Number),
         status: "pending",
+        sortsBeforeAppBackend: [],
       });
       const list = await json(
         await call("GET", "/api/admin/mcp/policy/versions"),
@@ -255,6 +298,7 @@ forEachServerEngine(
         versionId,
         status: "applied",
         changed: false,
+        sortsBeforeAppBackend: [],
       });
     });
 

@@ -58,6 +58,7 @@ type Preview = {
   valid: boolean;
   errors: string[];
   diff: { added: string[]; removed: string[] };
+  sortsBeforeAppBackend?: string[];
 };
 type DryRun = { decision: "allow" | "deny"; policyIds: string[] };
 type TestResult = DryRun & { sentence: string };
@@ -112,6 +113,19 @@ const UNKNOWN: Record<string, string> = {
 const isAllowListEntry = (g: Grant) =>
   g.effect === "permit" && g.conditions.clientKind === "automation";
 const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
+
+function appWarning(ids?: string[] | null): string[] {
+  if (ids === null) {
+    return [
+      "Could not check whether another backend can serve a vetted app page.",
+    ];
+  }
+  return ids?.length
+    ? [
+        `These backends sort before a vetted app backend, so they can serve its app page: ${ids.join(", ")}`,
+      ]
+    : [];
+}
 
 function canaryOf(c: Canary): Outcome {
   const backends =
@@ -335,8 +349,13 @@ export function McpGrants() {
         versionId: number;
         status: string;
         warnings?: { code: string; message: string }[];
+        // Null when the server could not read the backend list; a rollback has none.
+        sortsBeforeAppBackend?: string[] | null;
       }>(path, {});
-      setWarnings(r.warnings?.map((w) => w.message) ?? []);
+      setWarnings([
+        ...(r.warnings?.map((w) => w.message) ?? []),
+        ...appWarning(r.sortsBeforeAppBackend),
+      ]);
       if (r.status === "pending") {
         setRunning(r.versionId);
         return null;
@@ -431,7 +450,9 @@ export function McpGrants() {
   function showPreview() {
     void act(
       async () => {
-        setPreview(await post<Preview>("/api/admin/mcp/policy/preview", {}));
+        const p = await post<Preview>("/api/admin/mcp/policy/preview", {});
+        setPreview(p);
+        setWarnings(appWarning(p.sortsBeforeAppBackend));
         return null;
       },
       { reload: false },

@@ -1,7 +1,12 @@
 import { ApiException } from "@kubernetes/client-node";
 import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
-import { compilePolicy, type Grant, GrantError } from "../cedar/compile.js";
+import {
+  compilePolicy,
+  type Grant,
+  GrantError,
+  type McpAppResource,
+} from "../cedar/compile.js";
 import { validateCedar } from "../cedar/validate.js";
 import type { BackendKind, PolicyCluster, PolicyClusterStatus } from "./k8s.js";
 
@@ -44,6 +49,25 @@ export const HELPER_BACKEND_ID = "0-openwork-helper";
 /** A backend vMCP would ask before the helper for a `skill://` URI, so it could replace the catalog. */
 // Backend IDs are Kubernetes names (ASCII), so JS `<` matches vMCP's byte order.
 export const sortsBeforeHelper = (id: string) => id < HELPER_BACKEND_ID;
+
+/**
+ * Unvetted backends that sort before a vetted one that is also listed. Cedar permits
+ * a `ui://` URI, not its backend, so such a backend could serve a vetted app page itself.
+ */
+export function sortsBeforeAppBackend(
+  backendIds: readonly string[],
+  appResources: readonly McpAppResource[],
+): string[] {
+  const vetted = new Set(appResources.map((r) => r.backend));
+  const last = backendIds
+    .filter((id) => vetted.has(id))
+    .sort()
+    .at(-1);
+  if (last === undefined) return [];
+  return backendIds
+    .filter((id) => id < last && !vetted.has(id) && id !== HELPER_BACKEND_ID)
+    .sort();
+}
 
 /** D18/D21: beta Enriched Confluence tools, billing unstated. Seeded by the first sync that sees `atlassian`. */
 export const ATLASSIAN_ENRICHED_FORBIDS = [
@@ -141,11 +165,12 @@ async function currentGrants(
 export async function createPolicyVersion(
   db: Db,
   actorSub: string,
+  appResources: readonly McpAppResource[] = [],
 ): Promise<{ version: number; sha256: string; changed: boolean }> {
   let compiled: ReturnType<typeof compilePolicy>;
   try {
     const { grants, backends } = await currentGrants(db);
-    compiled = compilePolicy(grants, backends);
+    compiled = compilePolicy(grants, backends, appResources);
   } catch (e) {
     if (e instanceof GrantError) {
       throw new HttpError(400, "invalid_grant", grantErrorText(e));
@@ -332,8 +357,12 @@ type Started =
 /**
  * `sortsBeforeHelper` lists backends that could replace the org skills catalog, or is
  * `null` when the list could not be read. A warning only, since publish and rollback revoke grants.
+ * `sortsBeforeAppBackend` is the same for vetted app pages; a rollback checks none, so it is empty there.
  */
-export type StartResult = Started & { sortsBeforeHelper: string[] | null };
+export type StartResult = Started & {
+  sortsBeforeHelper: string[] | null;
+  sortsBeforeAppBackend: string[] | null;
+};
 
 /**
  * Takes the apply lock on one held connection and runs the apply in the
@@ -344,12 +373,17 @@ export async function startPolicyApply(
   db: Db,
   cluster: PolicyCluster,
   req:
-    | { kind: "publish"; actorSub: string }
+    | {
+        kind: "publish";
+        actorSub: string;
+        appResources?: readonly McpAppResource[];
+      }
     | { kind: "rollback"; version: number; actorSub: string },
   opts: ApplyOpts = {},
 ): Promise<StartResult> {
-  const early = await cluster.listBackends().then(
-    (all) => all.map((b) => b.id).filter(sortsBeforeHelper),
+  const appResources = req.kind === "publish" ? (req.appResources ?? []) : [];
+  const ids = await cluster.listBackends().then(
+    (all) => all.map((b) => b.id),
     () => null,
   );
   const started = await new Promise<Started>((resolve, reject) => {
@@ -369,7 +403,11 @@ export async function startPolicyApply(
         try {
           let versionId: number;
           if (req.kind === "publish") {
-            const created = await createPolicyVersion(held, req.actorSub);
+            const created = await createPolicyVersion(
+              held,
+              req.actorSub,
+              appResources,
+            );
             if (!created.changed) {
               resolve({
                 started: false,
@@ -427,7 +465,14 @@ export async function startPolicyApply(
       })
       .catch(reject);
   });
-  return { ...started, sortsBeforeHelper: early };
+  return {
+    ...started,
+    sortsBeforeHelper: ids?.filter(sortsBeforeHelper) ?? null,
+    sortsBeforeAppBackend:
+      appResources.length === 0
+        ? []
+        : ids && sortsBeforeAppBackend(ids, appResources),
+  };
 }
 
 /** At start-up, when no apply runs anywhere: `pending` rows left by a dead process become `unknown`. */

@@ -289,6 +289,43 @@ it("publish shows the server's warnings on both the pending and the unchanged an
   expect(alertText(c)).toEqual([SHADOW.message]);
 });
 
+it("warns on preview and publish about backends that sort before a vetted app backend", async () => {
+  let early: string[] | null = null;
+  page({
+    "POST /api/admin/mcp/policy/preview": () => ({
+      cedar: "",
+      valid: true,
+      errors: [],
+      diff: { added: [], removed: [] },
+      sortsBeforeAppBackend: early,
+    }),
+    "POST /api/admin/mcp/policy/publish": () =>
+      Response.json({
+        versionId: 7,
+        status: "applied",
+        changed: false,
+        sortsBeforeAppBackend: early,
+      }),
+  });
+  const c = await at("/admin/mcp");
+  const preview = () => act(async () => button(c, "Preview").click());
+  for (const run of [preview, () => publish(c)]) {
+    early = ["0-decoy", "a-board"];
+    await run();
+    expect(alertText(c)).toEqual([
+      "These backends sort before a vetted app backend, so they can serve its app page: 0-decoy, a-board",
+    ]);
+    early = [];
+    await run();
+    expect(alertText(c)).toEqual([]);
+  }
+  early = null;
+  await publish(c);
+  expect(alertText(c)).toEqual([
+    "Could not check whether another backend can serve a vetted app page.",
+  ]);
+});
+
 it("flags synced backends that sort before the helper", async () => {
   page({
     "GET /api/admin/mcp/backends": {

@@ -17,6 +17,7 @@ import {
   HELPER_BACKEND_ID,
   listPolicyVersions,
   markInterruptedApplies,
+  sortsBeforeAppBackend,
   startPolicyApply,
   syncMcpBackends,
 } from "./versions.js";
@@ -80,6 +81,26 @@ function fakeCluster(
   };
   return cluster;
 }
+
+const APP_VIEW = { backend: "apps-stub", uri: "ui://apps-stub/view.html" };
+
+test("sorts_before_app_backend_lists_unvetted_earlier_backends", () => {
+  const ids = ["zz-late", "apps-stub", "b-later", "0-apps-decoy"];
+  expect(sortsBeforeAppBackend(ids, [APP_VIEW])).toEqual(["0-apps-decoy"]);
+  expect(sortsBeforeAppBackend(ids, [])).toEqual([]);
+  expect(sortsBeforeAppBackend(["0-apps-decoy"], [APP_VIEW])).toEqual([]);
+  // Two vetted backends: the later one is the one at risk, and neither is listed.
+  expect(
+    sortsBeforeAppBackend(ids, [
+      APP_VIEW,
+      { backend: "zz-late", uri: "ui://zz-late/v.html" },
+    ]),
+  ).toEqual(["0-apps-decoy", "b-later"]);
+  // Our own helper always sorts first, so listing it would warn on every publish.
+  expect(
+    sortsBeforeAppBackend([HELPER_BACKEND_ID, "apps-stub"], [APP_VIEW]),
+  ).toEqual([]);
+});
 
 /** What a Kubernetes call rejects with when its client timeout fires. */
 const timedOut = () => new DOMException("t", "TimeoutError");
@@ -166,6 +187,31 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       "agent-block-backend-context7",
       "agent-block-backend-github",
     ]);
+  });
+
+  test("create_policy_version_includes_app_ui_reads", async () => {
+    await syncMcpBackends(
+      db,
+      fakeCluster(undefined, [
+        {
+          id: "apps-stub",
+          kind: "MCPServerEntry",
+          crName: "apps-stub",
+          title: "Apps",
+        },
+      ]),
+    );
+    const { version } = await createPolicyVersion(db, "admin", [APP_VIEW]);
+    expect((await row(version)).cedar_text).toContain(
+      '@id("app-ui-read-apps-stub")',
+    );
+    await applyPolicyVersion(db, fakeCluster(), version, "admin", fastTime());
+    expect(await createPolicyVersion(db, "admin", [APP_VIEW])).toMatchObject({
+      changed: false,
+    });
+    expect(await createPolicyVersion(db, "admin", [])).toMatchObject({
+      changed: true,
+    });
   });
 
   test("apply_rolls_back_when_vmcp_rollout_fails", async () => {
@@ -355,6 +401,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       reason: "unchanged",
       versionId: v1,
       sortsBeforeHelper: [],
+      sortsBeforeAppBackend: [],
     });
   });
 
@@ -433,9 +480,18 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
       fastTime(),
     );
     expect(r.sortsBeforeHelper).toBeNull();
+    expect(r.sortsBeforeAppBackend).toEqual([]);
     expect(r.started).toBe(true);
     if (r.started) expect(await r.done).toBe("applied");
     expect((await row(v1)).status).toBe("applied");
+    const vetted = await startPolicyApply(
+      db,
+      cluster,
+      { kind: "publish", actorSub: "admin", appResources: [APP_VIEW] },
+      fastTime(),
+    );
+    expect(vetted.sortsBeforeAppBackend).toBeNull();
+    if (vetted.started) await vetted.done;
   });
 
   test("start_publish_marks_pending_then_resolves_done", async () => {
@@ -640,6 +696,7 @@ forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
       started: false,
       reason: "publish_in_progress",
       sortsBeforeHelper: [],
+      sortsBeforeAppBackend: [],
     });
     held.release();
     if (first.started) expect(await first.done).toBe("applied");

@@ -163,23 +163,16 @@ test("previous_canary_forbid_is_the_released_text", () => {
   );
 });
 
-test("canary_principal_may_only_read_the_indexes", () => {
-  const grants = [
-    g({ id: "all", subjectType: "all", subject: null, backend: "github" }),
-    g({ id: "eng", subject: "eng", backend: "linear" }),
-  ];
-  const { text, policies } = compilePolicy(grants, []);
-  expect(
-    policies.filter((p) => p.startsWith(`@id("${SKILL_CANARY_ONLY_ID}")`)),
-  ).toHaveLength(1);
-  const mcp = [{ type: "MCP", id: "tools" }];
-  /** ToolHive's entities for a resource read or a tool call, as dry-run.ts mirrors them. */
-  const ask = (
+/** Asks `text` with ToolHive's entities for a resource read or a tool call, as dry-run.ts mirrors them. */
+const asker =
+  (text: string) =>
+  (
     who: { sub: string; clientId: string; groups?: string[] },
     action: "read_resource" | "call_tool",
     id: string,
     backend?: string,
   ) => {
+    const mcp = [{ type: "MCP", id: "tools" }];
     const resource =
       action === "read_resource"
         ? { type: "Resource", id }
@@ -207,6 +200,17 @@ test("canary_principal_may_only_read_the_indexes", () => {
       throw new Error(JSON.stringify(answer.errors));
     return answer.response.decision;
   };
+
+test("canary_principal_may_only_read_the_indexes", () => {
+  const grants = [
+    g({ id: "all", subjectType: "all", subject: null, backend: "github" }),
+    g({ id: "eng", subject: "eng", backend: "linear" }),
+  ];
+  const { text, policies } = compilePolicy(grants, []);
+  expect(
+    policies.filter((p) => p.startsWith(`@id("${SKILL_CANARY_ONLY_ID}")`)),
+  ).toHaveLength(1);
+  const ask = asker(text);
   const canary = { sub: "open-cowork-canary", clientId: "open-cowork-canary" };
   expect(ask(canary, "read_resource", "skill://index.json")).toBe("allow");
   expect(
@@ -227,6 +231,55 @@ test("canary_principal_may_only_read_the_indexes", () => {
   expect(ask(member, "call_tool", "get_skill")).toBe("allow");
   expect(ask(member, "call_tool", "github_x", "github")).toBe("allow");
   expect(ask(member, "call_tool", "linear_x", "linear")).toBe("allow");
+});
+
+const APP_VIEW = { backend: "apps-stub", uri: "ui://apps-stub/view.html" };
+
+test("app_ui_read_absent_by_default", () => {
+  const { text } = compilePolicy([g()], ["github"]);
+  expect(compilePolicy([g()], ["github"], []).text).toBe(text);
+  expect(text).not.toContain("app-ui-read");
+});
+
+test("app_ui_read_exact_text_for_synced_backends_only", () => {
+  const { policies } = compilePolicy(
+    [],
+    ["apps-stub", "github"],
+    [APP_VIEW, { backend: "gone", uri: "ui://gone/v.html" }],
+  );
+  const agents = policies.indexOf(SEED[6] as string);
+  expect(policies.slice(agents + 1, agents + 3)).toEqual([
+    '@id("app-ui-read-apps-stub") permit(principal, action == Action::"read_resource", resource) when { principal has thv_client_id && principal.thv_client_id == "openwork-desktop" && resource has uri && (resource.uri == "ui://apps-stub/view.html") };',
+    SKILL_CANARY_ONLY,
+  ]);
+  expect(
+    policies.filter((p) => p.startsWith('@id("app-ui-read-')),
+  ).toHaveLength(1);
+});
+
+test("app_ui_read_is_one_permit_per_backend_whatever_the_input_order", () => {
+  const b = { backend: "apps-stub", uri: "ui://apps-stub/b.html" };
+  const other = { backend: "a-board", uri: "ui://a-board/v.html" };
+  const ids = ["apps-stub", "a-board"];
+  const out = compilePolicy([], ids, [APP_VIEW, b, other, APP_VIEW]);
+  const reads = out.policies.filter((p) => p.startsWith('@id("app-ui-read-'));
+  expect(reads).toHaveLength(2);
+  expect(reads[0]).toContain('@id("app-ui-read-a-board")');
+  expect(reads[1]).toContain(
+    '(resource.uri == "ui://apps-stub/b.html" || resource.uri == "ui://apps-stub/view.html")',
+  );
+  expect(compilePolicy([], ids, [other, b, APP_VIEW]).sha256).toBe(out.sha256);
+});
+
+test("app_ui_read_is_exact_and_desktop_only", () => {
+  const ask = asker(compilePolicy([], ["apps-stub"], [APP_VIEW]).text);
+  const read = (clientId: string, uri: string) =>
+    ask({ sub: "u1", clientId }, "read_resource", uri);
+  expect(read("openwork-desktop", APP_VIEW.uri)).toBe("allow");
+  expect(read("openwork-desktop", "ui://apps-stub/other.html")).toBe("deny");
+  expect(read("openwork-desktop", `${APP_VIEW.uri}/x`)).toBe("deny");
+  for (const client of ["automation:a1", "workspace:w1", "opencode-cli"])
+    expect([client, read(client, APP_VIEW.uri)]).toEqual([client, "deny"]);
 });
 
 test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", () => {
@@ -532,7 +585,9 @@ test("every_compiled_fixture_passes_validateCedar", async () => {
     ],
   ];
   for (const f of fixtures) {
-    const r = await validateCedar(compilePolicy(f, []).text);
+    const r = await validateCedar(
+      compilePolicy(f, ["apps-stub"], [APP_VIEW]).text,
+    );
     expect(r).toEqual({ ok: true });
   }
 });

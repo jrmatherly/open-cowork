@@ -43,6 +43,8 @@ export type Config = {
     vmcpName: string;
     exchangeClientSecret?: string;
     internalPort: number;
+    /** The MCP App pages the desktop may load, each from one vetted backend. `loadConfig` always sets it. */
+    appResources?: { backend: string; uri: string }[];
   };
   /** One block per provider whose client id and secret are both set. */
   upstream?: UpstreamClients;
@@ -204,6 +206,9 @@ const list = (s: string) =>
     .split(",")
     .map((x) => x.trim())
     .filter((x) => x !== "");
+// Exact URIs only: a wildcard would open every backend's pages to the desktop.
+const APP_RESOURCE =
+  /^[A-Za-z0-9_.-]+=ui:\/\/[A-Za-z0-9._~-]+(\/[A-Za-z0-9._~-]+)*$/;
 const ipOrCidr = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
 
 const schema = z
@@ -259,6 +264,17 @@ const schema = z
     MCP_POLICY_NAME: nonEmpty.default("mcp-policy"),
     MCP_VMCP_NAME: nonEmpty.default("tools"),
     MCP_EXCHANGE_CLIENT_SECRET: nonEmpty.optional(),
+    MCP_APP_RESOURCES: z
+      .string()
+      .default("")
+      .transform(list)
+      .pipe(z.array(z.string().regex(APP_RESOURCE)))
+      .transform((pairs) =>
+        pairs.map((p) => {
+          const eq = p.indexOf("=");
+          return { backend: p.slice(0, eq), uri: p.slice(eq + 1) };
+        }),
+      ),
     INTERNAL_PORT: z.coerce.number().int().min(1).max(65535).default(8081),
     UPSTREAM_GITHUB_CLIENT_ID: nonEmpty.optional(),
     UPSTREAM_GITHUB_CLIENT_SECRET: nonEmpty.optional(),
@@ -518,6 +534,7 @@ export function loadConfig(
           vmcpName: v.MCP_VMCP_NAME,
           exchangeClientSecret: v.MCP_EXCHANGE_CLIENT_SECRET,
           internalPort: v.INTERNAL_PORT,
+          appResources: v.MCP_APP_RESOURCES,
         }
       : undefined,
     upstream: upstreamOf(v),

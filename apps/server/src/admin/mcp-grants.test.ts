@@ -209,6 +209,42 @@ forEachServerEngine(
       );
     });
 
+    test("preview_includes_app_ui_reads", async () => {
+      const preview = async () =>
+        json(await call("POST", "/api/admin/mcp/policy/preview", {}));
+      const config = deps.config;
+      deps.config = {
+        ...config,
+        mcp: {
+          ...(config.mcp as NonNullable<typeof config.mcp>),
+          appResources: [
+            { backend: "context7", uri: "ui://context7/view.html" },
+          ],
+        },
+      };
+      try {
+        const body = await preview();
+        expect(body.cedar).toContain('@id("app-ui-read-context7")');
+        expect(body.valid).toBe(true);
+        expect(body.sortsBeforeAppBackend).toEqual([]);
+        await db.kysely
+          .insertInto("app.mcp_backends")
+          .values({
+            id: "0-decoy",
+            kind: "entry",
+            cr_name: "0-decoy",
+            title: "Decoy",
+          })
+          .execute();
+        expect((await preview()).sortsBeforeAppBackend).toEqual(["0-decoy"]);
+      } finally {
+        deps.config = config;
+      }
+      const off = await preview();
+      expect(off.cedar).not.toContain("app-ui-read");
+      expect(off.sortsBeforeAppBackend).toEqual([]);
+    });
+
     test("list returns createdBy", async () => {
       const g = await json(await add());
       await db.kysely

@@ -63,7 +63,7 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     return deps.policyCluster;
   };
 
-  const answer = (c: Context<AppEnv>, r: StartResult) => {
+  const answer = (c: Context<AppEnv>, r: StartResult, extra = {}) => {
     if (!r.started && r.reason === "publish_in_progress") {
       return c.json({ error: "publish_in_progress" }, 409);
     }
@@ -85,12 +85,13 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
         versionId: r.versionId,
         status: "applied",
         changed: false,
+        ...extra,
         ...warnings,
       });
     }
     trackApply(r.done);
     return c.json(
-      { versionId: r.versionId, status: "pending", ...warnings },
+      { versionId: r.versionId, status: "pending", ...extra, ...warnings },
       202,
     );
   };
@@ -115,13 +116,12 @@ export function policyAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.post("/api/admin/mcp/policy/publish", admin, async (c) => {
     const p = c.var.principal as Principal;
-    return answer(
-      c,
-      await startPolicyApply(deps.db, cluster(), {
-        kind: "publish",
-        actorSub: p.userId,
-      }),
-    );
+    const r = await startPolicyApply(deps.db, cluster(), {
+      kind: "publish",
+      actorSub: p.userId,
+      appResources: deps.config.mcp?.appResources,
+    });
+    return answer(c, r, { sortsBeforeAppBackend: r.sortsBeforeAppBackend });
   });
 
   app.post(

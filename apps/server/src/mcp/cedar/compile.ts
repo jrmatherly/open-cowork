@@ -17,6 +17,9 @@ export type Grant = {
   conditions: { clientKind?: ClientKind; readOnlyOnly?: boolean };
 };
 
+/** One MCP App page the desktop may read, vetted by the operator in MCP_APP_RESOURCES. */
+export type McpAppResource = { backend: string; uri: string };
+
 export class GrantError extends Error {
   override name = "GrantError";
   constructor(
@@ -160,9 +163,24 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
     : `${head} when { ${when.join(" && ")} };`;
 }
 
+function appUiRead(
+  backend: string,
+  appResources: readonly McpAppResource[],
+): string {
+  const uris = appResources
+    .filter((r) => r.backend === backend)
+    .map((r) => r.uri);
+  const any = [...new Set(uris)]
+    .sort()
+    .map((uri) => `resource.uri == ${literal(backend, uri)}`)
+    .join(" || ");
+  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { principal has thv_client_id && ${CLIENT_CONDITION.desktop} && resource has uri && (${any}) };`;
+}
+
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
- * composite permits, the org skills and org agents read permits, the skill
+ * composite permits, the org skills and org agents read permits, one desktop
+ * read permit per backend in both `appResources` and `backends`, the skill
  * canary forbid, the automation guardrail (P8 R14), the agent tool block forbid
  * and one block forbid per name in `backends` (D47), then the grants by id.
  * Automation allow-list entries compile into no permit of their own; they only
@@ -171,6 +189,7 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
 export function compilePolicy(
   grants: Grant[],
   backends: string[],
+  appResources: readonly McpAppResource[] = [],
 ): {
   policies: string[];
   text: string;
@@ -190,6 +209,7 @@ export function compilePolicy(
   const exempt = [
     ...new Set([...allowList, ...COMPOSITE_TOOLS.map((t) => `Tool::"${t}"`)]),
   ].sort();
+  const named = [...new Set(backends.filter((b) => NAME.test(b)))].sort();
   const policies = [
     ANCHOR,
     ...COMPOSITE_TOOLS.map(
@@ -198,12 +218,13 @@ export function compilePolicy(
     ),
     ORG_SKILLS_READ,
     ORG_AGENTS_READ,
+    ...named
+      .filter((b) => appResources.some((r) => r.backend === b))
+      .map((b) => appUiRead(b, appResources)),
     SKILL_CANARY_ONLY,
     `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
     AGENT_BLOCK_TOOL,
-    ...[...new Set(backends.filter((b) => NAME.test(b)))]
-      .sort()
-      .map(agentBlockBackend),
+    ...named.map(agentBlockBackend),
     ...sorted
       .filter((grant) => !isAllowListEntry(grant))
       .map((grant) => grantPolicy(grant, allowList)),

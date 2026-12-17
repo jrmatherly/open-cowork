@@ -231,6 +231,7 @@ test("mcp_config_defaults_and_file_variants", () => {
     vmcpName: "tools",
     exchangeClientSecret: undefined,
     internalPort: 8081,
+    appResources: [],
   });
   const d = loadConfig({
     ...base,
@@ -240,6 +241,38 @@ test("mcp_config_defaults_and_file_variants", () => {
   });
   expect(d.mcp?.exchangeClientSecret).toBe("x");
   expect(d.mcp?.internalPort).toBe(9091);
+});
+
+test("mcp_app_resources_parse", () => {
+  const env = { ...base, MCP_INTROSPECTION_CLIENT_SECRET: "s" };
+  expect(
+    loadConfig({
+      ...env,
+      MCP_APP_RESOURCES:
+        "apps-stub=ui://apps-stub/view.html, apps-stub=ui://apps-stub/b.html",
+    }).mcp?.appResources,
+  ).toEqual([
+    { backend: "apps-stub", uri: "ui://apps-stub/view.html" },
+    { backend: "apps-stub", uri: "ui://apps-stub/b.html" },
+  ]);
+  expect(loadConfig(env).mcp?.appResources).toEqual([]);
+});
+
+test.each([
+  "x=ui://*",
+  "x=ui://a/*",
+  "x=https://a/v.html",
+  "bad name=ui://a/v.html",
+  "ui://a/v.html",
+  'x=ui://a/v"x',
+])("mcp_app_resources_rejects_wildcards_and_other_schemes: %s", (raw) => {
+  expect(() =>
+    loadConfig({
+      ...base,
+      MCP_INTROSPECTION_CLIENT_SECRET: "s",
+      MCP_APP_RESOURCES: raw,
+    }),
+  ).toThrow(/MCP_APP_RESOURCES/);
 });
 
 test("upstream_config_per_provider_and_tenant_uuid", () => {

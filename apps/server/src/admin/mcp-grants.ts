@@ -12,6 +12,7 @@ import {
   grantableBackends,
   grantErrorText,
   grantFromRow,
+  sortsBeforeAppBackend,
 } from "../mcp/policy/versions.js";
 import { adminWrite } from "./audit-write.js";
 import { activeUserIdsByEmail, emailsOf } from "./emails.js";
@@ -215,9 +216,12 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
     const unsynced = grants
       .filter((g) => !known.has(g.backend))
       .map((g) => `Grant ${g.id}: backend ${g.backend} is not synced`);
+    const backends = [...known];
+    const appResources = deps.config.mcp?.appResources ?? [];
+    const early = sortsBeforeAppBackend(backends, appResources);
     let cedar: string;
     try {
-      cedar = compilePolicy(grants, [...known]).text;
+      cedar = compilePolicy(grants, backends, appResources).text;
     } catch (e) {
       if (!(e instanceof GrantError)) throw e;
       return c.json({
@@ -225,6 +229,7 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
         valid: false,
         errors: [...unsynced, grantErrorText(e)],
         diff: { added: [], removed: [] },
+        sortsBeforeAppBackend: early,
       });
     }
     const parsed = await validateCedar(cedar);
@@ -234,6 +239,7 @@ export function mcpGrantRoutes(deps: ServerDeps): Hono<AppEnv> {
       valid: errors.length === 0,
       errors,
       diff: lineDiff(applied, cedar),
+      sortsBeforeAppBackend: early,
     });
   });
 
