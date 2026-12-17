@@ -119,6 +119,19 @@ test("admin signs in, sees nine nav items, every page passes axe", async ({
   ).toBeVisible();
   await expectAccessible(page);
 
+  // The ask form, by keyboard, on the fake cluster's backend. Nothing is published, so the editor starts empty.
+  const editor = page.locator('textarea[name="config"]');
+  await editor.fill("{}");
+  const ask = page.getByRole("form", { name: "Ask before these tools" });
+  await ask.getByLabel("Backend").selectOption("docs");
+  // Longer than a phone is wide, so the scan below also checks that the list wraps.
+  const tool = "read_a_page_whose_tool_name_is_wider_than_a_phone";
+  await ask.getByLabel("Tool (empty for every tool)").fill(tool);
+  await page.keyboard.press("Enter");
+  await expect(ask.getByRole("listitem")).toContainText(`tools_docs_${tool}`);
+  await expect(editor).toHaveValue(new RegExp(`"tools_docs_${tool}": "ask"`));
+  await expectAccessible(page);
+
   // Audit: the newest-first list, then an action no row has.
   await open(page, "/admin/audit", "org_config.saved");
   await expectAccessible(page);

@@ -447,6 +447,17 @@ describe("validateOrgConfig", () => {
     ]);
   });
 
+  // The key the portal's "Ask before these tools" form writes.
+  test("an MCP tool ask passes and an allow is refused", () => {
+    const rule = (action: string) => ({
+      permission: { tools_github_create_issue: action },
+    });
+    expect(errorsOf(rule("ask"))).toEqual([]);
+    expect(errorsOf(rule("allow"))).toEqual([
+      { path: "$.permission.tools_github_create_issue", message: TIGHTEN },
+    ]);
+  });
+
   test("share is disabled or manual", () => {
     expect(errorsOf({ share: "disabled" })).toEqual([]);
     expect(errorsOf({ share: "auto" })).toEqual([

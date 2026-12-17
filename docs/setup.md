@@ -258,3 +258,33 @@ Any other key inside `ocw_desktop` is refused when the config is saved, and the 
   }
 }
 ```
+
+## Tool approvals
+
+An admin can make chosen organization tools ask the member before they run. The form "Ask before these tools" on the admin portal's Org config page does this without hand-edited JSON. It adds a rule to the config in the editor, and the rule counts only once that config is published. A workspace or a 1.x CLI picks it up the next time it starts. A 2.x CLI picks it up within about 10 minutes, or at once after `opencode service restart`. For example, this asks before one GitHub tool and before every tool of the `docs` backend:
+
+```json
+{
+  "permission": {
+    "tools_github_create_issue": "ask",
+    "tools_docs_*": "ask"
+  }
+}
+```
+
+Who sees the prompt:
+
+| Where | Prompt |
+|---|---|
+| OpenCode CLI | Yes, by default. A member can turn it off in their own config or with `--auto`. |
+| Browser workspaces | Yes. A member's own config cannot turn it off. |
+| Desktop app | No. Desktops do not receive these rules yet. |
+| Automations and personal agents | Never. They do not receive the org config. |
+
+In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool.
+
+- An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
+- The form does not add an ask where a `deny` in the config already covers the tool. OpenCode applies the last rule that matches, so the ask would undo the deny.
+- OpenCode's built-in Explore agent normally has no access to these tools. A tool set to ask becomes available to it, with the same prompt.
+- `opencode run` cannot show a prompt. It rejects a call to a tool set to ask, and the run carries on without it. With `--auto` it approves the call.
+- Web search in workspaces has its own permission, `websearch`. An ask on a search backend's tools does not cover it. To ask before web searches there too, add `"websearch": "ask"` to `permission` in the editor.

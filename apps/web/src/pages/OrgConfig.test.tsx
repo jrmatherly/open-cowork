@@ -6,6 +6,7 @@ import {
   button,
   cleanup,
   confirmWith,
+  field,
   form,
   ME,
   noContent,
@@ -440,4 +441,162 @@ it("opening a version clears the editor's earlier alert", async () => {
   await click(button(c, "Open in editor"));
   expect(area(c).value).toBe(pretty(V1));
   expect(editorAlerts(c)).toEqual([]);
+});
+
+const ASK = "Ask before these tools";
+const BACKENDS = {
+  "GET /api/admin/mcp/backends": {
+    backends: [
+      { id: "docs", title: "Docs" },
+      { id: "github", title: "GitHub" },
+    ],
+  },
+};
+const askList = (c: HTMLElement) =>
+  [...(form(c, ASK)?.querySelectorAll("li code") ?? [])].map(
+    (e) => e.textContent,
+  );
+const askAlerts = (c: HTMLElement) =>
+  [...(form(c, ASK)?.querySelectorAll('[role="alert"]') ?? [])].map(
+    (e) => e.textContent,
+  );
+async function addAsk(c: HTMLElement, backend: string, tool: string) {
+  field(c, ASK, "backend").value = backend;
+  field(c, ASK, "tool").value = tool;
+  await click(button(c, "Add"));
+}
+
+it("the ask form adds a tool to the draft and Save posts it", async () => {
+  const calls = page({
+    ...BACKENDS,
+    "POST /api/admin/org-config/versions": () =>
+      Response.json({ version: 3 }, { status: 201 }),
+  });
+  const c = await at("/admin/org-config");
+  expect(field(c, ASK, "backend").tagName).toBe("SELECT");
+  await addAsk(c, "github", "create_issue");
+  const one = { ...V2, permission: { tools_github_create_issue: "ask" } };
+  expect(JSON.parse(area(c).value)).toEqual(one);
+  expect(askList(c)).toEqual(["tools_github_create_issue"]);
+  expect(statusText(c)).toContain(
+    "tools_github_create_issue is set to ask in the editor. Nothing is saved until you save it.",
+  );
+  expect(field(c, ASK, "tool").value).toBe("");
+
+  await addAsk(c, "docs", "");
+  expect(askList(c)).toEqual(["tools_github_create_issue", "tools_docs_*"]);
+  expect(writes(calls)).toEqual([]);
+  await click(button(c, "Save draft"));
+  expect(await writes(calls)[0]?.json()).toEqual({
+    config: {
+      ...V2,
+      permission: { tools_github_create_issue: "ask", "tools_docs_*": "ask" },
+    },
+  });
+});
+
+it("Remove takes out only that ask entry", async () => {
+  const calls = page(BACKENDS);
+  const c = await at("/admin/org-config");
+  await typeConfig(
+    c,
+    '{"permission": {"edit": "deny", "tools_a_b": "ask", "tools_a_c": "ask", "tools_d_*": "deny"}}',
+  );
+  expect(askList(c)).toEqual(["tools_a_b", "tools_a_c"]);
+  await click(button(c, "Remove tools_a_b"));
+  expect(JSON.parse(area(c).value)).toEqual({
+    permission: { edit: "deny", tools_a_c: "ask", "tools_d_*": "deny" },
+  });
+  expect(askList(c)).toEqual(["tools_a_c"]);
+  // The pressed button is gone, so focus goes to the form's legend, not the page.
+  expect(document.activeElement?.textContent).toBe(ASK);
+  expect(writes(calls)).toEqual([]);
+});
+
+it("the ask form says it reaches the CLI and workspaces only", async () => {
+  page(BACKENDS);
+  const c = await at("/admin/org-config");
+  const copy = form(c, ASK)?.textContent;
+  for (const sentence of [
+    "Members are asked before these tools run, in the OpenCode CLI and in browser workspaces.",
+    "In the CLI this is the default, and a member can turn it off.",
+    "In a workspace, a member's own config can't turn it off.",
+    "Desktop apps don't receive these rules yet, and automations never do.",
+  ]) {
+    expect(copy).toContain(sentence);
+  }
+});
+
+it.each(["{ not json", "[1]"])(
+  "the ask form leaves invalid JSON alone: %s",
+  async (text) => {
+    page(BACKENDS);
+    const c = await at("/admin/org-config");
+    await typeConfig(c, text);
+    await addAsk(c, "docs", "read");
+    expect(askAlerts(c)).toEqual(["Fix the JSON first."]);
+    expect(area(c).value).toBe(text);
+    expect(editorAlerts(c)).toEqual([]);
+  },
+);
+
+it("the ask form starts a config in an empty editor", async () => {
+  page(BACKENDS);
+  const c = await at("/admin/org-config");
+  await typeConfig(c, " ");
+  await addAsk(c, "docs", "read");
+  expect(askAlerts(c)).toEqual([]);
+  expect(JSON.parse(area(c).value)).toEqual({
+    permission: { tools_docs_read: "ask" },
+  });
+});
+
+it("the ask form tells a permission set for every tool from a covering deny", async () => {
+  page(BACKENDS);
+  const c = await at("/admin/org-config");
+  const everyTool = '{"permission": "ask"}';
+  await typeConfig(c, everyTool);
+  await addAsk(c, "docs", "read");
+  expect(askAlerts(c)).toEqual([
+    "Edit permission in the JSON: it is set for every tool.",
+  ]);
+  expect(area(c).value).toBe(everyTool);
+
+  const denied = '{"permission": {"tools_*": "deny"}}';
+  await typeConfig(c, denied);
+  await addAsk(c, "docs", "read");
+  expect(askAlerts(c)).toEqual([
+    "Nothing was added: a deny in the JSON overlaps tools_docs_read, and an ask could undo it.",
+  ]);
+  expect(area(c).value).toBe(denied);
+});
+
+it("the ask form falls back to a typed backend id", async () => {
+  page({
+    "GET /api/admin/mcp/backends": () => refuse(503, "cluster_unavailable"),
+  });
+  const c = await at("/admin/org-config");
+  expect(field(c, ASK, "backend").tagName).toBe("INPUT");
+  await addAsk(c, "github", "create_issue");
+  expect(askList(c)).toEqual(["tools_github_create_issue"]);
+  expect(alertText(c)).toEqual([]);
+});
+
+// askKey would turn a typed pattern into a key that matches no tool.
+it("the ask form takes no wildcard in a tool name", async () => {
+  page(BACKENDS);
+  const c = await at("/admin/org-config");
+  await addAsk(c, "docs", "read_*");
+  expect(askList(c)).toEqual([]);
+});
+
+it("replacing the editor text asks first after an ask form edit", async () => {
+  page(BACKENDS);
+  const c = await at("/admin/org-config");
+  await addAsk(c, "docs", "read");
+  await click(button(c, "View: version 1"));
+  const confirm = confirmWith(true);
+  await click(button(c, "Open in editor"));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(askList(c)).toEqual([]);
 });

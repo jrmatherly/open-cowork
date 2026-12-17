@@ -9,6 +9,7 @@ import {
 } from "react";
 import { errorText, useEditorFocus, when } from "../api/admin";
 import { ApiError, api, post, send } from "../api/client";
+import { askKey, askKeysOf, isObj, withAsk, withoutAsk } from "./ask-tools";
 import { ScrollTable } from "./ScrollTable";
 
 // The JSON of core's OrgConfigVersion and the server's 422 details.
@@ -22,7 +23,8 @@ type Version = {
 };
 type Stored = { version: number; config: object };
 type Detail = { path: string; message: string };
-type Where = "editor" | "versions";
+type Where = "editor" | "ask" | "versions";
+type Backend = { id: string; title: string };
 type Problem = { where: Where; text: string; details: Detail[] };
 type View = { version: number } & (
   | { config: object }
@@ -38,6 +40,17 @@ const TEXT: Record<string, string> = {
 };
 
 const pretty = (config: object) => JSON.stringify(config, null, 2);
+
+/** The editor's text as a config object, or why it is not one. */
+function parseConfig(text: string): object | string {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch (e) {
+    return `Not valid JSON: ${(e as Error).message}`;
+  }
+  return isObj(v) ? v : "The config must be a JSON object";
+}
 
 function problemOf(where: Where, e: unknown): Problem {
   const body = e instanceof ApiError ? (e.body as { details?: unknown }) : null;
@@ -101,6 +114,14 @@ export function OrgConfig() {
   const [loadError, setLoadError] = useState<string | null>(null);
   // The textarea is uncontrolled; a new key with new text replaces what is typed.
   const [initial, setInitial] = useState({ key: 0, text: "" });
+  // What the textarea holds now, for the ask list.
+  const [draft, setDraft] = useState("");
+  const fill = useCallback((text: string) => {
+    setInitial((i) => ({ key: i.key + 1, text }));
+    setDraft(text);
+  }, []);
+  // null until the read ends; empty when it failed or nothing is synced, and the id is typed instead.
+  const [backends, setBackends] = useState<Backend[] | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -150,14 +171,21 @@ export function OrgConfig() {
     if (!filled.current && failed === null) {
       filled.current = true;
       if (stored !== null) {
-        setInitial((i) => ({ key: i.key + 1, text: pretty(stored.config) }));
+        fill(pretty(stored.config));
       }
     }
-  }, [fetchVersion]);
+  }, [fetchVersion, fill]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    api<{ backends: Backend[] }>("/api/admin/mcp/backends").then(
+      (r) => setBackends(r.backends),
+      () => setBackends([]),
+    );
+  }, []);
 
   /** Runs one action; reloads only when `changed` was called, so a refused or read-only action keeps the list. */
   async function run(
@@ -182,18 +210,7 @@ export function OrgConfig() {
     }
   }
 
-  /** The editor's text as a config object, or why it is not one. */
-  function parsed(): object | string {
-    let v: unknown;
-    try {
-      v = JSON.parse(area.current?.value ?? "");
-    } catch (e) {
-      return `Not valid JSON: ${(e as Error).message}`;
-    }
-    return typeof v === "object" && v !== null && !Array.isArray(v)
-      ? v
-      : "The config must be a JSON object";
-  }
+  const parsed = () => parseConfig(area.current?.value ?? "");
 
   /** The parsed editor text, or null after showing why there is none. */
   function input(): object | null {
@@ -285,9 +302,56 @@ export function OrgConfig() {
         "/api/admin/org-config/seed",
         {},
       );
-      setInitial((i) => ({ key: i.key + 1, text: pretty(config) }));
+      fill(pretty(config));
       return "Seeded from the offered models. Nothing is saved until you save it.";
     });
+  }
+
+  const refuseAsk = (text: string) => {
+    setNotice(null);
+    setProblem({ where: "ask", text, details: [] });
+  };
+
+  /** Writes the config into the editor in place, so `initial` still tells an edited editor from an untouched one. */
+  function edit(config: object, done: string) {
+    const text = pretty(config);
+    if (area.current !== null) area.current.value = text;
+    setDraft(text);
+    setProblem(null);
+    setNotice(`${done} Nothing is saved until you save it.`);
+  }
+
+  function addAsk(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const f = new FormData(form);
+    const typed = (name: string) => String(f.get(name) ?? "").trim();
+    const key = askKey(typed("backend"), typed("tool") || null);
+    // An empty editor (nothing published yet) starts a config.
+    const config = parseConfig(area.current?.value.trim() || "{}");
+    if (typeof config === "string") return refuseAsk("Fix the JSON first.");
+    const next = withAsk(config, key);
+    if (next === null) {
+      return refuseAsk(
+        "Edit permission in the JSON: it is set for every tool.",
+      );
+    }
+    if (next === config) {
+      return refuseAsk(
+        `Nothing was added: a deny in the JSON overlaps ${key}, and an ask could undo it.`,
+      );
+    }
+    edit(next, `${key} is set to ask in the editor.`);
+    (form.elements.namedItem("tool") as HTMLInputElement).value = "";
+  }
+
+  const askLegend = useRef<HTMLLegendElement>(null);
+  function removeAsk(key: string) {
+    const config = parsed();
+    if (typeof config === "string") return refuseAsk("Fix the JSON first.");
+    edit(withoutAsk(config, key), `Removed the ask on ${key} in the editor.`);
+    // The pressed button is about to go, and focus with it.
+    askLegend.current?.focus();
   }
 
   const latestView = useRef(0);
@@ -324,7 +388,7 @@ export function OrgConfig() {
     focusNext.current = true;
     setProblem(null);
     setNotice(null);
-    setInitial((i) => ({ key: i.key + 1, text: pretty(config) }));
+    fill(pretty(config));
   }
 
   function close() {
@@ -342,6 +406,11 @@ export function OrgConfig() {
         : [],
     [view, published],
   );
+
+  const asks = useMemo(() => {
+    const config = parseConfig(draft);
+    return typeof config === "string" ? [] : askKeysOf(config);
+  }, [draft]);
 
   return (
     <main className="wide">
@@ -378,6 +447,7 @@ export function OrgConfig() {
                   rows={20}
                   spellCheck={false}
                   defaultValue={initial.text}
+                  onInput={(e) => setDraft(e.currentTarget.value)}
                 />
               </label>
               <button
@@ -407,6 +477,74 @@ export function OrgConfig() {
                   </button>
                 </>
               )}
+            </fieldset>
+          </form>
+          <form aria-label="Ask before these tools" onSubmit={addAsk}>
+            <fieldset>
+              <legend ref={askLegend} tabIndex={-1}>
+                Ask before these tools
+              </legend>
+              <p className="hint">
+                Members are asked before these tools run, in the OpenCode CLI
+                and in browser workspaces. In the CLI this is the default, and a
+                member can turn it off. In a workspace, a member's own config
+                can't turn it off. Desktop apps don't receive these rules yet,
+                and automations never do. To block a tool, use MCP Grants. This
+                form edits the JSON above; save or publish it there.
+              </p>
+              {asks.length > 0 && (
+                <ul className="activity" aria-label="Tools that ask first">
+                  {asks.map((key) => (
+                    <li key={key}>
+                      <code>{key}</code>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-label={`Remove ${key}`}
+                        disabled={busy}
+                        onClick={() => removeAsk(key)}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {backends?.length === 0 ? (
+                <label>
+                  Backend id
+                  <input
+                    name="backend"
+                    required
+                    pattern="[^*?\s]+"
+                    title="The backend's id, with no spaces or wildcards"
+                  />
+                </label>
+              ) : (
+                <label>
+                  Backend
+                  <select name="backend" required>
+                    {backends === null && <option value="">Loading</option>}
+                    {backends?.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Tool (empty for every tool)
+                <input
+                  name="tool"
+                  pattern="[^*?]*"
+                  title="One tool's name, with no wildcards"
+                />
+              </label>
+              <ProblemAlert p={problem} where="ask" />
+              <button type="submit" disabled={busy}>
+                Add
+              </button>
             </fieldset>
           </form>
           <section aria-label="Versions">
