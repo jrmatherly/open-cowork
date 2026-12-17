@@ -5,7 +5,7 @@ import { requireUser } from "../principal.js";
 /**
  * Client-only desktop features, audited at v0.18.81: none calls an org route we don't serve,
  * except the fire-and-forget usage ping (POST /v1/org/feature-usage), whose 404 the client ignores.
- * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes.
+ * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes, though an admin's own provider may.
  */
 export const ORG_FEATURES: readonly string[] = [
   "sideQuestions",

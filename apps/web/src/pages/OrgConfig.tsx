@@ -327,8 +327,12 @@ export function OrgConfig() {
     const f = new FormData(form);
     const typed = (name: string) => String(f.get(name) ?? "").trim();
     const key = askKey(typed("backend"), typed("tool") || null);
-    // An empty editor (nothing published yet) starts a config.
-    const config = parseConfig(area.current?.value.trim() || "{}");
+    // With nothing published, an empty editor starts a config. Otherwise it may hide one that did not load.
+    const fresh = versions !== null && publishedVersion === undefined;
+    const typedText = area.current?.value ?? "";
+    const config = parseConfig(
+      fresh && typedText.trim() === "" ? "{}" : typedText,
+    );
     if (typeof config === "string") return refuseAsk("Fix the JSON first.");
     const next = withAsk(config, key);
     if (next === null) {

@@ -540,10 +540,24 @@ it.each(["{ not json", "[1]"])(
   },
 );
 
-it("the ask form starts a config in an empty editor", async () => {
-  page(BACKENDS);
+it("the ask form never starts over when a published config did not load", async () => {
+  page({
+    ...BACKENDS,
+    "GET /api/admin/org-config/versions/2": () => refuse(500, "internal_error"),
+  });
   const c = await at("/admin/org-config");
-  await typeConfig(c, " ");
+  await addAsk(c, "docs", "read");
+  expect(askAlerts(c)).toEqual(["Fix the JSON first."]);
+  expect(area(c).value).toBe("");
+});
+
+it("the ask form starts a config when nothing is published", async () => {
+  page({
+    ...BACKENDS,
+    "GET /api/admin/org-config/versions": { versions: [version(1)] },
+  });
+  const c = await at("/admin/org-config");
+  expect(area(c).value).toBe("");
   await addAsk(c, "docs", "read");
   expect(askAlerts(c)).toEqual([]);
   expect(JSON.parse(area(c).value)).toEqual({
