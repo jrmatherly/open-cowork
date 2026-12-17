@@ -1,9 +1,11 @@
 // ToolHive policy and route smoke test (P4 Task 14). Run after README.md's set-up:
 //   node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
+// VMCP_IMAGE must be set exactly when setup.sh had it: it selects the checks for the patched vMCP.
 // Prints one `ITEM=<name> PASS|FAIL <detail>` line per assertion; exits 1 if any fails.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { KubeConfig } from "@kubernetes/client-node";
 import { CEDAR_ACTIONS } from "../../dist/mcp/cedar/actions.js";
 import { compilePolicy, type Grant } from "../../dist/mcp/cedar/compile.js";
@@ -26,6 +28,14 @@ const PORT = Number(process.env.SMOKE_PORT ?? 18080);
 const VERSION = process.env.TOOLHIVE_VERSION ?? "0.80.0";
 const AGENT = "/mcp/agent";
 const TOOLS = "/mcp/agent/connections/tools";
+const PATCHED = (process.env.VMCP_IMAGE ?? "") !== "";
+console.log(PATCHED ? "MODE patched" : "MODE stock");
+// What the desktop's app host sends (MIT apps/server/src/mcp-app-host.ts clientOptions).
+const APPS_CLIENT = {
+  extensions: {
+    "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
+  },
+};
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
 function item(name: string, ok: boolean, detail = ""): void {
@@ -129,6 +139,14 @@ function parse(r: Reply): Record<string, unknown> | null {
   return data === undefined ? null : JSON.parse(data);
 }
 
+type ListedTool = { name: string; _meta?: unknown };
+const modelOnly = (tool: ListedTool | undefined) =>
+  isDeepStrictEqual(
+    (tool?._meta as { ui?: { visibility?: unknown } } | undefined)?.ui
+      ?.visibility,
+    ["model"],
+  );
+
 class Session {
   id: string | null = null;
   next = 1;
@@ -161,10 +179,11 @@ class Session {
   }
   async init(
     version = "2025-06-18",
+    capabilities: object = {},
   ): Promise<{ r: Reply; body: Record<string, unknown> | null }> {
     const out = await this.call("initialize", {
       protocolVersion: version,
-      capabilities: {},
+      capabilities,
       clientInfo: { name: "smoke", version: "1" },
     });
     this.id = out.r.headers["mcp-session-id"] ?? null;
@@ -178,17 +197,22 @@ class Session {
     }
     return out;
   }
-  async toolNames(): Promise<string[]> {
+  async tools(): Promise<ListedTool[]> {
     const { body } = await this.call("tools/list");
-    const tools =
-      (body?.result as { tools?: { name: string }[] } | undefined)?.tools ?? [];
-    return tools.map((t) => t.name);
+    return (body?.result as { tools?: ListedTool[] } | undefined)?.tools ?? [];
+  }
+  async toolNames(): Promise<string[]> {
+    return (await this.tools()).map((t) => t.name);
   }
 }
 
-async function opened(path: string, token: string): Promise<Session> {
+async function opened(
+  path: string,
+  token: string,
+  capabilities?: object,
+): Promise<Session> {
   const s = new Session(path, token);
-  const { r } = await s.init();
+  const { r } = await s.init(undefined, capabilities);
   if (r.status !== 200)
     throw new Error(`initialize ${r.status} ${r.text.slice(0, 200)}`);
   return s;
@@ -284,12 +308,13 @@ function backendHealthy(name: string): boolean {
 }
 const helperHealthy = () => backendHealthy("0-openwork-helper");
 
-// skill_shadow's entries. "0-decoy" < "0-openwork-helper" by byte order (versions.ts sortsBeforeHelper), so it owns
-// both indexes; zz-template sorts last and advertises skill://{name}/SKILL.md, which matches any skill no backend lists.
-const SHADOW_ENTRIES = ["0-decoy:decoy-stub", "zz-template:template-stub"]
-  .map((pair) => {
-    const [name, svc] = pair.split(":");
-    return `apiVersion: toolhive.stacklok.dev/v1beta1
+// Adds backends while the test runs, each as "<entry>:<service>".
+const applyEntries = (...pairs: string[]) =>
+  execFileSync("kubectl", ["-n", NS, "apply", "-f", "-"], {
+    input: pairs
+      .map((pair) => {
+        const [name, svc] = pair.split(":");
+        return `apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPServerEntry
 metadata: { name: ${name}, namespace: ${NS} }
 spec:
@@ -298,21 +323,27 @@ spec:
   remoteUrl: http://${svc}.${NS}.svc.cluster.local:8082/mcp
   allowPrivateEndpoint: true
 `;
-  })
-  .join("---\n");
-const dropShadowEntries = () =>
+      })
+      .join("---\n"),
+  });
+// skill_shadow's entries. "0-decoy" < "0-openwork-helper" by byte order (versions.ts sortsBeforeHelper), so it owns
+// both indexes; zz-template sorts last and advertises skill://{name}/SKILL.md, which matches any skill no backend lists.
+const SHADOW_ENTRIES = ["0-decoy:decoy-stub", "zz-template:template-stub"];
+const dropAddedEntries = () =>
   kubectl(
     "delete",
     "mcpserverentry",
     "0-decoy",
     "zz-template",
+    "apps-stub",
+    "0-apps-decoy",
     "--ignore-not-found",
   );
 
 // --- Run ---
 
-// A run killed during skill_shadow leaves its entries, which shadow both indexes for every check.
-dropShadowEntries();
+// A killed run leaves its entries, and skill_shadow's shadow both indexes for every check.
+dropAddedEntries();
 
 const svc = execFileSync(
   "kubectl",
@@ -582,7 +613,10 @@ try {
     });
     const body = r.text.trim() === "" ? null : parse(r);
     const result = body?.result as
-      | { contents?: { uri: string; text: string }[]; _meta?: unknown }
+      | {
+          contents?: { uri: string; text: string; _meta?: unknown }[];
+          _meta?: unknown;
+        }
       | undefined;
     console.log(`  resources/read ${uri}: ${r.status} ${r.text.slice(0, 300)}`);
     return { status: r.status, result };
@@ -607,20 +641,46 @@ try {
       : `served under FIXTURE: ${JSON.stringify(got.result)}`;
   });
 
-  // S6. Asserts what 0.79.1 and 0.80.0 do: vMCP lists the tool but drops its `_meta`. See docs/superpowers/results/phase-b/vmcp-spike.md.
-  await check("tool_meta_dropped", async () => {
-    const { body } = await (await opened(AGENT, "t-allow")).call("tools/list");
-    const tools =
-      (body?.result as { tools?: { name: string; _meta?: unknown }[] })
-        ?.tools ?? [];
-    const show = tools.find((t) => t.name === "resource-stub_show_app");
-    console.log(`  resource-stub_show_app: ${JSON.stringify(show)}`);
-    if (show === undefined)
-      return `not listed: ${tools.map((t) => t.name).join(",")}`;
-    return show._meta === undefined
-      ? true
-      : `_meta now passes through: ${JSON.stringify(show._meta)}`;
-  });
+  if (PATCHED) {
+    await check("tool_meta_kept", async () => {
+      const tools = await (await opened(AGENT, "t-allow")).tools();
+      const show = tools.find((t) => t.name === "resource-stub_show_app");
+      return isDeepStrictEqual(show?._meta, {
+        ui: { resourceUri: "ui://stub/app.html" },
+      })
+        ? true
+        : `resource-stub_show_app: ${JSON.stringify(show)}`;
+    });
+
+    await check("plain_tool_model_only", async () => {
+      const tools = await (await opened(AGENT, "t-allow")).tools();
+      const bad = [
+        "resource-stub_show_note",
+        "execute_capability",
+        "search_capabilities",
+      ].filter((name) => !modelOnly(tools.find((t) => t.name === name)));
+      return bad.length === 0
+        ? true
+        : `not model-only: ${JSON.stringify(tools.filter((t) => bad.includes(t.name)))}`;
+    });
+  } else {
+    // S6. Asserts what 0.79.1 and 0.80.0 do: vMCP lists the tool but drops its `_meta`. See docs/superpowers/results/phase-b/vmcp-spike.md.
+    await check("tool_meta_dropped", async () => {
+      const { body } = await (await opened(AGENT, "t-allow")).call(
+        "tools/list",
+      );
+      const tools =
+        (body?.result as { tools?: { name: string; _meta?: unknown }[] })
+          ?.tools ?? [];
+      const show = tools.find((t) => t.name === "resource-stub_show_app");
+      console.log(`  resource-stub_show_app: ${JSON.stringify(show)}`);
+      if (show === undefined)
+        return `not listed: ${tools.map((t) => t.name).join(",")}`;
+      return show._meta === undefined
+        ? true
+        : `_meta now passes through: ${JSON.stringify(show._meta)}`;
+    });
+  }
 
   // Record only.
   {
@@ -1180,13 +1240,155 @@ try {
     return bad.length === 0 ? true : bad.join("; ");
   });
 
-  // Runs last: while these entries exist, 0-decoy owns both indexes and the two not_shadowed checks would fail.
-  // Asserts the gap as 0.79.1 and 0.80.0 have it: a resource read is authorized by URI alone, with no Backend parent, so
-  // org-skills-read and org-agents-read cannot tell the helper's URIs from another backend's. A FAIL means vMCP changed that.
-  await check("skill_shadow", async () => {
-    execFileSync("kubectl", ["-n", NS, "apply", "-f", "-"], {
-      input: SHADOW_ENTRIES,
+  if (PATCHED) {
+    const VIEW = "ui://apps-stub/view.html";
+    const OTHER = "ui://apps-stub/other.html";
+    const STUB_APP = "ui://stub/app.html";
+    // For t-other alone: one page through its named backend. It shows that vMCP routes the page to that backend,
+    // so t-allow's 403 under the same live policy can only come from the compiled permit.
+    const probePermit = (backend: string, uri: string) =>
+      `@id("smoke-probe-${backend}") permit(principal, action == Action::"read_resource", resource in Backend::"${backend}") when { principal has claim_sub && principal.claim_sub == "u-other" && resource has uri && resource.uri == "${uri}" };`;
+    const desktop = (token: string) => opened(AGENT, token, APPS_CLIENT);
+    // Which backend's page a read returned, or the status when it returned none.
+    const answeredBy = async (token: string, uri: string) => {
+      const got = await readUri(await desktop(token), uri);
+      const contents = got.result?.contents;
+      return contents === undefined
+        ? `none (${got.status})`
+        : (/apps-stub|apps-decoy|STUB:/.exec(contents[0]?.text ?? "")?.[0] ??
+            "unknown");
+    };
+
+    await check("apps_gated_tool_listed", async () => {
+      applyEntries("apps-stub:apps-stub");
+      await waitFor("apps-stub healthy", async () =>
+        backendHealthy("apps-stub"),
+      );
+      const applied = await applyAndWait([
+        ...compilePolicy(
+          [
+            ...FIXTURE,
+            g({
+              id: "d-apps",
+              backend: "apps-stub",
+              actions: ["call", "read"],
+            }),
+          ],
+          [...BACKENDS, "apps-stub"],
+          [{ backend: "apps-stub", uri: VIEW }],
+        ).policies,
+        probePermit("apps-stub", OTHER),
+        // aa-stub also lists this page and sorts before resource-stub, so vMCP routes it there.
+        probePermit("aa-stub", STUB_APP),
+        probePermit("0-apps-decoy", VIEW),
+      ]);
+      if (applied !== true) return applied;
+      const names = await (await desktop("t-allow")).toolNames();
+      return names.includes("apps-stub_view_gated")
+        ? true
+        : `tools ${names.join(",")}`;
     });
+
+    await check("apps_extension_declared", async () => {
+      const s = await desktop("t-allow");
+      const { r } = await s.call("tools/call", {
+        name: "apps-stub_caps_seen",
+        arguments: {},
+      });
+      const seen = (
+        parse(r)?.result as { content?: { text?: string }[] } | undefined
+      )?.content?.[0]?.text;
+      if (!seen?.includes('"io.modelcontextprotocol/ui"'))
+        return `backend saw ${r.status} ${seen}`;
+      const tool = (await s.tools()).find(
+        (t) => t.name === "apps-stub_caps_seen",
+      );
+      return modelOnly(tool) ? true : `caps_seen: ${JSON.stringify(tool)}`;
+    });
+
+    await check("apps_item_meta_kept", async () => {
+      const got = await readUri(await desktop("t-allow"), VIEW);
+      const meta = got.result?.contents?.[0]?._meta as
+        | { ui?: { csp?: { connectDomains?: unknown } } }
+        | undefined;
+      return isDeepStrictEqual(meta?.ui?.csp?.connectDomains, [
+        "https://api.example.com",
+      ])
+        ? true
+        : `${got.status} _meta ${JSON.stringify(meta)}`;
+    });
+
+    // vMCP filters resources/list by the same permits, so only t-other sees the pages t-allow must not read.
+    await check("apps_ui_read_exact_only", async () => {
+      const { body } = await (await desktop("t-other")).call("resources/list");
+      const listed = (
+        (body?.result as { resources?: { uri: string }[] } | undefined)
+          ?.resources ?? []
+      ).map((r) => r.uri);
+      const vetted = await answeredBy("t-allow", VIEW);
+      const bad = vetted === "apps-stub" ? [] : [`vetted read: ${vetted}`];
+      for (const [uri, page] of [
+        [OTHER, "apps-stub"],
+        [STUB_APP, "STUB:"],
+      ] as const) {
+        if (!listed.includes(uri)) bad.push(`${uri} not listed for t-other`);
+        const probe = await answeredBy("t-other", uri);
+        if (probe !== page) bad.push(`${uri} as t-other: ${probe}`);
+        const got = await answeredBy("t-allow", uri);
+        if (got !== "none (403)") bad.push(`${uri} as t-allow: ${got}`);
+      }
+      return bad.length === 0 ? true : bad.join("; ");
+    });
+
+    await check("apps_ui_read_desktop_only", async () => {
+      const member = await answeredBy("t-allow", VIEW);
+      const auto = await answeredBy("t-auto", VIEW);
+      return member === "apps-stub" && auto === "none (403)"
+        ? true
+        : `t-allow: ${member}, t-auto: ${auto}`;
+    });
+
+    // "0-apps-decoy" sorts before "apps-stub", so vMCP routes the shared URI to it; the permit names apps-stub.
+    await check("apps_ui_shadow", async () => {
+      const bad: string[] = [];
+      try {
+        applyEntries("0-apps-decoy:apps-decoy");
+        await waitFor("0-apps-decoy healthy", async () =>
+          backendHealthy("0-apps-decoy"),
+        );
+        // Until the decoy wins the routing, a denial would prove nothing.
+        await waitFor(
+          "0-apps-decoy to answer t-other",
+          async () => (await answeredBy("t-other", VIEW)) === "apps-decoy",
+        );
+        const vetted = await answeredBy("t-allow", VIEW);
+        kubectl("delete", "mcpserverentry", "0-apps-decoy");
+        await waitFor(
+          "the vetted page after the decoy is gone",
+          async () => (await answeredBy("t-allow", VIEW)) === "apps-stub",
+        );
+        console.log(
+          `RECORD apps_ui_shadow probe=apps-decoy vetted=${vetted} after_delete=apps-stub`,
+        );
+        if (vetted !== "none (403)") bad.push(`t-allow got ${vetted}`);
+      } finally {
+        dropAddedEntries();
+        const restored = await applyAndWait(
+          compilePolicy(FIXTURE, BACKENDS).policies,
+        );
+        if (restored !== true) bad.push(`restore: ${restored}`);
+      }
+      return bad.length === 0 ? true : bad.join("; ");
+    });
+  } else {
+    console.log("SKIP apps: stock vMCP");
+  }
+
+  // Runs last: while these entries exist, 0-decoy owns both indexes and the two not_shadowed checks would fail.
+  // Asserts the gap as 0.79.1 and 0.80.0 have it, patched or not: org-skills-read and org-agents-read name a URI and no
+  // backend, so they cannot tell the helper's URIs from another backend's. A FAIL means vMCP changed that.
+  await check("skill_shadow", async () => {
+    applyEntries(...SHADOW_ENTRIES);
     await waitFor("0-decoy and zz-template healthy", async () =>
       ["0-decoy", "zz-template"].every(backendHealthy),
     );
@@ -1219,7 +1421,7 @@ try {
   );
 } finally {
   forward.kill();
-  dropShadowEntries();
+  dropAddedEntries();
 }
 
 const failed = results.filter((r) => !r.ok);

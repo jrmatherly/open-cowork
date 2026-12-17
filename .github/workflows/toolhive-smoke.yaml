@@ -11,6 +11,11 @@ on:
         description: ToolHive operator and CRD chart version
         default: "0.80.0"
         required: true
+      vmcp:
+        description: The patched vMCP from images/vmcp, or the stock one
+        type: choice
+        options: [patched, stock]
+        default: patched
   pull_request:
     paths:
       - apps/server/package.json
@@ -24,6 +29,7 @@ on:
       - apps/server/src/mcp/tokens.ts
       - apps/server/src/k8s/client.ts
       - apps/server/test/toolhive-smoke/**
+      - images/vmcp/**
       - .github/workflows/toolhive-smoke.yaml
   push:
     branches: [main]
@@ -39,6 +45,7 @@ on:
       - apps/server/src/mcp/tokens.ts
       - apps/server/src/k8s/client.ts
       - apps/server/test/toolhive-smoke/**
+      - images/vmcp/**
       - .github/workflows/toolhive-smoke.yaml
 
 permissions:
@@ -53,9 +60,11 @@ concurrency:
 jobs:
   policy:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       TOOLHIVE_VERSION: ${{ inputs.toolhive_version || '0.80.0' }}
+      # Empty means stock, for setup.sh and run.ts alike.
+      VMCP_IMAGE: ${{ (inputs.vmcp || 'patched') == 'patched' && 'ocw-vmcp:smoke' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,8 +78,19 @@ jobs:
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+      - name: Build the patched vMCP
+        if: env.VMCP_IMAGE != ''
+        run: docker build --platform linux/amd64 -t "$VMCP_IMAGE" images/vmcp
       - run: apps/server/test/toolhive-smoke/setup.sh "$TOOLHIVE_VERSION"
-      - run: node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
+      - name: Disk left after the image build and the cluster
+        if: env.VMCP_IMAGE != ''
+        run: df -h /
+      # shell: bash sets pipefail, so tee does not hide a failed run.
+      - shell: bash
+        run: node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts | tee "$RUNNER_TEMP/smoke.log"
+      - name: The run was the patched one
+        if: env.VMCP_IMAGE != ''
+        run: grep -x 'MODE patched' "$RUNNER_TEMP/smoke.log"
       # The token-exchange spike (Task 15) on the same cluster: the upgrade guard for per-user upstream OAuth.
       - run: apps/server/test/toolhive-smoke/exchange/setup.sh
       - run: node --experimental-strip-types apps/server/test/toolhive-smoke/exchange/run.ts

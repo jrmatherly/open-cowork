@@ -13,6 +13,31 @@ kind delete cluster --name thv-smoke
 
 `run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay`, `strict_probe_replay`, `helper_down_hides_composites`, `agent_index_through_vmcp`, `agent_read_exact_only`, `agent_index_not_shadowed`, `canary_reads_only_the_index` or `cedar_inprocess_parity` blocks the ToolHive pin.
 
+## Patched or stock vMCP
+
+`VMCP_IMAGE` selects the vMCP. Set it to a local image tag to test the patched one from `images/vmcp`, and leave it unset for the stock one the operator chart names. Set it the same way for `setup.sh` and `run.ts`, and start each mode on a fresh cluster.
+
+```sh
+docker build --platform linux/amd64 -t ocw-vmcp:smoke images/vmcp   # linux/arm64 on an arm64 Mac
+export VMCP_IMAGE=ocw-vmcp:smoke
+apps/server/test/toolhive-smoke/setup.sh 0.80.0
+TOOLHIVE_VERSION=0.80.0 node --experimental-strip-types apps/server/test/toolhive-smoke/run.ts
+```
+
+`setup.sh` loads the image into kind, passes it to the operator as `operator.vmcpImage`, and stops if the vMCP container runs another image. The first line `run.ts` prints is `MODE patched` or `MODE stock`.
+
+- **Stock only:** `tool_meta_dropped`. The MCP Apps checks print `SKIP apps: stock vMCP`.
+- **Patched only:** `tool_meta_kept`, `plain_tool_model_only`, `apps_gated_tool_listed`, `apps_extension_declared`, `apps_item_meta_kept`, `apps_ui_read_exact_only`, `apps_ui_read_desktop_only` and `apps_ui_shadow`.
+- **Both:** every other check.
+
+The patched-only checks do not block a ToolHive pin on their own. The pin-blocking checks above must pass in both modes.
+
+The app checks add one permit per probed page for the test user `u-other`. Its reads show that vMCP routes the page to the named backend, so a 403 for `u-allow` under the same policy comes from the compiled permit. `apps_ui_shadow` prints a `RECORD` line with what answered while `0-apps-decoy` served the vetted page's URI, and after it was deleted.
+
+In the workflow, the `vmcp` input picks the mode; pull requests and pushes run `patched`.
+
+## Notes
+
 `cedar_inprocess_parity` gives our own Cedar evaluator (`mcp/cedar/evaluate.ts`) the claims vMCP gets and compares the answers: the desktop's direct transfers never pass vMCP, so the server decides them itself. Automation tokens are left out because they cannot use those routes.
 
 The stubs are read from the `smoke-stubs` ConfigMap, so a cluster built before a stub changed needs that ConfigMap re-created from the files and the stub Deployments restarted.

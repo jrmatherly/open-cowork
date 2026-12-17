@@ -1,6 +1,6 @@
 # ToolHive policy and route smoke test (P4 Task 14). Namespace `smoke` must exist,
 # with ConfigMaps `smoke-helper` (helper-rpc.js, helper-entry.mjs) and
-# `smoke-stubs` (stub-introspect.mjs, echo.mjs, resource-stub.mjs); see README.md.
+# `smoke-stubs` (stub-introspect.mjs, echo.mjs, resource-stub.mjs, apps-stub.mjs); see README.md.
 apiVersion: v1
 kind: Secret
 metadata: { name: mcp-introspection, namespace: smoke }
@@ -197,6 +197,54 @@ kind: Service
 metadata: { name: template-stub, namespace: smoke }
 spec:
   selector: { app: template-stub }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
+# The MCP Apps backends. In patched mode run.ts adds their MCPServerEntries (apps-stub, 0-apps-decoy) and removes them.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: apps-stub, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: apps-stub } }
+  template:
+    metadata: { labels: { app: apps-stub } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/apps-stub.mjs]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: apps-stub, namespace: smoke }
+spec:
+  selector: { app: apps-stub }
+  ports: [{ port: 8082, targetPort: 8082 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: apps-decoy, namespace: smoke }
+spec:
+  selector: { matchLabels: { app: apps-decoy } }
+  template:
+    metadata: { labels: { app: apps-decoy } }
+    spec:
+      containers:
+        - name: stub
+          image: docker.io/library/node:24-slim
+          command: [node, /stubs/apps-stub.mjs]
+          env: [{ name: STUB_NAME, value: apps-decoy }]
+          ports: [{ containerPort: 8082 }]
+          volumeMounts: [{ name: stubs, mountPath: /stubs }]
+      volumes: [{ name: stubs, configMap: { name: smoke-stubs } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: apps-decoy, namespace: smoke }
+spec:
+  selector: { app: apps-decoy }
   ports: [{ port: 8082, targetPort: 8082 }]
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
