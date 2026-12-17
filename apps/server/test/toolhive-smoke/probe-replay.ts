@@ -358,7 +358,7 @@ export async function replayStrictProbe(
 }
 
 // The desktop's catalog session, from its observable steps in the MIT client (different-ai/openwork
-// apps/server/src/connect-skill-catalog.ts @ v0.18.79, readMcpSkillIndex): a session named
+// apps/server/src/connect-skill-catalog.ts @ v0.18.81, readMcpSkillIndex): a session named
 // openwork-server-skill-catalog, then one resources/read, whose text is JSON.
 async function readCatalogIndex(
   url: string,

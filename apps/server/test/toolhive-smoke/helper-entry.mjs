@@ -30,13 +30,14 @@ const CATALOG = {
       instructions: "SMOKE-AGENT-BODY",
       mode: "all",
     },
-    {
-      configObjectId: "cob_bigagent",
-      name: "big-agent",
+    // With the one above, the loader's caps: 32 agents of 32 KiB. Quotes and line breaks grow most in the twice-encoded reply.
+    ...Array.from({ length: 31 }, (_, i) => ({
+      configObjectId: `cob_bigagent${i}`,
+      name: `big-agent-${i}`,
       description: "An agent at the size cap.",
-      instructions: "B".repeat(32 * 1024),
+      instructions: '"\n'.repeat(16 * 1024),
       mode: "subagent",
-    },
+    })),
   ],
   skippedAgents: [],
 };

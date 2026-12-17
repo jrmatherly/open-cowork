@@ -748,18 +748,24 @@ try {
         t,
         gatewayFetch,
       );
-      if (!r.ok || r.agents !== 2) return `${t}: ${JSON.stringify(r)}`;
+      if (!r.ok || r.agents !== 32) return `${t}: ${JSON.stringify(r)}`;
     }
+    const started = Date.now();
     const got = await readUri(
       await opened(AGENT, "t-allow"),
       "agent://index.json",
     );
-    const { agents } = JSON.parse(got.result?.contents?.[0]?.text ?? "{}") as {
+    const text = got.result?.contents?.[0]?.text ?? "{}";
+    console.log(
+      `RECORD agent_index_size ${Buffer.byteLength(text)} bytes in ${Date.now() - started} ms`,
+    );
+    const { agents } = JSON.parse(text) as {
       agents: { pluginId: string; instructions: string }[];
     };
     return agents.every((a) => a.pluginId === "plg_orgagents") &&
       agents.some((a) => a.instructions === "SMOKE-AGENT-BODY") &&
-      agents.some((a) => a.instructions.length === 32_768)
+      agents.filter((a) => a.instructions === '"\n'.repeat(16 * 1024))
+        .length === 31
       ? true
       : `entries ${JSON.stringify(agents).slice(0, 300)}`;
   });
