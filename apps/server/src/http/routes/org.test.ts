@@ -90,6 +90,26 @@ forEachServerEngine("v1 org", ({ deps, db, app, config, clock }) => {
     );
   });
 
+  test("pluginAgents is on only with MCP configured", async () => {
+    const mcp = {
+      introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
+      namespace: "mcp",
+      policyName: "mcp-policy",
+      vmcpName: "tools",
+      internalPort: 8081,
+    };
+    const read = async (a: typeof app) =>
+      (await (
+        await request(a, "GET", "/v1/org", { host: PUBLIC, bearer: token })
+      ).json()) as { features: Record<string, unknown> };
+    const onBody = await read(
+      createApp({ ...deps, config: { ...config, mcp } }),
+    );
+    expect(onBody.features.pluginAgents).toBe(true);
+    expect(accepts.orgFeatures(onBody)).toBe(true);
+    expect((await read(app)).features).not.toHaveProperty("pluginAgents");
+  });
+
   test("a workspace session cannot read the flag: 404 on its host, 401 on the public host", async () => {
     const { deps: on, models } = testAgents({
       db,

@@ -132,7 +132,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_STORAGE` | No | `10Gi` | Size of a new workspace's volume (`Mi`, `Gi` or `Ti`). |
 | `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
 | `WORKSPACE_CONNECT_FENCE` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds a `connect-src` policy to workspace pages. With PostHog set, its host must then be an `https` URL whose host is a plain DNS name, with an optional port. |
-| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools (see [Desktop users](#desktop-users)). |
+| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools, and the repository's [organization agents](#organization-agents) to the desktop (see [Desktop users](#desktop-users)). |
 | `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
 
 ### Automations
@@ -234,6 +234,31 @@ Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMI
 - The repository must be on a host that serves `<repo>/archive/<commit>.tar.gz`, such as GitHub or Gitea. GitLab is not supported.
 - The server pod must reach that host on port 443, and also the download host the archive URL redirects to.
 - Desktops get the skills only when workspaces and MCP tools are both on. The pin is part of the workspace settings, and the desktop reads skills only through the cloud tools. With MCP off, the desktop Library lists no organization skills.
+
+### Organization agents
+
+An organization agent is a set of instructions shared with every member's desktop. Members pick it in the desktop's agent list, unless it is a `subagent`. Each agent is one file, `agents/<name>.md`, at the root of the skills repository. The server loads the agents with the skills, at the same commit, and the same three limits apply.
+
+```markdown
+---
+description: "Reviews a diff for bugs and missing tests."
+mode: all
+---
+Review the diff. List the bugs first, then the missing tests.
+```
+
+- **Name:** lowercase letters, digits and single hyphens, at most 64 characters. Two names that differ only in their hyphens count as the same agent, and the server keeps the first by name.
+- **Settings used:** `description` and `mode`. Other settings, such as `model` and `temperature`, are ignored. An agent that a member picks runs on the member's chosen model.
+- **Mode:** members can pick a `primary` or `all` agent. Other organization agents can hand work to a `subagent` or `all` agent. The default is `all`. The desktop's Library lists a `subagent` too, although members can't pick it.
+- **Restricted agents are skipped.** The server skips a file that sets `tools`, `permission`, `permissions`, `disable` or `disabled`. The desktop can't receive those limits, so the agent would run without them.
+- **Valid YAML only.** The server skips a file when it can't read the settings at the top. Put quotes around a description that contains a colon and a space, or that starts with a bracket.
+- **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`.
+
+Every signed-in member gets every organization agent, on the desktop only. Workspaces, cloud runs, automations and personal agents don't get them.
+
+When the skills repository loads, the server logs `org agents loaded: <count> agents at <commit>`. If it skipped any files, a second line, `warn: org agents skipped:`, names the first 20 and the reason for each.
+
+After you upgrade to the first release with organization agents, publish once on the **MCP Grants** page. Until then the desktop can't read the agents. The same page shows whether members can read them.
 
 ### Desktop text settings
 
