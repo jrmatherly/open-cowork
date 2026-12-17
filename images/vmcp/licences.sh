@@ -53,10 +53,10 @@ while read -r import module root dir; do
       dest="$out/$module${dir#"$root"}"
       mkdir -p "$dest"
       while IFS= read -r file; do cp -f "$file" "$dest/"; done <<<"$files"
-      # A NOTICE alone is not a licence.
-      licences="$(grep -iv '/notice[^/]*$' <<<"$files" || true)"
-      if [ -z "$found" ] && [ -n "$licences" ]; then
-        grep -qxF "$licences" <<<"$chosen" || refuse "go-licenses could not classify the licence of $import in $dir"
+      # The file go-licenses tries first. A NOTICE alone is not a licence.
+      licence="$(grep -iE '/(licen[sc]e|copying)[^/]*$' <<<"$files" | LC_ALL=C sort | head -1 || true)"
+      if [ -z "$found" ] && [ -n "$licence" ]; then
+        grep -qxF "$licence" <<<"$chosen" || refuse "go-licenses could not classify the licence of $import in $dir"
         found=1
       fi
     fi

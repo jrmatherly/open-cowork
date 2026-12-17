@@ -16,6 +16,8 @@ changed file carries a "Modified by open-cowork" notice.
 3. A tool's _meta is carried through the aggregator's conflict resolution.
 4. vMCP declares the io.modelcontextprotocol/ui extension when it initializes
    a backend.
+5. A tool that declares no UI is listed with _meta.ui.visibility ["model"], so
+   a rendered app cannot call it.
 Nothing else in vMCP is changed.
 
 This image is built by the open-cowork project. It is not a Stacklok release.

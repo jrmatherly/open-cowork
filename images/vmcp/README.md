@@ -10,6 +10,9 @@ This image is ToolHive's vMCP, built from an upstream release tag plus one patch
 | 2 | Each resource content's own `_meta` is kept on `resources/read`, without the reserved keys | [#6790](https://github.com/stacklok/toolhive/pull/6790) by suantea |
 | 3 | A tool's `_meta` is carried through the aggregator's conflict resolution | ours |
 | 4 | vMCP declares the `io.modelcontextprotocol/ui` extension when it initializes a backend | ours |
+| 5 | A tool that declares no UI is listed as model-only (`_meta.ui.visibility: ["model"]`) | ours |
+
+Part 5 is there because the desktop lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared.
 
 Upstream closed #7660 in favour of [#7546](https://github.com/stacklok/toolhive/pull/7546), which fixes the same issue and covers part 3 too. #7546 is the pull request to watch.
 
@@ -64,7 +67,7 @@ The git tag `vmcp-v<toolhive>-ocw.<n>` on `main`, such as `vmcp-v0.80.0-ocw.1`, 
 
 ## Exit
 
-The patch goes away part by part as upstream ships the same behaviour. Run these at each ToolHive bump, with the new tag for `<tag>`:
+Parts 1 to 4 go away one by one as upstream ships the same behaviour. Part 5 is our own policy, described below. Run these at each ToolHive bump, with the new tag for `<tag>`:
 
 ```bash
 gh pr view 7546 -R stacklok/toolhive --json state,mergedAt      # parts 1 and 3; open on 2026-12-17
@@ -78,4 +81,6 @@ gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents
 gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents/pkg/vmcp/client/client.go?ref=<tag>" | grep -c Extensions
 ```
 
-When a release carries a part (its count reaches the patched value, or its pull request is merged in that release), drop that part's hunks. With no hunk left, set `operator.vmcpImage` back to the chart default first. Then delete `images/vmcp`, its workflow and Renovate entries, the `NOTICE` section and the smoke test's `VMCP_IMAGE` mode, and keep the smoke's `tool_meta_kept` as the check on the stock image.
+Part 5 stays until upstream vMCP or the desktop treats a tool without a `visibility` as model-only, or the owner accepts that an app can call every tool the member can. Don't drop it because parts 1 to 4 have landed upstream: the stock image would then render apps without this limit.
+
+When a release carries one of parts 1 to 4 (its count reaches the patched value, or its pull request is merged in that release), drop that part's hunks. With no hunk left, set `operator.vmcpImage` back to the chart default first. Then delete `images/vmcp`, its workflow and Renovate entries, the `NOTICE` section and the smoke test's `VMCP_IMAGE` mode, and keep the smoke's `tool_meta_kept` as the check on the stock image.

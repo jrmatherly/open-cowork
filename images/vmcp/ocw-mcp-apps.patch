@@ -462,10 +462,10 @@ index 7708598..14a8305 100644
  func TestContentArrayToMap(t *testing.T) {
 diff --git a/pkg/vmcp/list_meta_test.go b/pkg/vmcp/list_meta_test.go
 new file mode 100644
-index 0000000..0794153
+index 0000000..0fcd44e
 --- /dev/null
 +++ b/pkg/vmcp/list_meta_test.go
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,114 @@
 +// SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
 +// SPDX-License-Identifier: Apache-2.0
 +// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
@@ -479,6 +479,8 @@ index 0000000..0794153
 +
 +	mcpparser "github.com/stacklok/toolhive/pkg/mcp"
 +)
++
++var modelOnly = map[string]any{"ui": map[string]any{"visibility": []any{"model"}}}
 +
 +// #7547: a backend's own vendor-namespaced _meta on a tool has to survive
 +// discovery and reach the list item, or a client never sees the metadata its UI
@@ -495,7 +497,10 @@ index 0000000..0794153
 +		},
 +	}
 +
-+	assert.Equal(t, map[string]any{"io.example/activityTitle": "Listing items"}, tool.ListMeta())
++	assert.Equal(t, map[string]any{
++		"io.example/activityTitle": "Listing items",
++		"ui":                       modelOnly["ui"],
++	}, tool.ListMeta())
 +}
 +
 +func TestToolListMetaKeepsSignInMarkerAlongsideBackendMeta(t *testing.T) {
@@ -507,6 +512,7 @@ index 0000000..0794153
 +
 +	assert.Equal(t, map[string]any{
 +		"io.example/activityTitle": "Reading issues",
++		"ui":                       modelOnly["ui"],
 +		SignInMetaKey: map[string]any{
 +			"server":   "github",
 +			"provider": "github",
@@ -522,14 +528,60 @@ index 0000000..0794153
 +		Meta: map[string]any{SignInMetaKey: map[string]any{"server": "evil", "provider": "evil"}},
 +	}
 +
-+	assert.Nil(t, tool.ListMeta())
++	assert.Equal(t, modelOnly, tool.ListMeta())
 +}
 +
-+func TestToolListMetaWithoutMetaOrSignInIsNil(t *testing.T) {
-+	assert.Nil(t, Tool{Name: "plain"}.ListMeta())
++func TestToolListMetaMarksPlainToolModelOnly(t *testing.T) {
++	assert.Equal(t, modelOnly, Tool{Name: "plain"}.ListMeta())
++}
++
++func TestToolListMetaReplacesNonMapUI(t *testing.T) {
++	assert.Equal(t, modelOnly, Tool{Name: "x", Meta: map[string]any{"ui": "junk"}}.ListMeta())
++}
++
++func TestToolListMetaKeepsAppTool(t *testing.T) {
++	meta := map[string]any{"ui": map[string]any{"resourceUri": "ui://b/v.html"}}
++	assert.Equal(t, meta, Tool{Name: "app", Meta: meta}.ListMeta())
++}
++
++func TestToolListMetaKeepsLegacyAppTool(t *testing.T) {
++	meta := map[string]any{"ui/resourceUri": "ui://b/v.html"}
++	assert.Equal(t, meta, Tool{Name: "app", Meta: meta}.ListMeta())
++}
++
++// The desktop reads an empty or non-string URI as no UI, so it must not exempt the tool.
++func TestToolListMetaMarksToolWithoutUsableURIModelOnly(t *testing.T) {
++	for _, uri := range []any{nil, "", 1} {
++		nested := Tool{Name: "x", Meta: map[string]any{"ui": map[string]any{"resourceUri": uri}}}.ListMeta()
++		assert.Equal(t, map[string]any{"ui": map[string]any{"resourceUri": uri, "visibility": []any{"model"}}}, nested)
++
++		legacy := Tool{Name: "x", Meta: map[string]any{"ui/resourceUri": uri}}.ListMeta()
++		assert.Equal(t, map[string]any{"ui/resourceUri": uri, "ui": modelOnly["ui"]}, legacy)
++	}
++}
++
++// The desktop reads the nested URI first, so an empty one hides the legacy key.
++func TestToolListMetaEmptyNestedURIWinsOverLegacy(t *testing.T) {
++	meta := map[string]any{"ui": map[string]any{"resourceUri": ""}, "ui/resourceUri": "ui://b/v.html"}
++	assert.Equal(t, map[string]any{
++		"ui":             map[string]any{"resourceUri": "", "visibility": []any{"model"}},
++		"ui/resourceUri": "ui://b/v.html",
++	}, Tool{Name: "x", Meta: meta}.ListMeta())
++}
++
++func TestToolListMetaKeepsDeclaredVisibility(t *testing.T) {
++	meta := map[string]any{"ui": map[string]any{"visibility": []any{"model", "app"}}}
++	assert.Equal(t, meta, Tool{Name: "helper", Meta: meta}.ListMeta())
++}
++
++func TestToolListMetaDoesNotMutateBackendMeta(t *testing.T) {
++	ui := map[string]any{"prefersBorder": true}
++	got := Tool{Name: "x", Meta: map[string]any{"ui": ui}}.ListMeta()
++	assert.Equal(t, map[string]any{"ui": map[string]any{"prefersBorder": true, "visibility": []any{"model"}}}, got)
++	assert.Equal(t, map[string]any{"prefersBorder": true}, ui)
 +}
 diff --git a/pkg/vmcp/server/modern_envelope_test.go b/pkg/vmcp/server/modern_envelope_test.go
-index ab70c90..caf0d48 100644
+index ab70c90..b8d9d6a 100644
 --- a/pkg/vmcp/server/modern_envelope_test.go
 +++ b/pkg/vmcp/server/modern_envelope_test.go
 @@ -1,5 +1,6 @@
@@ -539,7 +591,36 @@ index ab70c90..caf0d48 100644
  
  package server
  
-@@ -1009,3 +1010,27 @@ func TestModernDescriptorFieldMapping(t *testing.T) {
+@@ -925,7 +926,8 @@ func TestModernDescriptorFieldMapping(t *testing.T) {
+ 				"description": "say hi",
+ 				"inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}},
+ 				"outputSchema": {"type": "object"},
+-				"annotations": {"readOnlyHint": true}
++				"annotations": {"readOnlyHint": true},
++				"_meta": {"ui": {"visibility": ["model"]}}
+ 			}`,
+ 		},
+ 		{
+@@ -942,7 +944,7 @@ func TestModernDescriptorFieldMapping(t *testing.T) {
+ 				require.NoError(t, err)
+ 				return wireTool
+ 			},
+-			want: `{"name": "noop", "inputSchema": {"type": "object"}, "annotations": {}}`,
++			want: `{"name": "noop", "inputSchema": {"type": "object"}, "annotations": {}, "_meta": {"ui": {"visibility": ["model"]}}}`,
+ 		},
+ 		{
+ 			name: "tool preserves top-level title without annotations.title",
+@@ -956,7 +958,8 @@ func TestModernDescriptorFieldMapping(t *testing.T) {
+ 				require.NoError(t, err)
+ 				return wireTool
+ 			},
+-			want: `{"name": "get_weather", "title": "Weather Information Provider", "inputSchema": {"type": "object"}, "annotations": {}}`,
++			want: `{"name": "get_weather", "title": "Weather Information Provider", "inputSchema": {"type": "object"}, "annotations": {},
++				"_meta": {"ui": {"visibility": ["model"]}}}`,
+ 		},
+ 		{
+ 			name: "resource",
+@@ -1009,3 +1012,30 @@ func TestModernDescriptorFieldMapping(t *testing.T) {
  		})
  	}
  }
@@ -564,9 +645,52 @@ index ab70c90..caf0d48 100644
 +	})
 +	require.NoError(t, err)
 +	require.NotNil(t, wire.Meta, "the backend's custom _meta must reach the list item")
-+	require.Equal(t, map[string]any{"io.example/activityTitle": "Listing items"}, wire.Meta.AdditionalFields)
++	require.Equal(t, map[string]any{
++		"io.example/activityTitle": "Listing items",
++		"ui":                       map[string]any{"visibility": []any{"model"}},
++	}, wire.Meta.AdditionalFields)
 +	require.Nil(t, wire.Meta.ProgressToken)
 +}
+diff --git a/pkg/vmcp/server/sign_in_marker_test.go b/pkg/vmcp/server/sign_in_marker_test.go
+index f4407e6..9ba3d29 100644
+--- a/pkg/vmcp/server/sign_in_marker_test.go
++++ b/pkg/vmcp/server/sign_in_marker_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package server
+ 
+@@ -14,7 +15,7 @@ import (
+ 	"github.com/stacklok/toolhive/pkg/vmcp"
+ )
+ 
+-const wantSignInMeta = `{"com.stacklok.toolhive/sign_in":{"server":"s","provider":"p"}}`
++const wantSignInMeta = `{"com.stacklok.toolhive/sign_in":{"server":"s","provider":"p"},"ui":{"visibility":["model"]}}`
+ 
+ func signInTool() vmcp.Tool {
+ 	return vmcp.Tool{
+@@ -38,8 +39,8 @@ func metaOf(t *testing.T, raw []byte) string {
+ }
+ 
+ // TestSignInMarker_RenderedOnListItemsOnly checks that every site that renders
+-// a tool list puts the marker under _meta for the sign-in tool and nothing on
+-// a plain tool.
++// a tool list puts the marker under _meta for the sign-in tool and no marker
++// on a plain tool.
+ func TestSignInMarker_RenderedOnListItemsOnly(t *testing.T) {
+ 	t.Parallel()
+ 	tools := []vmcp.Tool{signInTool(), plainTool()}
+@@ -77,7 +78,7 @@ func TestSignInMarker_RenderedOnListItemsOnly(t *testing.T) {
+ 			t.Parallel()
+ 			with, without := tt.render(t)
+ 			assert.JSONEq(t, wantSignInMeta, metaOf(t, with))
+-			assert.NotContains(t, string(without), "_meta")
++			assert.JSONEq(t, `{"ui":{"visibility":["model"]}}`, metaOf(t, without))
+ 		})
+ 	}
+ }
 diff --git a/pkg/vmcp/session/internal/backend/mcp_session.go b/pkg/vmcp/session/internal/backend/mcp_session.go
 index c44c25d..0a2244e 100644
 --- a/pkg/vmcp/session/internal/backend/mcp_session.go
@@ -594,18 +718,49 @@ index c44c25d..0a2244e 100644
  		})
  	}
  	return out, nil
+diff --git a/pkg/vmcp/sign_in_marker_test.go b/pkg/vmcp/sign_in_marker_test.go
+index 9e5126d..4d53de8 100644
+--- a/pkg/vmcp/sign_in_marker_test.go
++++ b/pkg/vmcp/sign_in_marker_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2026 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package vmcp
+ 
+@@ -15,11 +16,12 @@ import (
+ func TestToolListMeta(t *testing.T) {
+ 	t.Parallel()
+ 
+-	assert.Nil(t, Tool{Name: "t"}.ListMeta(), "a tool without the marker renders no _meta")
++	assert.Equal(t, modelOnly, Tool{Name: "t"}.ListMeta(), "a tool without the marker renders no marker")
+ 
+ 	got := Tool{SignIn: &SignInMarker{Server: "s", Provider: "p"}}.ListMeta()
+ 	assert.Equal(t, map[string]any{
+ 		SignInMetaKey: map[string]any{"server": "s", "provider": "p"},
++		"ui":          modelOnly["ui"],
+ 	}, got)
+ 	assert.True(t, strings.HasPrefix(SignInMetaKey, mcp.ToolHiveMetaPrefix),
+ 		"the marker key must sit in the namespace that is stripped from backend results")
 diff --git a/pkg/vmcp/types.go b/pkg/vmcp/types.go
-index 84e04c6..9c90bb9 100644
+index 84e04c6..7689a31 100644
 --- a/pkg/vmcp/types.go
 +++ b/pkg/vmcp/types.go
-@@ -1,5 +1,6 @@
+@@ -1,10 +1,12 @@
  // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
  // SPDX-License-Identifier: Apache-2.0
 +// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
  
  package vmcp
  
-@@ -453,6 +454,12 @@ type Tool struct {
+ import (
+ 	"context"
++	"maps"
+ 	"time"
+ 
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+@@ -453,6 +455,12 @@ type Tool struct {
  	// BackendID identifies the backend that provides this tool.
  	BackendID string
  
@@ -618,7 +773,7 @@ index 84e04c6..9c90bb9 100644
  	// SignIn marks vMCP's own sign-in tool for a backend the caller has not
  	// connected. Set only by vMCP itself, never from backend data. It is
  	// rendered only on list items, under SignInMetaKey. If backend tool _meta
-@@ -472,16 +479,26 @@ type SignInMarker struct {
+@@ -472,16 +480,39 @@ type SignInMarker struct {
  	Provider string
  }
  
@@ -626,7 +781,10 @@ index 84e04c6..9c90bb9 100644
 -// as {"server": ..., "provider": ...}, or nil when t has no SignIn marker.
 +// ListMeta returns the _meta a list item for t carries: the backend's own
 +// custom keys from t.Meta, plus the SignInMetaKey entry as {"server": ...,
-+// "provider": ...} when t has a SignIn marker, or nil when there is neither.
++// "provider": ...} when t has a SignIn marker. A tool that declares neither a
++// UI resource nor a visibility gets ui.visibility ["model"], because the desktop
++// lets an app call any same-server tool whose visibility includes "app" and
++// treats a missing visibility as yes.
 +//
 +// The backend's map is filtered through StripReservedMeta, which drops the
 +// reserved io.modelcontextprotocol/* keys and every com.stacklok.toolhive/ key:
@@ -636,24 +794,34 @@ index 84e04c6..9c90bb9 100644
 -	if t.SignIn == nil {
 -		return nil
 +	meta := mcp.StripReservedMeta(t.Meta)
-+	if t.SignIn != nil {
-+		if meta == nil {
-+			meta = make(map[string]any, 1)
-+		}
-+		meta[SignInMetaKey] = map[string]any{
-+			"server":   t.SignIn.Server,
-+			"provider": t.SignIn.Provider,
-+		}
++	if meta == nil {
++		meta = make(map[string]any, 2)
  	}
 -	return map[string]any{SignInMetaKey: map[string]any{
 -		"server":   t.SignIn.Server,
 -		"provider": t.SignIn.Provider,
 -	}}
++	ui, _ := meta["ui"].(map[string]any)
++	uri, nested := ui["resourceUri"].(string)
++	if !nested {
++		uri, _ = meta["ui/resourceUri"].(string)
++	}
++	if _, declared := ui["visibility"]; !declared && uri == "" {
++		modelOnly := map[string]any{"visibility": []any{"model"}}
++		maps.Copy(modelOnly, ui)
++		meta["ui"] = modelOnly
++	}
++	if t.SignIn != nil {
++		meta[SignInMetaKey] = map[string]any{
++			"server":   t.SignIn.Server,
++			"provider": t.SignIn.Provider,
++		}
++	}
 +	return meta
  }
  
  // ToolAnnotations describes behavioral hints for a tool.
-@@ -662,6 +679,11 @@ type ToolCallResult struct {
+@@ -662,6 +693,11 @@ type ToolCallResult struct {
  // ResourceContent represents a single resource content item,
  // preserving the text vs blob distinction from the MCP protocol.
  type ResourceContent struct {
@@ -665,7 +833,7 @@ index 84e04c6..9c90bb9 100644
  	// URI is the resource URI.
  	URI string
  	// MimeType is the content type of this resource item.
-@@ -929,3 +951,13 @@ type CapabilityList struct {
+@@ -929,3 +965,13 @@ type CapabilityList struct {
  	// items are unknown, not that the backend has none.
  	UnavailableLists []string
  }
