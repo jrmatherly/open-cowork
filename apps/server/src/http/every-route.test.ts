@@ -133,7 +133,12 @@ forEachServerEngine(
       const failed: string[] = [];
       for (const { method, path } of routes) {
         for (const host of [PUBLIC, ADMIN]) {
-          const url = fill(path, U2);
+          // A known action, so the input reaches its handler and not the 404 before it.
+          const known = path.replace(
+            "/remote-sessions/:action",
+            "/remote-sessions/read",
+          );
+          const url = fill(known, U2);
           const send = async (what: string, at: string, body?: unknown) => {
             // Under the tightest limit (10 a minute), so a 429 never stands in for the handler.
             clock.advance(6_100);
