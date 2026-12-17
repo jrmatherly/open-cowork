@@ -10,13 +10,15 @@ const CONNECTIONS = "https://cowork.example.com/connections";
 
 test("direct_copy_is_safe_for_the_desktop", () => {
   const { notPermitted, notConnected, reconnect, scopeMissing, ...rest } = COPY;
-  const { formats, invalidPayload, ...fixed } = rest;
+  const { formats, invalidPayload, attachment, draftCreated, ...fixed } = rest;
   const all: string[] = [
     ...Object.values(fixed),
     ...Object.values(DIRECT_TOOLS).map((t) => notPermitted(t.what)),
     ...[notConnected, reconnect, scopeMissing].map((c) => c(CONNECTIONS)),
     formats("pdf, docx"),
     invalidPayload("to, subject"),
+    attachment('a "b"\r\nc.pdf', COPY.trashed),
+    draftCreated("draft-1", [{ name: 'a "b"\nc.pdf', size: 12 }]),
   ];
   for (const s of all) expect(s).not.toMatch(CLIENT_WORDS);
 });

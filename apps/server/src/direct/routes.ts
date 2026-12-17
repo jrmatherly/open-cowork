@@ -34,7 +34,7 @@ import {
   googleAccess,
 } from "./policy.js";
 
-const FILE_ID = /^[A-Za-z0-9_-]{1,512}$/;
+export const FILE_ID = /^[A-Za-z0-9_-]{1,512}$/;
 
 const sessionSchema = z
   .object({
@@ -80,7 +80,7 @@ const draftFormSchema = z.object({
   payload: z.string(),
 });
 const recipients = z.string().max(4000).regex(RECIPIENTS);
-const draftSchema = z.object({
+export const draftSchema = z.object({
   to: recipients.min(1),
   cc: recipients.optional(),
   bcc: recipients.optional(),
@@ -99,7 +99,11 @@ const tooLarge = () =>
   new HttpError(413, "payload_too_large", COPY.tooLargeUpload);
 
 /** `raw` as `schema` describes, or 400 naming the fields that failed, never their values; `whole` names the input itself. */
-function parseInput<T>(raw: unknown, schema: z.ZodType<T>, whole = "body"): T {
+export function parseInput<T>(
+  raw: unknown,
+  schema: z.ZodType<T>,
+  whole = "body",
+): T {
   const r = schema.safeParse(raw);
   if (r.success) return r.data;
   const fields = new Set(r.error.issues.map((i) => i.path[0] ?? whole));
@@ -142,7 +146,7 @@ const multipartLimit = bodyLimit({
 });
 
 /** How `file` is pulled, or the refusal; `format` is the one the client asked for. */
-function downloadOf(file: DriveFile, format: string | undefined) {
+export function downloadOf(file: DriveFile, format: string | undefined) {
   if (file.trashed)
     throw new HttpError(409, "drive_file_trashed", COPY.trashed);
   const formats = GOOGLE_DRIVE_EXPORT_FORMATS[file.mimeType];
@@ -202,6 +206,30 @@ const streamed = (r: Response, headers: Record<string, string>) =>
     status: r.status,
     headers: { ...headers, "cache-control": "no-store, no-transform" },
   });
+
+/** For after Google's success: the file or draft exists, so a failed audit is logged, as a 500 would invite a duplicate. */
+export const auditCreated = (
+  deps: ServerDeps,
+  caller: DirectCaller,
+  e: Parameters<typeof directAudit>[2],
+) =>
+  directAudit(deps, caller, e).catch((err: Error) =>
+    deps.log(`direct: no audit row for ${e.action} ${e.targetId}: ${err.name}`),
+  );
+
+/** The headers that make a draft a reply in `threadId`; none without one. */
+export async function replyHeaders(
+  deps: ServerDeps,
+  token: string,
+  threadId: string | undefined,
+) {
+  if (threadId === undefined) return {};
+  const thread = await gmailThreadHeaders(deps, token, threadId);
+  return {
+    inReplyTo: thread.messageId,
+    references: `${thread.references ?? ""} ${thread.messageId}`.trim(),
+  };
+}
 
 /** The desktop's built-in Drive transfers, with the member's own Google token. */
 export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -298,17 +326,6 @@ export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
     }
   }
 
-  /** For after Google's success: the file or draft exists, so a failed audit is logged, as a 500 would invite a duplicate. */
-  const auditCreated = (
-    caller: DirectCaller,
-    e: Parameters<typeof directAudit>[2],
-  ) =>
-    directAudit(deps, caller, e).catch((err: Error) =>
-      deps.log(
-        `direct: no audit row for ${e.action} ${e.targetId}: ${err.name}`,
-      ),
-    );
-
   app.post("/v1/direct-uploads/google-workspace/drive-files", async (c) => {
     const { caller, form } = await multipart(c, "create");
     const { file, folderId, connectionId } = parseInput(form, uploadSchema);
@@ -318,7 +335,7 @@ export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
       ...(await readFile(file)),
       folderId,
     });
-    await auditCreated(caller, {
+    await auditCreated(deps, caller, {
       action: "direct.upload",
       targetType: "drive_file",
       targetId: created.id,
@@ -345,20 +362,14 @@ export function googleDirectRoutes(deps: ServerDeps): Hono<AppEnv> {
     );
     const size = totalSize(file);
     const token = await googleAccess(deps, caller, { connectionId });
-    const thread =
-      threadId === undefined
-        ? undefined
-        : await gmailThreadHeaders(deps, token, threadId);
+    const reply = await replyHeaders(deps, token, threadId);
     const mime = buildDraftMime({
       ...message,
-      ...(thread && {
-        inReplyTo: thread.messageId,
-        references: `${thread.references ?? ""} ${thread.messageId}`.trim(),
-      }),
+      ...reply,
       files: await Promise.all(file.map(readFile)),
     });
     const draft = await gmailCreateDraft(deps, token, mime, threadId);
-    await auditCreated(caller, {
+    await auditCreated(deps, caller, {
       action: "direct.draft",
       targetType: "gmail_draft",
       targetId: draft.id,

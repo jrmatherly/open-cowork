@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
 import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { COWORK_FILES_AUDIENCE } from "../direct/files-backend.js";
 import { accessOf } from "../identity/access.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
 import {
@@ -151,8 +152,14 @@ export async function exchangeForUpstream(
   };
 }
 
+/** Our own backends on :8081, which take the member's token itself. */
+const ECHO_AUDIENCES = new Set([
+  REMOTE_SESSION_AUDIENCE,
+  COWORK_FILES_AUDIENCE,
+]);
+
 /** S1, S2: the member's own desktop token, answered back with at most 300 s left. */
-async function echoForRemoteSession(
+async function echoDesktopToken(
   deps: ServerDeps,
   subjectToken: string,
 ): Promise<Answer> {
@@ -241,8 +248,8 @@ export function stsRoute(deps: ServerDeps): Hono<AppEnv> {
     ) {
       return send(c, refuse(400, "invalid_request"));
     }
-    if (audience === REMOTE_SESSION_AUDIENCE)
-      return send(c, await echoForRemoteSession(deps, subjectToken));
+    if (ECHO_AUDIENCES.has(audience))
+      return send(c, await echoDesktopToken(deps, subjectToken));
     return send(c, await exchangeForUpstream(deps, { subjectToken, audience }));
   });
   return app;

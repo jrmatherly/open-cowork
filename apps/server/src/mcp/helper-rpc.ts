@@ -88,7 +88,7 @@ const NAME = /^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$/;
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-const text = (s: string, isError = false): ToolResult => ({
+export const text = (s: string, isError = false): ToolResult => ({
   content: [{ type: "text", text: s }],
   ...(isError && { isError: true as const }),
 });
@@ -323,6 +323,51 @@ export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
         default:
           return fail(id, -32602, "Unknown tool");
       }
+    default:
+      return fail(id, -32601, "Method not found");
+  }
+}
+
+/**
+ * The stateless JSON-RPC of a backend that has only tools. `call` gets a listed
+ * tool's name; only `tools/call` reaches it, so it alone resolves a caller and
+ * vMCP's probe (`ocw-probe`) can list the tools.
+ */
+export async function toolsRpc(
+  server: string,
+  tools: { name: string }[],
+  body: unknown,
+  call: (name: string, args: unknown) => Promise<object>,
+): Promise<Reply> {
+  if (
+    !isRecord(body) ||
+    body.jsonrpc !== "2.0" ||
+    typeof body.method !== "string"
+  )
+    return fail(null, -32600, "Invalid Request", 400);
+  if (!("id" in body)) return { status: 202, body: null };
+  const id = body.id as Id;
+  const params = isRecord(body.params) ? body.params : {};
+  switch (body.method) {
+    case "initialize": {
+      const asked = params.protocolVersion;
+      return ok(id, {
+        protocolVersion:
+          HELPER_PROTOCOL_VERSIONS.find((v) => v === asked) ?? "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: server, version: "1" },
+      });
+    }
+    case "ping":
+      return ok(id, {});
+    case "tools/list":
+      return ok(id, { tools });
+    case "tools/call": {
+      const tool = tools.find((t) => t.name === params.name);
+      return tool === undefined
+        ? fail(id, -32602, "Unknown tool")
+        : ok(id, await call(tool.name, params.arguments));
+    }
     default:
       return fail(id, -32601, "Method not found");
   }

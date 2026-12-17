@@ -3,15 +3,7 @@ import { z } from "zod";
 import { storable } from "../agents/view.js";
 import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
-import {
-  fail,
-  HELPER_PROTOCOL_VERSIONS,
-  type Id,
-  isRecord,
-  ok,
-  parsed,
-  type Reply,
-} from "../mcp/helper-rpc.js";
+import { parsed, type Reply, toolsRpc } from "../mcp/helper-rpc.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
 import { newMessageId } from "./engine.js";
 import type { ActionResult, RemoteSessions } from "./service.js";
@@ -257,51 +249,17 @@ function answerOf(
 
 /**
  * The stateless JSON-RPC at `/mcp/remote-session`. `caller` resolves the bearer's member, or
- * null; only `tools/call` asks for it, so vMCP's probe (`ocw-probe`) can list the tools and
- * a list costs no lookup.
+ * null; only `tools/call` asks for it, so a list costs no lookup.
  */
-export async function remoteSessionRpc(
+export const remoteSessionRpc = (
   deps: ServerDeps,
   caller: () => Promise<string | null>,
   body: unknown,
-): Promise<Reply> {
-  if (
-    !isRecord(body) ||
-    body.jsonrpc !== "2.0" ||
-    typeof body.method !== "string"
-  )
-    return fail(null, -32600, "Invalid Request", 400);
-  if (!("id" in body)) return { status: 202, body: null };
-  const id = body.id as Id;
-  const params = isRecord(body.params) ? body.params : {};
-  switch (body.method) {
-    case "initialize": {
-      const asked = params.protocolVersion;
-      return ok(id, {
-        protocolVersion:
-          HELPER_PROTOCOL_VERSIONS.find((v) => v === asked) ?? "2025-06-18",
-        capabilities: { tools: {} },
-        serverInfo: { name: "open-cowork-remote-session", version: "1" },
-      });
-    }
-    case "ping":
-      return ok(id, {});
-    case "tools/list":
-      return ok(id, { tools: TOOLS });
-    case "tools/call": {
-      const name = params.name;
-      if (typeof name !== "string" || !Object.hasOwn(INPUT, name))
-        return fail(id, -32602, "Unknown tool");
-      const userId = await caller();
-      if (userId === null) return ok(id, refusal(SIGN_IN));
-      // biome-ignore lint/style/noNonNullAssertion: the route is mounted only with remote sessions.
-      const svc = deps.remoteSessions!;
-      return ok(
-        id,
-        await callTool(svc, userId, name as Name, params.arguments),
-      );
-    }
-    default:
-      return fail(id, -32601, "Method not found");
-  }
-}
+): Promise<Reply> =>
+  toolsRpc("open-cowork-remote-session", TOOLS, body, async (name, args) => {
+    const userId = await caller();
+    if (userId === null) return refusal(SIGN_IN);
+    // biome-ignore lint/style/noNonNullAssertion: the route is mounted only with remote sessions.
+    const svc = deps.remoteSessions!;
+    return callTool(svc, userId, name as Name, args);
+  });

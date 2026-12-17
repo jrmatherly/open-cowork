@@ -1,5 +1,6 @@
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
+import { COWORK_FILES_AUDIENCE } from "../direct/files-backend.js";
 import { internalApp } from "../mcp/internal-app.js";
 import {
   findActiveMcpToken,
@@ -463,6 +464,17 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     expect(left).toBeGreaterThan(90);
     expect(left).toBeLessThanOrEqual(100);
     expect(logs.join("\n")).not.toMatch(/ocw_m_/);
+  });
+
+  test("sts_echoes_only_a_desktop_token_for_the_cowork_files_audience", async () => {
+    expect(COWORK_FILES_AUDIENCE).toBe("urn:open-cowork:cowork-files");
+    const t = await token(U1);
+    expect(
+      await json(await exchange(asUser(t, COWORK_FILES_AUDIENCE))),
+    ).toMatchObject({ access_token: t, expires_in: 300 });
+    const other = await token(U1, "workspace");
+    const res = await exchange(asUser(other, COWORK_FILES_AUDIENCE));
+    expect(await json(res)).toEqual({ error: "invalid_grant" });
   });
 
   test("sts_refuses_workspace_automation_and_cli_tokens", async () => {

@@ -1,3 +1,7 @@
+/** A Drive file name fit for a message: one line, no double quote, not endless. */
+const shown = (name: string) =>
+  `'${name.replace(/["\p{Cc}\u2028\u2029]+/gu, " ").slice(0, 200)}'`;
+
 /**
  * Every refusal of the Google routes. The model sees only this text, and the
  * desktop labels a failure by words in it, so it names no status and uses none
@@ -58,4 +62,12 @@ export const COPY = {
     "Gmail did not confirm the draft. Check your Gmail drafts before trying again.",
   invalidPayload: (fields: string) =>
     `The request is not valid: ${fields}. Nothing was moved or changed.`,
+  attachment: (name: string, why: string) =>
+    `No draft was created, because ${shown(name)} could not be attached. ${why}`,
+  attachmentsTooLarge:
+    "The attachments of one draft are limited to 25 MiB in all.",
+  fileIncomplete:
+    "Drive did not give the whole file, or the file changed while it was read. Try again in a minute.",
+  draftCreated: (id: string, files: { name: string; size: number }[]) =>
+    `Created the Gmail draft ${id} with ${files.map((f) => `${shown(f.name)} (${f.size} bytes)`).join(", ")} attached. It has not been sent.`,
 };

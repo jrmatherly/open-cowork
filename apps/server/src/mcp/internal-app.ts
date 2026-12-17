@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { coworkFilesRpc } from "../direct/files-backend.js";
 import { loggedPath, toErrorBody } from "../http/errors.js";
 import {
   remoteSessionCaller,
@@ -31,6 +32,16 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   // The STS exists only with Part C's secret; the helper runs without it.
   if (deps.config.mcp?.exchangeClientSecret !== undefined) {
     app.route("/", stsRoute(deps));
+    // Both agent backends get the token this exchange echoes.
+    app.post("/mcp/cowork-files", async (c) => {
+      const auth = c.req.header("authorization");
+      const body = await bodyOf(c);
+      return answer(
+        c,
+        await coworkFilesRpc(deps, auth, body, c.req.raw.signal),
+      );
+    });
+    app.on(["GET", "DELETE"], "/mcp/cowork-files", notAllowed);
   }
   // C3's agent tools; vMCP sends the token its exchange echoed (S1).
   if (deps.remoteSessions !== undefined) {
