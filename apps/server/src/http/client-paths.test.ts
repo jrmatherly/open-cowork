@@ -115,8 +115,6 @@ const UNSERVED = new Set([
   "POST /v1/mcp-connections/access-requests", // the access request queue, Wave 2
   "POST /v1/me/private-value-events",
   "POST /v1/me/private-value-fills",
-  "GET /v1/notifications",
-  "POST /v1/notifications/:p/desktop-claim",
   "POST /v1/org/feature-usage",
   "GET /v1/org/sandbox-status",
   "GET /v1/personal-agents/:p/chat",

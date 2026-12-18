@@ -1287,11 +1287,7 @@ forEachServerEngine(
     });
 
     test("unimplemented client routes are 404 not_found, not 401", async () => {
-      for (const p of [
-        "/v1/me/activation",
-        "/v1/notifications?limit=20",
-        "/v1/resources",
-      ]) {
+      for (const p of ["/v1/me/activation", "/v1/resources"]) {
         const r = await request(app, "GET", p, { host: PUBLIC, bearer: token });
         expect(r.status).toBe(404);
         expect(await r.json()).toEqual({ error: "not_found" });

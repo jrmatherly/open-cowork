@@ -110,6 +110,33 @@ forEachServerEngine("v1 org", ({ deps, db, app, config, clock }) => {
     expect((await read(app)).features).not.toHaveProperty("pluginAgents");
   });
 
+  test("notify_is_on_only_with_the_exchange_secret", async () => {
+    const mcp = {
+      introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
+      namespace: "mcp",
+      policyName: "mcp-policy",
+      vmcpName: "tools",
+      internalPort: 8081,
+    };
+    const read = async (a: typeof app) =>
+      (await (
+        await request(a, "GET", "/v1/org", { host: PUBLIC, bearer: token })
+      ).json()) as { features: Record<string, unknown> };
+    const onBody = await read(
+      createApp({
+        ...deps,
+        config: { ...config, mcp: { ...mcp, exchangeClientSecret: "x" } },
+      }),
+    );
+    expect(onBody.features.notify).toBe(true);
+    expect(accepts.orgFeatures(onBody)).toBe(true);
+    const noSecret = await read(
+      createApp({ ...deps, config: { ...config, mcp } }),
+    );
+    expect(noSecret.features).not.toHaveProperty("notify");
+    expect((await read(app)).features).not.toHaveProperty("notify");
+  });
+
   test("a workspace session cannot read the flag: 404 on its host, 401 on the public host", async () => {
     const { deps: on, models } = testAgents({
       db,
