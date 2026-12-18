@@ -68,7 +68,7 @@ test("logs one line per catalogue naming dropped agents", () => {
   podAgentMap(c, (l) => lines.push(l));
   podAgentMap(c, (l) => lines.push(l));
   expect(lines).toEqual([
-    "org agents over 128 KiB for workspaces and the CLI: b",
+    "warn: org agents over 128 KiB for workspaces and the CLI: b",
   ]);
 });
 

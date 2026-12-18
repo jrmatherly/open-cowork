@@ -33,7 +33,7 @@ export function podAgentMap(
   }
   if (dropped.length > 0)
     log(
-      `org agents over 128 KiB for workspaces and the CLI: ${dropped.join(", ")}`,
+      `warn: org agents over 128 KiB for workspaces and the CLI: ${dropped.join(", ")}`,
     );
   maps.set(catalog, map);
   return map;
