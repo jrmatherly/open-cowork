@@ -1,7 +1,8 @@
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { coworkFilesRpc } from "../direct/files-backend.js";
-import { loggedPath, toErrorBody } from "../http/errors.js";
+import { HttpError, loggedPath, toErrorBody } from "../http/errors.js";
 import { MEMBER_TOOLS, memberToolsRpc } from "../member-tools/mcp.js";
 import {
   remoteSessionCaller,
@@ -45,12 +46,29 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
       );
     });
     app.on(["GET", "DELETE"], "/mcp/cowork-files", notAllowed);
-    app.post("/mcp/member-tools", async (c) => {
-      const bearer = bearerOf(c);
-      const body = await bodyOf(c);
-      // Passed explicitly: the route test swaps MEMBER_TOOLS via vi.mock, which a default parameter's binding would miss.
-      return answer(c, await memberToolsRpc(deps, bearer, body, MEMBER_TOOLS));
-    });
+    app.post(
+      "/mcp/member-tools",
+      // Without it the route parses a body of any size before zod runs.
+      bodyLimit({
+        maxSize: 5 * 1024 * 1024,
+        onError: () => {
+          throw new HttpError(
+            413,
+            "payload_too_large",
+            "The request body is too large",
+          );
+        },
+      }),
+      async (c) => {
+        const bearer = bearerOf(c);
+        const body = await bodyOf(c);
+        // Passed explicitly: the route test swaps MEMBER_TOOLS via vi.mock, which a default parameter's binding would miss.
+        return answer(
+          c,
+          await memberToolsRpc(deps, bearer, body, MEMBER_TOOLS),
+        );
+      },
+    );
     app.on(["GET", "DELETE"], "/mcp/member-tools", notAllowed);
   }
   // C3's agent tools; vMCP sends the token its exchange echoed (S1).

@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import { startListeners } from "../main.js";
 import type { MemberTool } from "../member-tools/mcp.js";
+import { notifyTool } from "../notifications/tool.js";
 import { RemoteSessions } from "../remote-sessions/service.js";
 import { agentObjectId, type SkillCatalog } from "../skills/catalog.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
@@ -212,6 +213,61 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
       expect(logs.join("\n")).toMatch(
         /error: internal POST \/mcp\/member-tools Error/,
       );
+    } finally {
+      memberTools.length = 0;
+    }
+  });
+
+  test("member_tools_refuses_a_body_over_5_mib", async () => {
+    const cfg = withMcp(config);
+    const mounted = internalApp(
+      makeTestDeps({
+        db,
+        config: {
+          ...cfg,
+          mcp: cfg.mcp && { ...cfg.mcp, exchangeClientSecret: "x" },
+        },
+      }),
+    );
+    await db.kysely.deleteFrom("app.users").where("id", "=", U1).execute();
+    await seedUser(db, U1);
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "desktop",
+      subjectRef: "s",
+      scopes: ["mcp:read"],
+    });
+    const call = (message: string) =>
+      request(mounted, "POST", "/mcp/member-tools", {
+        host: INTERNAL,
+        bearer: token,
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "notify", arguments: { message } },
+        },
+      });
+    memberTools.push(notifyTool);
+    try {
+      const big = await call("x".repeat(6 * 1024 * 1024));
+      expect(big.status).toBe(413);
+      expect(await big.json()).toMatchObject({ error: "payload_too_large" });
+      const stored = () =>
+        db.kysely
+          .selectFrom("app.notifications")
+          .select("id")
+          .where("user_id", "=", U1)
+          .execute();
+      expect(await stored()).toEqual([]);
+      const small = await call("Build finished");
+      expect(small.status).toBe(200);
+      expect(await small.json()).toMatchObject({
+        result: {
+          content: [{ text: "Sent to the member's OpenWork desktop app." }],
+        },
+      });
+      expect(await stored()).toHaveLength(1);
     } finally {
       memberTools.length = 0;
     }
