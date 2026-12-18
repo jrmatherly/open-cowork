@@ -890,6 +890,70 @@ forEachServerEngine(
       }
     });
 
+    const withExchange = (exchangeClientSecret?: string) => {
+      deps.config.mcp = {
+        introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
+        namespace: "mcp",
+        policyName: "mcp-policy",
+        vmcpName: "tools",
+        internalPort: 8081,
+        ...(exchangeClientSecret !== undefined && { exchangeClientSecret }),
+      };
+    };
+    const workspaceConfig = async () => {
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      return json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer: ws.token,
+          env: { wsOwner: U1 },
+        }),
+      );
+    };
+
+    test("desktop_config_turns_on_the_dashboard_where_tools_can_publish", async () => {
+      withExchange("x");
+      const bodies = [
+        await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            bearer: token,
+          }),
+        ),
+        await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            cookie,
+          }),
+        ),
+      ];
+      for (const body of bodies) {
+        expect(body.dashboardEnabled).toBe(true);
+        expect(accepts.desktopConfigStrict(body)).toBe(true);
+        expect(accepts.desktopConfigFields(body)).toBe(true);
+      }
+    });
+
+    test("workspace_sessions_get_no_dashboard", async () => {
+      withExchange("x");
+      expect(await workspaceConfig()).not.toHaveProperty("dashboardEnabled");
+    });
+
+    test("no_exchange_secret_means_no_dashboard", async () => {
+      withExchange();
+      const body = await json(
+        request(app, "GET", "/v1/me/desktop-config", {
+          host: PUBLIC,
+          bearer: token,
+        }),
+      );
+      expect(body).not.toHaveProperty("dashboardEnabled");
+    });
+
     test("desktop-config carries the brand accent and logo url", async () => {
       deps.config.desktop = {
         brandAccent: "teal",

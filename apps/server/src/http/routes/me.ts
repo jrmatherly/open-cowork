@@ -150,6 +150,10 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
             allowLocalModels: p.isAdmin,
             // The alpha channel ignores /v1/app-version; only this list caps it.
             allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
+            // publish_artifact needs the token exchange, the same condition as notify in org.ts.
+            ...(config.mcp?.exchangeClientSecret !== undefined && {
+              dashboardEnabled: true,
+            }),
           };
     const capable =
       c.req.header(MANAGED_OPENCODE_CONFIG_CAPABILITY_HEADER) === "1" &&
