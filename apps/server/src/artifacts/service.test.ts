@@ -147,6 +147,11 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
       '<head a=">">',
       "<html x='>'><head></head></html>",
       `<head a='"' b=">">`,
+      '<head x"=">',
+      '<head a=b"c>',
+      `<head a=b'c d=">">`,
+      "<html><head a=x' b='></head><body></body></html>",
+      "<html><head a' b='></head><body></body></html>",
     ]) {
       await expect(
         publish(deps, U1, "q", { html }),
@@ -160,6 +165,20 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     }
     expect(await rowsOf(db, U1)).toEqual([]);
     expect(await auditCount(db)).toBe(audits);
+  });
+
+  test("well_formed_html_and_head_tags_are_accepted", async () => {
+    for (const [i, html] of [
+      '<html lang="en"><head data-x="1"></head></html>',
+      "<head a=b>",
+      "<head async>",
+      "<HEAD>",
+      `<head a='x' b="y">`,
+    ].entries()) {
+      expect((await publish(deps, U1, `ok${i}`, { html })).replaced, html).toBe(
+        false,
+      );
+    }
   });
 
   test("the_csp_meta_lands_after_the_real_head_tag", async () => {

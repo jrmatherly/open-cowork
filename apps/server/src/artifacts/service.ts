@@ -61,23 +61,16 @@ const trimRetired = (trx: Tx, ownerId: string) =>
     trx,
   );
 
-function tagEnd(html: string, from: number): number {
-  let quote = "";
-  for (let i = from; i < html.length; i++) {
-    const ch = html[i];
-    if (quote !== "") {
-      if (ch === quote) quote = "";
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === ">") return i + 1;
-  }
-  return -1;
-}
+const WELL_FORMED_TAG =
+  /<(?:html|head)(?:\s+[^\s"'>/=<`]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
 
 // The desktop's patterns end at the first `>`, even inside a quoted attribute, and its CSP meta would land there.
 const tagsEndWhereTheDesktopThinks = (html: string) =>
   [ROOT, HEAD].every((re) => {
     const m = re.exec(html);
-    return m === null || tagEnd(html, m.index) === m.index + m[0].length;
+    if (m === null) return true;
+    WELL_FORMED_TAG.lastIndex = m.index;
+    return WELL_FORMED_TAG.exec(html)?.[0].length === m[0].length;
   });
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
