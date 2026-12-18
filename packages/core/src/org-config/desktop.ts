@@ -43,7 +43,7 @@ export function desktopManagedConfig(
   if (!isObj(perm)) return undefined;
   const permissions: Rule[] = [];
   const policies: Policy[] = [];
-  // Published order is kept: OpenCode applies the last matching rule.
+  // Asks keep published order because OpenCode applies the last matching rule.
   for (const [key, value] of Object.entries(perm)) {
     if (!key.startsWith("tools_")) continue;
     const action = `${OCW_DESKTOP_MCP_ID}_${key.slice(6)}`;

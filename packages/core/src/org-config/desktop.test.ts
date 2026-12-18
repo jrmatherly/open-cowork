@@ -66,6 +66,9 @@ describe("desktopManagedConfig", () => {
       { action: "openwork-cloud_x_run", resource: "*", effect: "ask" },
       { action: "openwork-cloud_x_run", resource: "prod*", effect: "ask" },
     ]);
+    expect(
+      policies({ tools_x_run: { "*": "ask", "prod*": "ask", dev: "deny" } }),
+    ).toEqual([deny("openwork-cloud_x_run:dev")]);
   });
 
   test("a pattern-map deny keeps its pattern in the resource", () => {
