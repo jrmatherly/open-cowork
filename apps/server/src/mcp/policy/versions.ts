@@ -400,6 +400,8 @@ export async function startPolicyApply(
           return;
         }
         const held: Db = { ...db, kysely: conn };
+        let finish: (s: PolicyStatus) => void = () => {};
+        let outcome: PolicyStatus | undefined;
         try {
           let versionId: number;
           if (req.kind === "publish") {
@@ -431,21 +433,18 @@ export async function startPolicyApply(
             .set({ status: "pending", error: null })
             .where("version", "=", versionId)
             .execute();
-          let finish: (s: PolicyStatus) => void = () => {};
           const done = new Promise<PolicyStatus>((r) => {
             finish = r;
           });
           resolve({ started: true, versionId, done });
           try {
-            finish(
-              await applyVersion(
-                held,
-                cluster,
-                versionId,
-                req.actorSub,
-                opts,
-                req.kind,
-              ),
+            outcome = await applyVersion(
+              held,
+              cluster,
+              versionId,
+              req.actorSub,
+              opts,
+              req.kind,
             );
           } catch {
             // Never the internal text: an admin reads this field.
@@ -455,12 +454,17 @@ export async function startPolicyApply(
               .where("version", "=", versionId)
               .execute()
               .catch(() => {});
-            finish("unknown");
+            outcome = "unknown";
           }
         } finally {
-          await sql`select pg_advisory_unlock(${POLICY_APPLY_LOCK})`.execute(
-            conn,
-          );
+          // `done` resolves only after the unlock, so a caller that awaits it can publish again at once.
+          try {
+            await sql`select pg_advisory_unlock(${POLICY_APPLY_LOCK})`.execute(
+              conn,
+            );
+          } finally {
+            if (outcome !== undefined) finish(outcome);
+          }
         }
       })
       .catch(reject);
