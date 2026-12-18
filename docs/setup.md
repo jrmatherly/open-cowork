@@ -159,7 +159,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_STORAGE` | No | `10Gi` | Size of a new workspace's volume (`Mi`, `Gi` or `Ti`). |
 | `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
 | `WORKSPACE_CONNECT_FENCE` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds a `connect-src` policy to workspace pages. With PostHog set, its host must then be an `https` URL whose host is a plain DNS name, with an optional port. |
-| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools, and the repository's [organization agents](#organization-agents) to the desktop (see [Desktop users](#desktop-users)). |
+| `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools, and the repository's [organization agents](#organization-agents) to desktops, workspaces and the CLI (see [Desktop users](#desktop-users)). |
 | `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
 
 ### Automations
@@ -264,7 +264,7 @@ Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMI
 
 ### Organization agents
 
-An organization agent is a set of instructions shared with every member's desktop. Members pick it in the desktop's agent list, unless it is a `subagent`. Each agent is one file, `agents/<name>.md`, at the root of the skills repository. The server loads the agents with the skills, at the same commit, and the same three limits apply.
+An organization agent is a set of instructions shared with every member's desktop, workspace and OpenCode CLI. Members pick it in the agent list, unless it is a `subagent`. Each agent is one file, `agents/<name>.md`, at the root of the skills repository. The server loads the agents with the skills, at the same commit, and the same three limits apply.
 
 ```markdown
 ---
@@ -278,12 +278,36 @@ Review the diff. List the bugs first, then the missing tests.
 - **Settings used:** `description` and `mode`. Other settings, such as `model`, `temperature` and `hidden`, are ignored. An agent that a member picks runs on the member's chosen model.
 - **Mode:** members can pick a `primary` or `all` agent. Other organization agents can hand work to a `subagent` or `all` agent. The default is `all`. The desktop's Library lists a `subagent` too, although members can't pick it.
 - **Restricted agents are skipped.** The server skips a file that sets `tools`, `permission`, `permissions`, `disable` or `disabled`. The desktop can't receive those limits, so the agent would run without them.
-- **Valid YAML only.** The server skips a file when it can't read the settings at the top. Put quotes around a description that contains a colon and a space, or that starts with a bracket.
+- **Valid YAML only.** The server skips a file when it can't read the settings at the top. Put quotes around a description that contains a colon and a space, or that starts with a bracket. YAML reads an unquoted value in braces as a mapping, so `description: {file: x}` loads with an empty description; quote a description that uses braces.
+- **Reserved names are skipped.** The server skips an agent named `build`, `plan`, `general`, `explore`, `compaction`, `title` or `summary`, or any name that starts with `openwork`. Those names belong to OpenCode's and the desktop's own agents.
+- **Expanded text is skipped.** OpenCode expands `{env:…}` and `{file:…}` in an agent's text on the member's machine or workspace, so `{file:~/.ssh/id_rsa}` would send that file to the model. The server skips an agent whose description or instructions contain `{env:` or `{file:`, a string that looks like a key or token, or a NUL character. `${HOME}` and `${{ … }}` stay as written, so they are allowed.
 - **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`. Every other `.md` file in `agents/` becomes an agent, so keep a `readme.md` elsewhere.
 
-Every signed-in member gets every organization agent, on the desktop only. Workspaces, cloud runs, automations and personal agents don't get them.
+Every signed-in member gets every organization agent on the desktop, in their workspace and in the OpenCode CLI. Cloud runs, automations and personal agents don't get them.
 
-When the skills repository loads, the server logs `org agents loaded: <count> agents at <commit>`. If it skipped any files, a second line, `warn: org agents skipped:`, names the first 20 and the reason for each.
+The id differs by surface. Workspaces and the CLI use the file name, such as `code-review`, so `opencode run --agent code-review` picks it. Desktops use a longer id, such as `openwork-cloud-agent-plg_orgagents-cob_codereview`.
+
+When each surface sees a change to the repository or the pin:
+
+- The server loads the catalogue once per process, so a new `WORKSPACE_SKILLS_COMMIT` needs a server restart.
+- The CLI reads it within about 10 minutes, or at once after `opencode service restart`.
+- A workspace reads it at its next start or token cycle, up to about 72 hours.
+- A desktop reads it when it restarts.
+
+Until the first load after a server start succeeds, the catalogue is empty, and a failed load retries after 5 minutes. A workspace that starts or cycles in that window has no organization agents until its next cycle.
+
+The org config on the admin portal's Org config page can change organization agents on workspaces and the CLI, but not on desktops:
+
+- A published `agent.<name>` replaces the organization agent of that name whole. Fields are not merged with the file.
+- A published `"agent": {"<name>": {"disable": true}}` switches that agent off.
+
+A member's own OpenCode config is read after the organization's, so in the CLI a member can rewrite or disable an organization agent. An organization agent is a default, not a control.
+
+Workspaces and the CLI also get a size limit. The server adds agents in name order while their config stays within 128 KiB, and skips any agent that would go over; a later, smaller agent can still fit. The description of each `all` or `subagent` agent reaches the model on every turn, so a large catalogue costs context. Desktops are not limited this way.
+
+When the skills repository loads, the server logs `org agents loaded: <count> agents at <commit>`. If it skipped any files, a second line, `warn: org agents skipped:`, names the first 20 and the reason for each. The first time a workspace or CLI config is built from a loaded repository, agents over the size limit are named in `warn: org agents over 128 KiB for workspaces and the CLI: <names>`.
+
+On a Mac where the CLI is signed in to the organization, the desktop may list each organization agent twice, once as its own and once from the CLI's config.
 
 After you upgrade to the first release with organization agents, publish once on the **MCP Grants** page. Until then the desktop can't read the agents. The same page shows whether members can read them. That check runs every five minutes, so the page can ask for the publish for a few minutes after you publish. If you go back to an older server version later, publish again from that version.
 
