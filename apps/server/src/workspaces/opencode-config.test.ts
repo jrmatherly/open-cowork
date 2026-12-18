@@ -159,12 +159,13 @@ test("no tools entry without config.mcp", () => {
   expect(cfg.mcp?.tools).toBeUndefined();
 });
 
-test("a workspace config carries the managed policies, whatever is published", () => {
+test("a workspace config carries the managed policies, then the org tool denies", () => {
   const cfg = build({
     publicUrl,
     models: ["m1"],
     published: {
       policies: [{ action: "mcp.use", resource: "*", effect: "allow" }],
+      permission: { tools_github_delete_repo: "deny" },
     },
     toolsEnabled: true,
   });
@@ -193,6 +194,11 @@ test("a workspace config carries the managed policies, whatever is published", (
     { action: "websearch.use", resource: "*", effect: "deny" },
     { action: "websearch.use", resource: "cowork", effect: "allow" },
     { action: "integration.connect", resource: "*", effect: "deny" },
+    {
+      action: "tool.use",
+      resource: "tools_github_delete_repo:*",
+      effect: "deny",
+    },
   ]);
 });
 
@@ -254,11 +260,35 @@ test("the workspace image test mounts this exact config", async () => {
   const cfg = build({
     publicUrl: "http://mock",
     models: ["m1"],
-    published: null,
+    // Both engines must load an org tool deny (a tool.use policy) and an ask.
+    published: {
+      permission: { tools_github_delete_repo: "deny", tools_docs_read: "ask" },
+    },
     toolsEnabled: true,
     orgSkillsDir: "/opt/org-skills/repo/skills",
   });
   await expect(`${JSON.stringify(cfg, null, 2)}\n`).toMatchFileSnapshot(
     "../../../../images/workspace/opencode.test.json",
   );
+});
+
+test("published policies never reach a workspace", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: {
+      policies: [{ action: "mcp.use", resource: "*", effect: "allow" }],
+    },
+    toolsEnabled: true,
+  });
+  expect(cfg.policies).not.toContainEqual({
+    action: "mcp.use",
+    resource: "*",
+    effect: "allow",
+  });
+  expect(cfg.policies.at(-1)).toEqual({
+    action: "integration.connect",
+    resource: "*",
+    effect: "deny",
+  });
 });

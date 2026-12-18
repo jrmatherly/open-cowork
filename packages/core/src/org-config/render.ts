@@ -26,6 +26,38 @@ const MODEL_OWNED = new Set([
   "id",
 ]);
 
+type Policy = { action: "tool.use"; resource: string; effect: "deny" };
+
+/**
+ * Takes each `tools_` deny out of a v1 `permission` object and returns it as a
+ * `tool.use` policy: OpenCode 2.x hides a tool whose only rule is deny, while a
+ * policy keeps it visible and refuses the call. 1.x ignores policies.
+ */
+function toolDenies(permission: Obj): Policy[] {
+  const policies: Policy[] = [];
+  const deny = (key: string, pattern: string) =>
+    policies.push({
+      action: "tool.use",
+      resource: `${key}:${pattern}`,
+      effect: "deny",
+    });
+  for (const [key, value] of Object.entries(permission)) {
+    if (!key.startsWith("tools_")) continue;
+    if (value === "deny") {
+      deny(key, "*");
+      delete permission[key];
+    } else if (isObj(value)) {
+      const kept = Object.entries(value).filter(([pattern, effect]) => {
+        if (effect === "deny") deny(key, pattern);
+        return effect !== "deny";
+      });
+      if (kept.length > 0) permission[key] = Object.fromEntries(kept);
+      else delete permission[key];
+    }
+  }
+  return policies;
+}
+
 const withoutOwned = (m: unknown) =>
   isObj(m)
     ? Object.fromEntries(Object.entries(m).filter(([k]) => !MODEL_OWNED.has(k)))
@@ -41,6 +73,7 @@ const withoutOwned = (m: unknown) =>
  * always `ocw-llms`: OpenCode's built-in provider offers free hosted models
  * outside the org's budgets. `models` null omits the model list; `tools` null
  * adds no MCP entry. `ocw_desktop` is for the desktop, never OpenCode.
+ * A `tools_` deny goes out as a `tool.use` policy, not a rule.
  */
 export function renderRemoteConfig(input: {
   baseURL: string;
@@ -78,6 +111,14 @@ export function renderRemoteConfig(input: {
     },
   };
   out.enabled_providers = [OCW_PROVIDER_ID];
+  // Server-owned: a published value never reaches OpenCode, validated or not.
+  delete out.policies;
+  if (isObj(out.permission)) {
+    // merge returns the published object itself here; edit a copy.
+    out.permission = { ...out.permission };
+    const policies = toolDenies(out.permission as Obj);
+    if (policies.length > 0) out.policies = policies;
+  }
   if (input.tools !== null) {
     out.mcp = {
       ...(isObj(out.mcp) ? out.mcp : {}),

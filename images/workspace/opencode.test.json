@@ -12,28 +12,12 @@
       }
     }
   },
+  "permission": {
+    "tools_docs_read": "ask"
+  },
   "enabled_providers": [
     "ocw-llms"
   ],
-  "mcp": {
-    "tools": {
-      "type": "remote",
-      "enabled": true,
-      "url": "http://mock:10444/mcp/agent/connections/tools",
-      "headers": {
-        "Authorization": "Bearer {file:/etc/opencode/mcp-token}"
-      },
-      "oauth": false
-    }
-  },
-  "instructions": [
-    "/data/workspace/AGENTS.md"
-  ],
-  "skills": [
-    "/data/workspace/.opencode/skills",
-    "/opt/org-skills/repo/skills"
-  ],
-  "share": "disabled",
   "policies": [
     {
       "action": "mcp.use",
@@ -89,8 +73,32 @@
       "action": "integration.connect",
       "resource": "*",
       "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "tools_github_delete_repo:*",
+      "effect": "deny"
     }
   ],
+  "mcp": {
+    "tools": {
+      "type": "remote",
+      "enabled": true,
+      "url": "http://mock:10444/mcp/agent/connections/tools",
+      "headers": {
+        "Authorization": "Bearer {file:/etc/opencode/mcp-token}"
+      },
+      "oauth": false
+    }
+  },
+  "instructions": [
+    "/data/workspace/AGENTS.md"
+  ],
+  "skills": [
+    "/data/workspace/.opencode/skills",
+    "/opt/org-skills/repo/skills"
+  ],
+  "share": "disabled",
   "plugins": [
     {
       "package": "/etc/opencode/websearch",

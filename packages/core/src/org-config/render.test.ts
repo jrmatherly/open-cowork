@@ -173,3 +173,68 @@ test("ocw_desktop never reaches a rendered config", () => {
   expect(Object.hasOwn(cfg, "ocw_desktop")).toBe(false);
   expect(cfg.model).toBe("ocw-llms/m1");
 });
+
+test("tools_ denies go out as tool.use policies; asks and other rules stay rules", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    apiKey,
+    models: null,
+    published: {
+      permission: {
+        bash: "deny",
+        tools_github_delete_repo: "deny",
+        tools_docs_read: "ask",
+        tools_files_x: { "*": "ask", prod: "deny" },
+        tools_drive_x: { "*": "deny" },
+        tools_empty: {},
+      },
+    },
+    tools,
+  });
+  expect(cfg.permission).toEqual({
+    bash: "deny",
+    tools_docs_read: "ask",
+    tools_files_x: { "*": "ask" },
+  });
+  expect(cfg.policies).toEqual([
+    {
+      action: "tool.use",
+      resource: "tools_github_delete_repo:*",
+      effect: "deny",
+    },
+    { action: "tool.use", resource: "tools_files_x:prod", effect: "deny" },
+    { action: "tool.use", resource: "tools_drive_x:*", effect: "deny" },
+  ]);
+});
+
+test("rendering leaves the published permission object unchanged", () => {
+  const permission = { tools_x: "deny", tools_y: { a: "deny", b: "ask" } };
+  renderRemoteConfig({
+    baseURL,
+    apiKey,
+    models: null,
+    published: { permission },
+    tools,
+  });
+  expect(permission).toEqual({
+    tools_x: "deny",
+    tools_y: { a: "deny", b: "ask" },
+  });
+});
+
+test("published policies never pass through; no tools_ deny, no policies key", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+  const cfg: any = renderRemoteConfig({
+    baseURL,
+    apiKey,
+    models: null,
+    published: {
+      permission: { tools_docs_read: "ask" },
+      policies: [{ action: "mcp.use", resource: "*", effect: "allow" }],
+    },
+    tools,
+  });
+  expect(cfg.permission).toEqual({ tools_docs_read: "ask" });
+  expect(cfg.policies).toBeUndefined();
+});

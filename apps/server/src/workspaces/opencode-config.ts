@@ -112,7 +112,11 @@ export function buildWorkspaceOpenCodeConfig(
       ...(input.orgSkillsDir ? [input.orgSkillsDir] : []),
     ],
     share: "disabled",
-    policies: WORKSPACE_POLICIES,
+    // Separate actions, so order does not matter; the org's tool denies follow.
+    policies: [
+      ...WORKSPACE_POLICIES,
+      ...("policies" in cfg && Array.isArray(cfg.policies) ? cfg.policies : []),
+    ],
     ...(input.toolsEnabled &&
       websearchConfig({
         dir: WEBSEARCH_DIR,
