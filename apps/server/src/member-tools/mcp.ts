@@ -3,7 +3,7 @@ import { CATALOGUE_SUBJECT } from "../agents/catalogue.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
-import { parsed, type Reply, toolsRpc } from "../mcp/helper-rpc.js";
+import { parsed, type Reply, text, toolsRpc } from "../mcp/helper-rpc.js";
 import { type ClientKind, findActiveMcpToken } from "../mcp/tokens.js";
 
 /** vMCP's `member-tools` backend: our own tools, each naming the client kinds that may call it. */
@@ -61,11 +61,6 @@ const onlyIn = (kinds: readonly ClientKind[]) => {
   const last = places.pop();
   return `This tool works only in ${places.length > 0 ? `${places.join(", ")} or ${last}` : last}.`;
 };
-
-const text = (t: string, isError = false) => ({
-  content: [{ type: "text", text: t }],
-  ...(isError && { isError: true }),
-});
 
 async function callTool(
   deps: ServerDeps,

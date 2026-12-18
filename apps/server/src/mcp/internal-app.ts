@@ -48,6 +48,7 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
     app.post("/mcp/member-tools", async (c) => {
       const bearer = bearerOf(c);
       const body = await bodyOf(c);
+      // Passed explicitly: the route test swaps MEMBER_TOOLS via vi.mock, which a default parameter's binding would miss.
       return answer(c, await memberToolsRpc(deps, bearer, body, MEMBER_TOOLS));
     });
     app.on(["GET", "DELETE"], "/mcp/member-tools", notAllowed);
