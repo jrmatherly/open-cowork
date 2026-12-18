@@ -55,6 +55,7 @@ import { gatewayMemberUsageResponseSchema } from "./openwork-client/gateway-memb
 import { gatewayUsageStatusSchema } from "./openwork-client/gateway-usage-limits.js";
 import { isGoogleDriveUploadSessionUrl } from "./openwork-client/google-drive-upload.js";
 import { isEngineV2PermissionRule } from "./openwork-client/managed-opencode-v2.js";
+import { secureMcpAppHtml } from "./openwork-client/mcp-app-html.js";
 import {
   getDenExternalMcpConnections,
   getDenMcpConnectionConnectStart,
@@ -79,6 +80,10 @@ import {
 import { pluginAgentSchema } from "./openwork-client/plugin-agents.js";
 import { memberPromptsSchema } from "./openwork-client/prompts.js";
 import { skillIndexSchema } from "./openwork-client/skill-catalog.js";
+import {
+  savedAppDetailSchema,
+  savedAppSummarySchema,
+} from "./openwork-client/workflows.js";
 
 // The client's checks throw where it rejects a body; here that means "not accepted".
 function passes(check: () => unknown): boolean {
@@ -160,6 +165,20 @@ const parses =
   (body: unknown) =>
     schema.safeParse(body).success;
 
+/** Would the desktop frame this saved-app HTML? Its saved-app CSP lists are always empty. */
+export const isServableMcpAppHtml = (html: string) =>
+  passes(() =>
+    secureMcpAppHtml({
+      html,
+      csp: {
+        connectDomains: [],
+        resourceDomains: [],
+        frameDomains: [],
+        baseUriDomains: [],
+      },
+    }),
+  );
+
 /** Would the stock OpenWork desktop client accept this response body? One function per endpoint. */
 export const accepts = {
   runtimeConfig: (body: unknown) => readRuntimeConfigDenApiUrl(body) !== null,
@@ -229,6 +248,8 @@ export const accepts = {
       typeof body.allowCustomProviders === "boolean") &&
     (body.allowLocalModels === undefined ||
       typeof body.allowLocalModels === "boolean") &&
+    (body.dashboardEnabled === undefined ||
+      typeof body.dashboardEnabled === "boolean") &&
     (body.allowedDesktopVersions === undefined ||
       (Array.isArray(body.allowedDesktopVersions) &&
         body.allowedDesktopVersions.every((v) => typeof v === "string"))) &&
@@ -236,6 +257,14 @@ export const accepts = {
       managedConfigKept(body.managedOpencodeConfig)) &&
     desktopBrandFieldsSchema.safeParse(body).success,
   desktopConfigStrict: parses(desktopConfigSchema),
+  // den.ts listSavedApps: the client throws unless enabled is a boolean and every item parses.
+  savedAppList: (body: unknown) =>
+    isRecord(body) &&
+    typeof body.enabled === "boolean" &&
+    Array.isArray(body.items) &&
+    body.items.every((item) => savedAppSummarySchema.safeParse(item).success),
+  savedAppDetail: parses(savedAppDetailSchema),
+  artifactHtml: isServableMcpAppHtml,
   // Stricter than the client, which quietly turns a missing or mistyped field into null, false or [].
   driveDescribe: (body: unknown) =>
     isRecord(body) &&

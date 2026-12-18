@@ -1,0 +1,82 @@
+{
+  "view": {
+    "dataMode": "snapshot",
+    "id": "art_weekly",
+    "configObjectId": "art_weekly",
+    "title": "Weekly report",
+    "description": null,
+    "status": "active",
+    "activeRevisionId": "arv_1",
+    "revisions": [
+      {
+        "id": "arv_1",
+        "artifactViewId": "art_weekly",
+        "resourceUri": "ui://openwork/artifacts/art_weekly/arv_1",
+        "buildStatus": "ready",
+        "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "resourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "outputSchemaDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "csp": {
+          "connectDomains": [],
+          "resourceDomains": [],
+          "frameDomains": [],
+          "baseUriDomains": []
+        },
+        "diagnostics": [],
+        "compilerName": "open-cowork",
+        "compilerVersion": "1",
+        "reactVersion": "none",
+        "compiledHtmlBytes": 9,
+        "retiredAt": null,
+        "createdAt": "2026-12-18T09:00:00.000Z"
+      }
+    ],
+    "createdAt": "2026-12-18T09:00:00.000Z",
+    "updatedAt": "2026-12-18T09:00:00.000Z"
+  },
+  "workflowTitle": "Weekly report",
+  "canManage": true,
+  "onDashboard": false,
+  "revision": {
+    "id": "arv_1",
+    "artifactViewId": "art_weekly",
+    "resourceUri": "ui://openwork/artifacts/art_weekly/arv_1",
+    "buildStatus": "ready",
+    "sourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "resourceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "outputSchemaDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "csp": {
+      "connectDomains": [],
+      "resourceDomains": [],
+      "frameDomains": [],
+      "baseUriDomains": []
+    },
+    "diagnostics": [],
+    "compilerName": "open-cowork",
+    "compilerVersion": "1",
+    "reactVersion": "none",
+    "compiledHtmlBytes": 9,
+    "retiredAt": null,
+    "createdAt": "2026-12-18T09:00:00.000Z"
+  },
+  "html": "<p>hi</p>",
+  "payload": {
+    "schemaVersion": "1",
+    "artifact": {
+      "title": "Weekly report",
+      "description": null,
+      "pluginId": "plg_artifacts",
+      "configObjectId": "art_weekly",
+      "configObjectVersionId": "arv_1",
+      "receiptId": "rcp_1",
+      "automationRunId": null,
+      "source": "manual",
+      "generatedAt": "2026-12-18T09:00:00.000Z",
+      "resultDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "rendererVersion": "codemode-markdown-v1",
+      "freshness": { "state": "fresh", "ageMs": 0 }
+    },
+    "data": null
+  },
+  "previewNotice": null
+}

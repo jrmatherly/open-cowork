@@ -1,6 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 
-export { accepts, isSessionEnding, SESSION_ENDING_CODES } from "./accepts.js";
+export {
+  accepts,
+  isServableMcpAppHtml,
+  isSessionEnding,
+  SESSION_ENDING_CODES,
+} from "./accepts.js";
 export type {
   RemoteSessionAnswerInput,
   RemoteSessionPending,
