@@ -26,6 +26,12 @@ const MODEL_OWNED = new Set([
   "id",
 ]);
 
+export type OrgAgentConfig = {
+  description: string;
+  mode: "primary" | "subagent" | "all";
+  prompt: string;
+};
+
 type Policy = { action: "tool.use"; resource: string; effect: "deny" };
 
 /**
@@ -75,6 +81,8 @@ const withoutOwned = (m: unknown) =>
  * outside the org's budgets. `models` null omits the model list; `tools` null
  * adds no MCP entry. `ocw_desktop` is for the desktop, never OpenCode.
  * A `tools_` deny goes out as a `tool.use` policy, not a rule.
+ * `orgAgents` go under `agent`; a published entry of the same name replaces
+ * the org entry whole, and a non-object published `agent` gives way to them.
  */
 export function renderRemoteConfig(input: {
   baseURL: string;
@@ -82,6 +90,7 @@ export function renderRemoteConfig(input: {
   models: string[] | null;
   published: object | null;
   tools: { url: string; token: string } | null;
+  orgAgents?: Readonly<Record<string, OrgAgentConfig>>;
 }): Obj {
   const base = {
     provider: {
@@ -119,6 +128,9 @@ export function renderRemoteConfig(input: {
     out.permission = { ...out.permission };
     const policies = toolDenies(out.permission as Obj);
     if (policies.length > 0) out.policies = policies;
+  }
+  if (input.orgAgents && Object.keys(input.orgAgents).length > 0) {
+    out.agent = { ...input.orgAgents, ...(isObj(out.agent) ? out.agent : {}) };
   }
   if (input.tools !== null) {
     out.mcp = {

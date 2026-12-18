@@ -238,3 +238,74 @@ test("published policies never pass through; no tools_ deny, no policies key", (
   expect(cfg.permission).toEqual({ tools_docs_read: "ask" });
   expect(cfg.policies).toBeUndefined();
 });
+
+const reviewer = {
+  description: "Reviews diffs",
+  mode: "subagent" as const,
+  prompt: "Review the diff.",
+};
+
+const renderAgents = (
+  published: object | null,
+  orgAgents?: Record<string, typeof reviewer>,
+  // biome-ignore lint/suspicious/noExplicitAny: reads the rendered shape.
+): any =>
+  renderRemoteConfig({
+    baseURL,
+    apiKey,
+    models: null,
+    published,
+    tools: null,
+    ...(orgAgents !== undefined && { orgAgents }),
+  });
+
+test("org agents appear under agent", () => {
+  expect(renderAgents(null, { "code-review": reviewer }).agent).toEqual({
+    "code-review": reviewer,
+  });
+});
+
+test("a published entry of the same name replaces the org entry whole", () => {
+  const cfg = renderAgents(
+    { agent: { "code-review": { description: "x" } } },
+    { "code-review": reviewer },
+  );
+  expect(cfg.agent["code-review"]).toEqual({ description: "x" });
+});
+
+test("published {disable:true} is kept as is", () => {
+  const cfg = renderAgents(
+    { agent: { "code-review": { disable: true } } },
+    { "code-review": reviewer },
+  );
+  expect(cfg.agent["code-review"]).toEqual({ disable: true });
+});
+
+test("published agents not in the catalogue are kept", () => {
+  const cfg = renderAgents(
+    { agent: { build: { model: "ocw-llms/m1" } } },
+    { "code-review": reviewer },
+  );
+  expect(cfg.agent).toEqual({
+    "code-review": reviewer,
+    build: { model: "ocw-llms/m1" },
+  });
+});
+
+test("a published agent that is not an object gives way to the org map", () => {
+  const cfg = renderAgents({ agent: "x" }, { "code-review": reviewer });
+  expect(cfg.agent).toEqual({ "code-review": reviewer });
+});
+
+test("without orgAgents the output is unchanged", () => {
+  for (const [published, agent] of [
+    [{ agent: {} }, {}],
+    [{}, undefined],
+    [{ agent: "x" }, "x"],
+  ] as const) {
+    const today = renderAgents(published);
+    expect(today.agent).toEqual(agent);
+    expect("agent" in today).toBe(agent !== undefined);
+    expect(renderAgents(published, {})).toEqual(today);
+  }
+});

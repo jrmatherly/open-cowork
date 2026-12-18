@@ -31,7 +31,10 @@ export {
   desktopManagedConfig,
   desktopSettingsOf,
 } from "./org-config/desktop.js";
-export { renderRemoteConfig } from "./org-config/render.js";
+export {
+  type OrgAgentConfig,
+  renderRemoteConfig,
+} from "./org-config/render.js";
 export {
   catalogTextProblem,
   OCW_DESKTOP_MCP_ID,
