@@ -92,8 +92,19 @@ export async function publishArtifact(
       `The page is over ${ARTIFACT_HTML_MAX_BYTES / 1024} KiB.`,
     );
   }
-  const data =
-    input.data === undefined ? null : (JSON.stringify(input.data) ?? null);
+  let data: string | null;
+  try {
+    data =
+      input.data === undefined ? null : (JSON.stringify(input.data) ?? null);
+  } catch (e) {
+    // JSON.stringify throws RangeError only when deep nesting exhausts the stack.
+    if (!(e instanceof RangeError)) throw e;
+    throw new HttpError(
+      400,
+      "invalid_request",
+      "The data is nested too deeply. Flatten it and publish again.",
+    );
+  }
   if (
     data !== null &&
     Buffer.byteLength(data, "utf8") > ARTIFACT_DATA_MAX_BYTES
@@ -104,13 +115,9 @@ export async function publishArtifact(
       `The data is over ${ARTIFACT_DATA_MAX_BYTES / 1024} KiB.`,
     );
   }
-  // Cannot fire under the fixed head; it catches a client-copy bump that changes the rules.
+  // Cannot fire under the fixed head; a refusal means the client copy changed, a server bug.
   if (!isServableMcpAppHtml(servedHtml(html, data))) {
-    throw new HttpError(
-      400,
-      "artifact_html_invalid",
-      "Put nothing before <html>, and nothing between <html> and <head>.",
-    );
+    throw new HttpError(500, "artifact_unservable");
   }
   let line = "";
   const out = await withTx(deps.db, async (trx) => {

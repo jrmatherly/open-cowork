@@ -128,6 +128,19 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     expect(await rowsOf(db, U1)).toHaveLength(0);
   });
 
+  test("data_nested_too_deeply_is_a_400_not_a_500", async () => {
+    const audits = await auditCount(db);
+    let data: unknown = 1;
+    for (let i = 0; i < 10_000; i++) data = [data];
+    await expect(publish(deps, U1, "deep", { data })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_request",
+      message: "The data is nested too deeply. Flatten it and publish again.",
+    });
+    expect(await rowsOf(db, U1)).toHaveLength(0);
+    expect(await auditCount(db)).toBe(audits);
+  });
+
   test("pages_with_any_html_and_head_tags_are_published", async () => {
     for (const [i, html] of [
       "<script>1</script><html></html>",
