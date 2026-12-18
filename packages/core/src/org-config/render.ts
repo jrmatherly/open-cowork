@@ -31,7 +31,8 @@ type Policy = { action: "tool.use"; resource: string; effect: "deny" };
 /**
  * Takes each `tools_` deny out of a v1 `permission` object and returns it as a
  * `tool.use` policy: OpenCode 2.x hides a tool whose only rule is deny, while a
- * policy keeps it visible and refuses the call. 1.x ignores policies.
+ * policy keeps it visible and refuses the call. 1.x ignores policies; the
+ * only 1.x left is a workspace's idle engine, which runs no chat.
  */
 function toolDenies(permission: Obj): Policy[] {
   const policies: Policy[] = [];

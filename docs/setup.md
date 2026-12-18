@@ -336,7 +336,8 @@ Who sees the prompt:
 In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool.
 
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
-- A `deny` on a `tools_` key reaches the CLI and workspaces as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". No later rule, ask or "Always allow" lifts it. The **MCP Grants** page stays the hard deny.
+- A `deny` on a `tools_` key reaches the CLI and workspaces as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
+- Deny an organization tool with a plain `"deny"`, or with a `*` pattern such as `"tools_docs_*": {"*": "deny"}`. OpenCode checks these tools against `*` only. Any other pattern under a `tools_` key matches nothing, and it is not rejected, so the tool stays allowed.
 - The form does not add an ask where a `deny` in the config already covers the tool, because the deny already refuses the call.
 - OpenCode's built-in Explore agent normally has no access to these tools. A tool set to ask becomes available to it, with the same prompt.
 - `opencode run` cannot show a prompt. It rejects a call to a tool set to ask, and the run carries on without it. With `--auto` it approves the call.
