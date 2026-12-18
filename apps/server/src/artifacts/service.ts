@@ -6,7 +6,7 @@ import { auditedWrite } from "../admin/audit-write.js";
 import { storable } from "../agents/view.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
-import { servedHtml } from "./shim.js";
+import { HEAD, ROOT, servedHtml } from "./shim.js";
 import type { ArtifactRecord, ArtifactRow } from "./view.js";
 
 export const ARTIFACT_HTML_MAX_BYTES = 512 * 1024;
@@ -14,6 +14,8 @@ export const ARTIFACT_DATA_MAX_BYTES = 256 * 1024;
 export const ARTIFACT_LIMIT_PER_MEMBER = 50;
 export const ARTIFACT_RETENTION_DAYS = 30;
 const RETIRED_KEPT = 50;
+
+export const PIN_FORBIDDEN = "Only administrators can pin artifacts.";
 
 export type ArtifactViewer = { userId: string; isAdmin: boolean; ip?: string };
 
@@ -59,6 +61,25 @@ const trimRetired = (trx: Tx, ownerId: string) =>
     trx,
   );
 
+function tagEnd(html: string, from: number): number {
+  let quote = "";
+  for (let i = from; i < html.length; i++) {
+    const ch = html[i];
+    if (quote !== "") {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === ">") return i + 1;
+  }
+  return -1;
+}
+
+// The desktop's patterns end at the first `>`, even inside a quoted attribute, and its CSP meta would land there.
+const tagsEndWhereTheDesktopThinks = (html: string) =>
+  [ROOT, HEAD].every((re) => {
+    const m = re.exec(html);
+    return m === null || tagEnd(html, m.index) === m.index + m[0].length;
+  });
+
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export async function publishArtifact(
@@ -74,7 +95,7 @@ export async function publishArtifact(
 ): Promise<{ id: string; title: string; replaced: boolean }> {
   const { userId, html, source } = input;
   const title = input.title.trim();
-  const description = input.description ?? null;
+  const description = input.description?.trim() || null;
   if (![title, html, description ?? ""].every(storable)) {
     throw new HttpError(
       400,
@@ -100,6 +121,13 @@ export async function publishArtifact(
       413,
       "artifact_too_large",
       `The data is over ${ARTIFACT_DATA_MAX_BYTES / 1024} KiB.`,
+    );
+  }
+  if (!tagsEndWhereTheDesktopThinks(html)) {
+    throw new HttpError(
+      400,
+      "artifact_html_invalid",
+      'Remove the ">" from the attributes of the <html> and <head> tags.',
     );
   }
   if (!isServableMcpAppHtml(servedHtml(html, data))) {
@@ -247,6 +275,7 @@ export function listArtifacts(
       eb.or([eb("owner_id", "=", userId), eb("on_dashboard", "=", true)]),
     )
     .orderBy("updated_at", "desc")
+    .orderBy("id")
     .execute();
 }
 
@@ -314,13 +343,7 @@ export async function setArtifactPinned(
 ): Promise<void> {
   const found = await getArtifact(deps, viewer.userId, id);
   if (found === null) throw notFound();
-  if (!viewer.isAdmin) {
-    throw new HttpError(
-      403,
-      "forbidden",
-      "Only administrators can pin artifacts.",
-    );
-  }
+  if (!viewer.isAdmin) throw new HttpError(403, "forbidden", PIN_FORBIDDEN);
   await auditedWrite(
     deps,
     {

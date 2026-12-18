@@ -8,6 +8,7 @@ import {
   type ArtifactViewer,
   getArtifact,
   listArtifacts,
+  PIN_FORBIDDEN,
   retireArtifact,
   setArtifactPinned,
 } from "./service.js";
@@ -60,11 +61,7 @@ export function artifactRoutes(deps: ServerDeps): Hono<AppEnv> {
         throw new HttpError(404, "artifact_not_found");
       }
       if (!viewer.isAdmin) {
-        throw new HttpError(
-          403,
-          "forbidden",
-          "Only administrators can pin artifacts.",
-        );
+        throw new HttpError(403, "forbidden", PIN_FORBIDDEN);
       }
       throw e;
     });

@@ -210,6 +210,18 @@ forEachServerEngine("artifact member tools", ({ db, config }) => {
     );
   });
 
+  test("a_blank_description_reads_as_none", async () => {
+    const t = await token(await fresh());
+    await call(
+      "publish_artifact",
+      { title: "Blank", html: PAGE, description: "   " },
+      t,
+    );
+    expect((await call("read_artifact", { title: "Blank" }, t)).text).toContain(
+      "\nDescription: none\n",
+    );
+  });
+
   test("read_of_another_members_title_is_not_found", async () => {
     const [u1, u2, adm] = [await fresh(), await fresh(), await fresh()];
     await call(

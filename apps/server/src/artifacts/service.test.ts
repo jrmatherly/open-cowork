@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { secureMcpAppHtml } from "@open-cowork/contract";
 import type { Db } from "@open-cowork/core";
 import { forEachPostgresPair, insert } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
@@ -16,6 +17,7 @@ import {
   retireMemberArtifacts,
   setArtifactPinned,
 } from "./service.js";
+import { servedHtml } from "./shim.js";
 
 const U1 = "u-art-1";
 const U2 = "u-art-2";
@@ -137,6 +139,45 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
       message:
         "Put nothing before <html>, and nothing between <html> and <head>.",
     });
+  });
+
+  test("a_quoted_gt_in_the_html_or_head_tag_is_refused", async () => {
+    const audits = await auditCount(db);
+    for (const html of [
+      '<head a=">">',
+      "<html x='>'><head></head></html>",
+      `<head a='"' b=">">`,
+    ]) {
+      await expect(
+        publish(deps, U1, "q", { html }),
+        html,
+      ).rejects.toMatchObject({
+        status: 400,
+        code: "artifact_html_invalid",
+        message:
+          'Remove the ">" from the attributes of the <html> and <head> tags.',
+      });
+    }
+    expect(await rowsOf(db, U1)).toEqual([]);
+    expect(await auditCount(db)).toBe(audits);
+  });
+
+  test("the_csp_meta_lands_after_the_real_head_tag", async () => {
+    const html = '<html lang="en"><head data-x="1"></head><body></body></html>';
+    await publish(deps, U1, "attrs", { html, data: { n: 1 } });
+    const [row] = await rowsOf(db, U1);
+    const secured = secureMcpAppHtml({
+      html: servedHtml(row?.html ?? "", row?.data ?? null),
+      csp: {
+        connectDomains: [],
+        resourceDomains: [],
+        frameDomains: [],
+        baseUriDomains: [],
+      },
+    });
+    expect(secured).toContain(
+      '<head data-x="1"><meta http-equiv="Content-Security-Policy"',
+    );
   });
 
   test("a_retired_title_can_be_published_again", async () => {
