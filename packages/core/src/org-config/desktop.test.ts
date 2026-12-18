@@ -18,6 +18,13 @@ test("a published ocw_desktop.prompt comes through", () => {
 describe("desktopManagedConfig", () => {
   const rules = (permission: unknown) =>
     desktopManagedConfig({ permission }, 1)?.config.permissions;
+  const policies = (permission: unknown) =>
+    desktopManagedConfig({ permission }, 1)?.config.policies;
+  const deny = (resource: string) => ({
+    action: "tool.use",
+    effect: "deny",
+    resource,
+  });
 
   test("rewrites a tools_ ask to the desktop's server name", () => {
     const out = desktopManagedConfig(
@@ -46,16 +53,58 @@ describe("desktopManagedConfig", () => {
     expect(rules({ "tools_*": "ask" })?.[0]?.action).toBe("openwork-cloud_*");
   });
 
-  test("carries a deny", () => {
-    expect(rules({ tools_x_a: "deny" })).toEqual([
-      { action: "openwork-cloud_x_a", resource: "*", effect: "deny" },
+  test("sends a deny as a tool.use policy", () => {
+    expect(policies({ tools_x_a: "deny" })).toEqual([
+      deny("openwork-cloud_x_a:*"),
     ]);
   });
 
-  test("turns a pattern map into one rule per pattern", () => {
-    expect(rules({ tools_x_run: { "*": "ask", "prod*": "deny" } })).toEqual([
+  test("turns a pattern map into one rule or policy per pattern", () => {
+    expect(
+      rules({ tools_x_run: { "*": "ask", "prod*": "ask", dev: "deny" } }),
+    ).toEqual([
       { action: "openwork-cloud_x_run", resource: "*", effect: "ask" },
-      { action: "openwork-cloud_x_run", resource: "prod*", effect: "deny" },
+      { action: "openwork-cloud_x_run", resource: "prod*", effect: "ask" },
+    ]);
+  });
+
+  test("a pattern-map deny keeps its pattern in the resource", () => {
+    const out = desktopManagedConfig(
+      { permission: { tools_x_run: { "*": "ask", "prod*": "deny" } } },
+      1,
+    );
+    expect(out?.config.permissions).toEqual([
+      { action: "openwork-cloud_x_run", resource: "*", effect: "ask" },
+    ]);
+    expect(out?.config.policies).toEqual([deny("openwork-cloud_x_run:prod*")]);
+  });
+
+  test("keeps asks as rules and denies as policies", () => {
+    const out = desktopManagedConfig(
+      { permission: { "tools_x_*": "ask", tools_x_delete: "deny" } },
+      1,
+    );
+    expect(out?.config.permissions).toEqual([
+      { action: "openwork-cloud_x_*", resource: "*", effect: "ask" },
+    ]);
+    expect(out?.config.policies).toEqual([deny("openwork-cloud_x_delete:*")]);
+    expect(Object.keys(out?.config ?? {})).toEqual(["permissions", "policies"]);
+  });
+
+  test("a deny-only config has no permissions key", () => {
+    const out = desktopManagedConfig({ permission: { tools_x_a: "deny" } }, 1);
+    expect(Object.keys(out?.config ?? {})).toEqual(["policies"]);
+  });
+
+  test("an ask-only config has no policies key", () => {
+    const out = desktopManagedConfig({ permission: { tools_x_a: "ask" } }, 1);
+    expect(Object.keys(out?.config ?? {})).toEqual(["permissions"]);
+  });
+
+  test("keeps the published order of denies", () => {
+    expect(policies({ tools_x_b: "deny", tools_x_a: "deny" })).toEqual([
+      deny("openwork-cloud_x_b:*"),
+      deny("openwork-cloud_x_a:*"),
     ]);
   });
 
@@ -79,6 +128,18 @@ describe("desktopManagedConfig", () => {
         1,
       ),
     ).toBeUndefined();
+    const config = desktopManagedConfig(
+      {
+        permission: {
+          tools_x_a: "allow",
+          tools_x_b: { "*": "allow", p: "deny" },
+          tools_x_c: "ask",
+        },
+      },
+      1,
+    )?.config;
+    expect(config?.permissions?.map((r) => r.effect)).toEqual(["ask"]);
+    expect(config?.policies?.map((p) => p.effect)).toEqual(["deny"]);
   });
 
   test("is undefined with no org-tool rule", () => {
@@ -90,10 +151,10 @@ describe("desktopManagedConfig", () => {
     ).toBeUndefined();
   });
 
-  test("keeps the published order, so a later deny still wins", () => {
-    expect(rules({ "tools_x_*": "ask", tools_x_delete: "deny" })).toEqual([
+  test("keeps the published order of asks", () => {
+    expect(rules({ tools_x_b: "ask", "tools_x_*": "ask" })).toEqual([
+      { action: "openwork-cloud_x_b", resource: "*", effect: "ask" },
       { action: "openwork-cloud_x_*", resource: "*", effect: "ask" },
-      { action: "openwork-cloud_x_delete", resource: "*", effect: "deny" },
     ]);
   });
 
@@ -116,17 +177,34 @@ describe("desktopManagedConfig", () => {
     ).toBe(createHash("sha256").update(canonical).digest("hex"));
   });
 
-  test("every action starts with the desktop's server name", () => {
-    const permissions = rules({
-      "*": "deny",
-      bash: "ask",
-      "tools_*": "ask",
-      tools_x_run: { "*": "ask", "prod*": "deny" },
-      tools_y_delete: "deny",
-    });
-    expect(permissions).toHaveLength(4);
+  test("a deny-only hash is over the client's canonical JSON", () => {
+    const canonical =
+      '{"policies":[{"action":"tool.use","effect":"deny","resource":"openwork-cloud_x_a:*"}]}';
     expect(
-      permissions?.every((r) => r.action.startsWith(`${OCW_DESKTOP_MCP_ID}_`)),
-    ).toBe(true);
+      desktopManagedConfig({ permission: { tools_x_a: "deny" } }, 1)?.hash,
+    ).toBe(createHash("sha256").update(canonical).digest("hex"));
+  });
+
+  test("every action starts with the desktop's server name", () => {
+    const config = desktopManagedConfig(
+      {
+        permission: {
+          "*": "deny",
+          bash: "ask",
+          "tools_*": "ask",
+          tools_x_run: { "*": "ask", "prod*": "deny" },
+          tools_y_delete: "deny",
+        },
+      },
+      1,
+    )?.config;
+    const names = [
+      ...(config?.permissions ?? []).map((r) => r.action),
+      ...(config?.policies ?? []).map((p) => p.resource),
+    ];
+    expect(names).toHaveLength(4);
+    expect(names.every((n) => n.startsWith(`${OCW_DESKTOP_MCP_ID}_`))).toBe(
+      true,
+    );
   });
 });

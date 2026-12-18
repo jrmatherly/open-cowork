@@ -540,9 +540,21 @@ forEachServerEngine(
           { action: "openwork-cloud_x_send", effect: "ask", resource: "*" },
           { action: "openwork-cloud_x_delete", effect: "deny", resource: "*" },
         ],
+        policies: [
+          {
+            action: "tool.use",
+            effect: "deny",
+            resource: "openwork-cloud_x_drop:*",
+          },
+        ],
       },
       ...over,
     });
+    const policy = {
+      action: "tool.use",
+      effect: "deny",
+      resource: "openwork-cloud_x_a:*",
+    };
 
     test("desktopConfigFields accepts a managed config whose rules pass the client's guard", () => {
       expect(
@@ -577,6 +589,33 @@ forEachServerEngine(
             }),
           }),
           JSON.stringify(permissions),
+        ).toBe(false);
+    });
+
+    test("desktopConfigFields accepts a managed config with only policies", () => {
+      expect(
+        accepts.desktopConfigFields({
+          managedOpencodeConfig: managed({
+            config: { policies: [policy, { ...policy, effect: "allow" }] },
+          }),
+        }),
+      ).toBe(true);
+    });
+
+    test("desktopConfigFields refuses a managed policy the engine would not read", () => {
+      for (const policies of [
+        [{ ...policy, action: "tool.call" }],
+        [{ ...policy, effect: "ask" }],
+        [{ ...policy, resource: 7 }],
+        [{ action: "tool.use", effect: "deny" }],
+        ["openwork-cloud_x_a:*"],
+        { "openwork-cloud_x_a:*": "deny" },
+      ])
+        expect(
+          accepts.desktopConfigFields({
+            managedOpencodeConfig: managed({ config: { policies } }),
+          }),
+          JSON.stringify(policies),
         ).toBe(false);
     });
 
@@ -618,6 +657,23 @@ forEachServerEngine(
         "permissions",
       ]);
       expect(body).not.toHaveProperty("agentPermissions");
+    });
+
+    test("desktop_config_sends_org_denies_as_policies", async () => {
+      const cfg = {
+        permission: { "tools_x_*": "ask", tools_x_delete: "deny" },
+      };
+      const version = await publishConfig(cfg);
+      const body = await desktopConfig(token, undefined, CAP);
+      expect(body.managedOpencodeConfig).toEqual(
+        desktopManagedConfig(cfg, version),
+      );
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+      expect(accepts.desktopConfigStrict(body)).toBe(true);
+      expect(Object.keys(body.managedOpencodeConfig.config)).toEqual([
+        "permissions",
+        "policies",
+      ]);
     });
 
     test("desktop_config_sends_no_managed_rules_without_the_capability_header", async () => {
@@ -700,11 +756,19 @@ forEachServerEngine(
       const b = (await desktopConfig(token, undefined, CAP))
         .managedOpencodeConfig;
       expect(a.hash).toBe(b.hash);
-      expect(a.config.permissions).toEqual([
-        { action: "openwork-cloud_x_*", effect: "ask", resource: "*" },
-        { action: "openwork-cloud_x_delete", effect: "deny", resource: "*" },
-      ]);
-      expect(b.config.permissions).toEqual(a.config.permissions);
+      expect(a.config).toEqual({
+        permissions: [
+          { action: "openwork-cloud_x_*", effect: "ask", resource: "*" },
+        ],
+        policies: [
+          {
+            action: "tool.use",
+            effect: "deny",
+            resource: "openwork-cloud_x_delete:*",
+          },
+        ],
+      });
+      expect(b.config).toEqual(a.config);
     });
 
     test("the_desktop_server_name_is_the_clients", () => {

@@ -87,11 +87,27 @@ function passes(check: () => unknown): boolean {
 }
 
 // The desktop keeps only the rules that pass its guard (c: managed-opencode-v2.ts:345); we require none dropped.
-function managedRulesKept(value: unknown): boolean {
-  const rules =
-    desktopManagedOpencodeConfigSchema.safeParse(value).data?.config
-      .permissions;
-  return Array.isArray(rules) && rules.every(isEngineV2PermissionRule);
+function managedConfigKept(value: unknown): boolean {
+  const config =
+    desktopManagedOpencodeConfigSchema.safeParse(value).data?.config;
+  if (config === undefined) return false;
+  const { permissions, policies } = config;
+  if (permissions === undefined && policies === undefined) return false;
+  return (
+    (permissions === undefined ||
+      (Array.isArray(permissions) &&
+        permissions.every(isEngineV2PermissionRule))) &&
+    // new code: the client only checks that `policies` is a list (managed-opencode-config.ts:174).
+    (policies === undefined ||
+      (Array.isArray(policies) &&
+        policies.every(
+          (p) =>
+            isRecord(p) &&
+            p.action === "tool.use" &&
+            typeof p.resource === "string" &&
+            (p.effect === "allow" || p.effect === "deny"),
+        )))
+  );
 }
 
 // Stricter than the client's verifyInventory filters (den.ts:4267, :4279), which drop bad items; we require none dropped.
@@ -213,7 +229,7 @@ export const accepts = {
       (Array.isArray(body.allowedDesktopVersions) &&
         body.allowedDesktopVersions.every((v) => typeof v === "string"))) &&
     (body.managedOpencodeConfig === undefined ||
-      managedRulesKept(body.managedOpencodeConfig)) &&
+      managedConfigKept(body.managedOpencodeConfig)) &&
     desktopBrandFieldsSchema.safeParse(body).success,
   desktopConfigStrict: parses(desktopConfigSchema),
   // Stricter than the client, which quietly turns a missing or mistyped field into null, false or [].
