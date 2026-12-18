@@ -425,7 +425,13 @@ forEachServerEngine("cowork-files backend", ({ db, config }) => {
       subjectRef: U1,
       scopes: ["mcp:read"],
     });
-    for (const { token } of [await mintCliToken(db, U1), workspace])
+    const automation = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "automation",
+      subjectRef: "a1",
+      scopes: ["mcp:read"],
+    });
+    for (const { token } of [await mintCliToken(db, U1), workspace, automation])
       expect(await call(["a"], {}, token)).toEqual(refusal(COPY.desktopOnly));
     for (const dead of ["ocw-probe", "ocw_m_unknown"])
       expect(await call(["a"], {}, dead)).toEqual(refusal(COPY.invalidToken));

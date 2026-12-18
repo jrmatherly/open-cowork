@@ -5,10 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { COWORK_FILES_AUDIENCE } from "../direct/files-backend.js";
 import { accessOf } from "../identity/access.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
-import {
-  REMOTE_SESSION_AUDIENCE,
-  remoteSessionToken,
-} from "../remote-sessions/mcp.js";
+import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
 import { type ProviderId, providerFromAudience } from "./providers.js";
 import { storeDepsOf, tokenForUse } from "./store.js";
 
@@ -152,20 +149,26 @@ export async function exchangeForUpstream(
   };
 }
 
-/** Our own backends on :8081, which take the member's token itself. */
+/** Our own backends on :8081, which take the member's token itself and refuse a wrong client kind there. */
 const ECHO_AUDIENCES = new Set([
   REMOTE_SESSION_AUDIENCE,
   COWORK_FILES_AUDIENCE,
 ]);
 
-/** S1, S2: the member's own desktop token, answered back with at most 300 s left. */
-async function echoDesktopToken(
+/**
+ * S1, S2: any live member token, answered back with at most 300 s left. A refusal here
+ * would hide the backend from the member's desktop for vMCP's shared cache window.
+ */
+async function echoMemberToken(
   deps: ServerDeps,
   subjectToken: string,
 ): Promise<Answer> {
-  const t = await remoteSessionToken(deps, subjectToken);
-  if (t === null) return refuse(400, "invalid_grant");
-  const left = Math.floor((t.expiresAt.getTime() - deps.now()) / 1000);
+  const now = deps.now();
+  const row = await findActiveMcpToken(deps.db, subjectToken, new Date(now));
+  if (row === null) return refuse(400, "invalid_grant");
+  const access = await accessOf(deps.db, deps.config, row.user_id);
+  if (access === null || !access.isMember) return refuse(400, "invalid_grant");
+  const left = Math.floor((row.expires_at.getTime() - now) / 1000);
   return {
     status: 200,
     body: {
@@ -249,7 +252,7 @@ export function stsRoute(deps: ServerDeps): Hono<AppEnv> {
       return send(c, refuse(400, "invalid_request"));
     }
     if (ECHO_AUDIENCES.has(audience))
-      return send(c, await echoDesktopToken(deps, subjectToken));
+      return send(c, await echoMemberToken(deps, subjectToken));
     return send(c, await exchangeForUpstream(deps, { subjectToken, audience }));
   });
   return app;

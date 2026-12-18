@@ -15,24 +15,21 @@ export const REMOTE_SESSION_AUDIENCE = "urn:open-cowork:remote-session";
 
 type CallerDeps = Pick<ServerDeps, "db" | "config" | "now">;
 
-/** S1, S2: a live desktop token of a member; its user and when it ends. */
-export async function remoteSessionToken(
-  deps: CallerDeps,
-  bearer: string,
-): Promise<{ userId: string; expiresAt: Date } | null> {
-  const row = await findActiveMcpToken(deps.db, bearer, new Date(deps.now()));
-  if (row === null || row.client_kind !== "desktop") return null;
-  const access = await accessOf(deps.db, deps.config, row.user_id);
-  return access?.isMember === true
-    ? { userId: row.user_id, expiresAt: row.expires_at }
-    : null;
-}
-
+/**
+ * S1, S2: the bearer's member when it is a live desktop token; `"desktop_only"` for a live
+ * member token of another kind, which the STS echoes too; null otherwise.
+ */
 export async function remoteSessionCaller(
   deps: CallerDeps,
   bearer: string,
-): Promise<string | null> {
-  return (await remoteSessionToken(deps, bearer))?.userId ?? null;
+): Promise<{ userId: string } | "desktop_only" | null> {
+  const row = await findActiveMcpToken(deps.db, bearer, new Date(deps.now()));
+  if (row === null) return null;
+  const access = await accessOf(deps.db, deps.config, row.user_id);
+  if (access?.isMember !== true) return null;
+  return row.client_kind === "desktop"
+    ? { userId: row.user_id }
+    : "desktop_only";
 }
 
 const SessionId = z.string().trim().min(1).max(240);
@@ -108,6 +105,7 @@ type ToolResult = {
 
 const SIGN_IN = "Sign in again to use your cloud computer.";
 const NO_SUCH = "No such cloud task.";
+const DESKTOP_ONLY = "This tool works only in the OpenWork desktop app.";
 
 const refusal = (text: string): ToolResult => ({
   content: [{ type: "text", text }],
@@ -248,18 +246,19 @@ function answerOf(
 }
 
 /**
- * The stateless JSON-RPC at `/mcp/remote-session`. `caller` resolves the bearer's member, or
- * null; only `tools/call` asks for it, so a list costs no lookup.
+ * The stateless JSON-RPC at `/mcp/remote-session`. `caller` resolves the bearer as
+ * `remoteSessionCaller` does; only `tools/call` asks for it, so a list costs no lookup.
  */
 export const remoteSessionRpc = (
   deps: ServerDeps,
-  caller: () => Promise<string | null>,
+  caller: () => Promise<{ userId: string } | "desktop_only" | null>,
   body: unknown,
 ): Promise<Reply> =>
   toolsRpc("open-cowork-remote-session", TOOLS, body, async (name, args) => {
-    const userId = await caller();
-    if (userId === null) return refusal(SIGN_IN);
+    const who = await caller();
+    if (who === null) return refusal(SIGN_IN);
+    if (who === "desktop_only") return refusal(DESKTOP_ONLY);
     // biome-ignore lint/style/noNonNullAssertion: the route is mounted only with remote sessions.
     const svc = deps.remoteSessions!;
-    return callTool(svc, userId, name as Name, args);
+    return callTool(svc, who.userId, name as Name, args);
   });

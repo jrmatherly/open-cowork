@@ -3,10 +3,12 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { COWORK_FILES_AUDIENCE } from "../direct/files-backend.js";
 import { internalApp } from "../mcp/internal-app.js";
 import {
+  canaryToken,
   findActiveMcpToken,
   MCP_TOKEN_TTL_MS,
   mintCliToken,
   mintMcpToken,
+  revokeMcpToken,
 } from "../mcp/tokens.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
 import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
@@ -466,28 +468,57 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     expect(logs.join("\n")).not.toMatch(/ocw_m_/);
   });
 
-  test("sts_echoes_only_a_desktop_token_for_the_cowork_files_audience", async () => {
+  test("sts_echoes_a_desktop_token_for_the_cowork_files_audience", async () => {
     expect(COWORK_FILES_AUDIENCE).toBe("urn:open-cowork:cowork-files");
     const t = await token(U1);
     expect(
       await json(await exchange(asUser(t, COWORK_FILES_AUDIENCE))),
     ).toMatchObject({ access_token: t, expires_in: 300 });
-    const other = await token(U1, "workspace");
-    const res = await exchange(asUser(other, COWORK_FILES_AUDIENCE));
-    expect(await json(res)).toEqual({ error: "invalid_grant" });
   });
 
-  test("sts_refuses_workspace_automation_and_cli_tokens", async () => {
+  test("sts_echoes_every_member_kind", async () => {
     await seedModelKey(db, U1);
-    for (const t of [
-      await token(U1, "workspace"),
-      await token(U1, "automation"),
-      (await mintCliToken(db, U1)).token,
-      "ocw-probe",
-    ]) {
-      const res = await exchange(asUser(t, REMOTE_SESSION_AUDIENCE));
-      expect(res.status).toBe(400);
-      expect(await json(res)).toEqual({ error: "invalid_grant" });
+    for (const audience of [REMOTE_SESSION_AUDIENCE, COWORK_FILES_AUDIENCE]) {
+      for (const t of [
+        await token(U1, "workspace"),
+        await token(U1, "automation"),
+        (await mintCliToken(db, U1)).token,
+      ]) {
+        const res = await exchange(asUser(t, audience));
+        expect(res.status).toBe(200);
+        const body = await json(res);
+        expect(body.access_token).toBe(t);
+        expect(body.expires_in).toBeLessThanOrEqual(300);
+      }
+    }
+  });
+
+  test("sts_still_refuses_dead_tokens_and_the_probe", async () => {
+    await seedModelKey(db, U1);
+    const revoked = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "desktop",
+      subjectRef: "s",
+      scopes: ["mcp:read"],
+    });
+    await revokeMcpToken(db, revoked.tokenId);
+    const cli = (await mintCliToken(db, U1)).token;
+    await db.kysely
+      .updateTable("app.llm_keys")
+      .set({ status: "revoked", revoked_at: new Date() })
+      .where("user_id", "=", U1)
+      .execute();
+    for (const audience of [REMOTE_SESSION_AUDIENCE, COWORK_FILES_AUDIENCE]) {
+      for (const t of [
+        "ocw-probe",
+        revoked.token,
+        cli,
+        canaryToken(config.keyring, Date.now()),
+      ]) {
+        const res = await exchange(asUser(t, audience));
+        expect(res.status).toBe(400);
+        expect(await json(res)).toEqual({ error: "invalid_grant" });
+      }
     }
   });
 

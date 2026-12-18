@@ -23,6 +23,7 @@ const PATH = "/mcp/remote-session";
 const SLUG = "0123456789";
 const SIGN_IN = "Sign in again to use your cloud computer.";
 const NO_SUCH = "No such cloud task.";
+const DESKTOP_ONLY = "This tool works only in the OpenWork desktop app.";
 const TOOLS = ["create", "status", "read", "send", "stop", "answer"];
 
 const withMcp = (config: Config): Config => ({
@@ -257,16 +258,17 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
   test("tools_call_with_a_workspace_token_is_an_error_result", async () => {
     await seedModelKey(db, U1);
     await seedUser(db, U3, { groups: [] });
-    const refusedTokens = [
+    for (const t of [
       await token(U1, "workspace"),
       await token(U1, "automation"),
       (await mintCliToken(db, U1)).token,
-      await token(U3),
-    ];
-    for (const t of refusedTokens) {
-      expect(await refused("create", { prompt: "hi" }, t)).toBe(SIGN_IN);
-      expect(await refused("status", {}, t)).toBe(SIGN_IN);
+    ]) {
+      expect(await refused("create", { prompt: "hi" }, t)).toBe(DESKTOP_ONLY);
+      expect(await refused("status", {}, t)).toBe(DESKTOP_ONLY);
     }
+    const nonMember = await token(U3);
+    expect(await refused("create", { prompt: "hi" }, nonMember)).toBe(SIGN_IN);
+    expect(await refused("status", {}, nonMember)).toBe(SIGN_IN);
     expect(await rowsOf(U1)).toHaveLength(0);
     expect(logs.join("\n")).not.toMatch(/ocw_m_/);
   });
@@ -479,7 +481,9 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
 });
 
 test("only_tools_call_resolves_the_caller", async () => {
-  const caller = vi.fn(async () => null);
+  const caller = vi.fn(
+    async (): Promise<{ userId: string } | "desktop_only" | null> => null,
+  );
   const deps = {} as ServerDeps;
   for (const method of ["initialize", "ping", "tools/list"])
     await remoteSessionRpc(deps, caller, { jsonrpc: "2.0", id: 1, method });
