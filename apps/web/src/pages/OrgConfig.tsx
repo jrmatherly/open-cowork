@@ -494,12 +494,14 @@ export function OrgConfig() {
                 Ask before these tools
               </legend>
               <p className="hint">
-                Members are asked before these tools run, in the OpenCode CLI
-                and in browser workspaces. In the CLI this is the default, and a
-                member can turn it off. In a workspace, a member's own config
-                can't turn it off. Desktop apps don't receive these rules yet,
-                and automations never do. To block a tool, use MCP Grants. This
-                form edits the JSON above; save or publish it there.
+                Members are asked before these tools run, in the OpenCode CLI,
+                in browser workspaces and in the desktop app. In the CLI this is
+                the default, and a member can turn it off. In a workspace, a
+                member's own config can't turn it off. A desktop app gets the
+                rules the next time it starts, and puts them back if its config
+                file is edited. Automations never receive these rules. To block
+                a tool, use MCP Grants. This form edits the JSON above; save or
+                publish it there.
               </p>
               {asks.length > 0 && (
                 <ul className="activity" aria-label="Tools that ask first">
