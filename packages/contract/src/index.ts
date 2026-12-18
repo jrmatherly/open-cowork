@@ -21,6 +21,7 @@ export {
   runAutomationNowSchema,
   updateAutomationSchema,
 } from "./openwork-client/automations.js";
+export { OPENWORK_CLOUD_MCP_NAME } from "./openwork-client/cloud-mcp-health.js";
 export type { GatewayMemberUsageResponse } from "./openwork-client/gateway-member-usage.js";
 export type {
   GatewayUsageBucket,
@@ -35,6 +36,12 @@ export {
   isGoogleDriveUploadSessionUrl,
 } from "./openwork-client/google-drive-upload.js";
 export { parseDenAuthDeepLink } from "./openwork-client/links.js";
+export {
+  MANAGED_OPENCODE_CONFIG_APPLIED_HEADER,
+  MANAGED_OPENCODE_CONFIG_CAPABILITY_HEADER,
+  MANAGED_OPENCODE_CONFIG_RESTORED_HEADER,
+} from "./openwork-client/managed-opencode-config.js";
+export { isEngineV2PermissionRule } from "./openwork-client/managed-opencode-v2.js";
 export {
   connectionNeedsReconnect,
   connectPollOutcome,

@@ -39,6 +39,7 @@ import {
   desktopBrandFieldsSchema,
   desktopBrowserUploadPermissionsSchema,
   desktopConfigSchema,
+  desktopManagedOpencodeConfigSchema,
   onboardingPromptDescriptionsSchema,
   onboardingPromptsSchema,
 } from "./openwork-client/desktop-policies.js";
@@ -53,6 +54,7 @@ import { parseDownloadInfo } from "./openwork-client/drive-files.js";
 import { gatewayMemberUsageResponseSchema } from "./openwork-client/gateway-member-usage.js";
 import { gatewayUsageStatusSchema } from "./openwork-client/gateway-usage-limits.js";
 import { isGoogleDriveUploadSessionUrl } from "./openwork-client/google-drive-upload.js";
+import { isEngineV2PermissionRule } from "./openwork-client/managed-opencode-v2.js";
 import {
   getDenExternalMcpConnections,
   getDenMcpConnectionConnectStart,
@@ -82,6 +84,14 @@ function passes(check: () => unknown): boolean {
   } catch {
     return false;
   }
+}
+
+// The desktop keeps only the rules that pass its guard (c: managed-opencode-v2.ts:345); we require none dropped.
+function managedRulesKept(value: unknown): boolean {
+  const rules =
+    desktopManagedOpencodeConfigSchema.safeParse(value).data?.config
+      .permissions;
+  return Array.isArray(rules) && rules.every(isEngineV2PermissionRule);
 }
 
 // Stricter than the client's verifyInventory filters (den.ts:4267, :4279), which drop bad items; we require none dropped.
@@ -202,6 +212,8 @@ export const accepts = {
     (body.allowedDesktopVersions === undefined ||
       (Array.isArray(body.allowedDesktopVersions) &&
         body.allowedDesktopVersions.every((v) => typeof v === "string"))) &&
+    (body.managedOpencodeConfig === undefined ||
+      managedRulesKept(body.managedOpencodeConfig)) &&
     desktopBrandFieldsSchema.safeParse(body).success,
   desktopConfigStrict: parses(desktopConfigSchema),
   // Stricter than the client, which quietly turns a missing or mistyped field into null, false or [].

@@ -509,6 +509,53 @@ forEachServerEngine(
         );
     });
 
+    const managed = (over: Record<string, unknown> = {}) => ({
+      name: "org-tool-rules",
+      hash: "a".repeat(64),
+      version: 1,
+      source: "org",
+      config: {
+        permissions: [
+          { action: "openwork-cloud_x_send", effect: "ask", resource: "*" },
+          { action: "openwork-cloud_x_delete", effect: "deny", resource: "*" },
+        ],
+      },
+      ...over,
+    });
+
+    test("desktopConfigFields accepts a managed config whose rules pass the client's guard", () => {
+      expect(
+        accepts.desktopConfigFields({ managedOpencodeConfig: managed() }),
+      ).toBe(true);
+    });
+
+    test("desktopConfigFields refuses a managed config with a bad hash, a version of 0 or a name over 64 characters", () => {
+      for (const bad of [
+        { hash: "A".repeat(64) },
+        { version: 0 },
+        { name: "n".repeat(65) },
+      ])
+        expect(
+          accepts.desktopConfigFields({ managedOpencodeConfig: managed(bad) }),
+          JSON.stringify(bad),
+        ).toBe(false);
+    });
+
+    test("desktopConfigFields refuses a managed rule the client would drop", () => {
+      for (const permissions of [
+        [{ action: "openwork-cloud_x", effect: "prompt", resource: "*" }],
+        [{ action: "openwork-cloud_x", effect: "ask" }],
+        ["openwork-cloud_x"],
+        { "openwork-cloud_x": "ask" },
+      ])
+        expect(
+          accepts.desktopConfigFields({
+            managedOpencodeConfig: managed({ config: { permissions } }),
+          }),
+          JSON.stringify(permissions),
+        ).toBe(false);
+    });
+
     test("desktop-config turns automations on only when they are configured", async () => {
       const ws = await createDesktopSession(deps, {
         userId: U1,

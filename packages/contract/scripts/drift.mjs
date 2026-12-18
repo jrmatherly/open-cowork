@@ -1214,6 +1214,27 @@ const COPIES = [
     460,
     "desktopConfigSchema",
   ],
+  [
+    "managed-opencode-config.ts",
+    "packages/types/src/den/managed-opencode-config.ts",
+    3,
+    5,
+    "MANAGED_OPENCODE_CONFIG_*_HEADER",
+  ],
+  [
+    "cloud-mcp-health.ts",
+    "apps/server/src/cloud-mcp-health.ts",
+    24,
+    24,
+    "OPENWORK_CLOUD_MCP_NAME",
+  ],
+  [
+    "managed-opencode-v2.ts",
+    "apps/server/src/managed-opencode-v2.ts",
+    217,
+    220,
+    "isEngineV2PermissionRule",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

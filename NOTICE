@@ -155,6 +155,9 @@ packages/contract/src/openwork-client/plugin-agents.ts | apps/server/src/opencod
 packages/contract/src/openwork-client/google-drive-upload.ts | packages/types/src/google-drive-upload.ts | verbatim function bodies
 packages/contract/src/openwork-client/drive-files.ts | apps/server/src/extensions/drive-files.ts | verbatim function bodies
 packages/contract/src/openwork-client/desktop-policies.ts | packages/types/src/den/desktop-policies.ts | verbatim function bodies
+packages/contract/src/openwork-client/managed-opencode-config.ts | packages/types/src/den/managed-opencode-config.ts | verbatim function bodies
+packages/contract/src/openwork-client/cloud-mcp-health.ts | apps/server/src/cloud-mcp-health.ts | verbatim function bodies
+packages/contract/src/openwork-client/managed-opencode-v2.ts | apps/server/src/managed-opencode-v2.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this
