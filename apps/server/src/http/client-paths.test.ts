@@ -12,6 +12,8 @@ const clientCalls = readClientCalls();
 
 // The client handles the 404 or refusal from these, at v0.18.81 (MIT client source).
 const TOLERATED = new Set([
+  "POST /v1/apps/:p/save", // lib/den.ts:3327, deliberate 404 feature_disabled; app-artifact.tsx:125 shows our message (the button never shows: every publish is the active revision)
+  "POST /v1/apps/:p/share", // lib/den.ts:3337, deliberate 404 feature_disabled; shown only when sharingEnabled, which we send false (dashboard-apps.tsx:64)
   "GET /v1/automation-runners/presence", // lib/den.ts:3587 -> null
   "POST /v1/automations", // lib/den.ts:3626, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:235 shows our message
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3681, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
@@ -47,12 +49,6 @@ const UNSERVED = new Set([
   "POST /api/auth/email-otp/send-verification-otp", // sign-in is Pocket ID OIDC; no email OTP
   "POST /api/auth/email-otp/verify-email",
   "POST /api/auth/sign-in/email", // email sign-in is not offered; Pocket ID only
-  "GET /v1/apps",
-  "GET /v1/apps/:p",
-  "POST /v1/apps/:p/dashboard",
-  "POST /v1/apps/:p/save",
-  "POST /v1/apps/:p/share",
-  "POST /v1/artifact-views/:p/retire",
   "PUT /v1/automation-runner/inventory",
   "GET /v1/automation-runner/work",
   "GET /v1/automation-runners/events",
