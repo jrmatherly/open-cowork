@@ -50,6 +50,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
     expect(await tablesIn(db, "app")).toEqual([
       "agent_requests",
       "agent_turns",
+      "artifacts",
       "audit_log",
       "automations",
       "budgets",
@@ -668,5 +669,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0023_notifications");
+  expect(latestMigration).toBe("0024_artifacts");
 });

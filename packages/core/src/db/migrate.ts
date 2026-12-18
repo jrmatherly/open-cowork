@@ -21,6 +21,7 @@ import * as personalAgents from "./migrations/0017_personal_agents.js";
 import * as remoteSessions from "./migrations/0018_remote_sessions.js";
 import * as agentSpend from "./migrations/0019_agent_spend.js";
 import * as notifications from "./migrations/0023_notifications.js";
+import * as artifacts from "./migrations/0024_artifacts.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -61,6 +62,8 @@ export const migrations: readonly Migration[] = [
   ["0019_agent_spend", agentSpend.up],
   // new code: Wave 2 notifications.
   ["0023_notifications", notifications.up],
+  // new code: Wave 2 saved artifacts.
+  ["0024_artifacts", artifacts.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */
