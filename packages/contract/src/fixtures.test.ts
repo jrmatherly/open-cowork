@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   accepts,
   fixtures,
+  isServableMcpAppHtml,
   isSessionEnding,
   parseDenAuthDeepLink,
   SESSION_ENDING_CODES,
@@ -33,6 +34,7 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "remote-devices": accepts.remoteDevices,
   "gateway-usage-status": accepts.gatewayUsageStatus,
   "notification-list": accepts.notificationList,
+  "saved-app-detail": accepts.savedAppDetail,
 };
 
 test("every fixture file has an expectation", () => {
@@ -49,6 +51,55 @@ test.each(Object.entries(expectations))(
 test("notification_claim_needs_a_boolean", () => {
   expect(accepts.notificationClaim({ claimed: true })).toBe(true);
   expect(accepts.notificationClaim({})).toBe(false);
+});
+
+test("saved_app_list_accepts_an_empty_enabled_list", () => {
+  expect(
+    accepts.savedAppList({ enabled: true, sharingEnabled: false, items: [] }),
+  ).toBe(true);
+  expect(accepts.savedAppList({ items: [] })).toBe(false);
+});
+
+test("saved_app_detail_refuses_a_non_empty_csp", () => {
+  const detail = fixtures["saved-app-detail"] as {
+    revision: { csp: object };
+    payload: { artifact: object };
+  };
+  expect(accepts.savedAppDetail(detail)).toBe(true);
+  expect(
+    accepts.savedAppDetail({
+      ...detail,
+      revision: {
+        ...detail.revision,
+        csp: { ...detail.revision.csp, connectDomains: ["https://x.test"] },
+      },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.savedAppDetail({
+      ...detail,
+      payload: {
+        ...detail.payload,
+        artifact: { ...detail.payload.artifact, rendererVersion: "x" },
+      },
+    }),
+  ).toBe(false);
+});
+
+test("artifact_html_follows_the_client_rule", () => {
+  for (const check of [accepts.artifactHtml, isServableMcpAppHtml]) {
+    expect(check("<p>hi</p>")).toBe(true);
+    expect(
+      check("<!doctype html><html><head></head><body></body></html>"),
+    ).toBe(true);
+    expect(check("<script>1</script><html></html>")).toBe(false);
+    expect(check("<html><p>x</p><head></head></html>")).toBe(false);
+  }
+});
+
+test("desktopConfigFields refuses a non-boolean dashboardEnabled", () => {
+  expect(accepts.desktopConfigFields({ dashboardEnabled: "yes" })).toBe(false);
+  expect(accepts.desktopConfigFields({ dashboardEnabled: true })).toBe(true);
 });
 
 test("client rejects near-misses", () => {
