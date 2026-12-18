@@ -47,6 +47,7 @@ export {
   MANAGED_OPENCODE_CONFIG_RESTORED_HEADER,
 } from "./openwork-client/managed-opencode-config.js";
 export { isEngineV2PermissionRule } from "./openwork-client/managed-opencode-v2.js";
+export { secureMcpAppHtml } from "./openwork-client/mcp-app-html.js";
 export {
   connectionNeedsReconnect,
   connectPollOutcome,

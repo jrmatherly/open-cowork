@@ -200,4 +200,21 @@ forEachServerEngine("artifact routes", ({ db, deps, app }) => {
     }
     expect((await listed(U1)).length).toBe(0);
   });
+
+  test("dashboard_checks_404_and_403_before_the_body", async () => {
+    const { id } = await publish(U3, "Team");
+    await as(U3).post(dashboard(id), { added: true });
+    const forbidden = await as(U1).post(dashboard(id), { added: "yes" });
+    expect(forbidden.status).toBe(403);
+    expect(await json(forbidden)).toEqual({
+      error: "forbidden",
+      message: "Only administrators can pin artifacts.",
+    });
+    const missing = await as(U3).post(
+      dashboard("00000000-0000-4000-8000-000000000000"),
+      {},
+    );
+    expect(missing.status).toBe(404);
+    expect(await json(missing)).toMatchObject(NOT_FOUND);
+  });
 });
