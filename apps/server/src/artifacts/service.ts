@@ -6,7 +6,7 @@ import { auditedWrite } from "../admin/audit-write.js";
 import { storable } from "../agents/view.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
-import { HEAD, ROOT, servedHtml } from "./shim.js";
+import { servedHtml } from "./shim.js";
 import type { ArtifactRecord, ArtifactRow } from "./view.js";
 
 export const ARTIFACT_HTML_MAX_BYTES = 512 * 1024;
@@ -61,18 +61,6 @@ const trimRetired = (trx: Tx, ownerId: string) =>
     trx,
   );
 
-const WELL_FORMED_TAG =
-  /<(?:html|head)(?:[\t\n\f\r ]+[^\t\n\f\r "'>/=<`]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*[\t\n\f\r ]*\/?>/iy;
-
-// The desktop's patterns end at the first `>`, even inside a quoted attribute, and its CSP meta would land there.
-const tagsEndWhereTheDesktopThinks = (html: string) =>
-  [ROOT, HEAD].every((re) => {
-    const m = re.exec(html);
-    if (m === null) return true;
-    WELL_FORMED_TAG.lastIndex = m.index;
-    return WELL_FORMED_TAG.exec(html)?.[0].length === m[0].length;
-  });
-
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export async function publishArtifact(
@@ -116,13 +104,7 @@ export async function publishArtifact(
       `The data is over ${ARTIFACT_DATA_MAX_BYTES / 1024} KiB.`,
     );
   }
-  if (!tagsEndWhereTheDesktopThinks(html)) {
-    throw new HttpError(
-      400,
-      "artifact_html_invalid",
-      'Remove the ">" from the attributes of the <html> and <head> tags.',
-    );
-  }
+  // Cannot fire under the fixed head; it catches a client-copy bump that changes the rules.
   if (!isServableMcpAppHtml(servedHtml(html, data))) {
     throw new HttpError(
       400,

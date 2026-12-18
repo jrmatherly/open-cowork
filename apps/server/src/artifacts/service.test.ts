@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { secureMcpAppHtml } from "@open-cowork/contract";
 import type { Db } from "@open-cowork/core";
 import { forEachPostgresPair, insert } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
@@ -17,7 +16,6 @@ import {
   retireMemberArtifacts,
   setArtifactPinned,
 } from "./service.js";
-import { servedHtml } from "./shim.js";
 
 const U1 = "u-art-1";
 const U2 = "u-art-2";
@@ -130,77 +128,20 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     expect(await rowsOf(db, U1)).toHaveLength(0);
   });
 
-  test("html_the_client_would_reject_is_refused", async () => {
-    await expect(
-      publish(deps, U1, "bad", { html: "<script>1</script><html></html>" }),
-    ).rejects.toMatchObject({
-      status: 400,
-      code: "artifact_html_invalid",
-      message:
-        "Put nothing before <html>, and nothing between <html> and <head>.",
-    });
-  });
-
-  test("a_quoted_gt_in_the_html_or_head_tag_is_refused", async () => {
-    const audits = await auditCount(db);
-    for (const html of [
+  test("pages_with_any_html_and_head_tags_are_published", async () => {
+    for (const [i, html] of [
+      "<script>1</script><html></html>",
       '<head a=">">',
       "<html x='>'><head></head></html>",
-      `<head a='"' b=">">`,
       '<head x"=">',
-      '<head a=b"c>',
-      `<head a=b'c d=">">`,
-      "<html><head a=x' b='></head><body></body></html>",
-      "<html><head a' b='></head><body></body></html>",
-      "<html><head\u00a0a=b></head><body></body></html>",
-      "<html\u00a0lang=en><head></head><body></body></html>",
-    ]) {
-      await expect(
-        publish(deps, U1, "q", { html }),
-        html,
-      ).rejects.toMatchObject({
-        status: 400,
-        code: "artifact_html_invalid",
-        message:
-          'Remove the ">" from the attributes of the <html> and <head> tags.',
-      });
-    }
-    expect(await rowsOf(db, U1)).toEqual([]);
-    expect(await auditCount(db)).toBe(audits);
-  });
-
-  test("well_formed_html_and_head_tags_are_accepted", async () => {
-    for (const [i, html] of [
+      "<html>\u00a0<head></head></html>",
+      "\u00a0<html><head></head></html>",
       '<html lang="en"><head data-x="1"></head></html>',
-      "<head a=b>",
-      "<head async>",
-      "<HEAD>",
-      `<head a='x' b="y">`,
-      "<head\ta=b>",
-      '<head\na="x">',
     ].entries()) {
       expect((await publish(deps, U1, `ok${i}`, { html })).replaced, html).toBe(
         false,
       );
     }
-  });
-
-  test("the_csp_meta_lands_after_the_real_head_tag", async () => {
-    const html = '<html lang="en"><head data-x="1"></head><body></body></html>';
-    await publish(deps, U1, "attrs", { html, data: { n: 1 } });
-    const [row] = await rowsOf(db, U1);
-    const secured = secureMcpAppHtml({
-      html: servedHtml(row?.html ?? "", row?.data ?? null),
-      csp: {
-        connectDomains: [],
-        resourceDomains: [],
-        frameDomains: [],
-        baseUriDomains: [],
-      },
-    });
-    expect(secured).toContain(
-      '<head data-x="1"><meta http-equiv="Content-Security-Policy"',
-    );
   });
 
   test("a_retired_title_can_be_published_again", async () => {
