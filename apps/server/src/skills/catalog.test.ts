@@ -496,3 +496,21 @@ test("a_repo_without_agents_has_none", () => {
 test("an_agent_object_id_has_no_hyphens", () => {
   expect(agentObjectId("a-b-c")).toBe("cob_abc");
 });
+
+test("skips_agents_with_built_in_names_or_substitutions", () => {
+  const cat = agentsOf({
+    "build.md": "Build things.",
+    "openwork-helper.md": "Help.",
+    "leaky.md": "Read {file:/etc/hosts}",
+    "env.md": '---\ndescription: "{env:X}"\n---\nBody',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell variable in the instructions.
+    "ok.md": "Use ${HOME} in scripts",
+  });
+  expect(cat.agents.map((a) => a.name)).toEqual(["ok"]);
+  expect(cat.skippedAgents).toEqual([
+    { name: "build", reason: "reserved_name" },
+    { name: "env", reason: "substitution" },
+    { name: "leaky", reason: "substitution" },
+    { name: "openwork-helper", reason: "reserved_name" },
+  ]);
+});

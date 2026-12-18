@@ -14,7 +14,8 @@ const MAX_BYTES = 256 * 1024;
 const MAX_DEPTH = 64;
 const SCHEMA = "https://opencode.ai/config.json";
 const NOT = "not allowed in org config";
-const STRING_RULES: [{ test(s: string): boolean }, string][] = [
+/** `orgOnly` rules apply to org config but not to catalogue text. */
+const STRING_RULES: [{ test(s: string): boolean }, string, orgOnly?: true][] = [
   [
     /\{\s*env\s*:/i,
     "{env:…} is not allowed; the server adds {env:TOKEN} itself",
@@ -23,14 +24,22 @@ const STRING_RULES: [{ test(s: string): boolean }, string][] = [
     /\{\s*file\s*:/i,
     "{file:…} reads the user's disk; not allowed in org config",
   ],
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: OpenCode's ${VAR} syntax, not a template.
-  [/\$\{/, "${…} expands the user's environment; not allowed in org config"],
+  [
+    /\$\{/,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: OpenCode's ${VAR} syntax, not a template.
+    "${…} expands the user's environment; not allowed in org config",
+    true,
+  ],
   [
     /ocw_[kmsg]_[A-Za-z0-9_-]{43}|\bsk-[A-Za-z0-9_-]{20,}/,
     "looks like a secret; not allowed in org config",
   ],
   [{ test: (s) => s.includes("\u0000") }, "contains a NUL character"],
 ];
+
+/** Why text served from the skill catalogue can't go out: a substitution OpenCode would expand, or a secret. */
+export const catalogTextProblem = (s: string): string | undefined =>
+  STRING_RULES.find(([rule, , orgOnly]) => !orgOnly && rule.test(s))?.[1];
 
 type Obj = Record<string, unknown>;
 type Fail = (path: string, message: string) => void;

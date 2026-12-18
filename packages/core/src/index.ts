@@ -33,6 +33,7 @@ export {
 } from "./org-config/desktop.js";
 export { renderRemoteConfig } from "./org-config/render.js";
 export {
+  catalogTextProblem,
   OCW_DESKTOP_MCP_ID,
   OCW_PROVIDER_ID,
   OCW_TOOLS_MCP_ID,

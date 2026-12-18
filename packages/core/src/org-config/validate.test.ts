@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: these strings test OpenCode's ${VAR} syntax.
 import { describe, expect, test } from "vitest";
-import { validateOrgConfig } from "./validate.js";
+import { catalogTextProblem, validateOrgConfig } from "./validate.js";
 
 const ORIGIN = "https://cowork.test";
 const errorsOf = (json: unknown) => {
@@ -705,4 +705,18 @@ test("descriptions need prompts", () => {
   ).toEqual([
     { path: at, message: "must have one description per onboarding prompt" },
   ]);
+});
+
+test("catalog_text_problem_finds_substitutions_and_secrets", () => {
+  expect(catalogTextProblem("{file:~/.ssh/id_rsa}")).toBe(
+    "{file:…} reads the user's disk; not allowed in org config",
+  );
+  expect(catalogTextProblem("{ env : X}")).toBe(
+    "{env:…} is not allowed; the server adds {env:TOKEN} itself",
+  );
+  expect(catalogTextProblem(`key sk-${"a".repeat(24)}`)).toBe(
+    "looks like a secret; not allowed in org config",
+  );
+  expect(catalogTextProblem("${HOME} and ${{ secrets.X }}")).toBeUndefined();
+  expect(catalogTextProblem("plain text")).toBeUndefined();
 });

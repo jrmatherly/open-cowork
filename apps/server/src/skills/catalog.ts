@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { catalogTextProblem } from "@open-cowork/core";
 import { load } from "js-yaml";
 
 export type SkillFile = {
@@ -38,7 +39,9 @@ export type SkippedAgent = {
     | "unsupported_key"
     | "empty"
     | "id_collision"
-    | "over_limit";
+    | "over_limit"
+    | "reserved_name"
+    | "substitution";
 };
 /** Every list is sorted by name. */
 export type SkillCatalog = {
@@ -170,6 +173,19 @@ const RESTRICTIONS = [
   "disabled",
 ];
 
+// OpenCode's built-in agents, which an org agent would replace.
+const RESERVED = new Set([
+  "build",
+  "plan",
+  "general",
+  "explore",
+  "compaction",
+  "title",
+  "summary",
+]);
+const reserved = (name: string) =>
+  RESERVED.has(name) || name.startsWith("openwork");
+
 const KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 /** The frontmatter's top-level keys; `null` when it isn't a YAML mapping we can read in full. */
@@ -214,12 +230,11 @@ function readAgent(
     return "mode";
   const instructions = text.slice(fm?.[0].length ?? 0).trim();
   if (instructions === "") return "empty";
-  const description = keys.get("description");
-  return {
-    description: typeof description === "string" ? description.trim() : "",
-    instructions,
-    mode,
-  };
+  const value = keys.get("description");
+  const description = typeof value === "string" ? value.trim() : "";
+  if (catalogTextProblem(description) ?? catalogTextProblem(instructions))
+    return "substitution";
+  return { description, instructions, mode };
 }
 
 function parseAgents(
@@ -229,7 +244,11 @@ function parseAgents(
   const skippedAgents: SkippedAgent[] = [];
   for (const [name, raw] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const configObjectId = agentObjectId(name);
-    let agent = validName(name) ? readAgent(raw) : "name";
+    let agent = !validName(name)
+      ? "name"
+      : reserved(name)
+        ? "reserved_name"
+        : readAgent(raw);
     if (typeof agent !== "string") {
       if (agents.some((a) => a.configObjectId === configObjectId))
         agent = "id_collision";
