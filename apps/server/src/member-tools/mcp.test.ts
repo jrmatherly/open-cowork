@@ -162,7 +162,7 @@ forEachServerEngine("member-tools backend", ({ db, config }) => {
     expect(
       (await call("auto", { note: "hi" }, await token(U1), [auto])).content[0]
         ?.text,
-    ).toBe("This tool works only in automations.");
+    ).toBe("This tool works only in automations and personal agents.");
     expect(runs).not.toHaveBeenCalled();
   });
 

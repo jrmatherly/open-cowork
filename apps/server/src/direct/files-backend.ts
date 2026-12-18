@@ -174,12 +174,11 @@ async function readFiles(
 
 async function createDraft(
   deps: ServerDeps,
-  authorization: string | undefined,
+  caller: DirectCaller,
   input: z.infer<typeof inputSchema>,
   signal: AbortSignal,
 ): Promise<string> {
   const { fileIds, threadId, ...message } = input;
-  const caller = await directCaller(deps, authorization);
   await authorizeDirect(deps, caller, "download");
   await authorizeDirect(deps, caller, "draft");
   const token = await googleAccess(deps, caller, {});
@@ -236,10 +235,11 @@ async function callTool(
       inputSchema,
       "arguments",
     );
+    const caller = await directCaller(deps, authorization);
     if (busy) throw new HttpError(409, "busy", COPY.busy);
     busy = true;
     try {
-      return text(await createDraft(deps, authorization, input, signal));
+      return text(await createDraft(deps, caller, input, signal));
     } finally {
       busy = false;
     }
