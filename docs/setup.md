@@ -335,10 +335,11 @@ Who sees the prompt:
 
 A desktop receives these rules only on the OpenCode v2 engine, which the organization server already requires.
 
-In the CLI, in workspaces and in the desktop app, a member can also answer "Always allow", which stops later prompts for that tool.
+In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool. The desktop app offers "Allow for session" instead, which stops later prompts for that tool in that session.
 
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
-- A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
+- A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI and in the desktop app, a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
+- These conversions apply to the top-level `permission` only. A `tools_` entry inside an agent's own `permission` stays an OpenCode rule: a deny there hides the tool instead of refusing it, and desktops do not receive it.
 - Deny an organization tool with a plain `"deny"`, or with a `*` pattern such as `"tools_docs_*": {"*": "deny"}`. OpenCode checks these tools against `*` only. Any other pattern under a `tools_` key matches nothing, and it is not rejected, so the tool stays allowed.
 - The form does not add an ask where a `deny` in the config already covers the tool, because the deny already refuses the call.
 - OpenCode's built-in Explore agent normally has no access to these tools. A tool set to ask becomes available to it, with the same prompt.
