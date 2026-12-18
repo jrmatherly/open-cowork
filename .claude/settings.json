@@ -6,6 +6,8 @@
       "Read(.env.*)",
       "Read(**/*.pem)",
       "Read(**/*.key)",
+      "Read(./deploy/secrets/**)",
+      "Read(./deploy/check.env)",
       "Read(~/.config/op/**)",
       "Edit(~/dev/AI-OS-MutliUser/**)",
       "Bash(op read *)",
