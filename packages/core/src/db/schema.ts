@@ -495,6 +495,23 @@ export type NotificationsTable = {
   created_at: Timestamp;
 };
 
+/** A saved HTML page owned by a member. Retiring a row frees its title for reuse. */
+export type ArtifactsTable = {
+  id: string;
+  owner_id: string;
+  title: string;
+  description: string | null;
+  html: string;
+  /** JSON text. */
+  data: string | null;
+  revision_id: string;
+  source: "manual" | "scheduled";
+  on_dashboard: Generated<boolean>;
+  retired_at: NullableTimestamp;
+  created_at: CreatedAt;
+  updated_at: DefaultedTimestamp;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type Database = {
   "app.users": UsersTable;
@@ -524,6 +541,7 @@ export type Database = {
   "app.agent_requests": AgentRequestsTable;
   "app.remote_sessions": RemoteSessionsTable;
   "app.notifications": NotificationsTable;
+  "app.artifacts": ArtifactsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
   "app.audit_log": AuditLogTable;
 };
