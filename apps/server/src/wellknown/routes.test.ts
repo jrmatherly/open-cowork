@@ -505,13 +505,13 @@ forEachServerEngine(
       expect(res.headers.get("location")).toBe("/auth/sign-in?next=%2Fcli");
     });
 
-    test("cli page names both OpenCode lines and sets OPENCODE_DB before the login line", async () => {
+    test("cli page asks for OpenCode 2.x and sets OPENCODE_DB before the login line", async () => {
       const page = await (await request(app, "GET", "/cli", { cookie })).text();
-      expect(page).toContain("1.19.6");
-      expect(page).toContain("2.5.1");
-      expect(page).not.toContain(
-        "Use OpenCode 1.x, the line this server is tested with",
+      expect(page).toContain(
+        "tested with OpenCode 2.5.1 and needs OpenCode 2.x",
       );
+      expect(page).not.toMatch(/OpenCode 1\.|1\.19/);
+      expect(page).toContain("https://opencode.ai/install");
       expect(page).toContain("then open a new terminal window");
       expect(page).toContain("opencode service restart");
       expect(page.indexOf("OPENCODE_DB")).toBeGreaterThan(-1);

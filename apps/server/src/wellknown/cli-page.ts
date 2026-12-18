@@ -12,13 +12,13 @@ export const cliPage = (origin: string) =>
     "Use the OpenCode CLI",
     html`<h1>Use the OpenCode CLI</h1>
 <p>Reveal your model key, copy it, then run these lines in a terminal.</p>
-<p>This server is tested with OpenCode 1.19.6 and 2.5.1. If OpenWork runs on the same Mac, first set <code>OPENCODE_DB</code> to a file of its own, for example <code>export OPENCODE_DB="$HOME/.local/share/opencode/cli.db"</code>, in your shell profile, then open a new terminal window. Set it before you sign in: OpenCode 2.x keeps its sign-in in that database, and without it either version creates the database OpenWork reads.</p>
+<p>This server is tested with OpenCode 2.5.1 and needs OpenCode 2.x, which OpenCode's installer at <code>https://opencode.ai/install</code> provides. If OpenWork runs on the same Mac, first set <code>OPENCODE_DB</code> to a file of its own, for example <code>export OPENCODE_DB="$HOME/.local/share/opencode/cli.db"</code>, in your shell profile, then open a new terminal window. Set it before you sign in: OpenCode keeps its sign-in in that database, and without it OpenCode uses the database OpenWork reads.</p>
 <p><button type="button" id="reveal">Reveal</button></p>
 <p><code id="key"></code></p>
 <pre><code>(umask 077 &amp;&amp; mkdir -p "${KEY_DIR}" &amp;&amp; pbpaste &gt; "${KEY_FILE}" &amp;&amp; chmod 600 "${KEY_FILE}")
 opencode auth login ${origin}
 opencode models</code></pre>
 <p>On Linux, use <code>wl-paste</code> or <code>xclip -o</code> in place of <code>pbpaste</code>.</p>
-<p>After a key rotation, run <code>opencode auth login ${origin}</code> again; until then OpenCode reports <code>failed to fetch remote config</code>. OpenCode 1.x loads this config once per session: restart it after 72 hours to renew its MCP access. With OpenCode 2.x, run <code>opencode service restart</code> after 72 hours.</p>`,
+<p>After a key rotation, run <code>opencode auth login ${origin}</code> again; until then OpenCode reports <code>failed to fetch remote config</code>. Run <code>opencode service restart</code> after 72 hours to renew its MCP access.</p>`,
     html`<script src="/cli/reveal.js" defer></script>`,
   );

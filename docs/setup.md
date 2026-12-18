@@ -313,7 +313,7 @@ Any other key inside `ocw_desktop` is refused when the config is saved, and the 
 
 ## Tool approvals
 
-An admin can make chosen organization tools ask the member before they run. The form "Ask before these tools" on the admin portal's Org config page does this without hand-edited JSON. It adds a rule to the config in the editor, and the rule counts only once that config is published. A workspace or a 1.x CLI picks it up the next time it starts. A 2.x CLI picks it up within about 10 minutes, or at once after `opencode service restart`. For example, this asks before one GitHub tool and before every tool of the `docs` backend:
+An admin can make chosen organization tools ask the member before they run. The form "Ask before these tools" on the admin portal's Org config page does this without hand-edited JSON. It adds a rule to the config in the editor, and the rule counts only once that config is published. A workspace picks it up the next time it starts. The CLI picks it up within about 10 minutes, or at once after `opencode service restart`. For example, this asks before one GitHub tool and before every tool of the `docs` backend:
 
 ```json
 {
@@ -328,7 +328,7 @@ Who sees the prompt:
 
 | Where | Prompt |
 |---|---|
-| OpenCode CLI | Yes, by default. A member can turn it off in their own config or with `--auto`. |
+| OpenCode CLI | Yes, by default, on OpenCode 2.x, which the server needs. A member can turn it off in their own config or with `--auto`. |
 | Browser workspaces | Yes. A member's own config cannot turn it off. |
 | Desktop app | No. Desktops do not receive these rules yet. |
 | Automations and personal agents | Never. They do not receive the org config. |
@@ -336,8 +336,8 @@ Who sees the prompt:
 In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool.
 
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
-- A `deny` on a `tools_` key reaches the CLI and workspaces as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". No later rule, ask or "Always allow" lifts it. OpenCode 1.x ignores policies, so on 1.x the org config sets no deny for these tools. The **MCP Grants** page still blocks a tool on every version.
-- The form does not add an ask where a `deny` in the config already covers the tool.
+- A `deny` on a `tools_` key reaches the CLI and workspaces as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". No later rule, ask or "Always allow" lifts it. The **MCP Grants** page stays the hard deny.
+- The form does not add an ask where a `deny` in the config already covers the tool, because the deny already refuses the call.
 - OpenCode's built-in Explore agent normally has no access to these tools. A tool set to ask becomes available to it, with the same prompt.
 - `opencode run` cannot show a prompt. It rejects a call to a tool set to ask, and the run carries on without it. With `--auto` it approves the call.
 - Web search in workspaces has its own permission, `websearch`. An ask on a search backend's tools does not cover it. To ask before web searches there too, add `"websearch": "ask"` to `permission` in the editor.
