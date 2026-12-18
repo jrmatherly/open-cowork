@@ -107,3 +107,23 @@ test("the_shim_completes_the_handshake", () => {
   ]);
   expect(shim.observe).toHaveBeenCalled();
 });
+
+test("the_shim_answers_a_parent_request_after_the_handshake", () => {
+  const shim = runShim(servedHtml(FRAGMENT, null));
+  const reply = { jsonrpc: "2.0", id: 1, result: {} };
+  shim.send({ source: shim.parent, data: reply });
+  const before = shim.posted().length;
+  shim.send({
+    source: shim.parent,
+    data: { jsonrpc: "2.0", id: 7, method: "ui/anything" },
+  });
+  expect(shim.posted().slice(before)).toEqual([
+    { jsonrpc: "2.0", id: 7, result: {} },
+  ]);
+});
+
+test("the_shim_ignores_messages_without_jsonrpc_2_0", () => {
+  const shim = runShim(servedHtml(FRAGMENT, null));
+  shim.send({ source: shim.parent, data: { id: 1, result: {} } });
+  expect(shim.posted()).toHaveLength(1);
+});

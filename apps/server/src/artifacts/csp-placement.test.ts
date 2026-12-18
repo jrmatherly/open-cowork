@@ -50,12 +50,20 @@ const ADVERSARIAL = [
   '<meta http-equiv=Content-Security-Policy content="script-src *">',
 ];
 
-const parsed = (page: string) =>
-  parse(secureMcpAppHtml({ html: servedHtml(page, DATA), csp })) as Node;
+const BOOTSTRAP = "<script>/*sandbox bootstrap*/</script>";
+// The desktop sandbox's srcdoc (MIT apps/server/src/mcp-app-sandbox.ts @ v0.18.81).
+const sandboxed = (html: string) => {
+  const doctype = html.match(/^\s*<!doctype\s+html\s*>/i)?.[0] || "";
+  return doctype + BOOTSTRAP + html.slice(doctype.length);
+};
+const secured = (page: string) =>
+  secureMcpAppHtml({ html: servedHtml(page, DATA), csp });
+const parsed = (page: string) => parse(secured(page)) as Node;
 const child = (n: Node | undefined, name: string) =>
   n?.childNodes?.find((c) => c.nodeName === name);
 const attr = (n: Node | undefined, name: string) =>
   n?.attrs?.find((a) => a.name === name)?.value;
+const scriptText = (n: Node | undefined) => n?.childNodes?.[0]?.value ?? "";
 
 test("the_csp_meta_then_the_shim_open_head_for_every_page", () => {
   for (const page of ADVERSARIAL) {
@@ -68,7 +76,28 @@ test("the_csp_meta_then_the_shim_open_head_for_every_page", () => {
       JSON.stringify(page),
     ).toEqual([page, "meta", "Content-Security-Policy"]);
     expect(script?.nodeName, JSON.stringify(page)).toBe("script");
-    expect(script?.childNodes?.[0]?.value).toContain("open-cowork-artifact");
+    expect(scriptText(script)).toContain("open-cowork-artifact");
+  }
+});
+
+test("the_csp_meta_precedes_the_shim_in_head_under_the_sandbox_bootstrap", () => {
+  for (const page of ADVERSARIAL) {
+    const doc = parse(sandboxed(secured(page))) as Node;
+    const head = child(child(doc, "html"), "head");
+    const kids = (head?.childNodes ?? []).filter(
+      (n) => !n.nodeName.startsWith("#"),
+    );
+    const meta = kids.findIndex(
+      (n) => attr(n, "http-equiv") === "Content-Security-Policy",
+    );
+    const shim = kids.findIndex((n) =>
+      scriptText(n).includes("open-cowork-artifact"),
+    );
+    expect([page, meta >= 0, shim > meta], JSON.stringify(page)).toEqual([
+      page,
+      true,
+      true,
+    ]);
   }
 });
 
