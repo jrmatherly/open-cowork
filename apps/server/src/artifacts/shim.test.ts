@@ -38,30 +38,16 @@ function runShim(page: string) {
   };
 }
 
-test("a_fragment_becomes_a_whole_document_with_the_shim_in_head", () => {
-  const page = servedHtml(FRAGMENT, null);
-  expect(page.startsWith("<!doctype html><html><head><script>")).toBe(true);
-  expect(page.endsWith(`</script></head><body>${FRAGMENT}</body></html>`)).toBe(
-    true,
-  );
-});
+const PREFIX = "<!doctype html><html><head><script>";
 
-test("the_shim_goes_right_after_an_existing_head_tag", () => {
-  const page = servedHtml(WITH_HEAD, null);
-  expect(
-    page.startsWith('<!doctype html><html lang="en"><head data-x="1"><script>'),
-  ).toBe(true);
-  expect(
-    page.endsWith("</script><title>S</title></head><body>B</body></html>"),
-  ).toBe(true);
-});
-
-test("html_without_head_gets_one", () => {
-  const page = servedHtml(NO_HEAD, null);
-  expect(page.startsWith("<html><head><script>")).toBe(true);
-  expect(page.endsWith("</script></head><body><p>B</p></body></html>")).toBe(
-    true,
-  );
+test("every_page_goes_inside_a_fixed_head_and_body", () => {
+  for (const html of [FRAGMENT, WITH_HEAD, NO_HEAD]) {
+    const page = servedHtml(html, null);
+    expect(page.startsWith(PREFIX), html).toBe(true);
+    expect(page.endsWith(`</script></head><body>${html}</body></html>`)).toBe(
+      true,
+    );
+  }
 });
 
 test("every_served_page_passes_the_client_check", () => {
@@ -84,7 +70,7 @@ test("data_with_replacement_patterns_comes_back_unchanged", () => {
   const html = `<html><head></head><body>${text}</body></html>`;
   const page = servedHtml(html, JSON.stringify(data));
   expect(runShim(page).window.openworkData).toEqual(data);
-  expect(page.endsWith(`</script></head><body>${text}</body></html>`)).toBe(
+  expect(page.endsWith(`</script></head><body>${html}</body></html>`)).toBe(
     true,
   );
   expect(accepts.artifactHtml(page)).toBe(true);

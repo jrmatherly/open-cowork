@@ -6,30 +6,18 @@ if(m.id===1&&"result"in m){send({method:"ui/notifications/initialized"});size();
 else if(m.id!==undefined&&m.method)send({id:m.id,result:{}})});
 send({id:1,method:"ui/initialize",params:{protocolVersion:"2026-01-26",appInfo:{name:"open-cowork-artifact",version:"1"},appCapabilities:{}}})})()</script>`;
 
-// The desktop's own root and head patterns (c: mcp-app-frame.tsx:249,256), so the shim lands where its CSP meta goes.
-export const ROOT = /<html(?:\s[^>]*)?>/i;
-export const HEAD = /<head(?:\s[^>]*)?>/i;
-
-const after = (html: string, m: RegExpExecArray, insert: string) => {
-  const at = m.index + m[0].length;
-  return html.slice(0, at) + insert + html.slice(at);
-};
-
 /**
- * The stored page with the MCP Apps handshake shim and its data inline. Only
- * `slice` and function replacers: a replacement string would expand `$&` and its kin.
+ * The stored page inside a fixed html and head that carry the MCP Apps handshake
+ * shim and its data. The desktop's patterns always find this head first, so its
+ * CSP meta opens head whatever the page's own tags hold; the parser merges or
+ * drops the page's html, head and body tags inside our body.
  */
 export function servedHtml(html: string, dataJson: string | null): string {
   const literal = (dataJson ?? "null")
     .replaceAll("<", "\\u003c")
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029");
+  // A function replacer: a replacement string would expand `$&` and its kin.
   const shim = SHIM.replace("__DATA__", () => literal);
-  const root = ROOT.exec(html);
-  if (root === null)
-    return `<!doctype html><html><head>${shim}</head><body>${html}</body></html>`;
-  const head = HEAD.exec(html);
-  return head === null
-    ? after(html, root, `<head>${shim}</head>`)
-    : after(html, head, shim);
+  return `<!doctype html><html><head>${shim}</head><body>${html}</body></html>`;
 }

@@ -243,6 +243,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.6.1
         version: 0.6.1
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
 
   apps/web:
     dependencies:
