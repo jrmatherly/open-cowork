@@ -60,6 +60,10 @@ import {
   getDenMcpConnectionConnectStart,
 } from "./openwork-client/mcp-connections.js";
 import {
+  claimNotificationResponseSchema,
+  notificationListSchema,
+} from "./openwork-client/notifications.js";
+import {
   personalAgentChatResponseSchema,
   personalAgentChatTurnResponseSchema,
   personalAgentDetailSchema,
@@ -331,6 +335,8 @@ export const accepts = {
   remoteSessionReadResult: parses(remoteSessionReadResultSchema),
   remoteSessionPending: parses(remoteSessionPendingSchema),
   remoteSessionAnswer: parses(remoteSessionAnswerInputSchema),
+  notificationList: parses(notificationListSchema),
+  notificationClaim: parses(claimNotificationResponseSchema),
 };
 
 export const SESSION_ENDING_CODES: readonly string[] = [

@@ -32,6 +32,7 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "device-share-options": accepts.deviceShareOptions,
   "remote-devices": accepts.remoteDevices,
   "gateway-usage-status": accepts.gatewayUsageStatus,
+  "notification-list": accepts.notificationList,
 };
 
 test("every fixture file has an expectation", () => {
@@ -44,6 +45,11 @@ test.each(Object.entries(expectations))(
   "client accepts fixture %s",
   (name, fn) => expect(fn(fixtures[name])).toBe(true),
 );
+
+test("notification_claim_needs_a_boolean", () => {
+  expect(accepts.notificationClaim({ claimed: true })).toBe(true);
+  expect(accepts.notificationClaim({})).toBe(false);
+});
 
 test("client rejects near-misses", () => {
   expect(accepts.me({ user: { id: "x" } })).toBe(false); // no email

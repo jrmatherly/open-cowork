@@ -243,6 +243,13 @@ const COPIES = [
     "whole file",
   ],
   [
+    "notifications.ts",
+    "packages/types/src/den/notifications.ts",
+    1,
+    99,
+    "whole file",
+  ],
+  [
     "gateway-usage-limits.ts",
     "packages/types/src/den/gateway-usage-limits.ts",
     1,
