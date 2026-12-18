@@ -33,6 +33,9 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         ...(deps.automations !== undefined && { automationSimpleReview: true }),
         ...(deps.agents !== undefined && { personalAgents: true }),
         ...(deps.config.mcp !== undefined && { pluginAgents: true }),
+        ...(deps.config.mcp?.exchangeClientSecret !== undefined && {
+          notify: true,
+        }),
       },
     }),
   );
