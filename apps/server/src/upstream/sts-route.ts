@@ -5,6 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { COWORK_FILES_AUDIENCE } from "../direct/files-backend.js";
 import { accessOf } from "../identity/access.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
+import { MEMBER_TOOLS_AUDIENCE } from "../member-tools/mcp.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
 import { type ProviderId, providerFromAudience } from "./providers.js";
 import { storeDepsOf, tokenForUse } from "./store.js";
@@ -153,6 +154,7 @@ export async function exchangeForUpstream(
 const ECHO_AUDIENCES = new Set([
   REMOTE_SESSION_AUDIENCE,
   COWORK_FILES_AUDIENCE,
+  MEMBER_TOOLS_AUDIENCE,
 ]);
 
 /**
