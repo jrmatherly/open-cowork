@@ -47,6 +47,11 @@ export {
   connectPollOutcome,
 } from "./openwork-client/mcp-connections.js";
 export {
+  NOTIFICATION_KEY_MAX,
+  NOTIFICATION_MESSAGE_MAX,
+  NOTIFICATION_TITLE_MAX,
+} from "./openwork-client/notifications.js";
+export {
   createPersonalAgentRoutineSchema,
   createPersonalAgentSchema,
   decidePersonalAgentRequestSchema,

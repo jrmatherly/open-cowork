@@ -1,0 +1,29 @@
+{
+  "notifications": [
+    {
+      "id": "3f6b1c2e-8d4a-4b7e-9a51-2c0d7e9f4a10",
+      "title": "Build finished",
+      "message": "The nightly build finished.",
+      "link": null,
+      "level": "interrupt",
+      "source": "tool",
+      "deliveries": [
+        { "destination": "desktop", "status": "queued", "reason": null }
+      ],
+      "createdAt": "2026-12-18T10:00:00.000Z"
+    },
+    {
+      "id": "a7c94e05-1b62-4f3d-8e2a-6d5b0c1f9e37",
+      "title": "Report ready",
+      "message": "Your weekly report is ready.",
+      "link": null,
+      "level": "interrupt",
+      "source": "tool",
+      "deliveries": [
+        { "destination": "desktop", "status": "sent", "reason": null }
+      ],
+      "createdAt": "2026-12-18T10:05:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
