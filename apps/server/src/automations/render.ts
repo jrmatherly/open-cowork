@@ -52,6 +52,8 @@ const GITIGNORE =
 const WEBSEARCH_KEY = "open-cowork.dev/websearch-server-js";
 const AGENT_TAG_KEY = "open-cowork.dev/agent-tag-server-js";
 export const OPENCODE_CONFIG_DIR = "/data/.config/opencode";
+// M10: hosted engines can't start or prompt other sessions; only this entry removes OpenCode 2.6's tools.
+const NO_CROSS_SESSION = "-opencode.tool.cross-session";
 
 const metadataOf = (a: AutomationRow, config: Config) => ({
   name: objectName(a),
@@ -123,6 +125,7 @@ export function renderOpencodeConfig(
               options: { agentId: extra.agentId },
             },
           ]),
+      NO_CROSS_SESSION,
     ],
     // `run` rejects every ask, and reading /data or /tmp from /work asks.
     permission: { external_directory: "allow", ...denies(extra.blocks ?? []) },

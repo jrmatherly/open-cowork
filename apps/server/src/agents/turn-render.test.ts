@@ -156,8 +156,9 @@ test("the_config_names_the_agent_and_both_plugins", () => {
   expect(text).not.toContain("SECRETTOKEN");
   const c = JSON.parse(text);
   expect(c.model).toBe("ocw-llms/m1");
-  expect(c.plugins).toHaveLength(3);
+  expect(c.plugins).toHaveLength(4);
   expect(c.plugins[1].package).toMatch(/\/opencode\/agent$/);
+  expect(c.plugins).toContain("-opencode.tool.cross-session");
   expect(c.agent.personal.mode).toBe("primary");
   const prompt: string = c.agent.personal.prompt;
   expect(prompt).toContain("Keep my inbox tidy.");

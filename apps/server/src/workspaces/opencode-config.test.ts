@@ -219,6 +219,8 @@ test("web search goes through the cowork plugin with the member's token file", (
       },
     },
   ]);
+  // M10: workspaces keep OpenCode's cross-session tools.
+  expect(JSON.stringify(cfg)).not.toContain("cross-session");
   expect(cfg.websearch).toEqual({ provider: "cowork" });
 });
 

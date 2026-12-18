@@ -10,8 +10,8 @@ RUN tar -xzf /tmp/opencode.tar.gz -C /tmp opencode
 # The v2 engine. openwork-server 0.18.79 pins 2.4.3 only on its download path; with OPENWORK_OPENCODE2_BIN set
 # (engine-v2-preview.ts:305-306 at v0.18.79) it runs this binary unchecked.
 FROM base AS opencode2
-ARG OPENCODE2_VERSION=v2.5.1
-ADD --checksum=sha256:44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def \
+ARG OPENCODE2_VERSION=v2.6.4
+ADD --checksum=sha256:df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170 \
     "https://github.com/anomalyco/opencode/releases/download/${OPENCODE2_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode2.tar.gz
 RUN tar -xzf /tmp/opencode2.tar.gz -C /tmp opencode
 

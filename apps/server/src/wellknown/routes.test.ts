@@ -223,6 +223,8 @@ forEachServerEngine(
         mode: "all",
         prompt: "i",
       });
+      // M10: the CLI keeps OpenCode's cross-session tools.
+      expect(JSON.stringify(body)).not.toContain("cross-session");
     });
 
     test("without a catalogue the body has no agent key", async () => {
@@ -554,7 +556,7 @@ forEachServerEngine(
     test("cli page asks for OpenCode 2.x and sets OPENCODE_DB before the login line", async () => {
       const page = await (await request(app, "GET", "/cli", { cookie })).text();
       expect(page).toContain(
-        "tested with OpenCode 2.5.1 and needs OpenCode 2.x",
+        "tested with OpenCode 2.6.4 and needs OpenCode 2.x",
       );
       expect(page).not.toMatch(/OpenCode 1\.|1\.19/);
       expect(page).toContain("https://opencode.ai/install");
