@@ -518,7 +518,11 @@ forEachServerEngine("internal STS", ({ db, config }) => {
       .set({ status: "revoked", revoked_at: new Date() })
       .where("user_id", "=", U1)
       .execute();
-    for (const audience of [REMOTE_SESSION_AUDIENCE, COWORK_FILES_AUDIENCE]) {
+    for (const audience of [
+      REMOTE_SESSION_AUDIENCE,
+      COWORK_FILES_AUDIENCE,
+      MEMBER_TOOLS_AUDIENCE,
+    ]) {
       for (const t of [
         "ocw-probe",
         revoked.token,

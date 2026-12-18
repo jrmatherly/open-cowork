@@ -207,7 +207,7 @@ test.skipIf(!BIN)(
     expect(
       first.some((l) => l.type === "text" && l.part?.text === "Sent."),
     ).toBe(true);
-    // Task 3's parser on real 2.5.1 output.
+    // Task 3's parser on real OpenCode output.
     const out = parseTurnOutput(stdout);
     expect(out.reply).toBe("Sent.");
     expect(out.error).toBeNull();
