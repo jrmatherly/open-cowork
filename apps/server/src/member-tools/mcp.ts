@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { CATALOGUE_SUBJECT } from "../agents/catalogue.js";
+import {
+  deleteArtifactTool,
+  publishArtifactTool,
+  readArtifactTool,
+} from "../artifacts/tools.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
@@ -31,7 +36,12 @@ export type MemberTool<I extends z.ZodType = z.ZodType> = {
   ): Promise<string>;
 };
 
-export const MEMBER_TOOLS: readonly MemberTool[] = [notifyTool];
+export const MEMBER_TOOLS: readonly MemberTool[] = [
+  notifyTool,
+  publishArtifactTool,
+  deleteArtifactTool,
+  readArtifactTool,
+];
 
 /** The bearer's member when it is a live token of any kind; null otherwise. */
 export async function memberToolCaller(
