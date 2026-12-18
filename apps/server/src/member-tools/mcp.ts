@@ -21,7 +21,7 @@ export type MemberTool<I extends z.ZodType = z.ZodType> = {
   description: string;
   input: I;
   readOnly: boolean;
-  clients: readonly ClientKind[];
+  clients: readonly [ClientKind, ...ClientKind[]];
   /** Refuses by throwing a non-500 `HttpError`, whose message the member sees. */
   run(
     deps: ServerDeps,
@@ -54,7 +54,7 @@ const PLACE: Record<ClientKind, string> = {
   desktop: "the OpenWork desktop app",
   cli: "the OpenCode CLI",
   workspace: "your browser workspace",
-  automation: "automations",
+  automation: "automations and personal agents",
 };
 const onlyIn = (kinds: readonly ClientKind[]) => {
   const places = kinds.map((k) => PLACE[k]);

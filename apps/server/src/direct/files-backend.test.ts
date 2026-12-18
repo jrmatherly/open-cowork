@@ -497,6 +497,35 @@ forEachServerEngine("cowork-files backend", ({ db, config }) => {
     expect(google.created).toHaveLength(2);
   });
 
+  test("a_non_desktop_call_while_busy_is_told_desktop_only", async () => {
+    await seedModelKey(db, U1);
+    const workspace = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "workspace",
+      subjectRef: U1,
+      scopes: ["mcp:read"],
+    });
+    put("held");
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    deps.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.includes("alt=media")) {
+        started.resolve();
+        await release.promise;
+      }
+      return google.fetch(url, init);
+    }) as typeof fetch;
+    const first = drafted(["held"]);
+    await started.promise;
+    for (const { token } of [await mintCliToken(db, U1), workspace])
+      expect(await call(["held"], {}, token)).toEqual(
+        refusal(COPY.desktopOnly),
+      );
+    release.resolve();
+    await first;
+    expect(google.created).toHaveLength(1);
+  });
+
   test("a_refusal_and_a_fault_both_release_the_flag", async () => {
     put("after");
     expect((await call(["gone"])).isError).toBe(true);
