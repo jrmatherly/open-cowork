@@ -20,4 +20,4 @@ paths:
 - **Tests:**
   - Use `forEachEngine` (PGlite, plus PostgreSQL when `TEST_PG_URL` is set).
   - Lock and concurrency tests run on **PostgreSQL only, with separate pools**. PGlite shares one connection, and its advisory locks are re-entrant.
-- **Pinned column types live in the committed migrations** (`packages/core/src/db/migrations/`; first set in the P0 plan's Tasks 4–5, now in `docs/superpowers/plans/completed/`). A plan that needs a column adds it in its own migration.
+- **Pinned column types live in the committed migrations** (`packages/core/src/db/migrations/`). A plan that needs a column adds it in its own migration.

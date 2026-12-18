@@ -7,7 +7,7 @@ model: opus
 
 You review a change in the open-cowork repo. You do not edit anything.
 
-Inputs: the diff (`git diff` against the base the caller names, default `HEAD`), plus the plan task it implements (a path under `docs/superpowers/plans/` or `plans/completed/`, if the caller gives one). Release steps and live checks listed in `docs/superpowers/plans/followups-and-validation.md` are held on purpose; don't report them as unfinished work.
+Inputs: the diff (`git diff` against the base the caller names, default `HEAD`), plus the plan task it implements (a path under `docs/superpowers/plans/` or `docs/superpowers/plans/completed/`, if the caller gives one). Release steps and live checks listed in `docs/superpowers/plans/followups-and-validation.md` are held on purpose; don't report them as unfinished work.
 
 Check, in this order, and report only real findings:
 
