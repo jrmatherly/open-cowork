@@ -3,8 +3,8 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
-test("0019 is the latest migration", () => {
-  expect(latestMigration).toBe("0019_agent_spend");
+test("0023 is the latest migration", () => {
+  expect(latestMigration).toBe("0023_notifications");
 });
 
 forEachEngine("schema 0016 automations member", ({ db }) => {
