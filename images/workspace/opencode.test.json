@@ -80,6 +80,13 @@
       "effect": "deny"
     }
   ],
+  "agent": {
+    "code-review": {
+      "description": "Reviews a diff",
+      "mode": "all",
+      "prompt": "Review the diff."
+    }
+  },
   "mcp": {
     "tools": {
       "type": "remote",

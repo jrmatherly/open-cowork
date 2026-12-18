@@ -1,6 +1,7 @@
 import {
   OCW_PROVIDER_ID,
   OCW_TOOLS_MCP_ID,
+  type OrgAgentConfig,
   renderRemoteConfig,
 } from "@open-cowork/core";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
@@ -82,6 +83,7 @@ export function buildWorkspaceOpenCodeConfig(
     toolsEnabled: boolean;
     /** The fetched org skill set, listed last: the later entry wins an id clash with a member's skill. */
     orgSkillsDir?: string;
+    orgAgents?: Readonly<Record<string, OrgAgentConfig>>;
   },
   log: (line: string) => void,
 ): object {
@@ -95,6 +97,7 @@ export function buildWorkspaceOpenCodeConfig(
     tools: input.toolsEnabled
       ? { url: mcpUrl, token: fileRef(MCP_TOKEN_FILE) }
       : null,
+    orgAgents: input.orgAgents,
   });
   // Project config stays off (a repo's config can send the key elsewhere), so the workspace root's
   // AGENTS.md and skills folder are named here instead. `skill.use` matches skill ids only, so it

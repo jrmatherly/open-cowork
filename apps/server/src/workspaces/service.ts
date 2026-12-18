@@ -23,6 +23,7 @@ import {
   OCW_LLM_PUBLIC_PATH,
   workloadOrigin,
 } from "../models/offered.js";
+import { podAgentMap } from "../skills/pod-agents.js";
 import type { SandboxStatus, WorkspaceKube } from "./kube.js";
 import { tryWithUserLock, withUserLock } from "./lock.js";
 import { buildWorkspaceOpenCodeConfig } from "./opencode-config.js";
@@ -368,6 +369,9 @@ export function createWorkspaceService(
         toolsEnabled: config.mcp !== undefined,
         orgSkillsDir: config.workspaces?.skills
           ? orgSkillsDir(config.workspaces.skills.path)
+          : undefined,
+        orgAgents: deps.skills
+          ? podAgentMap(deps.skills.current(), log)
           : undefined,
       },
       log,

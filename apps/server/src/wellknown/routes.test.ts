@@ -16,6 +16,7 @@ import { MCP_TOOLS_URL, revokeCliTokens } from "../mcp/tokens.js";
 import { UpstreamUnavailable } from "../models/errors.js";
 import { setDefaultBudget } from "../models/plans.js";
 import { buildModels } from "../models/wiring.js";
+import { agentObjectId, type SkillCatalog } from "../skills/catalog.js";
 import {
   ADMIN,
   lastAuditOf,
@@ -129,6 +130,7 @@ forEachServerEngine(
         await db.kysely.deleteFrom(t).execute();
       deps.config = withMcp(config);
       deps.log = () => {};
+      deps.skills = undefined;
       cpa = fakeCpa();
       const billing = fakeBilling();
       billing.prices = cpa.models.map((model_id) => ({
@@ -196,6 +198,50 @@ forEachServerEngine(
         },
         oauth: false,
       });
+    });
+
+    test("GET /api/opencode/config serves the org agents", async () => {
+      const catalog: SkillCatalog = {
+        revision: "r1",
+        pluginName: "Org skills",
+        skills: [],
+        agents: [
+          {
+            name: "code-review",
+            configObjectId: agentObjectId("code-review"),
+            description: "d",
+            instructions: "i",
+            mode: "all",
+          },
+        ],
+        skippedAgents: [],
+      };
+      deps.skills = { current: () => catalog };
+      const body = await json(await fetchConfig());
+      expect(body.agent["code-review"]).toEqual({
+        description: "d",
+        mode: "all",
+        prompt: "i",
+      });
+    });
+
+    test("without a catalogue the body has no agent key", async () => {
+      const before = await json(await fetchConfig());
+      expect(before).not.toHaveProperty("agent");
+      deps.skills = {
+        current: () => ({
+          revision: "r1",
+          pluginName: "Org skills",
+          skills: [],
+          agents: [],
+          skippedAgents: [],
+        }),
+      };
+      const empty = await json(await fetchConfig());
+      // The cli token differs per call; everything else matches.
+      delete before.mcp.tools.headers;
+      delete empty.mcp.tools.headers;
+      expect(empty).toEqual(before);
     });
 
     test("remote config mints an opencode-cli token that introspects active", async () => {

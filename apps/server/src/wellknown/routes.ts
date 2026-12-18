@@ -16,6 +16,7 @@ import { UpstreamUnavailable } from "../models/errors.js";
 import { lookupModelKey } from "../models/llm-keys.js";
 import { listOfferedModels, OCW_LLM_PUBLIC_PATH } from "../models/offered.js";
 import { within } from "../models/within.js";
+import { podAgentMap } from "../skills/pod-agents.js";
 import { cliPage, KEY_FILE } from "./cli-page.js";
 import { REVEAL_JS } from "./reveal.js.js";
 
@@ -89,6 +90,9 @@ export function wellknownRoutes(
         models,
         published: row?.config ?? null,
         tools,
+        orgAgents: deps.skills
+          ? podAgentMap(deps.skills.current(), deps.log)
+          : undefined,
       }),
     );
   });

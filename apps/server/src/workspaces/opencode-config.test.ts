@@ -266,6 +266,13 @@ test("the workspace image test mounts this exact config", async () => {
     },
     toolsEnabled: true,
     orgSkillsDir: "/opt/org-skills/repo/skills",
+    orgAgents: {
+      "code-review": {
+        description: "Reviews a diff",
+        mode: "all",
+        prompt: "Review the diff.",
+      },
+    },
   });
   await expect(`${JSON.stringify(cfg, null, 2)}\n`).toMatchFileSnapshot(
     "../../../../images/workspace/opencode.test.json",
@@ -291,4 +298,28 @@ test("published policies never reach a workspace", () => {
     resource: "*",
     effect: "deny",
   });
+});
+
+test("buildWorkspaceOpenCodeConfig puts org agents in opencode.json", () => {
+  const entry = { description: "d", mode: "all" as const, prompt: "i" };
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+    orgAgents: { "code-review": entry },
+  });
+  expect(cfg.agent).toEqual({ "code-review": entry });
+});
+
+test("without orgAgents the config equals today's", () => {
+  const input = {
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+  };
+  const cfg = build(input);
+  expect(cfg).not.toHaveProperty("agent");
+  expect(build({ ...input, orgAgents: {} })).toEqual(cfg);
 });

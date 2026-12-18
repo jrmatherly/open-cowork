@@ -9,6 +9,7 @@ import {
   SeatLimitError,
   UpstreamUnavailable,
 } from "../models/errors.js";
+import { agentObjectId, type SkillCatalog } from "../skills/catalog.js";
 import { seedUser } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { fakeKube, fakeModels } from "../testing/workspaces.js";
@@ -44,6 +45,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       /** The pod's /health answer; defaults to 200. */
       health?: () => Promise<Response>;
       skills?: Skills;
+      catalog?: SkillCatalog;
     } = {},
   ) {
     const kube = fakeKube();
@@ -57,6 +59,9 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
         now: clock.now,
         log: (l) => log.push(l),
         models: o.noModels ? undefined : p5.models,
+        ...(o.catalog && {
+          skills: { current: () => o.catalog as SkillCatalog },
+        }),
         fetch: (async (url: string | URL) => {
           health.push(String(url));
           return o.health ? o.health() : new Response("{}", { status: 200 });
@@ -382,6 +387,31 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       "/data/workspace/.opencode/skills",
       "/opt/org-skills/repo/org/skills-v1",
     ]);
+  });
+
+  test("the pod's opencode.json carries the org agents", async () => {
+    const catalog: SkillCatalog = {
+      revision: "r1",
+      pluginName: "Org skills",
+      skills: [],
+      agents: [
+        {
+          name: "code-review",
+          configObjectId: agentObjectId("code-review"),
+          description: "d",
+          instructions: "i",
+          mode: "all",
+        },
+      ],
+      skippedAgents: [],
+    };
+    const s = setup({ catalog });
+    const u = await user();
+    await s.svc.ensure(u);
+    const secret = s.kube.secrets.get(`ws-${slugFor(u)}`) ?? {};
+    expect(
+      JSON.parse(secret["opencode.json"] ?? "{}").agent["code-review"],
+    ).toEqual({ description: "d", mode: "all", prompt: "i" });
   });
 
   test("resume sets Running and keeps the launcher route until ready", async () => {
