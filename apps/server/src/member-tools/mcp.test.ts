@@ -113,14 +113,22 @@ forEachServerEngine("member-tools backend", ({ db, config }) => {
       inputSchema: unknown;
       annotations: { readOnlyHint: unknown };
     }[];
-    expect(tools.map((t) => t.name).sort()).toEqual(["notify"]);
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "delete_artifact",
+      "notify",
+      "publish_artifact",
+      "read_artifact",
+    ]);
     for (const t of tools) {
       expect(typeof t.inputSchema).toBe("object");
       expect(typeof t.annotations.readOnlyHint).toBe("boolean");
     }
-    expect(tools.find((t) => t.name === "notify")?.annotations).toEqual({
-      readOnlyHint: false,
-    });
+    const hint = (name: string) =>
+      tools.find((t) => t.name === name)?.annotations;
+    expect(hint("notify")).toEqual({ readOnlyHint: false });
+    expect(hint("read_artifact")).toEqual({ readOnlyHint: true });
+    expect(hint("publish_artifact")).toEqual({ readOnlyHint: false });
+    expect(hint("delete_artifact")).toEqual({ readOnlyHint: false });
   });
 
   test("production_tool_names_are_unique", () => {
