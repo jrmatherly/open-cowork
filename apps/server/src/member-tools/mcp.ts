@@ -5,6 +5,7 @@ import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
 import { parsed, type Reply, text, toolsRpc } from "../mcp/helper-rpc.js";
 import { type ClientKind, findActiveMcpToken } from "../mcp/tokens.js";
+import { notifyTool } from "../notifications/tool.js";
 
 /** vMCP's `member-tools` backend: our own tools, each naming the client kinds that may call it. */
 
@@ -30,7 +31,7 @@ export type MemberTool<I extends z.ZodType = z.ZodType> = {
   ): Promise<string>;
 };
 
-export const MEMBER_TOOLS: readonly MemberTool[] = [];
+export const MEMBER_TOOLS: readonly MemberTool[] = [notifyTool];
 
 /** The bearer's member when it is a live token of any kind; null otherwise. */
 export async function memberToolCaller(

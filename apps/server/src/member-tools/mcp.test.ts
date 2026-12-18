@@ -101,8 +101,35 @@ forEachServerEngine("member-tools backend", ({ db, config }) => {
     return r.content[0]?.text;
   };
 
-  test("the_production_registry_is_empty", () => {
-    expect(MEMBER_TOOLS).toEqual([]);
+  test("the_production_registry_lists_through_tools_list", async () => {
+    const reply = await memberToolsRpc(deps(), undefined, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+    const tools = (reply.body as any).result.tools as {
+      name: string;
+      inputSchema: unknown;
+      annotations: { readOnlyHint: unknown };
+    }[];
+    expect(tools.map((t) => t.name).sort()).toEqual(["notify"]);
+    for (const t of tools) {
+      expect(typeof t.inputSchema).toBe("object");
+      expect(typeof t.annotations.readOnlyHint).toBe("boolean");
+    }
+    expect(tools.find((t) => t.name === "notify")?.annotations).toEqual({
+      readOnlyHint: false,
+    });
+  });
+
+  test("production_tool_names_are_unique", () => {
+    const names = MEMBER_TOOLS.map((t) => t.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  test("every_production_tool_names_a_client_kind", () => {
+    for (const t of MEMBER_TOOLS) expect(t.clients.length).toBeGreaterThan(0);
   });
 
   test("lists_every_tool_with_its_read_only_hint", async () => {
