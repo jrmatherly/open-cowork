@@ -108,7 +108,12 @@ check 0 '{"tool_name":"Write","tool_input":{"file_path":"apps/server/src/x.ts"}}
 check 0 '{"tool_name":"Write","scratchpad_dir":"/tmp/scratch","tool_input":{"file_path":"/tmp/scratch/a.md"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$P"'/../evil.ts"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"../evil.ts"}}'
-check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/projects/-Users-x-dev-open-cowork/memory/note.md"}}'
+M="$HOME/.claude/projects/${P//[^[:alnum:]]/-}/memory"
+check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$M"'/note.md"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/projects/-Users-x-dev-other/memory/note.md"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$M"'/sub/note.md"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$M"'/note.sh"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/plans/sub/plan.md"}}'
 check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/plans/plan.md"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/settings.json"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/projects/x/memory/../../../evil.md"}}'

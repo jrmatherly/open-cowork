@@ -28,9 +28,12 @@ case "$tool" in
         && block "AI-OS-MultiUser is read-only. Copy the file into this repo with a header and a NOTICE row (skill copy-from-aios)"
       [[ "$path" != /* ]] && path="$project/$path"
       [[ "$path" == *"/../"* ]] && block "path traversal in $path"
-      # Claude's own auto-memory and plan files live outside the repo; the built-in write block already allows them.
+      # Claude's own auto-memory (this project's folder only) and plan files live outside the repo: one .md, no subfolder.
+      memdir="$HOME/.claude/projects/${project//[^[:alnum:]]/-}/memory/"
+      plandir="$HOME/.claude/plans/"
       [[ "$path" == "$project"/* || ( -n "$scratch" && "$path" == "$scratch"/* ) \
-        || "$path" == "$HOME"/.claude/projects/*/memory/*.md || "$path" == "$HOME"/.claude/plans/*.md ]] \
+        || ( "$path" == "$memdir"*.md && "${path#"$memdir"}" != */* ) \
+        || ( "$path" == "$plandir"*.md && "${path#"$plandir"}" != */* ) ]] \
         || block "this session writes only inside $project. Do home-cluster work in a session opened in ~/dev/home-cluster"
     fi
     ;;
