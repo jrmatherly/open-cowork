@@ -66,7 +66,17 @@
       "Bash(kubectl * delete *)",
       "Bash(flux * reconcile *)"
     ],
-    "blockWritesOutsideWorkingDirectories": true
+    "blockWritesOutsideWorkingDirectories": true,
+    "allow": [
+      "Bash(pnpm lint)",
+      "Bash(pnpm test)",
+      "Bash(pnpm typecheck)",
+      "mcp__ccd_pr__get_status",
+      "mcp__ccd_session_mgmt__list_events",
+      "mcp__ccd_session_mgmt__list_sessions",
+      "mcp__hindsight__hindsight_search_pages",
+      "mcp__terminal__read_terminal"
+    ]
   },
   "hooks": {
     "PreToolUse": [

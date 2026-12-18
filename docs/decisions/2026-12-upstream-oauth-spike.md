@@ -15,13 +15,22 @@ This page records what the ToolHive token-exchange spike measured, and which fal
 | `subject_token` | Pass | vMCP sends the caller's own bearer as `subject_token`, with `subject_token_type` in URN form, a `requested_token_type`, the configured `audience` and HTTP Basic client authentication. |
 | `injected_bearer` | Pass | The backend receives `Bearer <exchanged token>`. |
 | `plain_backend_gets_no_bearer` | Pass | A backend with no auth config receives no `Authorization` header, so a user's open-cowork token never reaches a third-party host. |
-| `failure_isolation` | Pass | A backend whose exchange fails (`invalid_grant`) is left out of that user's `tools/list`; the session stays usable for the others. No placeholder token is needed. |
+| `failure_isolation` | Pass | A backend whose exchange fails (`invalid_grant`) is left out of that user's `tools/list`; the session stays usable for the others. No placeholder token is needed. Qualified on 2026-12-18; see below. |
 | `all_backends_fail` | Pass | With every exchange refused, `initialize` still answers 200 and the session lists the two composite tools only. No shared-credential backend is needed to keep sessions alive. |
 | `composites_beside_exchange_backends` | Pass | The composite tools sit beside exchange backends, the desktop probe replay passes, and the helper gets no exchange. |
 | `http_token_url` | Pass | An `http://` token URL is accepted and used. No certificate is needed for the internal token service. |
 | `exchange_per_call` | Pass | No caching: 18 exchanges for 3 tool calls, about 6 per call, because vMCP exchanges on every backend HTTP request. Revocation takes effect on the next request. |
 | `health_probe` | Info | About 16 `client_credentials` requests a minute for two exchange backends. The token service must answer them at once and without a database lookup. |
 | `cedar_backend_id` | Pass | Cedar's `Backend::"<id>"` is the `MCPServerEntry` name: removing the grant on one entry gives 403 on its tools, and restoring it gives 200. |
+
+## Later measurement (2026-12-18, ToolHive 0.80.0)
+
+vMCP keeps each member's aggregated tool list for a short time (about 30 seconds) and shares it across that member's sessions, whichever client opened them. So `failure_isolation` holds only for the session that built the list:
+
+- If a session whose exchange is refused builds the list, the backend is missing for every session of that member until the list is rebuilt, including clients whose exchange would succeed.
+- If a session whose exchange succeeds builds it, the backend is listed for every session of that member. A refused client sees its tools, and a call answers an error result.
+
+Every call still runs its own exchange, so a refused client never reaches the backend. Today the exchange for our own `remote-session` and `cowork-files` backends accepts desktop tokens only, so a CLI or workspace session can hide them from the same member's desktop for that window. Planned fix: the exchange accepts every live member token for our own backends, and each backend checks the client kind itself. A third-party backend whose exchange refuses one client kind, such as an automation the member has not allowed, can also be hidden this way; that case is inferred, not measured.
 
 ## Fallbacks taken
 
