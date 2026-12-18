@@ -7,8 +7,9 @@ import type { ClientKind } from "../mcp/tokens.js";
 
 export const PER_MINUTE = 10;
 export const PER_DAY = 30;
-export const KEEP_MS = 30 * 86_400_000;
-export const DEDUPE_MS = 86_400_000;
+const DAY_MS = 86_400_000;
+export const KEEP_MS = 30 * DAY_MS;
+export const DEDUPE_MS = DAY_MS;
 
 export type NotificationView = {
   id: string;
@@ -106,7 +107,7 @@ export function sendNotification(
       day: string | number;
     }>`select max(created_at) as newest,
         count(*) filter (where created_at > ${new Date(now - 60_000)}) as minute,
-        count(*) filter (where created_at > ${new Date(now - 86_400_000)}) as day
+        count(*) filter (where created_at > ${new Date(now - DAY_MS)}) as day
       from app.notifications where user_id = ${from.userId}`.execute(trx);
     const counts = r.rows[0];
     if (Number(counts?.minute) >= PER_MINUTE) {
