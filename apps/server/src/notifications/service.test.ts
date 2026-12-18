@@ -194,6 +194,20 @@ forEachServerEngine("notifications service", ({ db, deps, clock }) => {
     expect(await rows(U2)).toHaveLength(1);
   });
 
+  test("same_millisecond_sends_get_distinct_stamps", async () => {
+    const first = await sendNotification(deps, tool(U1), {
+      message: "same",
+      key: "a",
+    });
+    const second = await sendNotification(deps, tool(U1), {
+      message: "same",
+      key: "b",
+    });
+    expect(Date.parse(second.notification.createdAt)).toBe(
+      Date.parse(first.notification.createdAt) + 1,
+    );
+  });
+
   test("lists_newest_first_and_cuts_at_the_limit", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 25; i++) {
@@ -272,16 +286,21 @@ forEachPostgresPair("notifications service on PostgreSQL", ({ a, b }) => {
   test("now_is_read_after_the_lock", async () => {
     const spy = vi.fn(() => Date.now());
     let send: Promise<unknown> | undefined;
-    await withTx(a, async (trx) => {
-      await sql`select pg_advisory_xact_lock(hashtext('notifications.send'), hashtext(${U1}))`.execute(
-        trx,
-      );
-      send = sendNotification({ db: b, now: spy }, tool(U1), {
-        message: "late",
+    try {
+      await withTx(a, async (trx) => {
+        await sql`select pg_advisory_xact_lock(hashtext('notifications.send'), hashtext(${U1}))`.execute(
+          trx,
+        );
+        send = sendNotification({ db: b, now: spy }, tool(U1), {
+          message: "late",
+        });
+        await new Promise((r) => setTimeout(r, 200));
+        expect(spy).not.toHaveBeenCalled();
       });
-      await new Promise((r) => setTimeout(r, 200));
-      expect(spy).not.toHaveBeenCalled();
-    });
+    } finally {
+      // Settle the send inside this test, so a red run reports the real failure.
+      await send?.catch(() => {});
+    }
     await send;
     expect(spy).toHaveBeenCalled();
   });
