@@ -717,6 +717,7 @@ test("catalog_text_problem_finds_substitutions_and_secrets", () => {
   expect(catalogTextProblem(`key sk-${"a".repeat(24)}`)).toBe(
     "looks like a secret; not allowed in org config",
   );
+  expect(catalogTextProblem("a\u0000b")).toBe("contains a NUL character");
   expect(catalogTextProblem("${HOME} and ${{ secrets.X }}")).toBeUndefined();
   expect(catalogTextProblem("plain text")).toBeUndefined();
 });

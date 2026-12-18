@@ -503,6 +503,8 @@ test("skips_agents_with_built_in_names_or_substitutions", () => {
     "openwork-helper.md": "Help.",
     "leaky.md": "Read {file:/etc/hosts}",
     "env.md": '---\ndescription: "{env:X}"\n---\nBody',
+    "keyed.md": `Use key sk-${"a".repeat(24)}`,
+    "openwork.md": "Help.",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell variable in the instructions.
     "ok.md": "Use ${HOME} in scripts",
   });
@@ -510,7 +512,9 @@ test("skips_agents_with_built_in_names_or_substitutions", () => {
   expect(cat.skippedAgents).toEqual([
     { name: "build", reason: "reserved_name" },
     { name: "env", reason: "substitution" },
+    { name: "keyed", reason: "substitution" },
     { name: "leaky", reason: "substitution" },
+    { name: "openwork", reason: "reserved_name" },
     { name: "openwork-helper", reason: "reserved_name" },
   ]);
 });

@@ -340,6 +340,9 @@ api "$v2/api/skill" | jq -e '[.data[] | select(.id == "ws-skill") | tostring | c
 # The agent picker's list: the org agent from opencode.json with its mode, and no openwork cloud agent.
 api "$v2/api/agent" | jq -e '([.data[] | select(.id == "code-review") | .mode] == ["all"]) and
   ([.data[].id | select(startswith("openwork-cloud-agent-"))] == [])' >/dev/null || { api "$v2/api/agent" >&2; exit 1; }
+# The engine's built-ins are the names the server reserves, so a new built-in fails here until it is reserved too.
+api "$v2/api/agent" | jq -e '[.data[].id] | sort == ["build","code-review","compaction","explore","general","plan","summary","title"]' >/dev/null ||
+  { api "$v2/api/agent" >&2; exit 1; }
 docker exec ws sh -c '! touch /opt/org-skills/x'
 # Settings > Library lists the org set from the pod's /.claude/skills mount, and Remove on an org skill answers
 # skill_read_only and leaves it.
