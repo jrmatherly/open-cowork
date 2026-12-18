@@ -90,9 +90,11 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 
 MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
 
-The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`. Members need a grant for the backend, as for any other. Automations and personal agents can call its tools only when an admin adds each tool to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
+The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call its tools only when an admin adds each tool to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
 `member-tools_notify` lets a member's agent send the member a notice in the OpenWork desktop app. The notice appears as an in-app toast and in the notification bell. It appears as an operating-system notification only when the member has turned on desktop notifications in the app's settings. A member gets at most 10 notices a minute and 30 a day. Notices are kept 30 days.
+
+`member-tools_publish_artifact` saves a self-contained HTML page to the member's Artifacts page in the OpenWork desktop app. Publishing a title the member already has replaces that page. `member-tools_read_artifact` returns the member's own page and its data. `member-tools_delete_artifact` deletes one of the member's pages by its title. A page is private to its member unless an administrator pins it for everyone. A page holds at most 512 KiB of HTML and 256 KiB of data, a member keeps at most 50 pages, and a member can publish at most 10 times a minute and 300 times a day. A page cannot fetch or load anything from outside, but its scripts can still send the viewer's browser to another address, taking what the page holds with it, so pin only pages you trust. A deleted page is removed for good after 30 days.
 
 ### Upstream connections
 
@@ -233,6 +235,7 @@ Deleting an agent in the desktop keeps its volume, so the namespace's storage qu
 | MCP tools | `MCP_INTROSPECTION_CLIENT_SECRET` | The server running in the cluster. Without it the policy routes answer 503. |
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
+| Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Models and budgets | `CPA_MANAGEMENT_KEY` | |
 | Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
