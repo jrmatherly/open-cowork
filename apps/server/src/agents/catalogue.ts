@@ -19,7 +19,7 @@ const MAX_PAGES = 20;
 // The client's tool name limit; one longer name would fail its parse of the whole catalogue.
 const TOOL_MAX = 128;
 /** The catalogue's principal is `automation:catalogue:<userId>`: an automation, so D18 applies, but no agent, so no block scope hides a tool. */
-const SUBJECT = "catalogue:";
+export const CATALOGUE_SUBJECT = "catalogue:";
 
 const accessOf = (v: unknown): Access | null =>
   v === "allow" || v === "ask" || v === "block" ? v : null;
@@ -146,7 +146,7 @@ export function agentToolCatalogue(deps: CatalogueDeps) {
     const minted = await mintMcpToken(deps.db, {
       userId,
       clientKind: "automation",
-      subjectRef: `${SUBJECT}${userId}`,
+      subjectRef: `${CATALOGUE_SUBJECT}${userId}`,
       scopes: [...MCP_SCOPES],
       now: new Date(at),
       ttlMs: TOKEN_TTL_MS,

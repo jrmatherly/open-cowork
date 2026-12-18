@@ -1,12 +1,22 @@
 import { accepts } from "@open-cowork/contract";
 import type { Config } from "@open-cowork/core";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { z } from "zod";
 import { startListeners } from "../main.js";
+import type { MemberTool } from "../member-tools/mcp.js";
 import { RemoteSessions } from "../remote-sessions/service.js";
 import { agentObjectId, type SkillCatalog } from "../skills/catalog.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
+import { seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { internalApp } from "./internal-app.js";
+import { mintMcpToken } from "./tokens.js";
+
+const memberTools = vi.hoisted((): MemberTool[] => []);
+vi.mock("../member-tools/mcp.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../member-tools/mcp.js")>()),
+  MEMBER_TOOLS: memberTools,
+}));
 
 const INTERNAL = "open-cowork-internal.open-cowork.svc.cluster.local:8081";
 
@@ -132,6 +142,88 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     expect(
       await request(app, "POST", "/mcp/remote-session", { body: tools }),
     ).toHaveProperty("status", 404);
+  });
+
+  test("member_tools_route_is_mounted_with_the_exchange_secret", async () => {
+    const logs: string[] = [];
+    const cfg = withMcp(config);
+    const mounted = internalApp(
+      makeTestDeps(
+        {
+          db,
+          config: {
+            ...cfg,
+            mcp: cfg.mcp && { ...cfg.mcp, exchangeClientSecret: "x" },
+          },
+        },
+        { log: (l) => logs.push(l) },
+      ),
+    );
+    const list = await request(mounted, "POST", "/mcp/member-tools", {
+      host: INTERNAL,
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { tools: [] },
+    });
+    for (const method of ["GET", "DELETE"])
+      expect(
+        (
+          await request(mounted, method, "/mcp/member-tools", {
+            host: INTERNAL,
+          })
+        ).status,
+      ).toBe(405);
+
+    await db.kysely.deleteFrom("app.users").execute();
+    await seedUser(db, U1);
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "desktop",
+      subjectRef: "s",
+      scopes: ["mcp:read"],
+    });
+    memberTools.push({
+      name: "boom",
+      description: "Throws.",
+      input: z.object({}),
+      readOnly: true,
+      clients: ["desktop"],
+      run: async () => {
+        throw new Error("secret internals");
+      },
+    });
+    try {
+      const res = await request(mounted, "POST", "/mcp/member-tools", {
+        host: INTERNAL,
+        bearer: token,
+        body: {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "boom", arguments: {} },
+        },
+      });
+      expect(res.status).toBe(500);
+      expect(await res.text()).not.toMatch(/secret internals/);
+      expect(logs.join("\n")).toMatch(
+        /error: internal POST \/mcp\/member-tools Error/,
+      );
+    } finally {
+      memberTools.length = 0;
+    }
+  });
+
+  test("member_tools_route_is_absent_without_it", async () => {
+    const res = await request(internal(), "POST", "/mcp/member-tools", {
+      host: INTERNAL,
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
   });
 
   test("helper_not_on_public_app", async () => {

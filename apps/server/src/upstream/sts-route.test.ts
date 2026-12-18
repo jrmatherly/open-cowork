@@ -10,6 +10,7 @@ import {
   mintMcpToken,
   revokeMcpToken,
 } from "../mcp/tokens.js";
+import { MEMBER_TOOLS_AUDIENCE } from "../member-tools/mcp.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
 import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
@@ -490,6 +491,15 @@ forEachServerEngine("internal STS", ({ db, config }) => {
         expect(body.access_token).toBe(t);
         expect(body.expires_in).toBeLessThanOrEqual(300);
       }
+    }
+  });
+
+  test("sts_echoes_desktop_and_automation_tokens_for_member_tools", async () => {
+    expect(MEMBER_TOOLS_AUDIENCE).toBe("urn:open-cowork:member-tools");
+    for (const t of [await token(U1), await token(U1, "automation")]) {
+      const res = await exchange(asUser(t, MEMBER_TOOLS_AUDIENCE));
+      expect(res.status).toBe(200);
+      expect(await json(res)).toMatchObject({ access_token: t });
     }
   });
 

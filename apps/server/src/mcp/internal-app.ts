@@ -2,6 +2,7 @@ import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { coworkFilesRpc } from "../direct/files-backend.js";
 import { loggedPath, toErrorBody } from "../http/errors.js";
+import { MEMBER_TOOLS, memberToolsRpc } from "../member-tools/mcp.js";
 import {
   remoteSessionCaller,
   remoteSessionRpc,
@@ -15,6 +16,8 @@ const answer = (c: Context<AppEnv>, reply: Reply) =>
   reply.body === null
     ? c.body(null, reply.status)
     : c.json(reply.body, reply.status);
+const bearerOf = (c: Context<AppEnv>) =>
+  /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 const notAllowed = (c: Context<AppEnv>) =>
   c.json({ error: "method_not_allowed" }, 405);
 
@@ -32,7 +35,7 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   // The STS exists only with Part C's secret; the helper runs without it.
   if (deps.config.mcp?.exchangeClientSecret !== undefined) {
     app.route("/", stsRoute(deps));
-    // Both agent backends get the token this exchange echoes.
+    // The agent backends get the token this exchange echoes.
     app.post("/mcp/cowork-files", async (c) => {
       const auth = c.req.header("authorization");
       const body = await bodyOf(c);
@@ -42,13 +45,17 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
       );
     });
     app.on(["GET", "DELETE"], "/mcp/cowork-files", notAllowed);
+    app.post("/mcp/member-tools", async (c) => {
+      const bearer = bearerOf(c);
+      const body = await bodyOf(c);
+      return answer(c, await memberToolsRpc(deps, bearer, body, MEMBER_TOOLS));
+    });
+    app.on(["GET", "DELETE"], "/mcp/member-tools", notAllowed);
   }
   // C3's agent tools; vMCP sends the token its exchange echoed (S1).
   if (deps.remoteSessions !== undefined) {
     app.post("/mcp/remote-session", async (c) => {
-      const bearer = /^Bearer (\S+)$/i.exec(
-        c.req.header("authorization") ?? "",
-      )?.[1];
+      const bearer = bearerOf(c);
       const caller = async () =>
         bearer === undefined ? null : remoteSessionCaller(deps, bearer);
       return answer(c, await remoteSessionRpc(deps, caller, await bodyOf(c)));
