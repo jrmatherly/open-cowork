@@ -63,6 +63,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "mcp_tokens",
       "memberships",
       "model_prices",
+      "notifications",
       "org_config_versions",
       "orgs",
       "personal_agents",
@@ -667,5 +668,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0019_agent_spend");
+  expect(latestMigration).toBe("0023_notifications");
 });

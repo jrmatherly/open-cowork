@@ -481,6 +481,20 @@ export type AuditLogTable = {
   hash: ColumnType<Buffer, Buffer, never>;
 };
 
+/** One notification for a member. `desktop_claimed_at` is set once a desktop client claims it. */
+export type NotificationsTable = {
+  id: Generated<string>;
+  user_id: string;
+  title: string;
+  message: string;
+  dedupe: string;
+  source: "tool" | "api";
+  client_kind: "desktop" | "cli" | "workspace" | "automation" | null;
+  subject_ref: string | null;
+  desktop_claimed_at: NullableTimestamp;
+  created_at: Timestamp;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type Database = {
   "app.users": UsersTable;
@@ -509,6 +523,7 @@ export type Database = {
   "app.agent_turns": AgentTurnsTable;
   "app.agent_requests": AgentRequestsTable;
   "app.remote_sessions": RemoteSessionsTable;
+  "app.notifications": NotificationsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
   "app.audit_log": AuditLogTable;
 };
