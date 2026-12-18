@@ -674,6 +674,8 @@ forEachServerEngine(
         "permissions",
         "policies",
       ]);
+      // M10: the desktop keeps OpenCode's cross-session tools.
+      expect(JSON.stringify(body)).not.toContain("cross-session");
     });
 
     test("desktop_config_sends_no_managed_rules_without_the_capability_header", async () => {

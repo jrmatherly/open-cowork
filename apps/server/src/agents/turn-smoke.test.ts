@@ -1,4 +1,4 @@
-// Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.5.1 binary.
+// Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.6.4 binary.
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -139,7 +139,10 @@ async function runTurn(message: string) {
   const oc = JSON.parse(data("OPENCODE_CONFIG_CONTENT"));
   delete oc.mcp;
   delete oc.websearch;
-  oc.plugins = [{ package: join(dir, "agent") }];
+  oc.plugins = [
+    { package: join(dir, "agent") },
+    ...oc.plugins.filter((p: unknown) => typeof p === "string"),
+  ];
   const c = renderTurnJob(i, config).spec?.template.spec?.containers[0];
   const args = (c?.args ?? []).map((a) =>
     a
@@ -195,6 +198,8 @@ test.skipIf(!BIN)(
     const { lines: first, stdout } = await runTurn("please make a routine");
     expect(seen).toHaveLength(2);
     expect(seen[0]?.system.startsWith('You are "')).toBe(true);
+    // M10: Code Mode lists cross-session functions here when the plugin is loaded (measured on 2.6.4).
+    expect(seen[0]?.system).not.toContain("opencode.session.create");
     for (const t of AGENT_TOOLS) expect(seen[0]?.tools).toContain(t);
     const call = first.find((l) => l.type === "tool_use");
     expect(call?.part?.tool).toBe("agent_propose_routine");
