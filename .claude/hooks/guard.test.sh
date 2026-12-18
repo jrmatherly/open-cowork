@@ -95,6 +95,12 @@ check 2 '{"tool_name":"Bash","tool_input":{"command":"echo y | tee ~/dev/AI-OS-M
 check 2 '{"tool_name":"Bash","tool_input":{"command":"cd ~/dev/ai-os-mutliuser && pnpm install"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"echo hi > ~/dev/AI-OS-MUTLIUSER/x"}}'
 check 0 '{"tool_name":"Bash","tool_input":{"command":"cat ~/dev/ai-os-mutliuser/LICENSE"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"grep -rn x ~/dev/AI-OS-MutliUser/apps 2>&1"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"ls ~/dev/AI-OS-MutliUser 2>/dev/null"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"ls ~/dev/AI-OS-MutliUser 2>&1 > ~/dev/AI-OS-MutliUser/x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"cd ~/dev/ai-os-mutliuser && echo x >&1x"}}'
+check 2 '{"tool_name":"Bash","tool_input":{"command":"cd ~/dev/ai-os-mutliuser && echo x 2>/dev/nullx"}}'
+check 0 '{"tool_name":"Bash","tool_input":{"command":"grep -rn x ~/dev/ai-os-mutliuser 2>/dev/null; echo done"}}'
 # Writes stay in this repo
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"/Users/x/dev/home-cluster/template/x.j2"}}'
 check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$P"'/apps/server/src/x.ts"}}'
@@ -102,6 +108,10 @@ check 0 '{"tool_name":"Write","tool_input":{"file_path":"apps/server/src/x.ts"}}
 check 0 '{"tool_name":"Write","scratchpad_dir":"/tmp/scratch","tool_input":{"file_path":"/tmp/scratch/a.md"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$P"'/../evil.ts"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"../evil.ts"}}'
+check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/projects/-Users-x-dev-open-cowork/memory/note.md"}}'
+check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/plans/plan.md"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/settings.json"}}'
+check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/projects/x/memory/../../../evil.md"}}'
 
 [[ $fail -eq 0 ]] && echo "guard.test.sh: all cases pass"
 exit $fail

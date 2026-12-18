@@ -2,11 +2,10 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "deny": [
-      "Read(./.env)",
-      "Read(./.env.*)",
+      "Read(.env)",
+      "Read(.env.*)",
       "Read(**/*.pem)",
       "Read(**/*.key)",
-      "Read(./deploy/secrets/**)",
       "Read(~/.config/op/**)",
       "Edit(~/dev/AI-OS-MutliUser/**)",
       "Bash(op read *)",
@@ -24,11 +23,14 @@
       "mcp__serena__create_text_file",
       "mcp__serena__delete_lines",
       "mcp__serena__replace_lines",
-      "mcp__serena__insert_at_line"
+      "mcp__serena__insert_at_line",
+      "mcp__serena__replace_in_files",
+      "mcp__serena__safe_delete_symbol"
     ],
     "ask": [
       "Bash(git push *)",
       "Bash(git * push *)",
+      "Bash(git * push)",
       "Bash(gh repo *)",
       "Bash(gh pr create *)",
       "Bash(gh pr merge *)",
@@ -64,18 +66,16 @@
       "Bash(docker * type=registry*)",
       "Bash(kubectl * apply *)",
       "Bash(kubectl * delete *)",
-      "Bash(flux * reconcile *)"
+      "Bash(flux * reconcile *)",
+      "Bash(kubectl apply *)",
+      "Bash(kubectl delete *)",
+      "Bash(flux reconcile *)"
     ],
     "blockWritesOutsideWorkingDirectories": true,
     "allow": [
       "Bash(pnpm lint)",
       "Bash(pnpm test)",
-      "Bash(pnpm typecheck)",
-      "mcp__ccd_pr__get_status",
-      "mcp__ccd_session_mgmt__list_events",
-      "mcp__ccd_session_mgmt__list_sessions",
-      "mcp__hindsight__hindsight_search_pages",
-      "mcp__terminal__read_terminal"
+      "Bash(pnpm typecheck)"
     ]
   },
   "hooks": {

@@ -28,7 +28,9 @@ case "$tool" in
         && block "AI-OS-MultiUser is read-only. Copy the file into this repo with a header and a NOTICE row (skill copy-from-aios)"
       [[ "$path" != /* ]] && path="$project/$path"
       [[ "$path" == *"/../"* ]] && block "path traversal in $path"
-      [[ "$path" == "$project"/* || ( -n "$scratch" && "$path" == "$scratch"/* ) ]] \
+      # Claude's own auto-memory and plan files live outside the repo; the built-in write block already allows them.
+      [[ "$path" == "$project"/* || ( -n "$scratch" && "$path" == "$scratch"/* ) \
+        || "$path" == "$HOME"/.claude/projects/*/memory/*.md || "$path" == "$HOME"/.claude/plans/*.md ]] \
         || block "this session writes only inside $project. Do home-cluster work in a session opened in ~/dev/home-cluster"
     fi
     ;;
@@ -51,6 +53,8 @@ case "$tool" in
       && block "git add -f bypasses .gitignore; docs/superpowers/ and research/ must stay local. Add the files without -f"
     # Case-insensitive disk: match the folder and the commands in any case.
     lc=$(tr '[:upper:]' '[:lower:]' <<<"$cmd")
+    # A whole `N>&M` or `N>/dev/null` word writes nothing there, so it isn't a write; `>&1x` (a file) still counts.
+    lc=$(sed -E 's/(^|[[:space:]])[0-9]*>(&[0-9]+|[[:space:]]*\/dev\/null)([[:space:]]|[;&|)]|$)/\1\3/g' <<<"$lc")
     aios='ai-os-mu(lti|tli)user'
     re_aios_after="$aios.*(>|tee|sed[[:space:]]+-i|rm[[:space:]]|pnpm|npm|npx|git[[:space:]]+(commit|checkout|reset|push|stash|clean))"
     re_aios_redirect="(>|tee[[:space:]])[^;&|]*$aios"
