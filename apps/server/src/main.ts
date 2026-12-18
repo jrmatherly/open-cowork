@@ -17,6 +17,7 @@ import {
   stopTurnsOnAccessEnd,
   TurnRunner,
 } from "./agents/turns.js";
+import { retireMemberArtifacts } from "./artifacts/service.js";
 import { createAuth } from "./auth/auth.js";
 import { kubeAutomationCluster } from "./automations/k8s.js";
 import {
@@ -156,6 +157,10 @@ export function buildDeps(
   if (config.mcp !== undefined) {
     deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
   }
+  // new code: Wave 2 saved artifacts.
+  deps.accessRevoked.push(function endArtifactsOnAccessEnd(userId) {
+    return retireMemberArtifacts(deps, userId);
+  });
   // new code: P5's model keys; both clients share one backoff, since CPA bans an address on repeated auth failures.
   if (config.cpa !== undefined) {
     const backoff = new AuthBackoff({ now, log });

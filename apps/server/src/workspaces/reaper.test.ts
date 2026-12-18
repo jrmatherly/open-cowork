@@ -1070,6 +1070,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(built.startReaper).toBeDefined();
     // P5's key revoke runs first: on access end its key-changed suspends, then this removes.
     expect(built.accessRevoked.map((f) => f.name)).toEqual([
+      "endArtifactsOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
       "revokeWorkspaceOnAccessEnd",
     ]);
@@ -1080,6 +1081,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(outside.workspaces).toBeUndefined();
     expect(outside.startReaper).toBeUndefined();
     expect(outside.accessRevoked.map((f) => f.name)).toEqual([
+      "endArtifactsOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
     ]);
     expect(log).toContain("workspaces: no in-cluster Kubernetes config");
@@ -1115,6 +1117,7 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     // After P7's own handler, which removes the pod first (S11).
     expect(on.accessRevoked.map((f) => f.name)).toEqual([
       "revokeUpstreamOnAccessEnd",
+      "endArtifactsOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
       "revokeWorkspaceOnAccessEnd",
       "endRemoteSessionsOnAccessEnd",

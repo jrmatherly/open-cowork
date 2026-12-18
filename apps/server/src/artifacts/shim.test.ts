@@ -1,0 +1,123 @@
+import { runInNewContext } from "node:vm";
+import { accepts } from "@open-cowork/contract";
+import { expect, test, vi } from "vitest";
+import { servedHtml } from "./shim.js";
+
+const FRAGMENT = "<h1>Sales</h1><p>Up 4%</p>";
+const WITH_HEAD =
+  '<!doctype html><html lang="en"><head data-x="1"><title>S</title></head><body>B</body></html>';
+const NO_HEAD = "<html><body><p>B</p></body></html>";
+
+const firstScript = (page: string) =>
+  /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? "";
+
+/** Runs the served page's shim with `window` as the global, as the frame would. */
+function runShim(page: string) {
+  const parent = { postMessage: vi.fn() };
+  let handler: ((e: unknown) => void) | undefined;
+  const observe = vi.fn();
+  const window: Record<string, unknown> = {
+    parent,
+    addEventListener: (type: string, fn: (e: unknown) => void) => {
+      if (type === "message") handler = fn;
+    },
+    document: { documentElement: { scrollWidth: 800, scrollHeight: 2000 } },
+    ResizeObserver: class {
+      observe = observe;
+    },
+  };
+  window.window = window;
+  runInNewContext(firstScript(page), window);
+  const posted = () => parent.postMessage.mock.calls.map((c) => c[0]);
+  return {
+    window,
+    parent,
+    posted,
+    observe,
+    send: (e: unknown) => handler?.(e),
+  };
+}
+
+test("a_fragment_becomes_a_whole_document_with_the_shim_in_head", () => {
+  const page = servedHtml(FRAGMENT, null);
+  expect(page.startsWith("<!doctype html><html><head><script>")).toBe(true);
+  expect(page.endsWith(`</script></head><body>${FRAGMENT}</body></html>`)).toBe(
+    true,
+  );
+});
+
+test("the_shim_goes_right_after_an_existing_head_tag", () => {
+  const page = servedHtml(WITH_HEAD, null);
+  expect(
+    page.startsWith('<!doctype html><html lang="en"><head data-x="1"><script>'),
+  ).toBe(true);
+  expect(
+    page.endsWith("</script><title>S</title></head><body>B</body></html>"),
+  ).toBe(true);
+});
+
+test("html_without_head_gets_one", () => {
+  const page = servedHtml(NO_HEAD, null);
+  expect(page.startsWith("<html><head><script>")).toBe(true);
+  expect(page.endsWith("</script></head><body><p>B</p></body></html>")).toBe(
+    true,
+  );
+});
+
+test("every_served_page_passes_the_client_check", () => {
+  for (const html of [FRAGMENT, WITH_HEAD, NO_HEAD]) {
+    expect(accepts.artifactHtml(servedHtml(html, null))).toBe(true);
+  }
+});
+
+test("data_cannot_close_the_script", () => {
+  const data = { t: "</script><script>alert(1)</script>\u2028" };
+  const page = servedHtml(FRAGMENT, JSON.stringify(data));
+  expect(page).not.toContain("</script><script>alert");
+  expect(page).not.toContain("\u2028");
+  expect(runShim(page).window.openworkData).toEqual(data);
+});
+
+test("data_with_replacement_patterns_comes_back_unchanged", () => {
+  const text = "$&|$'|$`|$$|$1";
+  const data = { p: text };
+  const html = `<html><head></head><body>${text}</body></html>`;
+  const page = servedHtml(html, JSON.stringify(data));
+  expect(runShim(page).window.openworkData).toEqual(data);
+  expect(page.endsWith(`</script></head><body>${text}</body></html>`)).toBe(
+    true,
+  );
+  expect(accepts.artifactHtml(page)).toBe(true);
+});
+
+test("the_shim_completes_the_handshake", () => {
+  const shim = runShim(servedHtml(FRAGMENT, null));
+  expect(shim.window.openworkData).toBeNull();
+  expect(shim.posted()).toEqual([
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/initialize",
+      params: {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "open-cowork-artifact", version: "1" },
+        appCapabilities: {},
+      },
+    },
+  ]);
+  shim.send({ source: {}, data: { jsonrpc: "2.0", id: 1, result: {} } });
+  expect(shim.posted()).toHaveLength(1);
+  shim.send({
+    source: shim.parent,
+    data: { jsonrpc: "2.0", id: 1, result: {} },
+  });
+  expect(shim.posted().slice(1)).toEqual([
+    { jsonrpc: "2.0", method: "ui/notifications/initialized" },
+    {
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { width: 800, height: 2000 },
+    },
+  ]);
+  expect(shim.observe).toHaveBeenCalled();
+});

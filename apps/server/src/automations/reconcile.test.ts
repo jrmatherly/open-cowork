@@ -705,6 +705,7 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     // After P5's key revoke, so the owner already has no key when P8 suspends.
     expect(built.accessRevoked.map((f) => f.name)).toEqual([
       "revokeUpstreamOnAccessEnd",
+      "endArtifactsOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
       "suspendAutomationsOnAccessEnd",
       "stopAgentTurnsOnAccessEnd",

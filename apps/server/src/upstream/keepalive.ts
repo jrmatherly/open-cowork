@@ -1,4 +1,5 @@
 import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
+import { purgeRetiredArtifacts } from "../artifacts/service.js";
 import type { ServerDeps } from "../deps.js";
 import { purgeDeadMcpTokens } from "../mcp/tokens.js";
 import { isProviderId } from "./providers.js";
@@ -21,6 +22,8 @@ export type KeepAliveResult = {
   tokensPurged: number;
   /** Connect tickets and states a day past expiry; they hold sealed PKCE verifiers. */
   statesPurged: number;
+  /** Artifacts retired more than 30 days ago (A12). */
+  artifactsPurged: number;
 };
 
 /** Under the connection lock, as a system disconnect; a row of an unknown provider is just deleted. */
@@ -40,7 +43,7 @@ async function purge(
 }
 
 /**
- * The nightly pass: purge week-old dead MCP tokens; refresh connections whose
+ * The nightly pass: purge week-old dead MCP tokens and month-old retired artifacts; refresh connections whose
  * sliding refresh window ends within 7 days (a fixed-cap provider cannot be
  * extended, so it is skipped); purge the connections of users who are no longer
  * active members (a backstop for `revokeUpstreamOnAccessEnd`).
@@ -51,6 +54,7 @@ export async function runKeepAlive(
 ): Promise<KeepAliveResult> {
   const store: StoreDeps = { ...storeDepsOf(deps), now: () => now };
   const tokensPurged = await purgeDeadMcpTokens(deps.db, now);
+  const artifactsPurged = await purgeRetiredArtifacts(deps.db, now);
   const statesPurged = Number(
     (
       await deps.db.kysely
@@ -116,7 +120,14 @@ export async function runKeepAlive(
       );
     }
   }
-  return { refreshed, dead, purged: gone.length, tokensPurged, statesPurged };
+  return {
+    refreshed,
+    dead,
+    purged: gone.length,
+    tokensPurged,
+    statesPurged,
+    artifactsPurged,
+  };
 }
 
 /** One keep-alive under the session lock on a held connection; null when another replica holds it. */
@@ -155,7 +166,7 @@ export function startKeepAlive(
         const r = await keepAliveOnce(deps, new Date(deps.now()));
         if (r !== null) {
           deps.log(
-            `upstream keep-alive: ${r.refreshed} refreshed, ${r.dead} dead, ${r.purged} purged, ${r.tokensPurged} tokens purged`,
+            `upstream keep-alive: ${r.refreshed} refreshed, ${r.dead} dead, ${r.purged} purged, ${r.tokensPurged} tokens purged, ${r.artifactsPurged} artifacts purged`,
           );
         }
       } catch (e) {
