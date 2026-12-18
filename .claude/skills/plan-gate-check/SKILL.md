@@ -1,6 +1,6 @@
 ---
 name: plan-gate-check
-description: Use before starting any plan task marked "⚠ RE-REVIEW (Gn)" in docs/superpowers/plans, and whenever the user asks to re-review, re-validate or unblock a gated task. It checks the gate's assumption against the real code, the real upstream version or the real cluster, then updates the plan so the task matches reality before anyone implements it.
+description: Use before starting any plan task marked "⚠ RE-REVIEW (Gn)" in docs/superpowers/plans (including plans/completed), and whenever the user asks to re-review, re-validate or unblock a gated task. It checks the gate's assumption against the real code, the real upstream version or the real cluster, then updates the plan so the task matches reality before anyone implements it.
 argument-hint: "<plan file or id> <task number>"
 ---
 
@@ -10,7 +10,7 @@ A gate marks a task written before its inputs existed. Settle the gate first, th
 
 ## Steps
 
-1. **Find the gate.** Open the task in `docs/superpowers/plans/`. Collect every `⚠ RE-REVIEW (Gn)` marker on it and the reason line beside each.
+1. **Find the gate.** Open the task in `docs/superpowers/plans/`, or `plans/completed/` for a plan whose code has merged. Collect every `⚠ RE-REVIEW (Gn)` marker on it and the reason line beside each.
 2. **Read the gate's definition** in `docs/superpowers/plans/2026-12-07-00-roadmap.md` (Re-review gates table), and the task's Interfaces block.
 3. **Check each assumption against the real artefact**, never against another plan's prose:
 

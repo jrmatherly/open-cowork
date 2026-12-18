@@ -41,6 +41,8 @@ These files are only on the owner's machine and don't exist in a fresh clone:
 - `docs/superpowers/HANDOFF.md`: read it first.
 - `docs/superpowers/specs/2026-12-07-open-cowork-platform-design.md`: the authoritative design, with decisions D1–D59.
 - `docs/superpowers/plans/2026-12-07-00-roadmap.md`: landing order P0–P8, re-review gates G1–G10, and the Consistency ledger (who produces and who consumes each interface).
+- `docs/superpowers/plans/completed/`: plans whose code has merged. A plan moves there when its code tasks are done.
+- `docs/superpowers/plans/followups-and-validation.md`: release steps, live checks and waits left after a plan merges.
 - `research/`: the evidence behind the spec. The spec wins over research.
 
 Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `plan-gate-check` skill describes how.

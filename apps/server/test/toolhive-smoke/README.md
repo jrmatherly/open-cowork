@@ -34,7 +34,7 @@ The patched-only checks do not block a ToolHive pin on their own. The pin-blocki
 
 The app checks add one permit per probed page for the test user `u-other`. Its reads show that vMCP routes the page to the named backend, so a 403 for `u-allow` under the same policy comes from the compiled permit. `apps_ui_shadow` prints a `RECORD` line with what answered while `0-apps-decoy` served the vetted page's URI, and after it was deleted.
 
-In the workflow, the `vmcp` input picks the mode; pull requests and pushes run `patched`.
+In the workflow, pull requests and pushes run both modes; a manual run with the `vmcp` input runs only the mode it names.
 
 ## Notes
 

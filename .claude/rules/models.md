@@ -2,11 +2,13 @@
 paths:
     - "apps/server/src/models/**"
     - "apps/server/src/testing/models.ts"
+    - "apps/server/src/testing/cpa-http.ts"
+    - "scripts/cpa/**"
 ---
 
 # Models, keys and the cpa-key-billing plugin
 
-- **Source of truth.** The plugin's behaviour comes from its source at the version the deploy pins (v1.5.5 when this was written), not from its README or memory. It is public; read it with `gh api "repos/haowang02/cpa-plugin-key-billing/contents/<path>?ref=<tag>" --jq .content | base64 -d`. Cite `file:line` in plans and tests.
+- **Source of truth.** The plugin's behaviour comes from its source at the version the deploy pins (v1.5.6 live since 2026-12-16; check the deploy repo before relying on it), not from its README or memory. It is public; read it with `gh api "repos/haowang02/cpa-plugin-key-billing/contents/<path>?ref=<tag>" --jq .content | base64 -d`. Cite `file:line` in plans and tests.
 - **Plugin facts this code relies on** (re-check them when the pin moves):
   - A key the plugin has no routes for may use any credential; there is no default route.
   - A CPA key becomes `in_config` only through `POST /keys/sync`. The plugin also records any caller it bills as a key row (`in_config` false, no `deleted_at`); that row is listed and can be bound like a synced one. A key that has neither synced nor been billed is unknown to the plugin.

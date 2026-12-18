@@ -7,6 +7,9 @@ paths:
     - "NOTICE"
     - "*.json"
     - "*.toml"
+    - ".dockerignore"
+    - "pnpm-workspace.yaml"
+    - "vitest.*.ts"
 ---
 
 # Copied code (AI-OS-MultiUser and the OpenWork MIT client)
@@ -26,5 +29,5 @@ paths:
 - **Every copy gets a `NOTICE` row:** `destination | source | mode`. The repo-rules test checks both directions: every row's file exists and has its header, and every headed file has a row.
 - **Modes:**
   - **verbatim**: byte-for-byte plus the header.
-  - **adapted**: trimmed or renamed. Mark the changes that are **new code**, so nobody believes they came from the source. Examples: the audit `before update/delete` trigger, and the `parseSecrets` ≥32-char check.
+  - **adapted**: trimmed or renamed. Mark the changes that are **new code**, so nobody believes they came from the source. Examples: the audit `before update/delete` trigger, and the `parseAuthSecrets` ≥32-char check.
 - Copy with `cp` or `Read`. Never write into the source repo, and never run its scripts or installs there (the guard blocks it).
