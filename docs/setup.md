@@ -264,7 +264,7 @@ Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMI
 
 ### Organization agents
 
-An organization agent is a set of instructions shared with every member's desktop, workspace and OpenCode CLI. Members pick it in the agent list, unless it is a `subagent`. Each agent is one file, `agents/<name>.md`, at the root of the skills repository. The server loads the agents with the skills, at the same commit, and the same three limits apply.
+An organization agent is a set of instructions shared with every member's desktop, workspace and OpenCode CLI. Members pick it in the agent list, unless it is a `subagent`. Each agent is one file, `agents/<name>.md`, at the root of the skills repository. The server loads the agents with the skills, at the same commit, and the same three limits apply. The server loads the skills repository only when workspaces and MCP tools are both on, so with either off, no surface gets organization agents.
 
 ```markdown
 ---
@@ -277,10 +277,10 @@ Review the diff. List the bugs first, then the missing tests.
 - **Name:** lowercase letters, digits and single hyphens, at most 64 characters. Two names that differ only in their hyphens count as the same agent, and the server keeps the first by name.
 - **Settings used:** `description` and `mode`. Other settings, such as `model`, `temperature` and `hidden`, are ignored. An agent that a member picks runs on the member's chosen model.
 - **Mode:** members can pick a `primary` or `all` agent. Other organization agents can hand work to a `subagent` or `all` agent. The default is `all`. The desktop's Library lists a `subagent` too, although members can't pick it.
-- **Restricted agents are skipped.** The server skips a file that sets `tools`, `permission`, `permissions`, `disable` or `disabled`. The desktop can't receive those limits, so the agent would run without them.
-- **Valid YAML only.** The server skips a file when it can't read the settings at the top. Put quotes around a description that contains a colon and a space, or that starts with a bracket. YAML reads an unquoted value in braces as a mapping, so `description: {file: x}` loads with an empty description; quote a description that uses braces.
+- **Restricted agents are skipped.** The server skips a file that sets `tools`, `permission`, `permissions`, `disable` or `disabled`. No surface receives those limits, so the agent would run without them.
+- **Valid YAML only.** The server skips a file when it can't read the settings at the top. Put quotes around a description that contains a colon and a space, or that starts with a bracket. YAML reads an unquoted value in braces as a mapping, so `description: {draft}` loads with an empty description; quote a description that uses braces.
 - **Reserved names are skipped.** The server skips an agent named `build`, `plan`, `general`, `explore`, `compaction`, `title` or `summary`, or any name that starts with `openwork`. Those names belong to OpenCode's and the desktop's own agents.
-- **Expanded text is skipped.** OpenCode expands `{env:…}` and `{file:…}` in an agent's text on the member's machine or workspace, so `{file:~/.ssh/id_rsa}` would send that file to the model. The server skips an agent whose description or instructions contain `{env:` or `{file:`, a string that looks like a key or token, or a NUL character. `${HOME}` and `${{ … }}` stay as written, so they are allowed.
+- **Expanded text is skipped.** OpenCode expands `{env:…}` and `{file:…}` in an agent's text on the member's machine or workspace, so `{file:~/.ssh/id_rsa}` would send that file to the model. The server skips an agent whose description or instructions contain `{env:` or `{file:`, an Open CoWork token (`ocw_` followed by a token), a key in the `sk-` style, or a NUL character. The key rule matches any word that starts `sk-` and goes on for 20 or more letters, digits, hyphens or underscores, so an ordinary hyphenated phrase that starts `sk-` trips it too. Avoid such strings. `${HOME}` and `${{ … }}` stay as written, so they are allowed.
 - **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`. Every other `.md` file in `agents/` becomes an agent, so keep a `readme.md` elsewhere.
 
 Every signed-in member gets every organization agent on the desktop, in their workspace and in the OpenCode CLI. Cloud runs, automations and personal agents don't get them.
@@ -303,7 +303,7 @@ The org config on the admin portal's Org config page can change organization age
 
 A member's own OpenCode config is read after the organization's, so in the CLI a member can rewrite or disable an organization agent. An organization agent is a default, not a control.
 
-Workspaces and the CLI also get a size limit. The server adds agents in name order while their config stays within 128 KiB, and skips any agent that would go over; a later, smaller agent can still fit. The description of each `all` or `subagent` agent reaches the model on every turn, so a large catalogue costs context. Desktops are not limited this way.
+Workspaces and the CLI also get a size limit. The server adds agents in name order while their config stays within 128 KiB, and skips any agent that would go over; a later, smaller agent can still fit. An organization agent switched off by a published `disable` still counts toward the 128 KiB. The description of each `all` or `subagent` agent reaches the model on every turn, so a large catalogue costs context. Desktops are not limited this way.
 
 When the skills repository loads, the server logs `org agents loaded: <count> agents at <commit>`. If it skipped any files, a second line, `warn: org agents skipped:`, names the first 20 and the reason for each. The first time a workspace or CLI config is built from a loaded repository, agents over the size limit are named in `warn: org agents over 128 KiB for workspaces and the CLI: <names>`.
 
