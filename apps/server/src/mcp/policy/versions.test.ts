@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ApiException } from "@kubernetes/client-node";
+import { sql } from "@open-cowork/core";
 import { forEachPostgresPair } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf } from "../../testing/identity.js";
@@ -17,6 +18,7 @@ import {
   HELPER_BACKEND_ID,
   listPolicyVersions,
   markInterruptedApplies,
+  POLICY_APPLY_LOCK,
   sortsBeforeAppBackend,
   startPolicyApply,
   syncMcpBackends,
@@ -709,6 +711,25 @@ forEachPostgresPair("mcp policy versions on PostgreSQL", ({ a, b }) => {
     );
     expect(third.started).toBe(true);
     if (third.started) await third.done;
+  }, 30_000);
+
+  test("the_apply_lock_is_free_when_done_resolves", async () => {
+    await seed("eng");
+    const first = await startPolicyApply(
+      a,
+      fakeCluster(),
+      { kind: "publish", actorSub: "admin" },
+      fastTime(),
+    );
+    if (!first.started) throw new Error("not started");
+    expect(await first.done).toBe("applied");
+    const held = await sql<{ n: number }>`
+      select count(*)::int as n from pg_locks
+      where locktype = 'advisory' and objid = ${POLICY_APPLY_LOCK} and granted
+        and database = (select oid from pg_database where datname = current_database())`.execute(
+      b.kysely,
+    );
+    expect(held.rows[0]?.n).toBe(0);
   }, 30_000);
 
   test("a publish whose status read times out releases the apply lock", async () => {
