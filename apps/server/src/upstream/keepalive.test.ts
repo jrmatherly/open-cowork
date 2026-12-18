@@ -1,5 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { Db } from "@open-cowork/core";
-import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
+import {
+  forEachPostgresPair,
+  insert,
+  testConfig,
+} from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { endAccess } from "../identity/access.js";
 import { buildDeps } from "../main.js";
@@ -213,6 +218,22 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
       now,
     );
     expect(r.tokensPurged).toBe(1);
+  });
+
+  test("keepalive_purges_old_retired_artifacts", async () => {
+    for (const days of [31, 29]) {
+      await insert(db, "app.artifacts", {
+        id: randomUUID(),
+        owner_id: U1,
+        title: `retired ${days}`,
+        html: "<p>x</p>",
+        revision_id: randomUUID(),
+        source: "manual",
+        retired_at: new Date(now.getTime() - days * DAY),
+      });
+    }
+    const r = await runKeepAlive(deps(tokenEndpoint().fetch), now);
+    expect(r.artifactsPurged).toBe(1);
   });
 
   test("keepalive_purges_connect_states_a_day_past_expiry", async () => {
