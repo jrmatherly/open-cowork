@@ -152,6 +152,8 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
       `<head a=b'c d=">">`,
       "<html><head a=x' b='></head><body></body></html>",
       "<html><head a' b='></head><body></body></html>",
+      "<html><head\u00a0a=b></head><body></body></html>",
+      "<html\u00a0lang=en><head></head><body></body></html>",
     ]) {
       await expect(
         publish(deps, U1, "q", { html }),
@@ -174,6 +176,8 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
       "<head async>",
       "<HEAD>",
       `<head a='x' b="y">`,
+      "<head\ta=b>",
+      '<head\na="x">',
     ].entries()) {
       expect((await publish(deps, U1, `ok${i}`, { html })).replaced, html).toBe(
         false,

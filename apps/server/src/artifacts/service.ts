@@ -62,7 +62,7 @@ const trimRetired = (trx: Tx, ownerId: string) =>
   );
 
 const WELL_FORMED_TAG =
-  /<(?:html|head)(?:\s+[^\s"'>/=<`]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
+  /<(?:html|head)(?:[\t\n\f\r ]+[^\t\n\f\r "'>/=<`]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*[\t\n\f\r ]*\/?>/iy;
 
 // The desktop's patterns end at the first `>`, even inside a quoted attribute, and its CSP meta would land there.
 const tagsEndWhereTheDesktopThinks = (html: string) =>
