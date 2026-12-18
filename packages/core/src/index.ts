@@ -26,11 +26,14 @@ export { latestMigration, migrate } from "./db/migrate.js";
 export type { AutomationStatus } from "./db/schema.js";
 export { sql, type Tx, withTx } from "./db/tx.js";
 export {
+  type DesktopManagedConfig,
   type DesktopSettings,
+  desktopManagedConfig,
   desktopSettingsOf,
 } from "./org-config/desktop.js";
 export { renderRemoteConfig } from "./org-config/render.js";
 export {
+  OCW_DESKTOP_MCP_ID,
   OCW_PROVIDER_ID,
   OCW_TOOLS_MCP_ID,
   type OrgConfigCheck,

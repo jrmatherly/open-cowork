@@ -7,6 +7,8 @@ export type OrgConfigCheck =
 export const OCW_PROVIDER_ID = "ocw-llms";
 /** The MCP entry name of the org's tools server in a rendered config. */
 export const OCW_TOOLS_MCP_ID = "tools";
+/** The MCP server name the desktop gives the org's tools server (D58). */
+export const OCW_DESKTOP_MCP_ID = "openwork-cloud";
 
 const MAX_BYTES = 256 * 1024;
 const MAX_DEPTH = 64;
