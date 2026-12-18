@@ -1,4 +1,13 @@
-import { desktopSettingsOf, getValidPublished } from "@open-cowork/core";
+import {
+  MANAGED_OPENCODE_CONFIG_APPLIED_HEADER,
+  MANAGED_OPENCODE_CONFIG_CAPABILITY_HEADER,
+  MANAGED_OPENCODE_CONFIG_RESTORED_HEADER,
+} from "@open-cowork/contract";
+import {
+  desktopManagedConfig,
+  desktopSettingsOf,
+  getValidPublished,
+} from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import {
@@ -25,6 +34,10 @@ const text = (raw: unknown, name: string): string | undefined => {
 /** Steers the desktop's agent: the org's Google tools for content, the built-in transfer tools (v2 names) for whole files. */
 export const GOOGLE_TOOLS_PROMPT =
   "For Google Drive, Docs, Sheets, Calendar and Gmail, use the organization's google-drive, google-docs, google-sheets, google-calendar and google-gmail tools to find, read and edit content. To move a whole file between the workspace and Google Drive, or to attach workspace files to a Gmail draft, use the built-in transfer tools: drive_pull_file, drive_push_file, drive_file_status, openwork_drive_upload and openwork_gmail_draft. Pass connectionId google-workspace to the ones that take it, so the member can have an approval remembered. They move the bytes outside the conversation, so never put file content into tool arguments to move a file. The organization's tool policy applies to both routes.";
+
+// The desktop's hash headers are its own text: only a well-formed hash is logged, and only 8 characters of it.
+const hashHeader = (v: string | undefined): string | null =>
+  v === undefined ? null : /^[a-f0-9]{64}$/.test(v) ? v.slice(0, 8) : "invalid";
 
 // The client's batch size for /v1/resolved-plugins.
 const MAX_PLUGIN_IDS = 100;
@@ -104,7 +117,10 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ activeOrganizationId: org.id, activeOrgSlug: org.slug });
   });
 
-  // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet.
+  // The last sent/applied pair logged per desktop session (M5).
+  const loggedPairs = new Map<string, string>();
+
+  // The client's org and sandbox headers are ignored: there is one org and no sandbox policy yet. The managed-config headers are read.
   app.get("/v1/me/desktop-config", user, async (c) => {
     // The desktop pushes this to its local server and keeps it; only an explicit false turns Connect off again.
     const connectEnabled = true;
@@ -135,6 +151,37 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
             // The alpha channel ignores /v1/app-version; only this list caps it.
             allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
           };
+    const capable =
+      c.req.header(MANAGED_OPENCODE_CONFIG_CAPABILITY_HEADER) === "1" &&
+      p.via === "desktop";
+    const managed =
+      capable && row?.config
+        ? desktopManagedConfig(row.config, row.version)
+        : undefined;
+    if (capable) {
+      const sent = managed?.hash.slice(0, 8) ?? null;
+      const applied = hashHeader(
+        c.req.header(MANAGED_OPENCODE_CONFIG_APPLIED_HEADER),
+      );
+      const pair = `sent ${sent ?? "none"} applied ${applied ?? "none"}`;
+      if (
+        (sent !== null || applied !== null) &&
+        loggedPairs.get(p.sessionId) !== pair
+      ) {
+        // shortcut: a cleared map repeats one line per desktop session; move to a per-session column if open sessions pass 1,000.
+        if (loggedPairs.size >= 1000) loggedPairs.clear();
+        loggedPairs.set(p.sessionId, pair);
+        deps.log(`desktop-config: user ${p.userId} managed config ${pair}`);
+      }
+      const restored = hashHeader(
+        c.req.header(MANAGED_OPENCODE_CONFIG_RESTORED_HEADER),
+      );
+      // The desktop resends this until one read succeeds, so it is not deduplicated.
+      if (restored !== null)
+        deps.log(
+          `desktop-config: user ${p.userId} restored its managed config ${restored}`,
+        );
+    }
     const brand = config.desktop;
     const extras = {
       // S11: a workspace serves no automation routes. The desktop runner stays off.
@@ -144,6 +191,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       onboardingPrompts,
       onboardingPromptDescriptions,
       ...desktopOnly,
+      ...(managed && { managedOpencodeConfig: managed }),
       ...(brand?.brandAccent && { brandAccentColor: brand.brandAccent }),
       ...(brand?.brandLogoFile &&
         (await logoServed(brand.brandLogoFile)) && {

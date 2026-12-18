@@ -1,8 +1,22 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accepts, isSessionEnding } from "@open-cowork/contract";
-import { BRAND_ACCENTS, publish, saveDraft, withTx } from "@open-cowork/core";
+import {
+  MANAGED_OPENCODE_CONFIG_APPLIED_HEADER as APPLIED,
+  accepts,
+  MANAGED_OPENCODE_CONFIG_CAPABILITY_HEADER as CAPABLE,
+  isSessionEnding,
+  OPENWORK_CLOUD_MCP_NAME,
+  MANAGED_OPENCODE_CONFIG_RESTORED_HEADER as RESTORED,
+} from "@open-cowork/contract";
+import {
+  BRAND_ACCENTS,
+  desktopManagedConfig,
+  OCW_DESKTOP_MCP_ID,
+  publish,
+  saveDraft,
+  withTx,
+} from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import {
   afterEach,
@@ -339,11 +353,6 @@ forEachServerEngine(
 
     // Once a desktop has seen sends enabled, a body it cannot parse refuses every send with 503 (managed-desktop-policy.ts:851-856).
     test("desktop_config_passes_the_client_schema", async () => {
-      const publishConfig = (cfg: object) =>
-        withTx(db, async (t) => {
-          const { version } = await saveDraft(t, deps.config.org.id, cfg, U1);
-          await publish(t, deps.config.org.id, version, U1);
-        });
       const ws = await createDesktopSession(deps, {
         userId: U1,
         orgId: deps.config.org.id,
@@ -411,14 +420,26 @@ forEachServerEngine(
       expect(accepts.desktopConfigFields({ opencodeV2Only: true })).toBe(true);
     });
 
-    const desktopConfig = (bearer: string, wsOwner?: string) =>
+    const desktopConfig = (
+      bearer: string,
+      wsOwner?: string,
+      headers?: Record<string, string>,
+    ) =>
       json(
         request(app, "GET", "/v1/me/desktop-config", {
           host: PUBLIC,
           bearer,
+          headers,
           ...(wsOwner && { env: { wsOwner } }),
         }),
       );
+    /** Publishes `cfg` as U1 and returns its version. */
+    const publishConfig = (cfg: object) =>
+      withTx(db, async (t) => {
+        const { version } = await saveDraft(t, deps.config.org.id, cfg, U1);
+        await publish(t, deps.config.org.id, version, U1);
+        return version;
+      });
     beforeAll(() =>
       seedUser(db, U2, { groups: ["cowork_users", "cowork_admins"] }),
     );
@@ -547,13 +568,222 @@ forEachServerEngine(
         [{ action: "openwork-cloud_x", effect: "ask" }],
         ["openwork-cloud_x"],
         { "openwork-cloud_x": "ask" },
+        undefined,
       ])
         expect(
           accepts.desktopConfigFields({
-            managedOpencodeConfig: managed({ config: { permissions } }),
+            managedOpencodeConfig: managed({
+              config: permissions === undefined ? {} : { permissions },
+            }),
           }),
           JSON.stringify(permissions),
         ).toBe(false);
+    });
+
+    const CAP = { [CAPABLE]: "1" };
+    /** A fresh desktop session for U1. */
+    const desktopToken = async () =>
+      (
+        await createDesktopSession(deps, {
+          userId: U1,
+          orgId: deps.config.org.id,
+          via: "handoff",
+        })
+      ).token;
+    /** The managed-config lines logged while `fn` runs. */
+    const managedLines = async (fn: () => Promise<unknown>) => {
+      const lines: string[] = [];
+      const log = deps.log;
+      deps.log = (l) => lines.push(l);
+      try {
+        await fn();
+      } finally {
+        deps.log = log;
+      }
+      return lines.filter((l) => l.startsWith("desktop-config: "));
+    };
+    const sentLine = (sent: string, applied: string) =>
+      `desktop-config: user ${U1} managed config sent ${sent} applied ${applied}`;
+
+    test("desktop_config_sends_managed_rules_to_a_capable_desktop", async () => {
+      const cfg = { permission: { tools_github_create_issue: "ask" } };
+      const version = await publishConfig(cfg);
+      const body = await desktopConfig(token, undefined, CAP);
+      expect(body.managedOpencodeConfig).toEqual(
+        desktopManagedConfig(cfg, version),
+      );
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+      expect(accepts.desktopConfigStrict(body)).toBe(true);
+      expect(Object.keys(body.managedOpencodeConfig.config)).toEqual([
+        "permissions",
+      ]);
+      expect(body).not.toHaveProperty("agentPermissions");
+    });
+
+    test("desktop_config_sends_no_managed_rules_without_the_capability_header", async () => {
+      await publishConfig({ permission: { tools_github_create_issue: "ask" } });
+      const today = await desktopConfig(token);
+      expect(today).not.toHaveProperty("managedOpencodeConfig");
+      expect(await desktopConfig(token, undefined, { [CAPABLE]: "0" })).toEqual(
+        today,
+      );
+    });
+
+    test("workspace_sessions_get_no_managed_rules", async () => {
+      await publishConfig({ permission: { tools_github_create_issue: "ask" } });
+      const ws = await createDesktopSession(deps, {
+        userId: U1,
+        orgId: deps.config.org.id,
+        via: "workspace",
+      });
+      const body = await desktopConfig(ws.token, U1, CAP);
+      expect(body.connectEnabled).toBe(true);
+      expect(body).not.toHaveProperty("managedOpencodeConfig");
+    });
+
+    test("browser_sessions_get_no_managed_rules", async () => {
+      await publishConfig({ permission: { tools_github_create_issue: "ask" } });
+      let body: unknown;
+      const lines = await managedLines(async () => {
+        body = await json(
+          request(app, "GET", "/v1/me/desktop-config", {
+            host: PUBLIC,
+            cookie,
+            headers: { ...CAP, [APPLIED]: "a".repeat(64) },
+          }),
+        );
+      });
+      expect(body).toEqual({ ...BASE, ...DESKTOP_ONLY });
+      expect(lines).toEqual([]);
+    });
+
+    test("desktop_config_sends_no_managed_rules_with_no_org_tool_entries", async () => {
+      for (const cfg of [{}, { permission: { bash: "ask" } }]) {
+        await publishConfig(cfg);
+        expect(
+          await desktopConfig(token, undefined, CAP),
+          JSON.stringify(cfg),
+        ).not.toHaveProperty("managedOpencodeConfig");
+      }
+      // An org with no published version.
+      const org = deps.config.org;
+      deps.config.org = { ...org, id: "org_never_published" };
+      try {
+        expect(await desktopConfig(token, undefined, CAP)).not.toHaveProperty(
+          "managedOpencodeConfig",
+        );
+      } finally {
+        deps.config.org = org;
+      }
+    });
+
+    test("an_invalid_published_config_sends_no_managed_rules", async () => {
+      // saveDraft doesn't validate, so this stores a row the validator would refuse.
+      await publishConfig({
+        permission: { tools_github_create_issue: "ask" },
+        ocw_desktop: { onboardingPrompts: ["only one"] },
+      });
+      expect(await desktopConfig(token, undefined, CAP)).not.toHaveProperty(
+        "managedOpencodeConfig",
+      );
+    });
+
+    test("managed_rules_keep_the_database_order_and_hash_across_key_orders", async () => {
+      await publishConfig({
+        permission: { tools_x_delete: "deny", "tools_x_*": "ask" },
+      });
+      const a = (await desktopConfig(token, undefined, CAP))
+        .managedOpencodeConfig;
+      await publishConfig({
+        permission: { "tools_x_*": "ask", tools_x_delete: "deny" },
+      });
+      const b = (await desktopConfig(token, undefined, CAP))
+        .managedOpencodeConfig;
+      expect(a.hash).toBe(b.hash);
+      expect(a.config.permissions).toEqual([
+        { action: "openwork-cloud_x_*", effect: "ask", resource: "*" },
+        { action: "openwork-cloud_x_delete", effect: "deny", resource: "*" },
+      ]);
+      expect(b.config.permissions).toEqual(a.config.permissions);
+    });
+
+    test("the_desktop_server_name_is_the_clients", () => {
+      expect(OCW_DESKTOP_MCP_ID).toBe(OPENWORK_CLOUD_MCP_NAME);
+    });
+
+    test("desktop_config_logs_the_applied_hash_once_per_change", async () => {
+      await publishConfig({ permission: { tools_log_once: "ask" } });
+      let hash = "";
+      const lines = await managedLines(async () => {
+        hash = (await desktopConfig(token, undefined, CAP))
+          .managedOpencodeConfig.hash;
+        await desktopConfig(token, undefined, CAP);
+      });
+      const h8 = hash.slice(0, 8);
+      expect(lines).toEqual([sentLine(h8, "none")]);
+      const applied = { ...CAP, [APPLIED]: hash };
+      expect(
+        await managedLines(async () => {
+          await desktopConfig(token, undefined, applied);
+          await desktopConfig(token, undefined, applied);
+        }),
+      ).toEqual([sentLine(h8, h8)]);
+      await publishConfig({});
+      expect(
+        await managedLines(() => desktopConfig(token, undefined, applied)),
+      ).toEqual([sentLine("none", h8)]);
+    });
+
+    test("two_desktops_of_one_member_do_not_repeat_the_line", async () => {
+      const cfg = { permission: { tools_two_desktops: "deny" } };
+      const version = await publishConfig(cfg);
+      const hash = desktopManagedConfig(cfg, version)?.hash ?? "";
+      const b = await desktopToken();
+      const lines = await managedLines(async () => {
+        for (let i = 0; i < 3; i++) {
+          await desktopConfig(token, undefined, { ...CAP, [APPLIED]: hash });
+          await desktopConfig(b, undefined, CAP);
+        }
+      });
+      const h8 = hash.slice(0, 8);
+      expect(lines).toEqual([sentLine(h8, h8), sentLine(h8, "none")]);
+    });
+
+    test("desktop_config_never_logs_a_raw_applied_header", async () => {
+      const cfg = { permission: { tools_hostile_header: "ask" } };
+      const version = await publishConfig(cfg);
+      const hash = desktopManagedConfig(cfg, version)?.hash ?? "";
+      const cases: [Record<string, string>, string][] = [
+        [{ [APPLIED]: "a".repeat(10_000) }, "a".repeat(10_000)],
+        [{ [APPLIED]: hash.toUpperCase() }, hash.toUpperCase()],
+        [{ [APPLIED]: "a".repeat(65) }, "a".repeat(65)],
+        [{ [APPLIED]: hash, [RESTORED]: "<script>" }, "<script>"],
+      ];
+      for (const [headers, raw] of cases) {
+        const session = await desktopToken();
+        const lines = await managedLines(() =>
+          desktopConfig(session, undefined, { ...CAP, ...headers }),
+        );
+        expect(lines.length, raw.slice(0, 20)).toBeGreaterThan(0);
+        expect(lines.some((l) => l.includes("invalid"))).toBe(true);
+        for (const l of lines) {
+          expect(l).toMatch(
+            /^desktop-config: user \S+ (managed config sent \S+ applied \S+|restored its managed config \S+)$/,
+          );
+          expect(l.includes(raw)).toBe(false);
+        }
+      }
+    });
+
+    test("desktop_config_logs_nothing_about_managed_rules_for_a_request_without_the_header", async () => {
+      const cfg = { permission: { tools_no_header: "ask" } };
+      const version = await publishConfig(cfg);
+      const hash = desktopManagedConfig(cfg, version)?.hash ?? "";
+      expect(
+        await managedLines(() =>
+          desktopConfig(token, undefined, { [APPLIED]: hash }),
+        ),
+      ).toEqual([]);
     });
 
     test("desktop-config turns automations on only when they are configured", async () => {
@@ -665,11 +895,6 @@ forEachServerEngine(
     });
 
     test("desktop-config serves the published org model as the desktop's default", async () => {
-      const publishConfig = (cfg: object) =>
-        withTx(db, async (t) => {
-          const { version } = await saveDraft(t, deps.config.org.id, cfg, U1);
-          await publish(t, deps.config.org.id, version, U1);
-        });
       const get = () =>
         json(
           request(app, "GET", "/v1/me/desktop-config", {
