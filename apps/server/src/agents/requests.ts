@@ -5,7 +5,7 @@ import { MAX_PROMPT_CHARS, Title, validZone } from "../automations/schema.js";
 import type { Actor } from "../automations/service.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
-import { appendNote, MEMORY_NOTE_MAX } from "./memory.js";
+import { appendNote, MEMORY_NOTE_MAX, oneLine } from "./memory.js";
 import { AGENT_TOOLS } from "./plugin.js";
 import { createRoutine } from "./routine-routes.js";
 import type { AgentDeps } from "./service.js";
@@ -34,7 +34,13 @@ const Brief = z.strictObject({
   brief: z.string().trim().min(1).max(20_000).refine(storable),
 });
 const Remember = z.strictObject({
-  note: z.string().trim().min(1).max(MEMORY_NOTE_MAX).refine(storable),
+  note: z
+    .string()
+    .trim()
+    .overwrite(oneLine)
+    .min(1)
+    .max(MEMORY_NOTE_MAX)
+    .refine(storable),
 });
 
 const notFound = () => new HttpError(404, "not_found");

@@ -91,6 +91,14 @@ describe("changeOf", () => {
     expect(personalAgentChangeSchema.safeParse(c.change).success).toBe(true);
   });
 
+  test("a_remembered_note_is_one_line", () => {
+    expect(changeOf(remember({ note: "a\n\nb" }), ROUTINES)).toEqual({
+      ok: true,
+      summary: "Remember a note.",
+      change: { memoryNote: "a b" },
+    });
+  });
+
   test("a_note_over_2000_characters_is_dropped", () => {
     expect(changeOf(remember({ note: "x".repeat(2_000) }), ROUTINES).ok).toBe(
       true,

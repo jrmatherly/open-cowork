@@ -785,6 +785,7 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         { notes: "x" },
         { notes: "x", expectedVersion: -1 },
         { notes: "x", expectedVersion: 1.5 },
+        { notes: "x", expectedVersion: 2 ** 31 },
         { notes: "x", expectedVersion: 0, extra: 1 },
       ]) {
         expect((await s.call("PUT", path, body)).status).toBe(400);
@@ -864,6 +865,14 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         expect([note.slice(0, 8), r.status]).toEqual([note.slice(0, 8), 400]);
       }
       expect(await memOf(a.agent.id)).toBeUndefined();
+    });
+
+    test("a_note_with_inner_newlines_is_stored_as_one_line", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory/notes`;
+      expect((await s.call("POST", path, { note: "a\r\nb" })).status).toBe(200);
+      expect(await memOf(a.agent.id)).toMatchObject({ notes: "a b" });
     });
 
     test("a_note_to_an_archived_agent_is_a_409", async () => {

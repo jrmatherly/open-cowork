@@ -143,6 +143,10 @@ test("one_line_that_cannot_fit_sends_no_notes", () => {
   expect(promptOf(i)).toContain(
     "Your memory holds 20000 of 20,000 characters.",
   );
+  expect(promptOf(i)).toContain(
+    "Your memory notes were left out because they do not fit. The person can shorten them under Memory.",
+  );
+  expect(promptOf(i)).not.toContain("Your newest memory notes");
   expect(bytesOf(i)).toBeLessThanOrEqual(TURN_CONFIG_MAX_BYTES);
 });
 
