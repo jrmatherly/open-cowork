@@ -35,7 +35,7 @@ const seen: Seen[] = [];
 let stub: Server;
 let dir: string;
 
-/** An OpenAI-compatible stream: "make a routine" gets a propose_routine call, a tool result gets "Sent.". */
+/** An OpenAI-compatible stream: "make a routine" and "remember this" get a tool call, a tool result gets "Sent.". */
 function startStub() {
   stub = createServer(async (req, res) => {
     const body = (await json(req).catch(() => null)) as {
@@ -56,11 +56,16 @@ function startStub() {
       tools,
       messages,
     });
-    const last = messages.filter((m) => m.role === "user").at(-1);
-    const target = tools.find((t) => t.endsWith("propose_routine"));
-    const toolResult = messages.some((m) => m.role === "tool");
-    const delta =
-      !toolResult && target && last && textOf(last).includes("make a routine")
+    // Decide on the last message only: the session carries earlier tests' tool results.
+    const toolResult = messages.at(-1)?.role === "tool";
+    const last = textOf(
+      messages.filter((m) => m.role === "user").at(-1) ?? {
+        role: "user",
+        content: "",
+      },
+    );
+    const call = (name: string | undefined, args: object) =>
+      name
         ? {
             role: "assistant",
             content: null,
@@ -69,23 +74,27 @@ function startStub() {
                 index: 0,
                 id: "call_1",
                 type: "function",
-                function: {
-                  name: target,
-                  arguments: JSON.stringify({
-                    name: "Morning digest",
-                    instructions: "Summarise my inbox.",
-                    schedule: {
-                      kind: "daily",
-                      timezone: "UTC",
-                      hour: 9,
-                      minute: 0,
-                    },
-                  }),
-                },
+                function: { name, arguments: JSON.stringify(args) },
               },
             ],
           }
-        : { role: "assistant", content: toolResult ? "Sent." : "Hello." };
+        : null;
+    const delta = (!toolResult &&
+      last.includes("make a routine") &&
+      call(
+        tools.find((t) => t.endsWith("propose_routine")),
+        {
+          name: "Morning digest",
+          instructions: "Summarise my inbox.",
+          schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+        },
+      )) ||
+      (!toolResult &&
+        last.includes("remember this") &&
+        call(
+          tools.find((t) => t.endsWith("remember")),
+          { note: "The person prefers mornings." },
+        )) || { role: "assistant", content: toolResult ? "Sent." : "Hello." };
     const chunk = (o: object) =>
       `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m1", ...o })}\n\n`;
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -231,6 +240,26 @@ test.skipIf(!BIN)(
         (m) => m.role === "user" && textOf(m).includes("please make a routine"),
       ),
     ).toBe(true);
+  },
+  120_000,
+);
+
+test.skipIf(!BIN)(
+  "a_turn_remembers_through_the_fourth_tool",
+  async () => {
+    const before = seen.length;
+    const { lines, stdout } = await runTurn("please remember this");
+    expect(seen[before]?.tools).toContain("agent_remember");
+    const call = lines.find((l) => l.type === "tool_use");
+    expect(call?.part?.state?.status).toBe("completed");
+    const out = parseTurnOutput(stdout);
+    expect(out.calls).toEqual([
+      expect.objectContaining({
+        tool: "agent_remember",
+        input: { note: "The person prefers mornings." },
+      }),
+    ]);
+    expect(out.reply).toBe("Sent.");
   },
   120_000,
 );

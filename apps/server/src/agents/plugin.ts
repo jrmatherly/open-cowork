@@ -3,6 +3,7 @@ export const AGENT_TOOLS = [
   "agent_propose_routine",
   "agent_pause_routine",
   "agent_set_brief",
+  "agent_remember",
 ] as const;
 
 /**
@@ -56,6 +57,19 @@ export default {
           type: "object",
           required: ["brief"],
           properties: { brief: { type: "string" } },
+        },
+        output: { type: "string" },
+        execute: sent,
+      });
+      t.add({
+        name: "remember",
+        options,
+        description:
+          "Ask the person to approve one short fact or preference to add to your memory notes.",
+        input: {
+          type: "object",
+          required: ["note"],
+          properties: { note: { type: "string" } },
         },
         output: { type: "string" },
         execute: sent,
