@@ -71,6 +71,51 @@ describe("changeOf", () => {
     });
   });
 
+  const remember = (input: unknown) => ({
+    id: "c",
+    tool: "agent_remember",
+    input,
+  });
+
+  test("remember_becomes_a_memory_note_change", () => {
+    const c = changeOf(
+      remember({ note: "  The person prefers mornings.  " }),
+      ROUTINES,
+    );
+    expect(c).toEqual({
+      ok: true,
+      summary: "Remember a note.",
+      change: { memoryNote: "The person prefers mornings." },
+    });
+    if (!c.ok) throw new Error("not ok");
+    expect(personalAgentChangeSchema.safeParse(c.change).success).toBe(true);
+  });
+
+  test("a_note_over_2000_characters_is_dropped", () => {
+    expect(changeOf(remember({ note: "x".repeat(2_000) }), ROUTINES).ok).toBe(
+      true,
+    );
+    expect(changeOf(remember({ note: "x".repeat(2_001) }), ROUTINES)).toEqual({
+      ok: false,
+      reason: "invalid_input",
+    });
+  });
+
+  test("an_unstorable_note_is_dropped", () => {
+    for (const note of ["a\u0000b", "a\ud800b", "   ", ""])
+      expect(changeOf(remember({ note }), ROUTINES)).toEqual({
+        ok: false,
+        reason: "invalid_input",
+      });
+  });
+
+  test("an_extra_key_is_dropped", () => {
+    expect(changeOf(remember({ note: "n", brief: "b" }), ROUTINES)).toEqual({
+      ok: false,
+      reason: "invalid_input",
+    });
+  });
+
   test("changeOf_drops_what_it_cannot_apply", () => {
     const daily = (timezone: string) => ({
       ...PROPOSE_INPUT,

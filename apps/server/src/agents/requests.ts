@@ -5,6 +5,7 @@ import { MAX_PROMPT_CHARS, Title, validZone } from "../automations/schema.js";
 import type { Actor } from "../automations/service.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
+import { appendNote, MEMORY_NOTE_MAX } from "./memory.js";
 import { AGENT_TOOLS } from "./plugin.js";
 import { createRoutine } from "./routine-routes.js";
 import type { AgentDeps } from "./service.js";
@@ -31,6 +32,9 @@ const Propose = z.strictObject({
 const Pause = z.strictObject({ routineId: z.string() });
 const Brief = z.strictObject({
   brief: z.string().trim().min(1).max(20_000).refine(storable),
+});
+const Remember = z.strictObject({
+  note: z.string().trim().min(1).max(MEMORY_NOTE_MAX).refine(storable),
 });
 
 const notFound = () => new HttpError(404, "not_found");
@@ -78,6 +82,11 @@ export function changeOf(
       const p = Brief.safeParse(call.input);
       if (!p.success) return drop("invalid_input");
       return ok("Change what this agent does.", { brief: p.data.brief });
+    }
+    case "agent_remember": {
+      const p = Remember.safeParse(call.input);
+      if (!p.success) return drop("invalid_input");
+      return ok("Remember a note.", { memoryNote: p.data.note });
     }
     default:
       return drop("unknown_tool");
@@ -207,6 +216,23 @@ async function apply(
       throw stale("This agent or routine changed since this was asked.");
     await service.update(r.id, { enabled: false }, actor, {
       refuseArchived: true,
+    });
+    return;
+  }
+  if ("memoryNote" in change) {
+    await appendNote(
+      deps,
+      agent.id,
+      change.memoryNote,
+      { updatedBy: null, source: "request" },
+      actor,
+    ).catch((e: unknown) => {
+      // AM8: the desktop shows its own words for the stale code; the request goes back to pending.
+      if (e instanceof HttpError && e.code === "personal_agent_memory_full")
+        throw stale(
+          "This agent's memory is full. Edit the memory to make room, then ask again.",
+        );
+      throw e;
     });
     return;
   }

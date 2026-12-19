@@ -442,6 +442,125 @@ forEachServerEngine(
       expect(body.decidedAt).toBe(new Date(clock.now()).toISOString());
     });
 
+    const NOTE = "The person prefers mornings.";
+    const FULL =
+      "This agent's memory is full. Edit the memory to make room, then ask again.";
+    const memory = async (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+      const r = await s.call("GET", `/v1/personal-agents/${id}/memory`);
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.personalAgentMemory(body)).toBe(true);
+      return body;
+    };
+    const save = async (
+      s: Awaited<ReturnType<typeof setup>>,
+      id: string,
+      notes: string,
+      expectedVersion: number,
+    ) =>
+      expect(
+        (
+          await s.call("PUT", `/v1/personal-agents/${id}/memory`, {
+            notes,
+            expectedVersion,
+          })
+        ).status,
+      ).toBe(200);
+    /** Files one agent_remember call and returns its request id. */
+    const remember = async (
+      s: Awaited<ReturnType<typeof setup>>,
+      id: string,
+    ) => {
+      const items = await s.turn(id, [
+        toolLine("call_1", "agent_remember", { note: NOTE }),
+      ]);
+      // biome-ignore lint/style/noNonNullAssertion: the newest is last.
+      const r = items.at(-1)!;
+      expect(r.change).toEqual({ memoryNote: NOTE });
+      return r.id;
+    };
+
+    test("approving_a_note_appends_it", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      const rid = await remember(s, id);
+      expect((await s.decide(id, rid, "approve")).status).toBe(200);
+      expect(await memory(s, id)).toMatchObject({
+        notes: NOTE,
+        version: 1,
+        updatedBy: null,
+      });
+    });
+
+    test("approving_twice_appends_once", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      const rid = await remember(s, id);
+      const rs = await Promise.all([
+        s.decide(id, rid, "approve"),
+        s.decide(id, rid, "approve"),
+      ]);
+      expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+      const stale = rs.find((r) => r.status === 409) as Response;
+      expect((await json(stale)).error).toBe("personal_agent_change_stale");
+      expect(await memory(s, id)).toMatchObject({ notes: NOTE, version: 1 });
+    });
+
+    test("denying_a_note_changes_nothing", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      const rid = await remember(s, id);
+      expect((await s.decide(id, rid, "deny")).status).toBe(200);
+      expect(await memory(s, id)).toMatchObject({ notes: "", version: 0 });
+    });
+
+    /** A request whose note no longer fits: the memory holds 19,999 characters. */
+    const full = async () => {
+      const s = await setup();
+      const id = await s.agent();
+      const rid = await remember(s, id);
+      await save(s, id, "x".repeat(19_999), 0);
+      const r = await s.decide(id, rid, "approve");
+      expect(r.status).toBe(409);
+      expect(await json(r)).toEqual({
+        error: "personal_agent_change_stale",
+        message: FULL,
+      });
+      return { s, id, rid };
+    };
+
+    test("a_note_that_does_not_fit_stays_pending", async () => {
+      const { s, id, rid } = await full();
+      expect((await s.requests(id)).find((x) => x.id === rid)).toMatchObject({
+        status: "pending",
+        decidedAt: null,
+      });
+      expect(await memory(s, id)).toMatchObject({
+        notes: "x".repeat(19_999),
+        version: 1,
+      });
+    });
+
+    test("a_note_fits_after_the_owner_makes_room", async () => {
+      const { s, id, rid } = await full();
+      await save(s, id, "Short.", 1);
+      expect((await s.decide(id, rid, "approve")).status).toBe(200);
+      expect(await memory(s, id)).toMatchObject({
+        notes: `Short.\n${NOTE}`,
+        version: 3,
+        updatedBy: null,
+      });
+    });
+
+    test("a_note_that_does_not_fit_can_be_denied", async () => {
+      const { s, id, rid } = await full();
+      expect((await s.decide(id, rid, "deny")).status).toBe(200);
+      expect(await memory(s, id)).toMatchObject({
+        notes: "x".repeat(19_999),
+        version: 1,
+      });
+    });
+
     test("an_archived_agent_refuses_a_decision", async () => {
       const s = await setup();
       const id = await s.agent();
