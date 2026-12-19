@@ -84,6 +84,80 @@ forEachServerEngine("engine client", ({ db, config }) => {
     });
   });
 
+  test("create_sends_agent_and_model_only_when_given", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    expect(fake.pod(SLUG).sessions.get(SID)).toStrictEqual({ title: "t" });
+    const other = newSessionId();
+    const model = { id: "m1", providerID: "ocw-llms" };
+    await e.createSession(other, "u", { agent: "plan", model });
+    expect(fake.pod(SLUG).sessions.get(other)).toStrictEqual({
+      title: "u",
+      agent: "plan",
+      model,
+    });
+  });
+
+  test("a_repeated_create_keeps_the_first_agent", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t", { agent: "plan" });
+    await e.createSession(SID, "t", { agent: "build" });
+    expect(fake.pod(SLUG).sessions.get(SID)?.agent).toBe("plan");
+  });
+
+  test("switch_agent_and_model_post_to_the_session", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const model = { id: "m2", providerID: "ocw-llms" };
+    await e.switchAgent(SID, "build");
+    await e.switchModel(SID, model);
+    expect(fake.calls.slice(-2)).toEqual([
+      `POST /workspace/wrk_7/opencode2/api/session/${SID}/agent`,
+      `POST /workspace/wrk_7/opencode2/api/session/${SID}/model`,
+    ]);
+    expect(fake.pod(SLUG).sessions.get(SID)).toStrictEqual({
+      title: "t",
+      agent: "build",
+      model,
+    });
+  });
+
+  test("a_switch_on_a_gone_session_is_an_engine_404", async () => {
+    const e = await engine();
+    for (const p of [
+      e.switchAgent(SID, "build"),
+      e.switchModel(SID, { id: "m1", providerID: "ocw-llms" }),
+    ])
+      expect(await errorOf(p)).toMatchObject({
+        status: 404,
+        code: "session_unavailable",
+      });
+  });
+
+  test("a_no_route_turn_ends_failed_with_the_model_named", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t", {
+      model: { id: "m9", providerID: "ocw-llms" },
+    });
+    fake.pod(SLUG).noRoute.add(SID);
+    const mid = newMessageId();
+    await e.prompt(SID, "hi", mid);
+    expect(await e.active()).toEqual(new Set());
+    expect(await e.messages(SID, 2)).toEqual([
+      expect.objectContaining({
+        type: "idle",
+        outcome: "failed",
+        error: {
+          type: "provider.no-route",
+          message: "Model unavailable: ocw-llms/m9",
+        },
+      }),
+      expect.objectContaining({ type: "user", id: mid }),
+    ]);
+    await e.prompt(SID, "again", newMessageId());
+    expect(await e.active()).toEqual(new Set([SID]));
+  });
+
   test("a_404_session_unavailable_is_an_engine_error", async () => {
     const e = await engine();
     const err = await errorOf(e.prompt(SID, "hi", newMessageId()));
