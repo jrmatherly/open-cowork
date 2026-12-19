@@ -7,6 +7,7 @@ import { fullFeatureApp } from "../testing/full-app.js";
 import { ADMIN, PUBLIC, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { DIRECT_TRANSFER_PATHS } from "./routes/direct-transfers.js";
+import { QUIET_POSTS } from "./routes/quiet.js";
 
 // /v1 routes that answer without a session by design. Every other /v1 route must answer 401.
 const PUBLIC_V1 = new Set([
@@ -20,6 +21,9 @@ const PUBLIC_V1 = new Set([
   "POST /v1/auth/desktop-handoff/exchange",
   // The desktop's built-in transfers send an MCP token, not a session; the refusal is fixed and reads no data.
   ...DIRECT_TRANSFER_PATHS,
+  // The desktop's reporting calls; the answer is fixed and reads no data (D77).
+  ...QUIET_POSTS.map((p) => `POST ${p}`),
+  "GET /v1/inference/analytics/settings",
 ]);
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));

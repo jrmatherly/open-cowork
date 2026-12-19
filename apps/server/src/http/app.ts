@@ -43,6 +43,7 @@ import {
   publicRoutes,
   SVG_LOGO_CSP,
 } from "./routes/public.js";
+import { quietRoutes } from "./routes/quiet.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -198,6 +199,7 @@ export function createApp(
   app.route("/", orgRoutes(deps));
   app.route("/", appVersionRoutes());
   app.route("/", directTransferRoutes());
+  app.route("/", quietRoutes());
   // new code: the Google transfers we do serve.
   app.route("/", googleDirectRoutes(deps));
   // P4, P5: the rest of v1.
