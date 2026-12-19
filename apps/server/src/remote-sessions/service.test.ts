@@ -2200,6 +2200,22 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await make(U1)).toMatchObject({ title: "t" });
   });
 
+  test("a_retried_create_is_not_rate_limited", async () => {
+    const id = newSessionId();
+    for (let i = 0; i < 20; i++)
+      expect(
+        await svc.createChat(U1, { sessionId: newSessionId(), title: "t" }),
+      ).toMatchObject({ title: "t" });
+    await svc.createChat(U2, { sessionId: id, title: "first" });
+    for (let i = 0; i < 25; i++)
+      expect(
+        await svc.createChat(U2, { sessionId: id, title: "again" }),
+      ).toEqual({ sessionId: id, title: "first" });
+    expect(
+      await svc.createChat(U2, { sessionId: newSessionId(), title: "t" }),
+    ).toMatchObject({ title: "t" });
+  });
+
   test("list_chats_pages_newest_first", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 53; i++)

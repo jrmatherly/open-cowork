@@ -524,6 +524,20 @@ forEachServerEngine(
       expect(turnCalls().map((c) => c.split("/").at(-1))).toEqual(["prompt"]);
     });
 
+    test("a_cloud_send_to_a_tool_started_session_switches_nothing", async () => {
+      ws.set(U1, "ready");
+      const r = await open();
+      await call(act("send"), {
+        sessionId: r.id,
+        messageId: newMessageId(),
+        prompt: "go on",
+        cloudChat: true,
+        agent: "plan",
+        model: { providerId: "openwork", modelId: "m1" },
+      });
+      expect(turnCalls().map((c) => c.split("/").at(-1))).toEqual(["prompt"]);
+    });
+
     test("a_cloud_send_takes_everything_the_client_turn_takes", async () => {
       ws.set(U1, "ready");
       const model = (modelId: string) => ({ providerId: "openwork", modelId });
