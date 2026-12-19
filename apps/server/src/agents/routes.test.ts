@@ -492,6 +492,12 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         ],
         ["GET", `/v1/personal-agents/${id}/tools`],
         ["GET", `/v1/personal-agents/${id}/memory`],
+        [
+          "PUT",
+          `/v1/personal-agents/${id}/memory`,
+          { notes: "x", expectedVersion: 0 },
+        ],
+        ["POST", `/v1/personal-agents/${id}/memory/notes`, { note: "x" }],
         ["GET", `/v1/personal-agents/${id}/standing-chat`],
         [
           "POST",
@@ -679,21 +685,214 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     const tools = await json(await s.call("GET", `${base}/tools`));
     expect(accepts.personalAgentToolCatalog(tools)).toBe(true);
     expect(tools).toEqual({ connections: [], skills: [] });
-    const memory = await json(await s.call("GET", `${base}/memory`));
-    expect(accepts.personalAgentMemory(memory)).toBe(true);
-    expect(memory).toEqual({
-      notes: "",
-      version: 0,
-      updatedAt: null,
-      updatedBy: null,
-      canEdit: false,
-      routines: [],
-    });
     const empty = await s.call("PUT", `${base}/chat`, {
       workspaceId: "ws1",
       sessionId: "",
     });
     expect(empty.status).toBe(400);
+  });
+
+  describe("memory", () => {
+    const memOf = (id: string) =>
+      db.kysely
+        .selectFrom("app.agent_memory")
+        .selectAll()
+        .where("agent_id", "=", id)
+        .executeTakeFirst();
+
+    test("memory_starts_empty_and_editable", async () => {
+      const s = setup();
+      const a = await s.create();
+      const r = await s.call("GET", `/v1/personal-agents/${a.agent.id}/memory`);
+      expect(r.status).toBe(200);
+      const m = await json(r);
+      expect(accepts.personalAgentMemory(m)).toBe(true);
+      expect(m).toEqual({
+        notes: "",
+        version: 0,
+        updatedAt: null,
+        updatedBy: null,
+        canEdit: true,
+        routines: [],
+      });
+    });
+
+    test("the_owner_saves_and_reads_back", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory`;
+      const put = await s.call("PUT", path, {
+        notes: "  Prefers mornings.\n",
+        expectedVersion: 0,
+      });
+      expect(put.status).toBe(200);
+      const saved = await json(put);
+      expect(accepts.personalAgentMemory(saved)).toBe(true);
+      expect(saved).toMatchObject({
+        notes: "  Prefers mornings.\n",
+        version: 1,
+        updatedAt: new Date(clock.now()).toISOString(),
+        updatedBy: { memberId: U1 },
+        canEdit: true,
+      });
+      expect(await json(await s.call("GET", path))).toEqual(saved);
+      const cleared = await s.call("PUT", path, {
+        notes: "",
+        expectedVersion: 1,
+      });
+      expect(await json(cleared)).toMatchObject({ notes: "", version: 2 });
+    });
+
+    test("a_stale_save_is_a_409_with_the_clients_code", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory`;
+      await s.call("PUT", path, { notes: "one", expectedVersion: 0 });
+      const r = await s.call("PUT", path, { notes: "two", expectedVersion: 0 });
+      expect(r.status).toBe(409);
+      expect((await json(r)).error).toBe("personal_agent_memory_conflict");
+      expect(await memOf(a.agent.id)).toMatchObject({
+        notes: "one",
+        version: 1,
+      });
+    });
+
+    test("notes_of_20001_characters_are_a_400", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory`;
+      const r = await s.call("PUT", path, {
+        notes: "a".repeat(20_001),
+        expectedVersion: 0,
+      });
+      expect(r.status).toBe(400);
+      const ok = await s.call("PUT", path, {
+        notes: "a".repeat(20_000),
+        expectedVersion: 0,
+      });
+      expect(ok.status).toBe(200);
+    });
+
+    test("unstorable_notes_are_a_400", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory`;
+      for (const notes of ["a\u0000b", "a\ud800b"]) {
+        const r = await s.call("PUT", path, { notes, expectedVersion: 0 });
+        expect([notes, r.status]).toEqual([notes, 400]);
+      }
+      for (const body of [
+        { notes: "x" },
+        { notes: "x", expectedVersion: -1 },
+        { notes: "x", expectedVersion: 1.5 },
+        { notes: "x", expectedVersion: 0, extra: 1 },
+      ]) {
+        expect((await s.call("PUT", path, body)).status).toBe(400);
+      }
+      expect(await memOf(a.agent.id)).toBeUndefined();
+    });
+
+    test("an_archived_agent_reads_but_does_not_save", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory`;
+      await s.call("PUT", path, { notes: "kept", expectedVersion: 0 });
+      await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`);
+      const got = await json(await s.call("GET", path));
+      expect(accepts.personalAgentMemory(got)).toBe(true);
+      expect(got).toMatchObject({ notes: "kept", version: 1, canEdit: false });
+      const r = await s.call("PUT", path, { notes: "new", expectedVersion: 1 });
+      expect(r.status).toBe(409);
+      expect((await json(r)).error).toBe("personal_agent_archived");
+    });
+
+    test("the_owner_adds_a_note_at_once", async () => {
+      const s = setup();
+      const a = await s.create();
+      const base = `/v1/personal-agents/${a.agent.id}/memory`;
+      await s.call("PUT", base, { notes: "first", expectedVersion: 0 });
+      const r = await s.call("POST", `${base}/notes`, { note: "  second  " });
+      expect(r.status).toBe(200);
+      const m = await json(r);
+      expect(accepts.personalAgentMemory(m)).toBe(true);
+      expect(m).toMatchObject({
+        notes: "first\nsecond",
+        version: 2,
+        updatedBy: { memberId: U1 },
+      });
+      expect(await lastAudit(db)).toMatchObject({
+        action: "personal_agent.memory_write",
+        after: { source: "note", version: 2, chars: 12 },
+      });
+    });
+
+    test("another_members_put_and_note_are_not_found", async () => {
+      const s = setup();
+      const a = await s.create();
+      const base = `/v1/personal-agents/${a.agent.id}/memory`;
+      await s.call("PUT", base, { notes: "mine", expectedVersion: 0 });
+      const audits = await auditCount(db);
+      const put = await s.call(
+        "PUT",
+        base,
+        { notes: "theirs", expectedVersion: 1 },
+        u2,
+      );
+      const note = await s.call(
+        "POST",
+        `${base}/notes`,
+        { note: "theirs" },
+        u2,
+      );
+      for (const r of [put, note]) {
+        expect(r.status).toBe(404);
+        expect(await r.text()).toBe('{"error":"not_found"}');
+      }
+      expect(await memOf(a.agent.id)).toMatchObject({
+        notes: "mine",
+        version: 1,
+      });
+      expect(await auditCount(db)).toBe(audits);
+    });
+
+    test("an_unstorable_note_is_a_400", async () => {
+      const s = setup();
+      const a = await s.create();
+      const path = `/v1/personal-agents/${a.agent.id}/memory/notes`;
+      for (const note of ["a\u0000b", "a\ud800b", "   ", "a".repeat(2_001)]) {
+        const r = await s.call("POST", path, { note });
+        expect([note.slice(0, 8), r.status]).toEqual([note.slice(0, 8), 400]);
+      }
+      expect(await memOf(a.agent.id)).toBeUndefined();
+    });
+
+    test("a_note_to_an_archived_agent_is_a_409", async () => {
+      const s = setup();
+      const a = await s.create();
+      await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`);
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/memory/notes`,
+        { note: "late" },
+      );
+      expect(r.status).toBe(409);
+      expect((await json(r)).error).toBe("personal_agent_archived");
+      expect(await memOf(a.agent.id)).toBeUndefined();
+    });
+
+    test("a_note_that_does_not_fit_is_a_409", async () => {
+      const s = setup();
+      const a = await s.create();
+      const base = `/v1/personal-agents/${a.agent.id}/memory`;
+      await s.call("PUT", base, {
+        notes: "a".repeat(19_999),
+        expectedVersion: 0,
+      });
+      const r = await s.call("POST", `${base}/notes`, { note: "b" });
+      expect(r.status).toBe(409);
+      expect((await json(r)).error).toBe("personal_agent_memory_full");
+      expect(await memOf(a.agent.id)).toMatchObject({ version: 1 });
+    });
   });
 
   describe("tool catalogue", () => {
@@ -856,6 +1055,12 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
       ],
       ["GET", `/v1/personal-agents/${id}/tools`],
       ["GET", `/v1/personal-agents/${id}/memory`],
+      [
+        "PUT",
+        `/v1/personal-agents/${id}/memory`,
+        { notes: "x", expectedVersion: 0 },
+      ],
+      ["POST", `/v1/personal-agents/${id}/memory/notes`, { note: "x" }],
       ["GET", `/v1/personal-agents/${id}/standing-chat`],
       [
         "POST",
