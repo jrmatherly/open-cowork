@@ -851,6 +851,26 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(fake.calls).toEqual([]);
   });
 
+  // S5 holds: no wake. The desktop blocks a cloud chat's composer on any read error, so it gets a page.
+  test("a_cloud_chat_read_while_asleep_opens_with_a_notice_and_wakes_nothing", async () => {
+    for (const state of ["suspended", "absent"] as const) {
+      ws.set(U1, state);
+      const r = await open({ state: "idle", cloud_chat: true });
+      const out = await svc.read(r, 30);
+      expect(out).toMatchObject({
+        status: "idle",
+        messages: [
+          {
+            role: "assistant",
+            text: "Your cloud computer is asleep. Send a message to wake it. Earlier messages show once it starts.",
+          },
+        ],
+      });
+    }
+    expect(ws.calls).not.toContain(`ensure ${U1}`);
+    expect(fake.calls).toEqual([]);
+  });
+
   test("read_while_starting_is_retryable", async () => {
     ws.set(U1, "starting");
     const r = await open({ state: "running" });

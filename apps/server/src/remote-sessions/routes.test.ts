@@ -378,6 +378,18 @@ forEachServerEngine(
       });
     });
 
+    // The client drops a cloud read without these (cloud-chat-open.ts:44-46).
+    test("a_cloud_read_names_its_target_and_session", async () => {
+      ws.set(U1, "ready");
+      const r = await chat();
+      const out = await json(
+        await call(act("read"), { sessionId: r.id, cloudChat: true }),
+      );
+      expect(out).toMatchObject({ target: "cloud", sessionId: r.id });
+      const plain = await json(await call(act("read"), { sessionId: r.id }));
+      expect(plain).not.toHaveProperty("target");
+    });
+
     test("an_action_refusal_is_200_with_its_body", async () => {
       ws.set(U1, "suspended");
       const r = await open();

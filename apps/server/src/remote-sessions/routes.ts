@@ -40,6 +40,7 @@ const RequestId = z.string().trim().min(1).max(240).refine(storable);
 const ACTIONS = {
   read: z.object({
     sessionId: SessionId,
+    cloudChat: z.literal(true).optional(),
     limit: z.int().min(1).max(100).optional(),
     // Accepted and ignored: the newest page is always the answer.
     from: z.enum(["start", "end"]).optional(),
@@ -182,8 +183,12 @@ export function remoteSessionRoutes(
     switch (action) {
       case "read": {
         const b = await readBody(c, ACTIONS.read);
+        const out = await svc().read(await owned(b.sessionId), b.limit ?? 30);
+        // The desktop drops a cloud read without these (cloud-chat-open.ts:44-46).
         return c.json(
-          await svc().read(await owned(b.sessionId), b.limit ?? 30),
+          b.cloudChat && !("error" in out)
+            ? { target: "cloud", sessionId: b.sessionId, ...out }
+            : out,
         );
       }
       case "send": {

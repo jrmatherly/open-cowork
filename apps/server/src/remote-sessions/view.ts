@@ -285,6 +285,23 @@ export function readResult(
   };
 }
 
+const ASLEEP_NOTICE =
+  "Your cloud computer is asleep. Send a message to wake it. Earlier messages show once it starts.";
+
+/** A cloud chat's page while the pod sleeps: the desktop blocks its composer on any read error. */
+export function asleepPage(row: RemoteSessionRow, limit: number): ReadResult {
+  const notice = {
+    id: "ocw_asleep",
+    role: "assistant" as const,
+    createdAt: null,
+    text: ASLEEP_NOTICE,
+    truncated: false,
+    toolCalls: [],
+    error: null,
+  };
+  return { ...readResult(row, [], limit), messageCount: 1, messages: [notice] };
+}
+
 /** Changed thread from the row; `pendingDetail` only when asked. */
 export function threadOf(
   row: RemoteSessionRow,
