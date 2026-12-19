@@ -149,6 +149,19 @@ forEachServerEngine(
         });
     });
 
+    test("the_21st_create_in_a_minute_is_429", async () => {
+      for (let i = 0; i < 20; i++)
+        expect((await post({ sessionId: chatId(i), title: "t" })).status).toBe(
+          200,
+        );
+      const r = await post({ sessionId: chatId(20), title: "t" });
+      expect(r.status).toBe(429);
+      expect(await json(r)).toEqual({
+        error: "rate_limited",
+        message: "Too many new chats. Wait a minute and try again.",
+      });
+    });
+
     test("list_with_a_malformed_cursor_is_400", async () => {
       for (const cursor of ["x", "ses_a-b", "ses_", encodeURIComponent(" ")]) {
         const r = await get(`${CHATS}?cursor=${cursor}`);
