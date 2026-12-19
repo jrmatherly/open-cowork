@@ -19,7 +19,6 @@ const TOLERATED = new Set([
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3681, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "POST /v1/cloud/instance/retry", // lib/den.ts:3384, falls back to GET /v1/cloud/instance (unserved)
   "GET /v1/computers", // deliberate 404 feature_disabled; engine plugin, every prompt (sandbox-v2); caches off for 5 min on feature_disabled (computers/den.ts:31,68-71)
-  "POST /v1/diagnostics/desktop-startup", // lib/den.ts:3122, unobserved: returns the status only
   "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/microsoft-365/drive-files/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "POST /v1/direct-uploads/microsoft-365/drive-upload-sessions", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
@@ -38,7 +37,7 @@ const TOLERATED = new Set([
   "POST /v1/plugins", // lib/den.ts:4597, deliberate 404 feature_disabled; the client shows our message
   "POST /v1/remote-devices", // lib/den.ts:3245, deliberate 404 feature_disabled; the client shows our message
   "PUT /v1/remote-devices/this-computer", // lib/den.ts:3269, deliberate 404 feature_disabled; device-report.ts:106,175 stops reporting
-  "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync
+  "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync. Not served (D77): an empty snapshot would queue a "removed" change for every org provider in the member's workspace
   "POST /v1/session-runners/token", // automation-runner-bridge.tsx:102-105: a 404 disconnects the runner
   "POST /v1/shared-automations/:p/copy", // lib/den.ts:3693, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
 ]);
@@ -94,7 +93,6 @@ const UNSERVED = new Set([
   "PATCH /v1/inference-providers/:p/credential-sets/:p",
   "GET /v1/inference-providers/:p/oauth/start",
   "POST /v1/inference-providers/test-connection", // team providers, Wave 3
-  "GET /v1/inference/analytics/:p",
   "POST /v1/inference/free/credential",
   "GET /v1/install-config",
   "POST /v1/install-connect/:p",
@@ -111,7 +109,6 @@ const UNSERVED = new Set([
   "POST /v1/mcp-connections/access-requests", // the access request queue, Wave 2
   "POST /v1/me/private-value-events",
   "POST /v1/me/private-value-fills",
-  "POST /v1/org/feature-usage",
   "GET /v1/org/sandbox-status",
   "GET /v1/personal-agents/:p/chat",
   "POST /v1/personal-agents/:p/duplicate",
@@ -158,7 +155,6 @@ const UNSERVED = new Set([
   "GET /v1/sessions",
   "GET /v1/tool-approvals",
   "POST /v1/tool-approvals/:p/decision",
-  "POST /v1/telemetry/ingest",
   "GET /v1/workflows/:p",
 ]);
 
@@ -169,8 +165,12 @@ const REFUSALS = new Set([
   "automation_desktop_disabled",
 ]);
 
-// The client sends only read, send, stop and answer here (lib/den.ts:4100); any other action is unrouted.
-const REMOTE_SESSION_ACTION = "POST /v1/remote-sessions/:p";
+const SWEEP_ID: Record<string, string> = {
+  // The client sends only read, send, stop and answer here (lib/den.ts:4100); any other action is unrouted.
+  "POST /v1/remote-sessions/:p": "read",
+  // Only `settings` is served (D77); the client posts `events` only when that says enabled.
+  "GET /v1/inference/analytics/:p": "settings",
+};
 
 /** Each client call, signed in as `bearer` (the built-in transfers as `mcpToken`, as the desktop sends them): `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
 async function sweep(app: Hono<AppEnv>, bearer: string, mcpToken: string) {
@@ -182,7 +182,7 @@ async function sweep(app: Hono<AppEnv>, bearer: string, mcpToken: string) {
   const failed: string[] = [];
   for (const call of clientCalls) {
     const [method = "", path = ""] = call.split(" ");
-    const id = call === REMOTE_SESSION_ACTION ? "read" : "x";
+    const id = SWEEP_ID[call] ?? "x";
     const r = await request(app, method, path.replaceAll(":p", id), {
       host: PUBLIC,
       ...(path.startsWith("/v1/") && {
