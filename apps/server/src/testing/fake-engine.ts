@@ -4,6 +4,7 @@ import type {
   EngineForm,
   EngineJob,
   EngineMessage,
+  EngineModel,
   EnginePermission,
 } from "../remote-sessions/engine.js";
 import { workspaceName } from "../workspaces/render.js";
@@ -21,7 +22,9 @@ export const FAKE_OPENWORK_TOKEN = "ow-test-token";
 export type FakePod = {
   token: string;
   wsId: string;
-  sessions: Map<string, { title: string }>;
+  sessions: Map<string, { title: string; agent?: string; model?: EngineModel }>;
+  /** Sids whose next new prompt ends at once as a turn on a model the pod lacks (CC15). */
+  noRoute: Set<string>;
   /** Oldest first, as the engine stores them; answered newest first. */
   messages: Map<string, EngineMessage[]>;
   active: Set<string>;
@@ -59,6 +62,7 @@ export function fakeEngine(): {
         token: FAKE_OPENWORK_TOKEN,
         wsId: `wrk_${slug}`,
         sessions: new Map(),
+        noRoute: new Set(),
         messages: new Map(),
         active: new Set(),
         permissions: new Map(),
@@ -129,7 +133,11 @@ function route(
 
   if (sid === undefined && method === "POST") {
     if (!p.sessions.has(body.id))
-      p.sessions.set(body.id, { title: body.title });
+      p.sessions.set(body.id, {
+        title: body.title,
+        ...(body.agent !== undefined && { agent: body.agent }),
+        ...(body.model !== undefined && { model: body.model }),
+      });
     return json({
       data: { id: body.id, title: p.sessions.get(body.id)?.title },
     });
@@ -158,10 +166,30 @@ function route(
         time: { created: Date.now() },
         text: body.text,
       };
-      p.messages.set(sid, [...msgs, m]);
-      p.active.add(sid);
+      if (p.noRoute.delete(sid)) {
+        const end: EngineMessage = {
+          type: "idle",
+          id: `${body.id}_end`,
+          time: { created: Date.now() },
+          outcome: "failed",
+          error: {
+            type: "provider.no-route",
+            message: `Model unavailable: ocw-llms/${p.sessions.get(sid)?.model?.id}`,
+          },
+        };
+        p.messages.set(sid, [...msgs, m, end]);
+      } else {
+        p.messages.set(sid, [...msgs, m]);
+        p.active.add(sid);
+      }
     }
     return json({ data: { ...m, sessionID: sid, delivery: "immediate" } });
+  }
+  if (op === "POST agent" || op === "POST model") {
+    const s = p.sessions.get(sid);
+    if (s !== undefined && op === "POST agent") s.agent = body.agent;
+    if (s !== undefined && op === "POST model") s.model = body.model;
+    return empty();
   }
   if (op === "POST interrupt") {
     const interrupted = p.active.delete(sid);

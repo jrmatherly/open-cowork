@@ -19,7 +19,15 @@ export type EnginePart =
 export type EngineMessage =
   | { type: "user"; id: string; time: Time; text: string }
   | { type: "assistant"; id: string; time: Time; content: EnginePart[] }
-  | { type: "idle"; id: string; time: Time; outcome?: string };
+  | {
+      type: "idle";
+      id: string;
+      time: Time;
+      outcome?: string;
+      error?: { type: string; message: string };
+    };
+/** The engine's `Model.Ref` without its variant. */
+export type EngineModel = { id: string; providerID: string };
 export type EngineField = {
   key: string;
   type: string;
@@ -84,7 +92,15 @@ async function cappedText(res: Response): Promise<string> {
 
 export interface Engine {
   /** Our id is the engine's; a repeat is 200 with the session unchanged. */
-  createSession(id: string, title: string): Promise<void>;
+  createSession(
+    id: string,
+    title: string,
+    opts?: { agent?: string; model?: EngineModel },
+  ): Promise<void>;
+  /** 204 whatever the agent; an unknown one fails the next turn instead. */
+  switchAgent(sid: string, agent: string): Promise<void>;
+  /** 204 whatever the model; one the pod lacks fails the next turn with `provider.no-route`. */
+  switchModel(sid: string, model: EngineModel): Promise<void>;
   /** A repeated messageId is deduped by the engine. */
   prompt(sid: string, text: string, messageId: string): Promise<void>;
   interrupt(sid: string): Promise<boolean>;
@@ -247,8 +263,14 @@ export async function engineFor(
     );
 
   return {
-    async createSession(id, title) {
-      await call("create", id, "POST", base, { id, title });
+    async createSession(id, title, opts = {}) {
+      await call("create", id, "POST", base, { id, title, ...opts });
+    },
+    async switchAgent(sid, agent) {
+      await call("agent", sid, "POST", at(sid, "agent"), { agent });
+    },
+    async switchModel(sid, model) {
+      await call("model", sid, "POST", at(sid, "model"), { model });
     },
     async prompt(sid, text, messageId) {
       await call("prompt", sid, "POST", at(sid, "prompt"), {
