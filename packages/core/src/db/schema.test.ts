@@ -48,6 +48,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
 
   test("tables and pinned types", async () => {
     expect(await tablesIn(db, "app")).toEqual([
+      "agent_memory",
       "agent_requests",
       "agent_turns",
       "artifacts",
