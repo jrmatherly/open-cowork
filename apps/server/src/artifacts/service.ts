@@ -397,6 +397,40 @@ export async function retireMemberArtifacts(
   if (line !== null) deps.log(line);
 }
 
+/**
+ * F2: the nightly backstop for a failed `retireMemberArtifacts` handler. Retires the live
+ * artifacts of every owner who is not an active member of `usersGroup`; returns the owners.
+ */
+export async function retireNonMemberArtifacts(
+  deps: Deps,
+  usersGroup: string,
+): Promise<number> {
+  const owners = await deps.db.kysely
+    .selectFrom("app.artifacts as a")
+    .innerJoin("app.users as u", "u.id", "a.owner_id")
+    .select("a.owner_id")
+    .distinct()
+    .where("a.retired_at", "is", null)
+    .where((eb) =>
+      eb.or([
+        eb("u.status", "<>", "active"),
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom("app.user_groups as g")
+              .select("g.user_id")
+              .whereRef("g.user_id", "=", "a.owner_id")
+              .where("g.group_name", "=", usersGroup),
+          ),
+        ),
+      ]),
+    )
+    .execute();
+  for (const { owner_id } of owners)
+    await retireMemberArtifacts(deps, owner_id);
+  return owners.length;
+}
+
 /** A12: hard-deletes rows retired more than 30 days before `now`. */
 export async function purgeRetiredArtifacts(
   db: Db,
