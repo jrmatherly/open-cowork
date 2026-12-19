@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Db } from "@open-cowork/core";
 import { forEachPostgresPair, insert } from "@open-cowork/core/testing";
-import { beforeAll, beforeEach, expect, onTestFinished, test } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { auditCount, lastAuditOf, seedUser } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import {
@@ -371,6 +378,34 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     expect(await lastAuditOf(db, "artifact.retire")).toMatchObject({
       after: { reason: "access_ended" },
     });
+  });
+
+  test("a_failing_owner_does_not_stop_the_backstop", async () => {
+    const owners = [randomUUID(), randomUUID()];
+    for (const id of owners) await seedUser(db, id, { status: "disabled" });
+    onTestFinished(async () => {
+      await db.kysely
+        .deleteFrom("app.users")
+        .where("id", "in", owners)
+        .execute();
+    });
+    for (const id of owners) await publish(deps, id, "page");
+    let failed = false;
+    const log = vi.fn((line: string) => {
+      if (!failed && line.includes("artifact.retire")) {
+        failed = true;
+        throw new TypeError("log down");
+      }
+    });
+    expect(
+      await retireNonMemberArtifacts({ ...deps, log }, "cowork_users"),
+    ).toBe(1);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^error: artifact backstop [0-9a-f-]{36} TypeError$/,
+      ),
+    );
+    for (const id of owners) expect(await liveOf(db, id)).toEqual([]);
   });
 
   test("a_replaced_pinned_artifact_stays_pinned", async () => {

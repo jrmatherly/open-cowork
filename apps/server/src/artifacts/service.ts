@@ -399,7 +399,7 @@ export async function retireMemberArtifacts(
 
 /**
  * F2: the nightly backstop for a failed `retireMemberArtifacts` handler. Retires the live
- * artifacts of every owner who is not an active member of `usersGroup`; returns how many owners it selected.
+ * artifacts of every owner who is not an active member of `usersGroup`; returns how many owners it retired.
  */
 export async function retireNonMemberArtifacts(
   deps: Deps,
@@ -426,9 +426,19 @@ export async function retireNonMemberArtifacts(
       ]),
     )
     .execute();
-  for (const { owner_id } of owners)
-    await retireMemberArtifacts(deps, owner_id);
-  return owners.length;
+  let retired = 0;
+  for (const { owner_id } of owners) {
+    // One owner's failure must not leave the rest live until the next night.
+    try {
+      await retireMemberArtifacts(deps, owner_id);
+      retired += 1;
+    } catch (e) {
+      deps.log(
+        `error: artifact backstop ${owner_id} ${e instanceof Error ? e.name : "error"}`,
+      );
+    }
+  }
+  return retired;
 }
 
 /** A12: hard-deletes rows retired more than 30 days before `now`. */
