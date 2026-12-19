@@ -18,6 +18,7 @@ import { introspectRoutes } from "../mcp/introspect-route.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
 import { tokenRoute } from "../mcp/token-route.js";
 import { notificationRoutes } from "../notifications/routes.js";
+import { cloudChatRoutes } from "../remote-sessions/cloud-chats.js";
 import { remoteSessionRoutes } from "../remote-sessions/routes.js";
 import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
@@ -218,6 +219,8 @@ export function createApp(
   app.route("/", agentRequestRoutes(deps));
   // new code: C3's remote sessions.
   app.route("/", remoteSessionRoutes(deps));
+  // new code: Wave 2 cloud chats.
+  app.route("/", cloudChatRoutes(deps));
   // new code: Wave 2 notifications.
   app.route("/", notificationRoutes(deps));
   // new code: Wave 2 saved artifacts.

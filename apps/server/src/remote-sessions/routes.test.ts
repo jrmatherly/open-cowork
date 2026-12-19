@@ -5,7 +5,7 @@ import {
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { Hono } from "hono";
 import { beforeAll, beforeEach, expect, test } from "vitest";
-import type { AppEnv } from "../deps.js";
+import type { AppEnv, ServerDeps } from "../deps.js";
 import { toErrorBody } from "../http/errors.js";
 import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
@@ -29,6 +29,8 @@ const json = async (r: Response): Promise<any> => r.json();
 const SLUG = "0123456789";
 const STATUS = "/v1/remote-sessions/status";
 const act = (a: string) => `/v1/remote-sessions/${a}`;
+const offered = (ids: string[]) =>
+  ({ offeredModels: async () => ids }) as unknown as ServerDeps["models"];
 
 forEachServerEngine(
   "remote-session routes",
@@ -81,7 +83,13 @@ forEachServerEngine(
       await seedWorkspace(db, cfg, U1, SLUG);
       fake.pod(SLUG);
       deps.remoteSessions = new RemoteSessions(
-        { ...deps, config: cfg, fetch: fake.fetch, workspaces: ws },
+        {
+          ...deps,
+          config: cfg,
+          fetch: fake.fetch,
+          workspaces: ws,
+          models: offered(["m1"]),
+        },
         { timeoutMs: 200 },
       );
     });
@@ -464,6 +472,226 @@ forEachServerEngine(
       const unknown = await call(act("registered"), {});
       expect(unknown.status).toBe(404);
       expect(unknown.headers.get("x-unrouted")).toBe("1");
+    });
+
+    const chat = () =>
+      open({ state: "idle", engine_created: false, cloud_chat: true });
+    const turnCalls = () =>
+      fake.calls.filter((c) => /\/(agent|model|prompt)$/.test(c));
+
+    test("a_cloud_send_answers_the_accepted_receipt", async () => {
+      ws.set(U1, "ready");
+      const r = await chat();
+      pod().sessions.delete(r.id);
+      const m = newMessageId();
+      const body = {
+        sessionId: r.id,
+        cloudChat: true,
+        messageId: m,
+        prompt: "hi",
+        agent: "plan",
+        model: { providerId: "openwork", modelId: "m1" },
+        expectedBindingRevision: null,
+      };
+      for (let i = 0; i < 2; i++) {
+        const out = await call(act("send"), body);
+        expect(out.status).toBe(200);
+        expect(await json(out)).toEqual({
+          state: "accepted",
+          sessionId: r.id,
+          messageId: m,
+        });
+      }
+      expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(1);
+      expect(pod().sessions.get(r.id)).toMatchObject({
+        agent: "plan",
+        model: { id: "m1", providerID: "ocw-llms" },
+      });
+    });
+
+    test("a_send_without_cloud_chat_keeps_its_receipt", async () => {
+      ws.set(U1, "ready");
+      const r = await open();
+      const m = newMessageId();
+      const out = await call(act("send"), {
+        sessionId: r.id,
+        messageId: m,
+        prompt: "go on",
+        agent: "plan",
+        model: { providerId: "openwork", modelId: "m1" },
+      });
+      expect(await json(out)).toEqual({ messageId: m, alreadyPresent: false });
+      expect(turnCalls().map((c) => c.split("/").at(-1))).toEqual(["prompt"]);
+    });
+
+    test("a_cloud_send_takes_everything_the_client_turn_takes", async () => {
+      ws.set(U1, "ready");
+      const model = (modelId: string) => ({ providerId: "openwork", modelId });
+      const turns = [
+        { prompt: "hi" },
+        { prompt: " hi ", agent: "plan" },
+        { prompt: "hi", agent: "build", model: model("m1") },
+        { prompt: "hi", model: model("  m1  ") },
+        { prompt: "hi", model: model("vendor/m-1.2:free") },
+        { prompt: "x".repeat(100_000), promptContext: "c".repeat(100_000) },
+        { prompt: "hi", files: [] },
+      ];
+      for (const turn of turns) {
+        expect(accepts.cloudChatTurn(turn), JSON.stringify(turn)).toBe(true);
+        const r = await chat();
+        const out = await call(act("send"), {
+          sessionId: r.id,
+          cloudChat: true,
+          messageId: newMessageId(),
+          expectedBindingRevision: null,
+          ...turn,
+        });
+        expect(out.status, JSON.stringify(turn).slice(0, 80)).toBe(200);
+      }
+    });
+
+    test("a_cloud_send_with_files_is_refused_and_queues_nothing", async () => {
+      ws.set(U1, "ready");
+      const r = await chat();
+      const out = await call(act("send"), {
+        sessionId: r.id,
+        cloudChat: true,
+        messageId: newMessageId(),
+        prompt: "see attached",
+        files: [{ name: "a.txt", mime: "text/plain", data: "YQ==" }],
+      });
+      expect(out.status).toBe(200);
+      expect(await json(out)).toEqual({
+        error: "files_unsupported",
+        message:
+          "Attachments aren't available in Cloud chats yet. Remove them and send again.",
+      });
+      expect(fake.calls).toEqual([]);
+      expect(
+        await db.kysely
+          .selectFrom("app.remote_sessions")
+          .select(["state", "queued_text"])
+          .where("id", "=", r.id)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ state: "idle", queued_text: null });
+    });
+
+    test("a_model_from_another_provider_is_400", async () => {
+      const r = await chat();
+      for (const model of [
+        { providerId: "openai", modelId: "m1" },
+        { providerId: "openwork", modelId: "" },
+        { providerId: "openwork", modelId: "m\u0000" },
+        { providerId: "openwork", modelId: "m".repeat(241) },
+        { providerId: "openwork", modelId: "m1", extra: 1 },
+      ]) {
+        const out = await call(act("send"), {
+          sessionId: r.id,
+          cloudChat: true,
+          messageId: newMessageId(),
+          prompt: "hi",
+          model,
+        });
+        expect(out.status, JSON.stringify(model)).toBe(400);
+      }
+      for (const extra of [{ agent: "review" }, { cloudChat: false }]) {
+        const out = await call(act("send"), {
+          sessionId: r.id,
+          messageId: newMessageId(),
+          prompt: "hi",
+          ...extra,
+        });
+        expect(out.status, JSON.stringify(extra)).toBe(400);
+      }
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("prompt_context_reaches_no_pod", async () => {
+      ws.set(U1, "ready");
+      const sent: string[] = [];
+      const cfg = { ...config, workspaces: testWorkspacesConfig };
+      deps.remoteSessions = new RemoteSessions(
+        {
+          ...deps,
+          config: cfg,
+          fetch: (async (...[input, init]: Parameters<typeof fetch>) => {
+            sent.push(String(init?.body ?? ""));
+            return fake.fetch(input, init);
+          }) as typeof fetch,
+          workspaces: ws,
+          models: offered(["m1"]),
+        },
+        { timeoutMs: 200 },
+      );
+      const marker = "PROMPT_CONTEXT_MARKER_7f3a";
+      const r = await chat();
+      pod().sessions.delete(r.id);
+      for (let i = 0; i < 2; i++) {
+        const out = await call(act("send"), {
+          sessionId: r.id,
+          cloudChat: true,
+          messageId: newMessageId(),
+          prompt: "hi",
+          agent: "build",
+          model: { providerId: "openwork", modelId: "m1" },
+          promptContext: marker,
+        });
+        expect(await json(out)).toMatchObject({ state: "accepted" });
+        await bump(r.id);
+      }
+      expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(2);
+      expect(sent.some((b) => b.includes("hi"))).toBe(true);
+      expect(sent.filter((b) => b.includes(marker))).toEqual([]);
+    });
+
+    test("a_cloud_send_refusal_keeps_its_error_body", async () => {
+      ws.set(U1, "ready");
+      const r = await chat();
+      const out = await call(act("send"), {
+        sessionId: r.id,
+        cloudChat: true,
+        messageId: newMessageId(),
+        prompt: "hi",
+        model: { providerId: "openwork", modelId: "m9" },
+      });
+      expect(out.status).toBe(200);
+      expect(await json(out)).toEqual({
+        error: "model_unavailable",
+        message: "That model isn't available any more. Reload and try again.",
+      });
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("a_cloud_stop_of_another_turn_is_different_turn", async () => {
+      ws.set(U1, "ready");
+      const m = newMessageId();
+      const r = await open({ cloud_chat: true, last_message_id: m });
+      const out = await call(act("stop"), {
+        sessionId: r.id,
+        cloudChat: true,
+        messageId: newMessageId(),
+      });
+      expect(await json(out)).toEqual({
+        stopped: false,
+        reason: "different_turn",
+      });
+      expect(fake.calls.filter((c) => c.endsWith("/interrupt"))).toEqual([]);
+      const named = await call(act("stop"), {
+        sessionId: r.id,
+        cloudChat: true,
+        messageId: m,
+      });
+      expect(await json(named)).toEqual({ stopped: true, reason: null });
+    });
+
+    test("a_stop_without_cloud_chat_ignores_the_message_id", async () => {
+      ws.set(U1, "ready");
+      const r = await open({ last_message_id: newMessageId() });
+      const out = await call(act("stop"), {
+        sessionId: r.id,
+        messageId: newMessageId(),
+      });
+      expect(await json(out)).toEqual({ stopped: true, reason: null });
     });
 
     test("hostile_bodies_are_400", async () => {

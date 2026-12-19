@@ -35,7 +35,7 @@ const Status = z.object({
   waitMs: z.int().min(0).max(20_000).optional(),
   includePendingDetail: z.boolean().optional(),
 });
-const SessionId = z.string().regex(/^ses_[A-Za-z0-9]{1,236}$/);
+export const SessionId = z.string().regex(/^ses_[A-Za-z0-9]{1,236}$/);
 const RequestId = z.string().trim().min(1).max(240).refine(storable);
 const ACTIONS = {
   read: z.object({
@@ -53,10 +53,23 @@ const ACTIONS = {
       .string()
       .max(160)
       .regex(/^msg_[a-zA-Z0-9]+$/),
+    // D60: the Cloud chats turn. `expectedBindingRevision` is undeclared, so dropped.
+    cloudChat: z.literal(true).optional(),
+    agent: z.enum(["build", "plan"]).optional(),
+    model: z
+      .strictObject({
+        providerId: z.literal("openwork"),
+        modelId: z.string().trim().min(1).max(240).refine(storable),
+      })
+      .optional(),
+    // CC8: validated, never read; its text names tools the pod does not have.
+    promptContext: z.string().min(1).max(100_000).optional(),
+    files: z.array(z.unknown()).optional(),
   }),
   stop: z.object({
     sessionId: SessionId,
     messageId: z.string().max(160).optional(),
+    cloudChat: z.literal(true).optional(),
   }),
   answer: z.discriminatedUnion("kind", [
     z.object({
@@ -80,6 +93,13 @@ const ACTIONS = {
       requestId: RequestId,
     }),
   ]),
+};
+
+// CC9: refused, not dropped, so a turn never runs without what the member attached.
+const NO_FILES = {
+  error: "files_unsupported",
+  message:
+    "Attachments aren't available in Cloud chats yet. Remove them and send again.",
 };
 
 /** An action this server lacks is unrouted, so the log and the path inventory show it as a gap. */
@@ -168,13 +188,29 @@ export function remoteSessionRoutes(
       }
       case "send": {
         const b = await readBody(c, ACTIONS.send);
+        const row = await owned(b.sessionId);
+        if (b.files !== undefined && b.files.length > 0)
+          return c.json(NO_FILES);
+        if (b.cloudChat === undefined)
+          return c.json(await svc().send(row, b.prompt, b.messageId));
+        const sent = await svc().send(row, b.prompt, b.messageId, {
+          agent: b.agent,
+          model: b.model?.modelId,
+        });
         return c.json(
-          await svc().send(await owned(b.sessionId), b.prompt, b.messageId),
+          "error" in sent
+            ? sent
+            : { state: "accepted", sessionId: row.id, messageId: b.messageId },
         );
       }
       case "stop": {
         const b = await readBody(c, ACTIONS.stop);
-        return c.json(await svc().stop(await owned(b.sessionId)));
+        return c.json(
+          await svc().stop(
+            await owned(b.sessionId),
+            b.cloudChat ? b.messageId : undefined,
+          ),
+        );
       }
       case "answer": {
         const { sessionId, ...answer } = await readBody(c, ACTIONS.answer);
