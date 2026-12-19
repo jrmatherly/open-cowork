@@ -974,9 +974,10 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     });
 
     test("duplicate_of_a_long_name_fits", async () => {
-      const s = setup({ agentLimitPerUser: 6 });
+      const s = setup({ agentLimitPerUser: 8 });
       for (const [name, want] of [
         ["a".repeat(120), `${"a".repeat(115)} copy`],
+        [`${"a".repeat(114)} bbbbb`, `${"a".repeat(114)} copy`],
         [`${"a".repeat(114)}😀bbbb`, `${"a".repeat(114)} copy`],
         ["😀".repeat(60), `${"😀".repeat(57)} copy`],
       ] as const) {
@@ -992,6 +993,42 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         expect(d.agent.name).toBe(want);
         expect(d.agent.name.length).toBeLessThanOrEqual(120);
         expect(storable(d.agent.name)).toBe(true);
+      }
+    });
+
+    test("duplicate_still_answers_when_the_notes_copy_fails", async () => {
+      const s = setup();
+      const a = await s.create();
+      const base = `/v1/personal-agents/${a.agent.id}`;
+      await s.call("PUT", `${base}/memory`, {
+        notes: "Likes tea.",
+        expectedVersion: 0,
+      });
+      // Transactions share Kysely's prototype, so this reaches the write inside auditedWrite.
+      const proto = Object.getPrototypeOf(db.kysely);
+      const insertInto = proto.insertInto;
+      const spy = vi.spyOn(proto, "insertInto").mockImplementation(function (
+        this: unknown,
+        table: unknown,
+      ) {
+        if (table === "app.agent_memory") throw new TypeError("boom");
+        return insertInto.call(this, table);
+      });
+      const log = vi.spyOn(s.deps, "log");
+      try {
+        const r = await s.call("POST", `${base}/duplicate`);
+        expect(r.status).toBe(201);
+        const d = await json(r);
+        const mem = await json(
+          await s.call("GET", `/v1/personal-agents/${d.agent.id}/memory`),
+        );
+        expect(mem.notes).toBe("");
+        expect(log).toHaveBeenCalledWith(
+          `error: agents duplicate memory ${d.agent.id} TypeError`,
+        );
+        expect(JSON.stringify(log.mock.calls)).not.toContain("boom");
+      } finally {
+        spy.mockRestore();
       }
     });
 

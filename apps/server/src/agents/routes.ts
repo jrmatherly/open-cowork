@@ -154,7 +154,7 @@ const briefOf = (
 /** AM9: cut in UTF-16 units, never mid-pair; a cut in code points could pass Name's max(120). */
 const copyName = (name: string) => {
   const c = name.charCodeAt(114);
-  return `${name.slice(0, c >= 0xd800 && c <= 0xdbff ? 114 : 115)} copy`;
+  return `${name.slice(0, c >= 0xd800 && c <= 0xdbff ? 114 : 115).trimEnd()} copy`;
 };
 
 /** The desktop's personal agents (D37): each route answers only for the caller's own agents. */
