@@ -45,9 +45,9 @@ forEachEngine("schema 0022 agent memory", ({ db }) => {
   });
 
   test("version_0_is_refused", async () => {
-    await expect(
-      memory(await agent(), { version: 0 }),
-    ).rejects.toMatchObject({ code: "23514" });
+    await expect(memory(await agent(), { version: 0 })).rejects.toMatchObject({
+      code: "23514",
+    });
   });
 
   test("deleting_the_agent_deletes_its_memory", async () => {
@@ -56,9 +56,10 @@ forEachEngine("schema 0022 agent memory", ({ db }) => {
     await sql`delete from app.personal_agents where id = ${id}`.execute(
       db.kysely,
     );
-    const left = await sql`select 1 from app.agent_memory where agent_id = ${id}`.execute(
-      db.kysely,
-    );
+    const left =
+      await sql`select 1 from app.agent_memory where agent_id = ${id}`.execute(
+        db.kysely,
+      );
     expect(left.rows).toEqual([]);
   });
 
