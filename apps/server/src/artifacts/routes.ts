@@ -31,12 +31,11 @@ export function artifactRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.get("/v1/apps", user, async (c) => {
     const viewer = viewerOf(c);
-    const now = deps.now();
     const rows = await listArtifacts(deps, viewer.userId);
     return c.json({
       enabled: true,
       sharingEnabled: false,
-      items: rows.map((row) => summaryOf(row, viewer, now)),
+      items: rows.map((row) => summaryOf(row, viewer)),
     });
   });
 

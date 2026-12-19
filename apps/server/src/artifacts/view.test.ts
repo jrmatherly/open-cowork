@@ -60,7 +60,7 @@ test("detail_is_renderable_and_saved", () => {
 });
 
 test("summary_needs_no_html", () => {
-  const s = summaryOf(row, owner, NOW);
+  const s = summaryOf(row, owner);
   expect(accepts.savedAppList({ enabled: true, items: [s] })).toBe(true);
   expect(JSON.stringify(s)).not.toContain("<p>hi</p>");
   expect(s).toMatchObject({
@@ -77,7 +77,7 @@ test("summary_needs_no_html", () => {
 
 test("list_passes_the_client_check", () => {
   const items = [row, { ...row, on_dashboard: false, owner_id: "u-other" }].map(
-    (r) => summaryOf(r, owner, NOW),
+    (r) => summaryOf(r, owner),
   );
   expect(
     accepts.savedAppList({ enabled: true, sharingEnabled: false, items }),
@@ -85,17 +85,15 @@ test("list_passes_the_client_check", () => {
 });
 
 test("can_manage_is_owner_or_admin", () => {
-  expect(summaryOf(row, owner, NOW).canManage).toBe(true);
-  expect(summaryOf(row, { userId: "u-b", isAdmin: false }, NOW).canManage).toBe(
+  expect(summaryOf(row, owner).canManage).toBe(true);
+  expect(summaryOf(row, { userId: "u-b", isAdmin: false }).canManage).toBe(
     false,
   );
-  expect(summaryOf(row, { userId: "u-b", isAdmin: true }, NOW).canManage).toBe(
-    true,
-  );
+  expect(summaryOf(row, { userId: "u-b", isAdmin: true }).canManage).toBe(true);
 });
 
 test("the_resource_uri_names_the_view_and_revision", () => {
-  const [revision] = summaryOf(row, owner, NOW).view.revisions;
+  const [revision] = summaryOf(row, owner).view.revisions;
   expect(revision?.resourceUri).toBe(
     `ui://openwork/artifacts/${row.id}/views/${row.revision_id}/index.html`,
   );

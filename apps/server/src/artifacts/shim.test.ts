@@ -64,6 +64,20 @@ test("data_cannot_close_the_script", () => {
   expect(runShim(page).window.openworkData).toEqual(data);
 });
 
+test("the_data_keeps_a___proto___key", () => {
+  // An object literal would lose the key here too.
+  const data = JSON.parse('{"__proto__":{"x":1},"a":"</script>\\u2028$&"}');
+  const got = runShim(servedHtml("<p>x</p>", JSON.stringify(data))).window
+    .openworkData as object;
+  expect(Object.hasOwn(got, "__proto__")).toBe(true);
+  expect(Object.getOwnPropertyDescriptor(got, "__proto__")?.value).toEqual({
+    x: 1,
+  });
+  expect(Object.getOwnPropertyDescriptor(got, "a")?.value).toBe(
+    "</script>\u2028$&",
+  );
+});
+
 test("data_with_replacement_patterns_comes_back_unchanged", () => {
   const text = "$&|$'|$`|$$|$1";
   const data = { p: text };
