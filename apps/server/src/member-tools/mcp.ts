@@ -20,6 +20,7 @@ export type MemberToolCaller = {
   userId: string;
   kind: ClientKind;
   subjectRef: string | null;
+  isAdmin: boolean;
 };
 
 export type MemberTool<I extends z.ZodType = z.ZodType> = {
@@ -56,6 +57,7 @@ export async function memberToolCaller(
     userId: row.user_id,
     kind: row.client_kind,
     subjectRef: row.subject_ref,
+    isAdmin: access.isAdmin,
   };
 }
 

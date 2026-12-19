@@ -72,8 +72,15 @@ export async function publishArtifact(
     description?: string;
     data?: unknown;
     source: "manual" | "scheduled";
+    /** F1: only an admin's replace keeps a pin; anyone else's drops it. */
+    isAdmin: boolean;
   },
-): Promise<{ id: string; title: string; replaced: boolean }> {
+): Promise<{
+  id: string;
+  title: string;
+  replaced: boolean;
+  unpinned: boolean;
+}> {
   const { userId, html, source } = input;
   const title = input.title.trim();
   const description = input.description?.trim() || null;
@@ -132,9 +139,19 @@ export async function publishArtifact(
       source,
       updated_at: now,
     };
+    const wasPinned =
+      !input.isAdmin &&
+      (await trx
+        .selectFrom("app.artifacts")
+        .select("id")
+        .where("owner_id", "=", userId)
+        .where(sameTitle(title))
+        .where("retired_at", "is", null)
+        .where("on_dashboard", "=", true)
+        .executeTakeFirst()) !== undefined;
     const updated = await trx
       .updateTable("app.artifacts")
-      .set(fields)
+      .set(input.isAdmin ? fields : { ...fields, on_dashboard: false })
       .where("owner_id", "=", userId)
       .where(sameTitle(title))
       .where("retired_at", "is", null)
@@ -142,6 +159,7 @@ export async function publishArtifact(
       .executeTakeFirst();
     let id = updated?.id;
     const replaced = id !== undefined;
+    const unpinned = replaced && wasPinned;
     if (id === undefined) {
       const live = await trx
         .selectFrom("app.artifacts")
@@ -174,10 +192,11 @@ export async function publishArtifact(
         htmlBytes,
         htmlSha256: sha256(html),
         source,
+        ...(unpinned && { unpinned: true }),
       },
       result: "ok",
     });
-    return { id, title, replaced };
+    return { id, title, replaced, unpinned };
   });
   deps.log(line);
   return out;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { insert } from "@open-cowork/core/testing";
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, onTestFinished, test } from "vitest";
 import type { ServerDeps } from "../deps.js";
 import { mintMcpToken } from "../mcp/tokens.js";
 import { memberToolsRpc } from "../member-tools/mcp.js";
@@ -114,6 +114,33 @@ forEachServerEngine("artifact member tools", ({ db, config }) => {
       'Replaced "sales". Open Artifacts in OpenWork to view it.',
     );
     expect(await rows(u)).toHaveLength(1);
+  });
+
+  test("publish_reply_says_the_pin_was_dropped", async () => {
+    const u = await fresh();
+    // A pinned row is in every member's list; later tests list other members.
+    onTestFinished(async () => {
+      await db.kysely
+        .deleteFrom("app.artifacts")
+        .where("owner_id", "=", u)
+        .execute();
+    });
+    const board = await publishArtifact(deps, {
+      userId: u,
+      title: "T",
+      html: PAGE,
+      source: "manual",
+      isAdmin: true,
+    });
+    await setArtifactPinned(deps, { userId: u, isAdmin: true }, board.id, true);
+    const r = await call(
+      "publish_artifact",
+      { title: "T", html: PAGE },
+      await token(u),
+    );
+    expect(r.text).toBe(
+      'Replaced "T". It is no longer pinned for everyone, because only an administrator\'s changes keep a pin.',
+    );
   });
 
   test("the_cap_refusal_is_an_error_result_with_the_message", async () => {
@@ -234,6 +261,7 @@ forEachServerEngine("artifact member tools", ({ db, config }) => {
       title: "Board",
       html: "<p>board</p>",
       source: "manual",
+      isAdmin: true,
     });
     await setArtifactPinned(
       deps,

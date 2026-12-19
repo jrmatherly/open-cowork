@@ -60,11 +60,14 @@ export const publishArtifactTool: MemberTool<typeof PublishInput> = {
         "rate_limited",
         "The limit of 300 publishes in 24 hours is reached. Try again later.",
       );
-    const { title, replaced } = await publishArtifact(deps, {
+    const { title, replaced, unpinned } = await publishArtifact(deps, {
       ...args,
       userId: caller.userId,
       source: caller.kind === "automation" ? "scheduled" : "manual",
+      isAdmin: caller.isAdmin,
     });
+    if (unpinned)
+      return `Replaced "${title}". It is no longer pinned for everyone, because only an administrator's changes keep a pin.`;
     return `${replaced ? "Replaced" : "Saved"} "${title}". Open Artifacts in OpenWork to view it.`;
   },
 };

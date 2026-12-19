@@ -49,6 +49,7 @@ forEachServerEngine("artifact routes", ({ db, deps, app }) => {
       html: "<p>hi</p>",
       data: { n: 1 },
       source: "manual",
+      isAdmin: userId === U3,
     });
   const listed = async (user: string) => {
     const r = await as(user).get(LIST);
