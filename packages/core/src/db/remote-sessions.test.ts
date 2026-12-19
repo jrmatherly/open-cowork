@@ -67,3 +67,72 @@ forEachEngine("schema 0018 remote sessions", ({ db }) => {
     expect(left).toEqual([]);
   });
 });
+
+forEachEngine("schema 0020 cloud chats", ({ db }) => {
+  const session = async (extra: Record<string, unknown> = {}) => {
+    const user_id = randomUUID();
+    await insert(db, "app.users", {
+      id: user_id,
+      email: `${user_id}@x.test`,
+      name: user_id,
+    });
+    const id = `ses_${randomUUID().replaceAll("-", "")}`;
+    await insert(db, "app.remote_sessions", {
+      id,
+      user_id,
+      title: "T",
+      state: "idle",
+      ...extra,
+    });
+    return id;
+  };
+  const queued = {
+    queued_text: "hi",
+    queued_message_id: "msg_1",
+    queued_at: new Date(),
+  };
+
+  test("a_row_defaults_to_not_a_cloud_chat", async () => {
+    const id = await session();
+    const row = await db.kysely
+      .selectFrom("app.remote_sessions")
+      .select(["cloud_chat", "queued_agent", "queued_model"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({
+      cloud_chat: false,
+      queued_agent: null,
+      queued_model: null,
+    });
+  });
+
+  test("an_agent_or_model_without_a_queued_prompt_is_refused", async () => {
+    for (const extra of [{ queued_agent: "build" }, { queued_model: "m1" }])
+      await expect(session(extra)).rejects.toMatchObject({ code: "23514" });
+  });
+
+  test("an_agent_other_than_build_or_plan_is_refused", async () => {
+    await expect(
+      session({ ...queued, queued_agent: "nope" }),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  test("a_queued_prompt_may_carry_both", async () => {
+    const id = await session({
+      ...queued,
+      cloud_chat: true,
+      queued_agent: "plan",
+      queued_model: "m1",
+    });
+    const row = await db.kysely
+      .selectFrom("app.remote_sessions")
+      .select(["cloud_chat", "queued_agent", "queued_model"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({
+      cloud_chat: true,
+      queued_agent: "plan",
+      queued_model: "m1",
+    });
+  });
+});

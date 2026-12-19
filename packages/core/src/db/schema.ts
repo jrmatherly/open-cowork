@@ -440,6 +440,9 @@ export type RemoteSessionsTable = {
   error_code: string | null;
   error_message: string | null;
   observed_at: NullableTimestamp;
+  cloud_chat: Generated<boolean>;
+  queued_agent: "build" | "plan" | null;
+  queued_model: string | null;
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
 };
