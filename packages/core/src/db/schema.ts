@@ -418,6 +418,15 @@ export type AgentRequestsTable = {
   created_at: CreatedAt;
 };
 
+/** At most one row per agent; no row means empty notes at version 0. */
+export type AgentMemoryTable = {
+  agent_id: string;
+  notes: string;
+  version: number;
+  updated_by: string | null;
+  updated_at: Timestamp;
+};
+
 /** One remote session in a member's workspace. `pending` holds at most 5 engine requests. */
 export type RemoteSessionsTable = {
   id: string;
@@ -542,6 +551,7 @@ export type Database = {
   "app.personal_agents": PersonalAgentsTable;
   "app.agent_turns": AgentTurnsTable;
   "app.agent_requests": AgentRequestsTable;
+  "app.agent_memory": AgentMemoryTable;
   "app.remote_sessions": RemoteSessionsTable;
   "app.notifications": NotificationsTable;
   "app.artifacts": ArtifactsTable;
