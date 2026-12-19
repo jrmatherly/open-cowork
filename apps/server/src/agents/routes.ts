@@ -151,6 +151,12 @@ const briefOf = (
   return all;
 };
 
+/** AM9: cut in UTF-16 units, never mid-pair; a cut in code points could pass Name's max(120). */
+const copyName = (name: string) => {
+  const c = name.charCodeAt(114);
+  return `${name.slice(0, c >= 0xd800 && c <= 0xdbff ? 114 : 115)} copy`;
+};
+
 /** The desktop's personal agents (D37): each route answers only for the caller's own agents. */
 export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -199,6 +205,39 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
         await svc().archive(a.id, actor(c), (id) => agents().turns.stop(id)),
       ),
     );
+  });
+
+  // AM9: the job and the notes; no routines, chat or requests. The client sends no body.
+  app.post(`${BASE}/:id/duplicate`, ...guard, async (c) => {
+    const a = await svc().live(c.req.param("id"), caller(c));
+    const { agent } = await svc().create(
+      {
+        name: copyName(a.name),
+        brief: a.brief,
+        toolPolicy: a.tool_policy,
+        monthlyBudgetMicros: a.monthly_budget_micros,
+      },
+      actor(c),
+    );
+    const notes = (await readMemory(deps.db, a.id))?.notes ?? "";
+    if (notes !== "")
+      // The agent exists: a 500 here would make the desktop say Duplicate failed.
+      await writeMemory(
+        deps,
+        agent.id,
+        {
+          notes,
+          expectedVersion: 0,
+          updatedBy: caller(c),
+          source: "duplicate",
+        },
+        actor(c),
+      ).catch((e) =>
+        deps.log(
+          `error: agents duplicate memory ${agent.id} ${e instanceof Error ? e.name : "unknown"}`,
+        ),
+      );
+    return c.json(await svc().detail(agent), 201);
   });
 
   // Sent after every create; the client ignores the answer, so nothing is stored.
