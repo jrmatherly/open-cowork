@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
-import { requireUser } from "../principal.js";
+import { type Principal, requireUser } from "../principal.js";
 
 /**
  * Client-only desktop features, audited at v0.18.81: none calls an org route we don't serve,
@@ -36,6 +36,9 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         ...(deps.config.mcp?.exchangeClientSecret !== undefined && {
           notify: true,
         }),
+        // D44: a workspace's own UI would start cloud chats on its own pod.
+        ...((c.var.principal as Principal).via === "desktop" &&
+          deps.remoteSessions !== undefined && { cloudChats: true }),
       },
     }),
   );
