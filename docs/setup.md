@@ -238,6 +238,7 @@ Deleting an agent in the desktop keeps its volume, so the namespace's storage qu
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Models and budgets | `CPA_MANAGEMENT_KEY` | |
 | Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
+| Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Desktop app only. |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
 | Personal agents | Automations on | The workspace storage class and the volume claim permissions in [Personal agents](#personal-agents). |
 
