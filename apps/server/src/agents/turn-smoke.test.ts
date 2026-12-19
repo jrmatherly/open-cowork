@@ -13,6 +13,7 @@ import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
 import { changeOf } from "./requests.js";
 import { parseTurnOutput, type ToolCall } from "./turn-output.js";
 import {
+  fitMemory,
   renderTurnJob,
   renderTurnSecret,
   type TurnInput,
@@ -137,11 +138,13 @@ const input = (message: string): TurnInput => ({
   turnId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
   message,
   model: "m1",
+  memory: "",
+  memoryChars: 0,
 });
 
 /** One turn as the pod runs it, with the tools-server pieces left out. */
-async function runTurn(message: string) {
-  const i = input(message);
+async function runTurn(message: string, over: Partial<TurnInput> = {}) {
+  const i = { ...input(message), ...over };
   const secret = renderTurnSecret(i, config, "stub", "stub-token");
   const data = (k: string) =>
     Buffer.from(secret.data?.[k] ?? "", "base64").toString();
@@ -260,6 +263,41 @@ test.skipIf(!BIN)(
       }),
     ]);
     expect(out.reply).toBe("Sent.");
+    expect(changeOf(out.calls[0] as ToolCall, [])).toEqual({
+      ok: true,
+      summary: "Remember a note.",
+      change: { memoryNote: "The person prefers mornings." },
+    });
+  },
+  120_000,
+);
+
+test.skipIf(!BIN)(
+  "a_full_memory_reaches_the_model",
+  async () => {
+    const ENGLISH = "The person prefers short replies in the morning. ";
+    const en = (n: number) =>
+      ENGLISH.repeat(Math.ceil(n / ENGLISH.length)).slice(0, n);
+    const last = "Newest note: the person prefers tea.";
+    const body = Array.from({ length: 200 }, () => en(99))
+      .join("\n")
+      .slice(0, 20_000 - 1 - last.length);
+    const notes = `${body}\n${last}`;
+    expect(notes.length).toBe(20_000);
+    const full = {
+      ...input("hello"),
+      agent: { ...input("hello").agent, brief: en(20_000) },
+      memory: notes,
+      memoryChars: notes.length,
+    };
+    expect(fitMemory(full, config, [])).toBe(notes);
+    const before = seen.length;
+    const { stdout } = await runTurn("hello", full);
+    expect(seen.length).toBeGreaterThan(before);
+    const system = seen.at(-1)?.system ?? "";
+    expect(system).toContain(last);
+    expect(system).toContain("Your memory holds 20000 of 20,000 characters.");
+    expect(parseTurnOutput(stdout).error).toBeNull();
   },
   120_000,
 );

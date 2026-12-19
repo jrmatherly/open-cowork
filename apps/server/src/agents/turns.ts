@@ -18,6 +18,7 @@ import type { LlmKeyService } from "../models/llm-keys.js";
 import { startPassLoop } from "../pass-loop.js";
 import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
+import { readMemory } from "./memory.js";
 import { type AgentDeps, agentById } from "./service.js";
 import { agentMonthSpend, isOverBudget } from "./spend.js";
 import { agentBlockScopes } from "./tool-scopes.js";
@@ -27,9 +28,11 @@ import {
   type TurnPart,
 } from "./turn-output.js";
 import {
+  fitMemory,
   renderAgentClaim,
   renderTurnJob,
   renderTurnSecret,
+  TURN_CONFIG_MAX_BYTES,
   TURN_DEADLINE_SECONDS,
   turnJobName,
 } from "./turn-render.js";
@@ -228,16 +231,31 @@ export class TurnRunner {
         await revokeMcpToken(db, minted.tokenId, now);
         return;
       }
-      const input = {
+      const stored = (await readMemory(db, agent.id))?.notes ?? "";
+      const full = {
         agent: { id: agent.id, name: agent.name, brief: agent.brief },
         routines,
         turnId: t.id,
         message: t.message,
         model,
+        memory: stored,
+        memoryChars: stored.length,
       };
-      await cluster.applySecret(
-        renderTurnSecret(input, config, key, minted.token, blocks),
-      );
+      const input = { ...full, memory: fitMemory(full, config, blocks) };
+      // Never the notes.
+      if (input.memory !== stored)
+        log(
+          `agents turn ${t.id} memory_trimmed ${input.memory.length}/${stored.length}`,
+        );
+      const secret = renderTurnSecret(input, config, key, minted.token, blocks);
+      const bytes = Buffer.from(
+        secret.data?.OPENCODE_CONFIG_CONTENT ?? "",
+        "base64",
+      ).length;
+      // AM12: holds while the agent has fewer than about 240 routines.
+      if (bytes > TURN_CONFIG_MAX_BYTES)
+        log(`agents turn ${t.id} config_too_large ${bytes}`);
+      await cluster.applySecret(secret);
       // AlreadyExists is this turn's own Job: the name is the turn's.
       await unless(409, cluster.createJob(renderTurnJob(input, config)));
       // A Stop, an archive or an access end that landed outside this lock: nothing else would remove this Job.

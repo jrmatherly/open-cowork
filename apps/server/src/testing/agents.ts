@@ -26,6 +26,7 @@ export function testAgents(o: {
   now: () => number;
   agentLimitPerUser?: number;
   limitPerUser?: number;
+  log?: (line: string) => void;
 }): {
   deps: ServerDeps;
   cluster: FakeAutomationCluster;
@@ -43,7 +44,7 @@ export function testAgents(o: {
     },
   };
   const deps = makeTestDeps({ db, config }, { now });
-  const log = () => {};
+  const log = o.log ?? (() => {});
   const automations = {
     cluster,
     service: new AutomationService({
