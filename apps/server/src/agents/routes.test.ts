@@ -15,6 +15,7 @@ import {
   U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
+import { storable } from "./view.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -498,6 +499,7 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
           { notes: "x", expectedVersion: 0 },
         ],
         ["POST", `/v1/personal-agents/${id}/memory/notes`, { note: "x" }],
+        ["POST", `/v1/personal-agents/${id}/duplicate`],
         ["GET", `/v1/personal-agents/${id}/standing-chat`],
         [
           "POST",
@@ -904,6 +906,140 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     });
   });
 
+  describe("duplicate", () => {
+    test("duplicate_copies_the_job_and_the_notes", async () => {
+      const s = setup();
+      await publishModel(s.deps, "ocw-llms/m1");
+      const a = await s.create({
+        name: "Inbox helper",
+        brief: "Sort the inbox.",
+        toolPolicy: { connections: { c1: "block" } },
+        monthlyBudgetMicros: 3_000_000,
+      });
+      const base = `/v1/personal-agents/${a.agent.id}`;
+      expect(
+        (
+          await s.call("POST", `${base}/routines`, {
+            name: "Daily",
+            instructions: "Sort it.",
+            schedule: DAILY_9,
+          })
+        ).status,
+      ).toBe(201);
+      await s.call("PUT", `${base}/memory`, {
+        notes: "Prefers mornings.\nLikes tea.",
+        expectedVersion: 0,
+      });
+      const before = await rows();
+      const r = await s.call("POST", `${base}/duplicate`);
+      expect(r.status).toBe(201);
+      const d = await json(r);
+      expect(accepts.personalAgentDetail(d)).toBe(true);
+      expect(d.agent.id).not.toBe(a.agent.id);
+      expect(d.agent.name).toBe("Inbox helper copy");
+      expect(d.revision.brief).toBe("Sort the inbox.");
+      expect(d.revision.toolPolicy).toEqual(a.revision.toolPolicy);
+      expect(d.revision.toolPolicy.connections).toEqual({ c1: "block" });
+      expect(d.revision.monthlyBudgetMicros).toBe(3_000_000);
+      expect(d.routines).toEqual([]);
+      const mem = await json(
+        await s.call("GET", `/v1/personal-agents/${d.agent.id}/memory`),
+      );
+      expect(mem).toMatchObject({
+        notes: "Prefers mornings.\nLikes tea.",
+        version: 1,
+      });
+      expect(mem.updatedBy.memberId).toBe(U1);
+      const after = await rows();
+      expect(after.find((x) => x.id === a.agent.id)).toEqual(
+        before.find((x) => x.id === a.agent.id),
+      );
+      const src = await json(await s.call("GET", `${base}/memory`));
+      expect(src.version).toBe(1);
+    });
+
+    test("duplicate_without_notes_writes_no_memory", async () => {
+      const s = setup();
+      const a = await s.create();
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/duplicate`,
+      );
+      expect(r.status).toBe(201);
+      const d = await json(r);
+      const mem = await json(
+        await s.call("GET", `/v1/personal-agents/${d.agent.id}/memory`),
+      );
+      expect(mem).toMatchObject({ notes: "", version: 0 });
+    });
+
+    test("duplicate_of_a_long_name_fits", async () => {
+      const s = setup({ agentLimitPerUser: 6 });
+      for (const [name, want] of [
+        ["a".repeat(120), `${"a".repeat(115)} copy`],
+        [`${"a".repeat(114)}😀bbbb`, `${"a".repeat(114)} copy`],
+        ["😀".repeat(60), `${"😀".repeat(57)} copy`],
+      ] as const) {
+        expect(name.length).toBe(120);
+        const a = await s.create({ name });
+        const r = await s.call(
+          "POST",
+          `/v1/personal-agents/${a.agent.id}/duplicate`,
+        );
+        expect(r.status).toBe(201);
+        const d = await json(r);
+        expect(accepts.personalAgentDetail(d)).toBe(true);
+        expect(d.agent.name).toBe(want);
+        expect(d.agent.name.length).toBeLessThanOrEqual(120);
+        expect(storable(d.agent.name)).toBe(true);
+      }
+    });
+
+    test("duplicate_at_the_limit_is_refused", async () => {
+      const s = setup({ agentLimitPerUser: 1 });
+      const a = await s.create();
+      const before = await rows();
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/duplicate`,
+      );
+      expect(r.status).toBe(409);
+      expect((await json(r)).error).toBe("personal_agent_limit_reached");
+      expect(await rows()).toEqual(before);
+    });
+
+    test("duplicate_of_an_archived_agent_is_refused", async () => {
+      const s = setup();
+      const a = await s.create();
+      await s.call("DELETE", `/v1/personal-agents/${a.agent.id}`);
+      const before = await rows();
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/duplicate`,
+      );
+      expect(r.status).toBe(409);
+      expect((await json(r)).error).toBe("personal_agent_archived");
+      expect(await rows()).toEqual(before);
+    });
+
+    test("another_members_agent_is_not_found", async () => {
+      const s = setup();
+      const a = await s.create();
+      const before = await rows();
+      const audits = await auditCount(db);
+      const r = await s.call(
+        "POST",
+        `/v1/personal-agents/${a.agent.id}/duplicate`,
+        undefined,
+        u2,
+      );
+      expect(r.status).toBe(404);
+      expect(await r.text()).toBe('{"error":"not_found"}');
+      expect(await rows()).toEqual(before);
+      expect(await auditCount(db)).toBe(audits);
+    });
+  });
+
   describe("tool catalogue", () => {
     type Seen = { bearer: string; client: string; scope: string };
     /** vMCP: introspects the bearer as the real one does, then lists `LISTED`. */
@@ -1070,6 +1206,7 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         { notes: "x", expectedVersion: 0 },
       ],
       ["POST", `/v1/personal-agents/${id}/memory/notes`, { note: "x" }],
+      ["POST", `/v1/personal-agents/${id}/duplicate`],
       ["GET", `/v1/personal-agents/${id}/standing-chat`],
       [
         "POST",
