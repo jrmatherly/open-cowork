@@ -7,7 +7,7 @@ import {
   mintMcpToken,
   revokeMcpToken,
 } from "../mcp/tokens.js";
-import { seedModelKey, seedUser, U1, U3 } from "../testing/identity.js";
+import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import {
   MEMBER_TOOLS,
@@ -164,9 +164,19 @@ forEachServerEngine("member-tools backend", ({ db, config }) => {
     expect(r.isError).toBeUndefined();
     expect(r.content).toEqual([{ type: "text", text: "ran hi" }]);
     expect(runs).toHaveBeenCalledWith(
-      { userId: U1, kind: "workspace", subjectRef: U1 },
+      { userId: U1, kind: "workspace", subjectRef: U1, isAdmin: false },
       { note: "hi" },
     );
+  });
+
+  test("the_caller_carries_admin_state", async () => {
+    await seedUser(db, U2, { groups: ["cowork_users", "cowork_admins"] });
+    await call("any_kind", { note: "a" }, await token(U2));
+    await call("any_kind", { note: "m" }, await token(U1));
+    expect(runs.mock.calls.map(([c]) => [c.userId, c.isAdmin])).toEqual([
+      [U2, true],
+      [U1, false],
+    ]);
   });
 
   test("refuses_a_kind_the_tool_does_not_list", async () => {

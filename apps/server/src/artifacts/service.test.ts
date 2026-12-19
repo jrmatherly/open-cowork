@@ -39,13 +39,20 @@ const publish = (
   deps: Deps,
   userId: string,
   title: string,
-  extra: { html?: string; description?: string; data?: unknown } = {},
+  extra: {
+    html?: string;
+    description?: string;
+    data?: unknown;
+    isAdmin?: boolean;
+    source?: "manual" | "scheduled";
+  } = {},
 ) =>
   publishArtifact(deps, {
     userId,
     title,
     html: PAGE,
     source: "manual",
+    isAdmin: userId === ADM,
     ...extra,
   });
 
@@ -86,7 +93,12 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     const [before] = await rowsOf(db, U1);
     clock.advance(1_000);
     const second = await publish(deps, U1, "sales");
-    expect(second).toEqual({ id: first.id, title: "sales", replaced: true });
+    expect(second).toEqual({
+      id: first.id,
+      title: "sales",
+      replaced: true,
+      unpinned: false,
+    });
     const rows = await rowsOf(db, U1);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.title).toBe("sales");
@@ -329,6 +341,49 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     expect((await publish(deps, ADM, "board")).id).toBe(board.id);
     const [row] = await rowsOf(db, ADM);
     expect(row?.on_dashboard).toBe(true);
+  });
+
+  test("a_non_admin_replace_of_a_pinned_artifact_unpins_it", async () => {
+    const board = await publish(deps, U1, "board", { isAdmin: true });
+    await setArtifactPinned(
+      deps,
+      { userId: U1, isAdmin: true },
+      board.id,
+      true,
+    );
+    const out = await publish(deps, U1, "board", { isAdmin: false });
+    expect(out).toMatchObject({ id: board.id, replaced: true, unpinned: true });
+    const [row] = await rowsOf(db, U1);
+    expect(row?.on_dashboard).toBe(false);
+    expect((await lastAuditOf(db, "artifact.publish"))?.after).toMatchObject({
+      unpinned: true,
+    });
+    expect((await listArtifacts(deps, U1)).map((r) => r.id)).toEqual([
+      board.id,
+    ]);
+    expect(await listArtifacts(deps, U2)).toEqual([]);
+    expect(await listArtifacts(deps, ADM)).toEqual([]);
+  });
+
+  test("an_admin_replace_keeps_the_pin", async () => {
+    const board = await publish(deps, ADM, "board");
+    await setArtifactPinned(deps, admin, board.id, true);
+    const out = await publish(deps, ADM, "board", { source: "scheduled" });
+    expect(out).toMatchObject({ replaced: true, unpinned: false });
+    const [row] = await rowsOf(db, ADM);
+    expect(row?.on_dashboard).toBe(true);
+    expect(
+      (await lastAuditOf(db, "artifact.publish"))?.after,
+    ).not.toHaveProperty("unpinned");
+  });
+
+  test("a_non_admin_replace_of_an_unpinned_artifact_writes_no_unpinned_key", async () => {
+    await publish(deps, U1, "notes");
+    const out = await publish(deps, U1, "notes");
+    expect(out).toMatchObject({ replaced: true, unpinned: false });
+    expect(
+      (await lastAuditOf(db, "artifact.publish"))?.after,
+    ).not.toHaveProperty("unpinned");
   });
 
   test("a_member_cannot_pin", async () => {
