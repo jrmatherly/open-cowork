@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Db } from "@open-cowork/core";
 import { forEachPostgresPair, insert } from "@open-cowork/core/testing";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, onTestFinished, test } from "vitest";
 import { auditCount, lastAuditOf, seedUser } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import {
@@ -14,6 +14,7 @@ import {
   readOwnArtifact,
   retireArtifact,
   retireMemberArtifacts,
+  retireNonMemberArtifacts,
   setArtifactPinned,
 } from "./service.js";
 
@@ -333,6 +334,42 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     });
     await retireMemberArtifacts(deps, U2);
     expect(await auditCount(db)).toBe(audits + 1);
+  });
+
+  test("the_backstop_retires_only_non_members", async () => {
+    const [off, out] = [randomUUID(), randomUUID()];
+    await seedUser(db, off, { status: "disabled" });
+    await seedUser(db, out, { groups: ["cowork_admins"] });
+    onTestFinished(async () => {
+      await db.kysely
+        .deleteFrom("app.users")
+        .where("id", "in", [off, out])
+        .execute();
+    });
+    const pinned = await publish(deps, off, "board", { isAdmin: true });
+    await setArtifactPinned(
+      deps,
+      { userId: off, isAdmin: true },
+      pinned.id,
+      true,
+    );
+    await publish(deps, out, "notes");
+    await publish(deps, U1, "mine");
+    await publish(deps, ADM, "theirs");
+    const audits = await auditCount(db);
+    expect(await retireNonMemberArtifacts(deps, "cowork_users")).toBe(2);
+    for (const owner of [off, out]) {
+      const rows = await rowsOf(db, owner);
+      expect(rows.every((r) => r.retired_at !== null && !r.on_dashboard)).toBe(
+        true,
+      );
+    }
+    expect((await liveOf(db, U1)).map((r) => r.title)).toEqual(["mine"]);
+    expect((await liveOf(db, ADM)).map((r) => r.title)).toEqual(["theirs"]);
+    expect(await auditCount(db)).toBe(audits + 2);
+    expect(await lastAuditOf(db, "artifact.retire")).toMatchObject({
+      after: { reason: "access_ended" },
+    });
   });
 
   test("a_replaced_pinned_artifact_stays_pinned", async () => {

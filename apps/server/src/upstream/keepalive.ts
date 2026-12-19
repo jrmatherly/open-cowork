@@ -1,5 +1,8 @@
 import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
-import { purgeRetiredArtifacts } from "../artifacts/service.js";
+import {
+  purgeRetiredArtifacts,
+  retireNonMemberArtifacts,
+} from "../artifacts/service.js";
 import type { ServerDeps } from "../deps.js";
 import { purgeDeadMcpTokens } from "../mcp/tokens.js";
 import { isProviderId } from "./providers.js";
@@ -24,6 +27,8 @@ export type KeepAliveResult = {
   statesPurged: number;
   /** Artifacts retired more than 30 days ago (A12). */
   artifactsPurged: number;
+  /** Non-members whose live artifacts this pass retired (F2 backstop). */
+  artifactOwnersRetired: number;
 };
 
 /** Under the connection lock, as a system disconnect; a row of an unknown provider is just deleted. */
@@ -55,6 +60,10 @@ export async function runKeepAlive(
   const store: StoreDeps = { ...storeDepsOf(deps), now: () => now };
   const tokensPurged = await purgeDeadMcpTokens(deps.db, now);
   const artifactsPurged = await purgeRetiredArtifacts(deps.db, now);
+  const artifactOwnersRetired = await retireNonMemberArtifacts(
+    { ...deps, now: () => now.getTime() },
+    deps.config.pocketId.usersGroup,
+  );
   const statesPurged = Number(
     (
       await deps.db.kysely
@@ -127,6 +136,7 @@ export async function runKeepAlive(
     tokensPurged,
     statesPurged,
     artifactsPurged,
+    artifactOwnersRetired,
   };
 }
 
@@ -166,7 +176,7 @@ export function startKeepAlive(
         const r = await keepAliveOnce(deps, new Date(deps.now()));
         if (r !== null) {
           deps.log(
-            `upstream keep-alive: ${r.refreshed} refreshed, ${r.dead} dead, ${r.purged} purged, ${r.tokensPurged} tokens purged, ${r.artifactsPurged} artifacts purged`,
+            `upstream keep-alive: ${r.refreshed} refreshed, ${r.dead} dead, ${r.purged} purged, ${r.tokensPurged} tokens purged, ${r.artifactsPurged} artifacts purged, ${r.artifactOwnersRetired} artifact owners retired`,
           );
         }
       } catch (e) {

@@ -15,6 +15,7 @@ import {
   seedUser,
   U1,
   U2,
+  U3,
 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { fakeAs, providerRow, untilQueuedOrDone } from "../testing/upstream.js";
@@ -234,6 +235,28 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     }
     const r = await runKeepAlive(deps(tokenEndpoint().fetch), now);
     expect(r.artifactsPurged).toBe(1);
+  });
+
+  test("keepalive_retires_non_member_artifacts", async () => {
+    await seedUser(db, U3, { groups: [] });
+    for (const owner of [U1, U3]) {
+      await insert(db, "app.artifacts", {
+        id: randomUUID(),
+        owner_id: owner,
+        title: "live",
+        html: "<p>x</p>",
+        revision_id: randomUUID(),
+        source: "manual",
+      });
+    }
+    const r = await runKeepAlive(deps(tokenEndpoint().fetch), now);
+    expect(r.artifactOwnersRetired).toBe(1);
+    const live = await db.kysely
+      .selectFrom("app.artifacts")
+      .select("owner_id")
+      .where("retired_at", "is", null)
+      .execute();
+    expect(live.map((x) => x.owner_id)).toEqual([U1]);
   });
 
   test("keepalive_purges_connect_states_a_day_past_expiry", async () => {
