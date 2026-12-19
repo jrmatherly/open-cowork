@@ -3,9 +3,11 @@ import type {
   RemoteSessionReadResult as ReadResult,
   RemoteSessionAnswerInput as RemoteSessionAnswer,
 } from "@open-cowork/contract";
-import { appendAudit, withTx } from "@open-cowork/core";
+import { appendAudit, sql, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
 import type { ServerDeps } from "../deps.js";
+import { slidingWindow } from "../http/rate-limit.js";
+import { listOfferedModels, OCW_PROVIDER_ID } from "../models/offered.js";
 import { startPassLoop } from "../pass-loop.js";
 import { tryWithUserLock, withUserLock } from "../workspaces/lock.js";
 import {
@@ -36,6 +38,9 @@ export type ActionResult<T> =
   | { error: string; message?: string; retryable?: boolean };
 type Refusal = Exclude<ActionResult<never>, never>;
 
+/** A cloud chat turn's agent and model (D61); `model` is the bare offered id. */
+export type CloudTurn = { agent?: "build" | "plan"; model?: string };
+
 export type RemoteSessionDeps = Omit<ServerDeps, "workspaces"> & {
   workspaces: Pick<WorkspaceService, "ensure" | "status">;
 };
@@ -58,6 +63,10 @@ const REQUEST_FAILED: Refusal = {
   message:
     "Your cloud computer couldn't take the message. Try again in a moment.",
   retryable: true,
+};
+const MODEL_GONE: Refusal = {
+  error: "model_unavailable",
+  message: "That model isn't available any more. Reload and try again.",
 };
 const UNKNOWN: Refusal = {
   error: "unknown_session",
@@ -90,10 +99,13 @@ const GONE_REQUEST_MESSAGE =
   "Your cloud computer restarted, so the request was dropped.";
 const LOST_MESSAGE =
   "Your last message didn't reach your cloud computer. Send it again.";
+const POD_MODEL_MESSAGE =
+  "Your cloud computer doesn't have this model yet. It gets the org's current models the next time it starts. Try again later, or ask an admin to restart it.";
 const EXPIRED_MESSAGE =
   "No one answered within 30 minutes, so the request was declined.";
 
 const MIN = 60_000;
+const CHAT_CREATES_PER_MIN = 20; // CC13
 const QUEUE_DEADLINE = 5 * MIN; // S7
 const REQUEST_DEADLINE = 30 * MIN; // S13
 const LIVENESS = 2 * MIN; // S16
@@ -123,6 +135,11 @@ const cut = (s: string, n: number) => [...s].slice(0, n).join("");
 /** C3's actions on a member's remote sessions; the row is the only state (S10). */
 export class RemoteSessions {
   readonly #ensuring = new Map<string, Promise<void>>();
+  readonly #chatCreates = slidingWindow(
+    () => this.deps.now(),
+    CHAT_CREATES_PER_MIN,
+    MIN,
+  );
 
   constructor(
     private readonly deps: RemoteSessionDeps,
@@ -140,13 +157,7 @@ export class RemoteSessions {
     const made = await withUserLock(
       `remote-session-create:${userId}`,
       async () => {
-        const { n } = await this.deps.db.kysely
-          .selectFrom("app.remote_sessions")
-          .select((eb) => eb.fn.countAll<number>().as("n"))
-          .where("user_id", "=", userId)
-          .where("state", "in", OPEN)
-          .executeTakeFirstOrThrow();
-        if (Number(n) >= OPEN_MAX) return SESSION_LIMIT;
+        if (await this.#atOpenMax(userId)) return SESSION_LIMIT;
         const id = newSessionId();
         const now = this.#now();
         return auditedWrite(
@@ -180,6 +191,82 @@ export class RemoteSessions {
     );
     if (!("error" in made)) this.#wake(userId);
     return made;
+  }
+
+  /** CC3: an idle cloud chat under the client's own id; never wakes the pod. */
+  async createChat(
+    userId: string,
+    input: { sessionId: string; title: string },
+  ): Promise<{ sessionId: string; title: string } | "exists" | "rate_limited"> {
+    if (this.#chatCreates(userId) > 0) return "rate_limited";
+    const { sessionId: id, title } = input;
+    const now = this.#now();
+    // Audited only when the insert made the row, so a retried create writes one audit row.
+    const line = await withTx(this.deps.db, async (trx) => {
+      const made = await trx
+        .insertInto("app.remote_sessions")
+        .values({
+          id,
+          user_id: userId,
+          title,
+          state: "idle",
+          cloud_chat: true,
+          created_at: now,
+          updated_at: now,
+        })
+        .onConflict((oc) => oc.column("id").doNothing())
+        .returning("id")
+        .executeTakeFirst();
+      if (made === undefined) return null;
+      return appendAudit(trx, {
+        actorSub: userId,
+        actorKind: "user",
+        action: "remote_session.create",
+        targetType: "remote_session",
+        targetId: id,
+        after: { title, cloudChat: true },
+        result: "ok",
+      });
+    });
+    if (line !== null) {
+      this.deps.log(line);
+      return { sessionId: id, title };
+    }
+    const mine = await this.owned(userId, id);
+    return mine?.cloud_chat ? { sessionId: id, title: mine.title } : "exists";
+  }
+
+  /** CC4: the member's cloud chats, newest first; the cursor is the last row's id. */
+  async listChats(
+    userId: string,
+    cursor: string | undefined,
+    limit: number,
+  ): Promise<{
+    chats: { sessionId: string; title: string }[];
+    nextCursor: string | null;
+  }> {
+    let q = this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .select(["id", "title"])
+      .where("user_id", "=", userId)
+      .where("cloud_chat", "=", true);
+    // A cursor that is not one of the member's chats compares with null, so the page is empty.
+    if (cursor !== undefined)
+      q = q.where(
+        sql<boolean>`(created_at, id) < (
+          select created_at, id from app.remote_sessions
+          where id = ${cursor} and user_id = ${userId} and cloud_chat)`,
+      );
+    const rows = await q
+      .orderBy("created_at", "desc")
+      .orderBy("id", "desc")
+      .limit(limit + 1)
+      .execute();
+    const page = rows.slice(0, limit);
+    return {
+      chats: page.map((r) => ({ sessionId: r.id, title: r.title })),
+      nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+    };
   }
 
   async owned(userId: string, id: string): Promise<RemoteSessionRow | null> {
@@ -217,32 +304,53 @@ export class RemoteSessions {
     row: RemoteSessionRow,
     prompt: string,
     messageId: string,
+    turn?: CloudTurn,
   ): Promise<ActionResult<{ messageId: string; alreadyPresent: boolean }>> {
     const early = sendRefusal(row, messageId);
     if (early !== undefined) return early;
+    if (
+      turn?.model !== undefined &&
+      !(await listOfferedModels(this.deps)).includes(turn.model)
+    )
+      return MODEL_GONE;
     return withUserLock(rowLock(row.id), async () => {
       const cur = await this.owned(row.user_id, row.id);
       if (cur === null) return UNKNOWN;
       const refused = sendRefusal(cur, messageId);
       if (refused !== undefined) return refused;
-      const now = this.#now();
-      const queued = (await this.deps.db.kysely
-        .updateTable("app.remote_sessions")
-        .set((eb) => ({
-          state: "starting",
-          queued_text: prompt,
-          queued_message_id: messageId,
-          queued_at: now,
-          error_code: null,
-          error_message: null,
-          version: eb("version", "+", 1),
-          updated_at: now,
-        }))
-        .where("id", "=", cur.id)
-        .where("queued_text", "is", null)
-        .returningAll()
-        .executeTakeFirst()) as RemoteSessionRow | undefined;
+      const queue = async () => {
+        const now = this.#now();
+        return (await this.deps.db.kysely
+          .updateTable("app.remote_sessions")
+          .set((eb) => ({
+            state: "starting",
+            queued_text: prompt,
+            queued_message_id: messageId,
+            queued_at: now,
+            queued_agent: turn?.agent ?? null,
+            queued_model: turn?.model ?? null,
+            error_code: null,
+            error_message: null,
+            version: eb("version", "+", 1),
+            updated_at: now,
+          }))
+          .where("id", "=", cur.id)
+          .where("queued_text", "is", null)
+          .returningAll()
+          .executeTakeFirst()) as RemoteSessionRow | undefined;
+      };
+      // CC12: reopening a cloud chat counts against the cap; row lock, then member lock.
+      // shortcut: process-local lock, one replica; move the count into the update's where clause before running two.
+      const queued =
+        cur.cloud_chat && !isOpen(cur)
+          ? await withUserLock(
+              `remote-session-create:${cur.user_id}`,
+              async () =>
+                (await this.#atOpenMax(cur.user_id)) ? SESSION_LIMIT : queue(),
+            )
+          : await queue();
       if (queued === undefined) return SESSION_STARTING;
+      if ("error" in queued) return queued;
       if ((await this.deps.workspaces.status(cur.user_id)) !== "ready") {
         this.#wake(cur.user_id);
         return { messageId, alreadyPresent: false };
@@ -252,15 +360,24 @@ export class RemoteSessions {
     });
   }
 
+  /** With `messageId`, stops only that turn (CC10). */
   async stop(
     row: RemoteSessionRow,
-  ): Promise<ActionResult<{ stopped: true; reason: null }>> {
-    const done = { stopped: true as const, reason: null };
+    messageId?: string,
+  ): Promise<
+    ActionResult<{ stopped: boolean; reason: "different_turn" | null }>
+  > {
+    const done = { stopped: true, reason: null };
     return withUserLock(rowLock(row.id), async () => {
       const cur = await this.owned(row.user_id, row.id);
       if (cur === null) return UNKNOWN;
       // F13: an ended row stays as it is, so unknown_session and revoked stay terminal.
       if (!isOpen(cur)) return done;
+      if (
+        messageId !== undefined &&
+        messageId !== (cur.queued_message_id ?? cur.last_message_id)
+      )
+        return { stopped: false, reason: "different_turn" };
       // A sleeping pod is not woken: its turn already ended with it.
       if (
         cur.engine_created &&
@@ -617,6 +734,13 @@ export class RemoteSessions {
         await interruptTree(e, cur.id);
         next = stopped("Stopped.");
       } else if (
+        end?.outcome === "failed" &&
+        end.error?.type === "provider.no-route"
+      ) {
+        // CC15: the pod lacks the model; it gets the org's list only when it next starts.
+        await this.#toError(cur, "model_unavailable", POD_MODEL_MESSAGE, OPEN);
+        return true;
+      } else if (
         end !== undefined &&
         jobs !== null &&
         (await workDone(e, cur.id, jobs)) &&
@@ -737,14 +861,26 @@ export class RemoteSessions {
     const failed = await this.#engineCall(
       row,
       async (e) => {
+        const model =
+          row.queued_model === null
+            ? undefined
+            : { id: row.queued_model, providerID: OCW_PROVIDER_ID };
         if (!row.engine_created) {
-          await e.createSession(row.id, row.title);
+          await e.createSession(row.id, row.title, {
+            ...(row.queued_agent !== null && { agent: row.queued_agent }),
+            ...(model && { model }),
+          });
           await db.kysely
             .updateTable("app.remote_sessions")
             .set({ engine_created: true })
             .where("id", "=", row.id)
             .where("engine_created", "=", false)
             .execute();
+        } else {
+          // D61: the v2 prompt takes neither, so a later turn switches first.
+          if (row.queued_agent !== null)
+            await e.switchAgent(row.id, row.queued_agent);
+          if (model) await e.switchModel(row.id, model);
         }
         await e.prompt(
           row.id,
@@ -765,6 +901,8 @@ export class RemoteSessions {
         queued_text: null,
         queued_message_id: null,
         queued_at: null,
+        queued_agent: null,
+        queued_model: null,
         error_code: null,
         error_message: null,
         waiting_for: null,
@@ -885,11 +1023,24 @@ export class RemoteSessions {
       queued_text: null,
       queued_message_id: null,
       queued_at: null,
+      queued_agent: null,
+      queued_model: null,
       waiting_for: null,
       pending: null,
       waiting_since: null,
       updated_at: this.#now(),
     };
+  }
+
+  /** S4; call it under the member's create lock, so no other count races the write after it. */
+  async #atOpenMax(userId: string): Promise<boolean> {
+    const { n } = await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .select((eb) => eb.fn.countAll<number>().as("n"))
+      .where("user_id", "=", userId)
+      .where("state", "in", OPEN)
+      .executeTakeFirstOrThrow();
+    return Number(n) >= OPEN_MAX;
   }
 
   #now(): Date {
@@ -912,6 +1063,8 @@ function sendRefusal(
   return undefined;
 }
 
+type Idle = Extract<EngineMessage, { type: "idle" }>;
+
 /**
  * S16 on a newest-first page: the idle message newer than the row's last prompt, undefined
  * while its turn has not ended. When the prompt is on neither page (a long turn), an idle
@@ -921,7 +1074,7 @@ async function turnEnd(
   e: Engine,
   row: RemoteSessionRow,
   page: EngineMessage[],
-): Promise<{ outcome?: string } | "lost" | undefined> {
+): Promise<Idle | "lost" | undefined> {
   const find = (msgs: EngineMessage[]) =>
     msgs.findIndex((m) => m?.id === row.last_message_id);
   let msgs = page;
@@ -944,7 +1097,7 @@ async function turnEnd(
 }
 
 /** D45: an assistant message newer than the idle is the root that a helper's result woke. */
-function ended(newestFirst: EngineMessage[]): { outcome?: string } | undefined {
+function ended(newestFirst: EngineMessage[]): Idle | undefined {
   const m = newestFirst.find(
     (m) => m?.type === "idle" || m?.type === "assistant",
   );

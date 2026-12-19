@@ -1,10 +1,14 @@
 import { accepts } from "@open-cowork/contract";
-import { testWorkspacesConfig } from "@open-cowork/core/testing";
+import {
+  forEachPostgresPair,
+  testWorkspacesConfig,
+} from "@open-cowork/core/testing";
 import { beforeEach, expect, test, vi } from "vitest";
+import type { ServerDeps } from "../deps.js";
 import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
-import { forEachServerEngine } from "../testing/kit.js";
+import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { withUserLock } from "../workspaces/lock.js";
 import type { EngineField, EngineMessage } from "./engine.js";
 import { newMessageId, newSessionId } from "./engine.js";
@@ -18,6 +22,10 @@ import {
 const SLUG = "0123456789";
 const LIMIT =
   "You already have 5 cloud tasks running. Stop one or wait for one to finish.";
+const POD_MODEL =
+  "Your cloud computer doesn't have this model yet. It gets the org's current models the next time it starts. Try again later, or ask an admin to restart it.";
+const offered = (ids: string[]) =>
+  ({ offeredModels: async () => ids }) as unknown as ServerDeps["models"];
 
 forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
   let fake: ReturnType<typeof fakeEngine>;
@@ -93,6 +101,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
         fetch: fetchFn,
         log: (l) => logs.push(l),
         workspaces: ws,
+        models: offered(["m1", "m2"]),
       },
       { timeoutMs: 200 },
     );
@@ -2102,5 +2111,465 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await svc.pass()).toBe(0);
     expect(fake.calls).toEqual([]);
     expect(ws.calls).toEqual([]);
+  });
+
+  // Cloud chats (D60, D61).
+  const audits = (id: string) =>
+    db.kysely
+      .selectFrom("app.audit_log")
+      .select(["action", "actor_sub", "after"])
+      .where("target_id", "=", id)
+      .execute();
+  /** A cloud chat inserted directly, so a test can make more than the rate allows. */
+  const chat = async (userId: string, title: string, createdAt: number) => {
+    const id = newSessionId();
+    await db.kysely
+      .insertInto("app.remote_sessions")
+      .values({
+        id,
+        user_id: userId,
+        title,
+        state: "idle",
+        cloud_chat: true,
+        created_at: new Date(createdAt),
+      })
+      .execute();
+    return id;
+  };
+  const switches = () =>
+    fake.calls.filter((c) => c.endsWith("/agent") || c.endsWith("/model"));
+
+  test("create_chat_makes_an_idle_row_and_wakes_nothing", async () => {
+    const id = newSessionId();
+    expect(await svc.createChat(U1, { sessionId: id, title: "Plan" })).toEqual({
+      sessionId: id,
+      title: "Plan",
+    });
+    expect(await row(id)).toMatchObject({
+      state: "idle",
+      cloud_chat: true,
+      engine_created: false,
+      queued_text: null,
+      queued_agent: null,
+      queued_model: null,
+    });
+    expect(ws.calls).toEqual([]);
+    expect(fake.calls).toEqual([]);
+    expect(await audits(id)).toEqual([
+      {
+        action: "remote_session.create",
+        actor_sub: U1,
+        after: { title: "Plan", cloudChat: true },
+      },
+    ]);
+  });
+
+  test("create_chat_twice_is_one_row_and_one_audit_row", async () => {
+    const id = newSessionId();
+    await svc.createChat(U1, { sessionId: id, title: "First" });
+    expect(
+      await svc.createChat(U1, { sessionId: id, title: "Second" }),
+    ).toEqual({ sessionId: id, title: "First" });
+    expect(await svc.list(U1, 10)).toHaveLength(1);
+    expect(await audits(id)).toHaveLength(1);
+  });
+
+  test("create_chat_with_another_members_id_is_exists", async () => {
+    const id = newSessionId();
+    await svc.createChat(U2, { sessionId: id, title: "Theirs" });
+    expect(await svc.createChat(U1, { sessionId: id, title: "Mine" })).toBe(
+      "exists",
+    );
+    expect((await svc.owned(U2, id))?.title).toBe("Theirs");
+    // The member's own tool-started session is not echoed as a chat either.
+    const tool = await open({ state: "idle" });
+    expect(await svc.createChat(U1, { sessionId: tool.id, title: "x" })).toBe(
+      "exists",
+    );
+    expect(await row(tool.id)).toEqual(tool);
+  });
+
+  test("the_21st_create_in_a_minute_is_rate_limited", async () => {
+    const make = (u: string) =>
+      svc.createChat(u, { sessionId: newSessionId(), title: "t" });
+    for (let i = 0; i < 20; i++)
+      expect(await make(U1)).toMatchObject({ title: "t" });
+    expect(await make(U1)).toBe("rate_limited");
+    expect(await make(U2)).toMatchObject({ title: "t" });
+    clock.advance(60_001);
+    expect(await make(U1)).toMatchObject({ title: "t" });
+  });
+
+  test("list_chats_pages_newest_first", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 53; i++)
+      ids.push(await chat(U1, `c${i}`, clock.now() + i * 1000));
+    const first = await svc.listChats(U1, undefined, 50);
+    expect(first.chats).toHaveLength(50);
+    expect(first.chats[0]).toEqual({ sessionId: ids[52], title: "c52" });
+    expect(first.nextCursor).toBe(ids[3]);
+    const second = await svc.listChats(U1, first.nextCursor as string, 50);
+    expect(second).toEqual({
+      chats: [2, 1, 0].map((i) => ({ sessionId: ids[i], title: `c${i}` })),
+      nextCursor: null,
+    });
+  });
+
+  test("list_chats_leaves_out_tool_started_sessions_and_other_members", async () => {
+    const mine = await chat(U1, "mine", clock.now());
+    await open({ state: "idle" });
+    await chat(U2, "theirs", clock.now());
+    expect(await svc.listChats(U1, undefined, 50)).toEqual({
+      chats: [{ sessionId: mine, title: "mine" }],
+      nextCursor: null,
+    });
+  });
+
+  test("a_foreign_or_unknown_cursor_is_an_empty_page", async () => {
+    await chat(U1, "old", clock.now() - 1000);
+    const theirs = await chat(U2, "theirs", clock.now());
+    const tool = await open({ state: "idle" });
+    const empty = { chats: [], nextCursor: null };
+    for (const cursor of [theirs, newSessionId(), tool.id])
+      expect(await svc.listChats(U1, cursor, 50)).toEqual(empty);
+  });
+
+  test("a_first_cloud_send_creates_the_session_with_agent_and_model", async () => {
+    ws.set(U1, "ready");
+    const r = await open({
+      state: "idle",
+      engine_created: false,
+      cloud_chat: true,
+    });
+    const m = newMessageId();
+    expect(await svc.send(r, "hi", m, { agent: "plan", model: "m2" })).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+    expect(pod().sessions.get(r.id)).toEqual({
+      title: "Task",
+      agent: "plan",
+      model: { id: "m2", providerID: "ocw-llms" },
+    });
+    expect(switches()).toEqual([]);
+    expect(prompts()).toHaveLength(1);
+  });
+
+  test("a_later_send_switches_before_it_prompts", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", cloud_chat: true });
+    await svc.send(r, "hi", newMessageId(), { agent: "build", model: "m1" });
+    expect(fake.calls.map((c) => c.split("/").at(-1))).toEqual([
+      "workspaces",
+      "agent",
+      "model",
+      "prompt",
+    ]);
+    expect(pod().sessions.get(r.id)).toEqual({
+      title: "Task",
+      agent: "build",
+      model: { id: "m1", providerID: "ocw-llms" },
+    });
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      queued_agent: null,
+      queued_model: null,
+    });
+  });
+
+  test("a_send_without_a_turn_sends_no_agent_or_model", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", engine_created: false });
+    await svc.send(r, "hi", newMessageId());
+    const create = bodies.find((b) =>
+      b.startsWith(`POST ${api}/session {`),
+    ) as string;
+    expect(
+      Object.keys(JSON.parse(create.split(" ").slice(2).join(" "))),
+    ).toEqual(["id", "title"]);
+    const again = await open({ state: "idle" });
+    await svc.send(again, "hi", newMessageId());
+    expect(switches()).toEqual([]);
+    expect(prompts()).toHaveLength(2);
+  });
+
+  test("a_send_to_a_sleeping_pod_keeps_agent_and_model_until_the_pass", async () => {
+    const r = await open({
+      state: "idle",
+      engine_created: false,
+      cloud_chat: true,
+    });
+    await svc.send(r, "hi", newMessageId(), { agent: "plan", model: "m2" });
+    expect(await row(r.id)).toMatchObject({
+      state: "starting",
+      queued_agent: "plan",
+      queued_model: "m2",
+    });
+    expect(fake.calls).toEqual([]);
+    ws.set(U1, "ready");
+    await svc.pass();
+    expect(pod().sessions.get(r.id)).toMatchObject({
+      agent: "plan",
+      model: { id: "m2", providerID: "ocw-llms" },
+    });
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      queued_text: null,
+      queued_agent: null,
+      queued_model: null,
+    });
+  });
+
+  test("a_model_the_org_does_not_offer_is_refused_and_nothing_is_queued", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", cloud_chat: true });
+    expect(
+      await svc.send(r, "hi", newMessageId(), { agent: "build", model: "m9" }),
+    ).toEqual({
+      error: "model_unavailable",
+      message: "That model isn't available any more. Reload and try again.",
+    });
+    expect(fake.calls).toEqual([]);
+    expect(await row(r.id)).toEqual(r);
+  });
+
+  test("a_failed_switch_is_request_failed_and_the_turn_stays_queued", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", cloud_chat: true });
+    pod().answer = (method, path) =>
+      method === "POST" && path.endsWith("/agent")
+        ? new Response("{}", { status: 502 })
+        : undefined;
+    expect(
+      await svc.send(r, "x", newMessageId(), { agent: "plan", model: "m1" }),
+    ).toMatchObject({ error: "request_failed", retryable: true });
+    expect(await row(r.id)).toMatchObject({
+      state: "starting",
+      queued_text: "x",
+      queued_agent: "plan",
+      queued_model: "m1",
+    });
+    expect(prompts()).toEqual([]);
+  });
+
+  test("a_429_on_a_switch_still_retries", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", cloud_chat: true });
+    pod().answer = (method, path) =>
+      method === "POST" && path.endsWith("/model")
+        ? new Response("{}", { status: 429 })
+        : undefined;
+    expect(
+      await svc.send(r, "x", newMessageId(), { model: "m1" }),
+    ).toMatchObject({ error: "request_failed" });
+    expect(await row(r.id)).toMatchObject({
+      state: "starting",
+      queued_model: "m1",
+    });
+    pod().answer = undefined;
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "running",
+      queued_model: null,
+    });
+    expect(pod().sessions.get(r.id)?.model).toEqual({
+      id: "m1",
+      providerID: "ocw-llms",
+    });
+  });
+
+  test("a_turn_the_pod_ends_with_no_route_is_model_unavailable", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", cloud_chat: true });
+    pod().noRoute.add(r.id);
+    const m = newMessageId();
+    expect(await svc.send(r, "hi", m, { model: "m2" })).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+    expect(await svc.pass()).toBe(1);
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "model_unavailable",
+      error_message: POD_MODEL,
+    });
+    expect(await svc.read(await row(r.id), 30)).toMatchObject({
+      status: "error",
+      lastError: { code: "model_unavailable", message: POD_MODEL },
+    });
+  });
+
+  test("a_turn_that_fails_otherwise_still_ends_idle", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered({ cloud_chat: true });
+    pod()
+      .messages.get(r.id)
+      ?.push({
+        type: "idle",
+        id: "msg_i",
+        time: at,
+        outcome: "failed",
+        error: { type: "unknown", message: "boom" },
+      });
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({ state: "idle", error_code: null });
+  });
+
+  test("an_error_clears_the_queued_agent_and_model", async () => {
+    const r = await open({ state: "idle", cloud_chat: true });
+    await svc.send(r, "hi", newMessageId(), { agent: "plan", model: "m1" });
+    clock.advance(5 * MIN);
+    await svc.pass();
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "workspace_timeout",
+      queued_text: null,
+      queued_agent: null,
+      queued_model: null,
+    });
+  });
+
+  test("a_send_that_would_open_a_sixth_session_is_refused", async () => {
+    for (let i = 0; i < 5; i++) await open({ state: "running" });
+    const r = await open({ state: "idle", cloud_chat: true });
+    expect(await svc.send(r, "hi", newMessageId(), { agent: "build" })).toEqual(
+      { error: "session_limit", message: LIMIT },
+    );
+    expect(await row(r.id)).toEqual(r);
+    expect(ws.calls).toEqual([]);
+  });
+
+  test("a_send_to_an_open_session_is_not_counted", async () => {
+    for (let i = 0; i < 4; i++) await open({ state: "running" });
+    const r = await open({ state: "running", cloud_chat: true });
+    const m = newMessageId();
+    expect(await svc.send(r, "more", m, { agent: "build" })).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+  });
+
+  test("a_tool_started_send_is_not_counted", async () => {
+    for (let i = 0; i < 5; i++) await open({ state: "running" });
+    const r = await open({ state: "idle" });
+    const m = newMessageId();
+    expect(await svc.send(r, "hi", m)).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+  });
+
+  test("a_stop_naming_an_older_turn_is_different_turn", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered({ cloud_chat: true });
+    pod().active.add(r.id);
+    expect(await svc.stop(r, newMessageId())).toEqual({
+      stopped: false,
+      reason: "different_turn",
+    });
+    expect(interrupts()).toEqual([]);
+    expect(await row(r.id)).toEqual(r);
+  });
+
+  test("a_stop_naming_the_open_turn_stops_it", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered({ cloud_chat: true });
+    pod().active.add(r.id);
+    expect(await svc.stop(r, r.last_message_id as string)).toEqual({
+      stopped: true,
+      reason: null,
+    });
+    expect(interrupts()).toEqual([`POST ${api}/session/${r.id}/interrupt`]);
+    expect((await row(r.id)).error_code).toBe("interrupted");
+  });
+
+  test("a_stop_naming_the_queued_turn_stops_it", async () => {
+    const old = newMessageId();
+    const m = newMessageId();
+    const r = await open({
+      state: "starting",
+      cloud_chat: true,
+      last_message_id: old,
+      queued_text: "p",
+      queued_message_id: m,
+      queued_at: new Date(clock.now()),
+      queued_agent: "plan",
+    });
+    expect(await svc.stop(r, old)).toEqual({
+      stopped: false,
+      reason: "different_turn",
+    });
+    expect(await svc.stop(r, m)).toEqual({ stopped: true, reason: null });
+    expect(await row(r.id)).toMatchObject({
+      state: "error",
+      error_code: "interrupted",
+      queued_text: null,
+      queued_agent: null,
+    });
+  });
+
+  test("a_stop_without_a_message_id_is_unchanged", async () => {
+    ws.set(U1, "ready");
+    const r = await delivered({ cloud_chat: true });
+    pod().active.add(r.id);
+    expect(await svc.stop(r)).toEqual({ stopped: true, reason: null });
+    expect(interrupts()).toHaveLength(1);
+    expect((await row(r.id)).error_code).toBe("interrupted");
+  });
+
+  test("a_stop_on_an_ended_row_is_stopped_whatever_the_id", async () => {
+    const r = await open({ state: "idle", cloud_chat: true });
+    expect(await svc.stop(r, newMessageId())).toEqual({
+      stopped: true,
+      reason: null,
+    });
+    expect(await row(r.id)).toEqual(r);
+  });
+});
+
+forEachPostgresPair("remote-session cap on PostgreSQL", ({ a, b, config }) => {
+  beforeEach(async () => {
+    await seedUser(a, U1);
+  });
+
+  test("parallel_sends_cannot_open_a_sixth", async () => {
+    const insert = async (state: "running" | "idle", cloudChat: boolean) => {
+      const id = newSessionId();
+      await a.kysely
+        .insertInto("app.remote_sessions")
+        .values({ id, user_id: U1, title: "t", state, cloud_chat: cloudChat })
+        .execute();
+      return id;
+    };
+    for (let i = 0; i < 4; i++) await insert("running", false);
+    const idle = await Promise.all(
+      Array.from({ length: 4 }, () => insert("idle", true)),
+    );
+    const svcs = [a, b].map(
+      (db) =>
+        new RemoteSessions({
+          ...makeTestDeps({ db, config }),
+          workspaces: fakeWorkspaces(),
+        }),
+    );
+    const answers = await Promise.all(
+      idle.map(async (id, i) => {
+        const s = svcs[i % 2] as RemoteSessions;
+        const r = (await s.owned(U1, id)) as RemoteSessionRow;
+        return s.send(r, "hi", newMessageId(), { agent: "build" });
+      }),
+    );
+    expect(answers.filter((x) => "error" in x)).toEqual(
+      Array.from({ length: 3 }, () => ({
+        error: "session_limit",
+        message: LIMIT,
+      })),
+    );
+    const { n } = await a.kysely
+      .selectFrom("app.remote_sessions")
+      .select((eb) => eb.fn.countAll<number>().as("n"))
+      .where("state", "in", ["starting", "running", "waiting"])
+      .executeTakeFirstOrThrow();
+    expect(Number(n)).toBe(5);
   });
 });

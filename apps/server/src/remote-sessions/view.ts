@@ -38,6 +38,9 @@ export type RemoteSessionRow = {
   error_code: string | null;
   error_message: string | null;
   observed_at: Date | null;
+  cloud_chat: boolean;
+  queued_agent: "build" | "plan" | null;
+  queued_model: string | null;
   created_at: Date;
   updated_at: Date;
 };
