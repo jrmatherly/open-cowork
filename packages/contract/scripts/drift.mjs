@@ -249,6 +249,21 @@ const COPIES = [
     99,
     "whole file",
   ],
+  // Cloud chats, Task 2: the list, create, composer and turn schemas.
+  [
+    "cloud-chats.ts",
+    "packages/types/src/den/remote-sessions.ts",
+    1,
+    1,
+    "zod import",
+  ],
+  [
+    "cloud-chats.ts",
+    "packages/types/src/den/remote-sessions.ts",
+    12,
+    115,
+    "cloudChatSessionIdSchema .. CloudChatTurn",
+  ],
   [
     "gateway-usage-limits.ts",
     "packages/types/src/den/gateway-usage-limits.ts",

@@ -34,6 +34,8 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "remote-devices": accepts.remoteDevices,
   "gateway-usage-status": accepts.gatewayUsageStatus,
   "notification-list": accepts.notificationList,
+  "cloud-chat-list": accepts.cloudChatList,
+  "cloud-chat-composer": accepts.cloudChatComposer,
   "saved-app-detail": accepts.savedAppDetail,
 };
 
@@ -47,6 +49,37 @@ test.each(Object.entries(expectations))(
   "client accepts fixture %s",
   (name, fn) => expect(fn(fixtures[name])).toBe(true),
 );
+
+test("cloud_chat_composer_needs_build_then_plan", () => {
+  const composer = { modelId: "gpt-x", agents: ["build", "plan"] };
+  expect(accepts.cloudChatComposer(composer)).toBe(true);
+  expect(
+    accepts.cloudChatComposer({ ...composer, agents: ["plan", "build"] }),
+  ).toBe(false);
+  expect(accepts.cloudChatComposer({ ...composer, agents: ["build"] })).toBe(
+    false,
+  );
+  expect(accepts.cloudChatComposer({ ...composer, models: [] })).toBe(false);
+});
+
+test("cloud_chat_list_needs_a_cursor_key", () => {
+  expect(accepts.cloudChatList({ chats: [], nextCursor: null })).toBe(true);
+  expect(accepts.cloudChatList({ chats: [] })).toBe(false);
+});
+
+test("cloud_chat_create_request_is_strict", () => {
+  const sessionId = `ses_${"0123456789abcdef".repeat(2)}`;
+  expect(accepts.cloudChatCreateRequest({ sessionId, title: "t" })).toBe(true);
+  expect(
+    accepts.cloudChatCreateRequest({ sessionId, title: "t", extra: 1 }),
+  ).toBe(false);
+  expect(
+    accepts.cloudChatCreateRequest({
+      sessionId: sessionId.toUpperCase().replace("SES_", "ses_"),
+      title: "t",
+    }),
+  ).toBe(false);
+});
 
 test("notification_claim_needs_a_boolean", () => {
   expect(accepts.notificationClaim({ claimed: true })).toBe(true);

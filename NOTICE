@@ -159,6 +159,7 @@ packages/contract/src/openwork-client/managed-opencode-config.ts | packages/type
 packages/contract/src/openwork-client/cloud-mcp-health.ts | apps/server/src/cloud-mcp-health.ts | verbatim function bodies
 packages/contract/src/openwork-client/managed-opencode-v2.ts | apps/server/src/managed-opencode-v2.ts | verbatim function bodies
 packages/contract/src/openwork-client/notifications.ts | packages/types/src/den/notifications.ts | verbatim function bodies
+packages/contract/src/openwork-client/cloud-chats.ts | packages/types/src/den/remote-sessions.ts | verbatim function bodies
 packages/contract/src/openwork-client/workflows.ts | packages/types/src/workflows.ts | verbatim function bodies
 packages/contract/src/openwork-client/mcp-app-html.ts | apps/app/src/components/chat/mcp-app-frame.tsx | verbatim function bodies
 

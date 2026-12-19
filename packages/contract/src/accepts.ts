@@ -13,6 +13,13 @@ import {
 } from "./openwork-client/automations.js";
 import { skillTrigger } from "./openwork-client/capability-inventory.js";
 import {
+  cloudChatComposerSchema,
+  cloudChatListSchema,
+  cloudChatSchema,
+  cloudChatTurnSchema,
+  createCloudChatSchema,
+} from "./openwork-client/cloud-chats.js";
+import {
   parseProviderConnection,
   parseProviderList,
 } from "./openwork-client/cloud-provider-sync.js";
@@ -364,6 +371,11 @@ export const accepts = {
   remoteSessionReadResult: parses(remoteSessionReadResultSchema),
   remoteSessionPending: parses(remoteSessionPendingSchema),
   remoteSessionAnswer: parses(remoteSessionAnswerInputSchema),
+  cloudChat: parses(cloudChatSchema),
+  cloudChatList: parses(cloudChatListSchema),
+  cloudChatComposer: parses(cloudChatComposerSchema),
+  cloudChatCreateRequest: parses(createCloudChatSchema),
+  cloudChatTurn: parses(cloudChatTurnSchema),
   notificationList: parses(notificationListSchema),
   notificationClaim: parses(claimNotificationResponseSchema),
 };
