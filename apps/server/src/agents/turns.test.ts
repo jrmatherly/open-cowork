@@ -198,6 +198,43 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(prompt).toContain("Your memory holds 28 of 20,000 characters.");
   });
 
+  test("a_pending_remember_request_is_not_in_the_prompt", async () => {
+    const s = await setup();
+    const a = await s.send("a");
+    await a.started;
+    conditionOn(s.cluster.jobs.get(`turn-${a.turn.id}`), "Complete");
+    s.cluster.logs.set(
+      `turn-${a.turn.id}`,
+      [
+        JSON.stringify({
+          type: "tool_use",
+          part: {
+            id: "call_1",
+            tool: "agent_remember",
+            state: {
+              status: "completed",
+              input: { note: "Not yet approved." },
+              output: "Sent to the owner to approve.",
+            },
+          },
+        }),
+        text("Asked."),
+      ].join("\n"),
+    );
+    await s.turns.pass();
+    const requests = await db.kysely
+      .selectFrom("app.agent_requests")
+      .select("status")
+      .where("agent_id", "=", s.agent.id)
+      .execute();
+    expect(requests).toEqual([{ status: "pending" }]);
+    s.cluster.reap(`turn-${a.turn.id}`);
+    await (await s.send("b")).started;
+    const prompt: string = JSON.parse(s.configText()).agent.personal.prompt;
+    expect(prompt).toContain("You have no memory notes yet.");
+    expect(prompt).not.toContain("Not yet approved.");
+  });
+
   test("a_turn_whose_notes_do_not_fit_still_starts_and_logs_it", async () => {
     const s = await setup();
     await db.kysely

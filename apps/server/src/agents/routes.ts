@@ -12,6 +12,7 @@ import {
   MEMORY_NOTE_MAX,
   type MemoryRow,
   memoryOf,
+  oneLine,
   readMemory,
   writeMemory,
 } from "./memory.js";
@@ -106,10 +107,16 @@ const Patch = z
   });
 const MemoryPut = z.strictObject({
   notes: z.string().max(MEMORY_MAX).refine(storable),
-  expectedVersion: z.int().min(0),
+  expectedVersion: z.int().min(0).max(2_147_483_647),
 });
 const MemoryNote = z.strictObject({
-  note: z.string().trim().min(1).max(MEMORY_NOTE_MAX).refine(storable),
+  note: z
+    .string()
+    .trim()
+    .overwrite(oneLine)
+    .min(1)
+    .max(MEMORY_NOTE_MAX)
+    .refine(storable),
 });
 const Chat = z.object({
   workspaceId: z.string().trim().min(1).max(240),

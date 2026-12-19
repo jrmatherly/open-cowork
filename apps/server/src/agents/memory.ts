@@ -9,6 +9,9 @@ import { type AgentRow, iso, type Person } from "./view.js";
 export const MEMORY_MAX = 20_000;
 export const MEMORY_NOTE_MAX = 2_000;
 
+/** One appended note is one line, so `fitMemory` never cuts it in half. */
+export const oneLine = (note: string) => note.replace(/\s*\n\s*/g, " ");
+
 export type MemoryRow = {
   agent_id: string;
   notes: string;
