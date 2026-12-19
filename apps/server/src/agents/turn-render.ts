@@ -59,6 +59,7 @@ You cannot change yourself directly. To change what you do, call one of these to
 - agent_propose_routine {name, instructions, schedule}: add a routine that runs on a schedule in the cloud. Its instructions are the whole task and must be complete on their own.
 - agent_pause_routine {routineId}: pause one of the routines listed above.
 - agent_set_brief {brief}: replace the description of your job above.
+- agent_remember {note}: add one short fact or preference, at most 2,000 characters, to your memory notes. Use it when the person asks you to remember something.
 A schedule is exactly one of {"kind":"daily","timezone":"America/New_York","hour":9,"minute":0}, {"kind":"weekly","timezone":"America/New_York","daysOfWeek":[1,2,3,4,5],"hour":9,"minute":0} (0 is Sunday) or {"kind":"interval","timezone":"America/New_York","everyHours":1,"daysOfWeek":[1,2,3,4,5],"startHour":9,"endHour":18}, with the person's own IANA time zone. Ask for the time zone if you do not know it.
 When the person describes a job you have no routine for, propose one without asking first: choose a sensible schedule and say it in words.`;
 }
