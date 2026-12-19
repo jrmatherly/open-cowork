@@ -55,7 +55,7 @@ function revisionOf(row: ArtifactRow) {
   };
 }
 
-export function summaryOf(row: ArtifactRow, viewer: Viewer, _now: number) {
+export function summaryOf(row: ArtifactRow, viewer: Viewer) {
   return {
     view: {
       dataMode: "snapshot" as const,
@@ -78,7 +78,7 @@ export function summaryOf(row: ArtifactRow, viewer: Viewer, _now: number) {
 export function detailOf(row: ArtifactRecord, viewer: Viewer, now: number) {
   const revision = revisionOf(row);
   return {
-    ...summaryOf(row, viewer, now),
+    ...summaryOf(row, viewer),
     revision,
     html: servedHtml(row.html, row.data),
     payload: {
