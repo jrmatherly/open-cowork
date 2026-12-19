@@ -20,6 +20,7 @@ import * as automationsMember from "./migrations/0016_automations_member.js";
 import * as personalAgents from "./migrations/0017_personal_agents.js";
 import * as remoteSessions from "./migrations/0018_remote_sessions.js";
 import * as agentSpend from "./migrations/0019_agent_spend.js";
+import * as cloudChats from "./migrations/0020_cloud_chats.js";
 import * as notifications from "./migrations/0023_notifications.js";
 import * as artifacts from "./migrations/0024_artifacts.js";
 import type { Database } from "./schema.js";
@@ -60,6 +61,8 @@ export const migrations: readonly Migration[] = [
   ["0018_remote_sessions", remoteSessions.up],
   // new code: per-agent budgets.
   ["0019_agent_spend", agentSpend.up],
+  // new code: Wave 2 cloud chats.
+  ["0020_cloud_chats", cloudChats.up],
   // new code: Wave 2 notifications.
   ["0023_notifications", notifications.up],
   // new code: Wave 2 saved artifacts.
