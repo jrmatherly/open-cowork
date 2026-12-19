@@ -6,7 +6,17 @@ import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
 import { agentToolCatalogue } from "./catalogue.js";
-import { iso, storable } from "./view.js";
+import {
+  appendNote,
+  MEMORY_MAX,
+  MEMORY_NOTE_MAX,
+  type MemoryRow,
+  memoryOf,
+  readMemory,
+  writeMemory,
+} from "./memory.js";
+import { ownerOf } from "./service.js";
+import { type AgentRow, iso, storable } from "./view.js";
 
 /** S2: agents need automations; 503 after the session check, with no cluster call. */
 export const agentsOn =
@@ -94,6 +104,13 @@ const Patch = z
   .refine((b) => Object.keys(b).length > 0, {
     message: "At least one field is required",
   });
+const MemoryPut = z.strictObject({
+  notes: z.string().max(MEMORY_MAX).refine(storable),
+  expectedVersion: z.int().min(0),
+});
+const MemoryNote = z.strictObject({
+  note: z.string().trim().min(1).max(MEMORY_NOTE_MAX).refine(storable),
+});
 const Chat = z.object({
   workspaceId: z.string().trim().min(1).max(240),
   sessionId: z.string().trim().min(1).max(240),
@@ -191,16 +208,41 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     c.json(await catalogue(await svc().owned(c.req.param("id"), caller(c)))),
   );
 
-  app.get(`${BASE}/:id/memory`, ...guard, async (c) => {
-    await svc().owned(c.req.param("id"), caller(c));
-    return c.json({
-      notes: "",
-      version: 0,
-      updatedAt: null,
-      updatedBy: null,
-      canEdit: false,
-      routines: [],
-    });
+  const memoryAnswer = async (a: AgentRow, row?: MemoryRow) =>
+    memoryOf(
+      row ?? (await readMemory(deps.db, a.id)),
+      a,
+      await ownerOf(deps.db, a.user_id),
+    );
+
+  app.get(`${BASE}/:id/memory`, ...guard, async (c) =>
+    c.json(await memoryAnswer(await svc().owned(c.req.param("id"), caller(c)))),
+  );
+
+  app.put(`${BASE}/:id/memory`, ...guard, async (c) => {
+    const a = await svc().live(c.req.param("id"), caller(c));
+    const body = await readBody(c, MemoryPut);
+    const row = await writeMemory(
+      deps,
+      a.id,
+      { ...body, updatedBy: caller(c), source: "edit" },
+      actor(c),
+    );
+    return c.json(await memoryAnswer(a, row));
+  });
+
+  // AM6: nothing in the client reaches this; the owner's note is appended at once.
+  app.post(`${BASE}/:id/memory/notes`, ...guard, async (c) => {
+    const a = await svc().live(c.req.param("id"), caller(c));
+    const { note } = await readBody(c, MemoryNote);
+    const row = await appendNote(
+      deps,
+      a.id,
+      note,
+      { updatedBy: caller(c), source: "note" },
+      actor(c),
+    );
+    return c.json(await memoryAnswer(a, row));
   });
 
   return app;
