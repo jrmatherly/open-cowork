@@ -287,6 +287,7 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
             userId: U1,
             html: PAGE,
             source: "manual",
+            isAdmin: false,
             ...input,
           }),
         ).rejects.toMatchObject({
