@@ -390,6 +390,27 @@ forEachServerEngine(
       expect(plain).not.toHaveProperty("target");
     });
 
+    test("a_cloud_read_refusal_is_not_wrapped", async () => {
+      ws.set(U1, "ready");
+      const r = await chat();
+      await call(act("send"), {
+        sessionId: r.id,
+        messageId: newMessageId(),
+        prompt: "hi",
+        cloudChat: true,
+      });
+      ws.set(U1, "starting");
+      expect(
+        await json(
+          await call(act("read"), { sessionId: r.id, cloudChat: true }),
+        ),
+      ).toEqual({
+        error: "workspace_starting",
+        message: "Your cloud computer is starting. Try again in a moment.",
+        retryable: true,
+      });
+    });
+
     test("an_action_refusal_is_200_with_its_body", async () => {
       ws.set(U1, "suspended");
       const r = await open();
