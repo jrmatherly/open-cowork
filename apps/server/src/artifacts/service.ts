@@ -399,7 +399,7 @@ export async function retireMemberArtifacts(
 
 /**
  * F2: the nightly backstop for a failed `retireMemberArtifacts` handler. Retires the live
- * artifacts of every owner who is not an active member of `usersGroup`; returns the owners.
+ * artifacts of every owner who is not an active member of `usersGroup`; returns how many owners it selected.
  */
 export async function retireNonMemberArtifacts(
   deps: Deps,
