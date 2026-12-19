@@ -61,6 +61,18 @@ export async function runKeepAlive(
   const store: StoreDeps = { ...storeDepsOf(deps), now: () => now };
   const tokensPurged = await purgeDeadMcpTokens(deps.db, now);
   const artifactsPurged = await purgeRetiredArtifacts(deps.db, now);
+  // Isolated both ways: a failed retire cannot cost the night's refreshes, nor they the retire.
+  let artifactOwnersRetired = 0;
+  try {
+    artifactOwnersRetired = await retireNonMemberArtifacts(
+      { ...deps, now: () => now.getTime() },
+      deps.config.pocketId.usersGroup,
+    );
+  } catch (e) {
+    deps.log(
+      `error: keep-alive artifact backstop ${e instanceof Error ? e.name : "error"}`,
+    );
+  }
   const statesPurged = Number(
     (
       await deps.db.kysely
@@ -126,11 +138,6 @@ export async function runKeepAlive(
       );
     }
   }
-  // After the refreshes, so a failed retire cannot cost a night's token refresh.
-  const artifactOwnersRetired = await retireNonMemberArtifacts(
-    { ...deps, now: () => now.getTime() },
-    deps.config.pocketId.usersGroup,
-  );
   return {
     refreshed,
     dead,
