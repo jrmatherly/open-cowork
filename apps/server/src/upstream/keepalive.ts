@@ -51,7 +51,8 @@ async function purge(
  * The nightly pass: purge week-old dead MCP tokens and month-old retired artifacts; refresh connections whose
  * sliding refresh window ends within 7 days (a fixed-cap provider cannot be
  * extended, so it is skipped); purge the connections of users who are no longer
- * active members (a backstop for `revokeUpstreamOnAccessEnd`).
+ * active members (a backstop for `revokeUpstreamOnAccessEnd`); retire the live
+ * artifacts of non-members (a backstop for `retireMemberArtifacts`).
  */
 export async function runKeepAlive(
   deps: ServerDeps,
@@ -60,10 +61,6 @@ export async function runKeepAlive(
   const store: StoreDeps = { ...storeDepsOf(deps), now: () => now };
   const tokensPurged = await purgeDeadMcpTokens(deps.db, now);
   const artifactsPurged = await purgeRetiredArtifacts(deps.db, now);
-  const artifactOwnersRetired = await retireNonMemberArtifacts(
-    { ...deps, now: () => now.getTime() },
-    deps.config.pocketId.usersGroup,
-  );
   const statesPurged = Number(
     (
       await deps.db.kysely
@@ -129,6 +126,11 @@ export async function runKeepAlive(
       );
     }
   }
+  // After the refreshes, so a failed retire cannot cost a night's token refresh.
+  const artifactOwnersRetired = await retireNonMemberArtifacts(
+    { ...deps, now: () => now.getTime() },
+    deps.config.pocketId.usersGroup,
+  );
   return {
     refreshed,
     dead,
