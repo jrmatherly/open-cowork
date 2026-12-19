@@ -18,6 +18,24 @@ forEachServerEngine("quiet routes", (ctx) => {
     }
   });
 
+  // The desktop always sends its bearer, stale after expiry; a 401 would make startup diagnostics resend every launch.
+  test("quiet_routes_ignore_a_stale_bearer", async () => {
+    const bearer = `ocw_s_${"A".repeat(43)}`;
+    for (const path of QUIET_POSTS) {
+      const r = await request(ctx.app, "POST", path, { bearer, body: {} });
+      expect({ path, status: r.status }).toEqual({ path, status: 204 });
+    }
+    const r = await request(
+      ctx.app,
+      "GET",
+      "/v1/inference/analytics/settings",
+      {
+        bearer,
+      },
+    );
+    expect(r.status).toBe(200);
+  });
+
   test("analytics_settings_says_off", async () => {
     const r = await request(ctx.app, "GET", "/v1/inference/analytics/settings");
     expect(r.status).toBe(200);
