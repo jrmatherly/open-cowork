@@ -193,10 +193,14 @@ export function remoteSessionRoutes(
           return c.json(NO_FILES);
         if (b.cloudChat === undefined)
           return c.json(await svc().send(row, b.prompt, b.messageId));
-        const sent = await svc().send(row, b.prompt, b.messageId, {
-          agent: b.agent,
-          model: b.model?.modelId,
-        });
+        const sent = await svc().send(
+          row,
+          b.prompt,
+          b.messageId,
+          row.cloud_chat
+            ? { agent: b.agent, model: b.model?.modelId }
+            : undefined,
+        );
         return c.json(
           "error" in sent
             ? sent

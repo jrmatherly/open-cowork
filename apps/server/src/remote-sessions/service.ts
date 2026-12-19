@@ -198,8 +198,11 @@ export class RemoteSessions {
     userId: string,
     input: { sessionId: string; title: string },
   ): Promise<{ sessionId: string; title: string } | "exists" | "rate_limited"> {
-    if (this.#chatCreates(userId) > 0) return "rate_limited";
     const { sessionId: id, title } = input;
+    // The client retries create with the same id; a retry must not use up the limit.
+    const prior = await this.owned(userId, id);
+    if (prior?.cloud_chat) return { sessionId: id, title: prior.title };
+    if (this.#chatCreates(userId) > 0) return "rate_limited";
     const now = this.#now();
     // Audited only when the insert made the row, so a retried create writes one audit row.
     const line = await withTx(this.deps.db, async (trx) => {
