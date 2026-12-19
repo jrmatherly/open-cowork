@@ -25,6 +25,7 @@ import {
   newSessionId,
 } from "./engine.js";
 import {
+  asleepPage,
   type EnginePending,
   formAnswer,
   pendingOf,
@@ -468,6 +469,9 @@ export class RemoteSessions {
     if (!row.engine_created) return readResult(row, [], n);
     const ws = await this.deps.workspaces.status(row.user_id);
     if (ws === "starting") return STARTING;
+    // S5: a read never wakes. A cloud chat opens with a notice so the member can send, which wakes.
+    if (row.cloud_chat && (ws === "suspended" || ws === "absent"))
+      return asleepPage(row, n);
     if (ws !== "ready") return ASLEEP;
     let out: ReadResult | undefined;
     const failed = await this.#engineCall(row, async (e) => {
