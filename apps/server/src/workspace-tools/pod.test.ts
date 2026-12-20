@@ -307,6 +307,37 @@ forEachServerEngine("pod client", ({ db, config }) => {
     expect(ws.calls.some((c) => c.startsWith("resume"))).toBe(false);
   });
 
+  test("a_pod_redirect_is_refused_not_followed", async () => {
+    // The platform's fetch follows a 3xx unless told otherwise; this one does the same.
+    const followed: string[] = [];
+    const following = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const res = await fake.fetch(input, init);
+      if (res.status < 300 || res.status >= 400) return res;
+      if (init?.redirect === "error") throw new TypeError("fetch failed");
+      followed.push(res.headers.get("location") ?? "");
+      return new Response('{"data":[]}', { status: 200 });
+    }) as typeof fetch;
+    fake.pod(SLUG1).answer = (_m, path) =>
+      path.includes("/fs/")
+        ? new Response(null, {
+            status: 302,
+            headers: { location: "http://internal.test/x" },
+          })
+        : undefined;
+    const p = await readyPod({ ...deps(), fetch: following }, U1, {
+      pollMs: 1,
+      waitMs: 50,
+    });
+    expect(
+      await errorOf(readFile(p, { path: "a", offset: 0, limit: 10 })),
+    ).toBeInstanceOf(EngineError);
+    expect(await errorOf(listFiles(p))).toBeInstanceOf(EngineError);
+    expect(followed).toEqual([]);
+  });
+
   test("pod_api_reaches_only_the_callers_pod", async () => {
     fake.pod(SLUG2).files.set("b.txt", new Uint8Array());
     await listFiles(await pod(U2));

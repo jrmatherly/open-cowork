@@ -236,6 +236,8 @@ export async function podApi(
           ...(body !== undefined && { "content-type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        // A pod is not trusted input: a redirect could point the server at any address it can reach.
+        redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
       const text = await cappedText(res);
@@ -271,6 +273,7 @@ export async function podApi(
     try {
       const res = await fetchFn(`${origin}${path}`, {
         headers: { ...o.headers, authorization: bearer },
+        redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok)
