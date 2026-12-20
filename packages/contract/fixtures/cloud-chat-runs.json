@@ -1,0 +1,27 @@
+{
+  "conversation": {
+    "id": "conv_0123456789abcdef0123456789abcdef",
+    "organizationId": "org_1",
+    "createdBy": "user_1",
+    "projectId": null,
+    "runtimeHome": "workerd",
+    "nativeSessionId": "ses_0123456789abcdef0123456789abcdef",
+    "visibility": "private"
+  },
+  "runs": [
+    {
+      "id": "run_0123456789abcdef0123456789abcdef",
+      "conversationId": "conv_0123456789abcdef0123456789abcdef",
+      "sessionId": "ses_0123456789abcdef0123456789abcdef",
+      "messageId": "msg_294e44150001b8PIDfE6kQ7Dva",
+      "requestedBy": "user_1",
+      "computerId": null,
+      "computerLabel": null,
+      "bindingRevision": null,
+      "folder": null,
+      "modelId": "gpt-x",
+      "status": "completed",
+      "createdAt": "2026-12-20T12:00:00.000Z"
+    }
+  ]
+}

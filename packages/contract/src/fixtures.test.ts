@@ -37,6 +37,8 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "notification-list": accepts.notificationList,
   "cloud-chat-list": accepts.cloudChatList,
   "cloud-chat-composer": accepts.cloudChatComposer,
+  "cloud-chat-runs": accepts.cloudChatRuns,
+  "cloud-chat-live-reply": accepts.cloudChatLiveReply,
   "saved-app-detail": accepts.savedAppDetail,
 };
 
@@ -61,6 +63,44 @@ test("cloud_chat_composer_needs_build_then_plan", () => {
     false,
   );
   expect(accepts.cloudChatComposer({ ...composer, models: [] })).toBe(false);
+});
+
+test("cloud_chat_runs_needs_conv_and_run_prefixes", () => {
+  const body = fixtures["cloud-chat-runs"] as {
+    conversation: object;
+    runs: object[];
+  };
+  const conversation = (patch: object) => ({
+    ...body,
+    conversation: { ...body.conversation, ...patch },
+  });
+  expect(accepts.cloudChatRuns(body)).toBe(true);
+  expect(accepts.cloudChatRuns(conversation({ id: "c1" }))).toBe(false);
+  expect(accepts.cloudChatRuns(conversation({ projectId: "p" }))).toBe(false);
+  expect(accepts.cloudChatRuns(conversation({ runtimeHome: "node" }))).toBe(
+    false,
+  );
+  expect(
+    accepts.cloudChatRuns({ ...body, runs: [{ ...body.runs[0], id: "r1" }] }),
+  ).toBe(false);
+});
+
+test("cloud_chat_live_reply_is_strict", () => {
+  const reply = { messageId: "msg_a", text: "t" };
+  expect(accepts.cloudChatLiveReply({ cursor: "0", reply: null })).toBe(true);
+  expect(accepts.cloudChatLiveReply({ cursor: "0", reply })).toBe(true);
+  expect(
+    accepts.cloudChatLiveReply({ cursor: "a".repeat(81), reply: null }),
+  ).toBe(false);
+  expect(
+    accepts.cloudChatLiveReply({
+      cursor: "0",
+      reply: { ...reply, text: "x".repeat(32_769) },
+    }),
+  ).toBe(false);
+  expect(
+    accepts.cloudChatLiveReply({ cursor: "0", reply: null, extra: 1 }),
+  ).toBe(false);
 });
 
 test("cloud_chat_list_needs_a_cursor_key", () => {
