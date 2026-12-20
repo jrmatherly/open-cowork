@@ -6,6 +6,7 @@ import { Keys } from "./pages/Keys";
 import { McpGrants } from "./pages/McpGrants";
 import { Crashed, NotFound } from "./pages/NotFound";
 import { OrgConfig } from "./pages/OrgConfig";
+import { Requests } from "./pages/Requests";
 import { Shell } from "./pages/Shell";
 import { Upstream } from "./pages/Upstream";
 import { Usage } from "./pages/Usage";
@@ -16,6 +17,7 @@ const PAGES = [
   ["/admin/users", "Users & Groups"],
   ["/admin/keys", "Model keys & Budgets"],
   ["/admin/usage", "Usage"],
+  ["/admin/requests", "Requests"],
   ["/admin/mcp", "MCP Grants"],
   ["/admin/upstream", "Upstream connections"],
   ["/admin/workspaces", "Workspaces"],
@@ -28,6 +30,7 @@ const REAL: Record<(typeof PAGES)[number][0], ReactElement> = {
   "/admin/users": <Users />,
   "/admin/keys": <Keys />,
   "/admin/usage": <Usage />,
+  "/admin/requests": <Requests />,
   "/admin/mcp": <McpGrants />,
   "/admin/upstream": <Upstream />,
   "/admin/workspaces": <Workspaces />,
