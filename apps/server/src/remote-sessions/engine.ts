@@ -447,9 +447,10 @@ export async function podApi(
   };
 }
 
+const OCTET = "application/octet-stream";
+
 const filePart = z.object({
-  name: z.string().optional(),
-  mime: z.string(),
+  mime: z.string().catch(OCTET),
   data: z.string(),
 });
 
@@ -460,8 +461,8 @@ function withFileNames(m: EngineMessage): EngineMessage {
   return {
     ...m,
     files: files.map((f: { name?: unknown; mime?: unknown }, i) => ({
-      name: typeof f?.name === "string" ? f.name : `file-${i}`,
-      mime: typeof f?.mime === "string" ? f.mime : "application/octet-stream",
+      name: typeof f?.name === "string" && f.name !== "" ? f.name : `file-${i}`,
+      mime: typeof f?.mime === "string" ? f.mime : OCTET,
     })),
   };
 }
@@ -561,16 +562,11 @@ export async function engineFor(
       }
       let parsed: unknown;
       try {
-        // `body` is already a Buffer; decoding it in place avoids a second 28 MB copy.
         parsed = JSON.parse(new TextDecoder().decode(body));
       } catch {
         unparsed("message-file", sid);
       }
-      const m = (
-        parsed as {
-          data?: { files?: unknown };
-        }
-      ).data;
+      const m = (parsed as { data?: { files?: unknown } } | null)?.data;
       const files = Array.isArray(m?.files) ? m.files : [];
       const part = filePart.safeParse(files[index]);
       if (!part.success) return null;

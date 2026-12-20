@@ -47,6 +47,20 @@ describe("stripInlineData", () => {
     expect(JSON.parse(out)).toEqual({ data: "", next: 1 });
   });
 
+  test("an_escape_split_across_chunks_does_not_end_a_long_value", async () => {
+    const out = await strip(
+      `{"data":"${"A".repeat(1000)}\\`,
+      `"${"B".repeat(1000)}","next":1}`,
+    );
+    expect(JSON.parse(out)).toEqual({ data: "", next: 1 });
+  });
+
+  test("a_value_of_1024_bytes_is_kept_and_1025_is_dropped", async () => {
+    const at = (n: number) => strip(`{"data":"${"A".repeat(n)}"}`);
+    expect(JSON.parse(await at(1024)).data).toHaveLength(1024);
+    expect(JSON.parse(await at(1025)).data).toBe("");
+  });
+
   test("many_short_values_strip_exactly_at_the_cap", async () => {
     const body = `[${Array(20_000).fill('{"data":""}').join(",")}]`;
     expect(JSON.parse(await strip(body))).toHaveLength(20_000);
@@ -289,7 +303,7 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(long(user)).toBe(false);
   });
 
-  test("a_page_moving_more_than_64_mib_still_reads", async () => {
+  test("a_page_with_five_ten_mib_file_turns_still_reads", async () => {
     const e = await engine();
     await e.createSession(SID, "t");
     for (let i = 0; i < 5; i++)
@@ -304,15 +318,50 @@ forEachServerEngine("engine client", ({ db, config }) => {
     const e = await engine();
     await e.createSession(SID, "t");
     const mid = newMessageId();
-    await e.prompt(SID, "x", mid, [file("a.txt", "text/plain", 3)]);
+    await e.prompt(SID, "x", mid, [
+      file("a.txt", "text/plain", 3),
+      file("b.txt", "text/plain", 3),
+    ]);
     for (const m of fake.pod(SLUG).messages.get(SID) ?? [])
-      if (m.type === "user")
-        for (const f of (m as { files?: { name?: string }[] }).files ?? [])
-          delete f.name;
+      if (m.type === "user") {
+        const [a, b] = (m as { files?: { name?: string }[] }).files ?? [];
+        delete a?.name;
+        if (b) b.name = "";
+      }
     const [user] = await e.messages(SID, 10);
     expect(user).toMatchObject({
-      files: [{ name: "file-0", mime: "text/plain" }],
+      files: [
+        { name: "file-0", mime: "text/plain" },
+        { name: "file-1", mime: "text/plain" },
+      ],
     });
+  });
+
+  test("a_part_without_a_mime_downloads_as_octet_stream", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const mid = newMessageId();
+    await e.prompt(SID, "x", mid, [file("a.txt", "text/plain", 3)]);
+    for (const m of fake.pod(SLUG).messages.get(SID) ?? [])
+      for (const f of (m as { files?: { mime?: string }[] }).files ?? [])
+        delete f.mime;
+    const [user] = await e.messages(SID, 10);
+    expect(user).toMatchObject({
+      files: [{ mime: "application/octet-stream" }],
+    });
+    expect((await e.messageFile(SID, mid, 0))?.mime).toBe(
+      "application/octet-stream",
+    );
+  });
+
+  test("a_message_file_answer_of_null_is_no_file", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).answer = (method, path) =>
+      method === "GET" && path.includes("/message/")
+        ? new Response("null")
+        : undefined;
+    expect(await e.messageFile(SID, newMessageId(), 0)).toBeNull();
   });
 
   test("a_prompt_refused_by_the_pod_still_reports_gone", async () => {
