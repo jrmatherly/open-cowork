@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { connect } from "node:net";
+import { serve } from "@hono/node-server";
 import {
   accepts,
   remoteSessionStatusRequestSchema,
@@ -731,6 +735,36 @@ forEachServerEngine(
       expect(out.status).toBe(411);
       expect(await json(out)).toMatchObject({ error: "length_required" });
       expect(big.pulled()).toBeLessThanOrEqual(1);
+    });
+
+    test("a_send_body_slower_than_the_deadline_frees_the_gate", async () => {
+      const r = await chat();
+      const slow = new Hono<AppEnv>();
+      slow.route("/", remoteSessionRoutes(deps, { sendReadMs: 300 }));
+      const server = serve({
+        fetch: slow.fetch,
+        port: 0,
+        hostname: "127.0.0.1",
+      });
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      try {
+        const head = JSON.stringify(cloudSend(r.id, [file(9 * MiB)]));
+        const socket = connect(port, "127.0.0.1");
+        await once(socket, "connect");
+        socket.write(
+          `POST ${act("send")} HTTP/1.1\r\nhost: ${PUBLIC}\r\nauthorization: Bearer ${u1}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(head)}\r\n\r\n${head.slice(0, 1024)}`,
+        );
+        const started = Date.now();
+        await once(socket, "close");
+        expect(Date.now() - started).toBeLessThan(5_000);
+        const release = deps.remoteSessions?.fileGate.tryTake();
+        expect(release).toBeTypeOf("function");
+        release?.();
+        expect((await queuedOf(r.id)).queued_text).toBeNull();
+      } finally {
+        await new Promise((done) => server.close(done));
+      }
     });
 
     test("a_signed_send_over_the_limit_is_413", async () => {
