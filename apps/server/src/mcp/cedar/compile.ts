@@ -37,6 +37,16 @@ export const COMPOSITE_TOOLS = [
   "list_skills",
   "search_capabilities",
 ] as const;
+// A whole-backend permit never covers these; each needs a grant by name (D83).
+export const NAMED_ONLY_TOOLS: Readonly<Record<string, readonly string[]>> = {
+  "member-tools": [
+    "workspace_find_files",
+    "workspace_list_files",
+    "workspace_read_file",
+    "workspace_shell",
+    "workspace_write_file",
+  ],
+};
 export const AUTOMATION_GUARDRAIL_ID = "automation-guardrail";
 /** D47: the scope that blocks a whole backend for an agent's turns and routines. */
 export const BLOCK_BACKEND_SCOPE = "block-backend:";
@@ -156,6 +166,12 @@ function grantPolicy(grant: Grant, allowList: string[]): string {
     if (allowList.length > 0) {
       when.push(`!(resource in [${allowList.join(", ")}])`);
     }
+  }
+  const namedOnly = NAMED_ONLY_TOOLS[grant.backend];
+  if (grant.effect === "permit" && grant.tool === null && namedOnly) {
+    when.push(
+      `!(resource in [${namedOnly.map((t) => `Tool::"${grant.backend}_${t}"`).join(", ")}])`,
+    );
   }
   const head = `@id(${literal(grant.id, `grant-${grant.id}`)}) ${grant.effect}(${principal}, ${actionClause(grant)}, ${resourceTerm(resourceUid(grant))})`;
   return when.length === 0
