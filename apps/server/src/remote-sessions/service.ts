@@ -5,7 +5,9 @@ import type {
 } from "@open-cowork/contract";
 import { appendAudit, sql, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
+import { orgDefaultModel } from "../automations/default-model.js";
 import type { ServerDeps } from "../deps.js";
+import { HttpError } from "../http/errors.js";
 import { slidingWindow } from "../http/rate-limit.js";
 import { listOfferedModels, OCW_PROVIDER_ID } from "../models/offered.js";
 import { startPassLoop } from "../pass-loop.js";
@@ -18,15 +20,18 @@ import {
 import {
   type Engine,
   EngineError,
+  type EngineFile,
   type EngineJob,
   type EngineMessage,
   engineFor,
   newMessageId,
+  newRunId,
   newSessionId,
 } from "./engine.js";
 import {
   asleepPage,
   type EnginePending,
+  endStatusOf,
   formAnswer,
   pendingOf,
   type RemoteSessionRow,
@@ -39,8 +44,26 @@ export type ActionResult<T> =
   | { error: string; message?: string; retryable?: boolean };
 type Refusal = Exclude<ActionResult<never>, never>;
 
-/** A cloud chat turn's agent and model (D61); `model` is the bare offered id. */
-export type CloudTurn = { agent?: "build" | "plan"; model?: string };
+/** A cloud chat turn's agent, model (D61; the bare offered id) and files (D62). */
+export type CloudTurn = {
+  agent?: "build" | "plan";
+  model?: string;
+  files?: EngineFile[];
+};
+
+/** F3: one file transfer over 8 MiB at a time; `RemoteSessions` holds the process's only one. */
+export class FileGate {
+  #held = false;
+
+  /** The release, or null while another transfer holds the gate. */
+  tryTake(): (() => void) | null {
+    if (this.#held) return null;
+    this.#held = true;
+    return () => {
+      this.#held = false;
+    };
+  }
+}
 
 export type RemoteSessionDeps = Omit<ServerDeps, "workspaces"> & {
   workspaces: Pick<WorkspaceService, "ensure" | "status">;
@@ -64,6 +87,11 @@ const REQUEST_FAILED: Refusal = {
   message:
     "Your cloud computer couldn't take the message. Try again in a moment.",
   retryable: true,
+};
+const FILES_UNSUPPORTED: Refusal = {
+  error: "files_unsupported",
+  message:
+    "Attachments aren't available in Cloud chats yet. Remove them and send again.",
 };
 const MODEL_GONE: Refusal = {
   error: "model_unavailable",
@@ -112,6 +140,8 @@ const REQUEST_DEADLINE = 30 * MIN; // S13
 const LIVENESS = 2 * MIN; // S16
 const SWEEP_WINDOW = MIN;
 const CLOCK_SKEW = 5_000; // FR-I1: the pod's clock against ours
+const GATE_MIN = 8 * 1024 * 1024; // F3: smaller deliveries run as any 8 MiB body does
+const FILE_RETRY_MS = 30_000; // F3: a refusing pod is not sent 28 MB every pass
 
 /** One member's pod within a pass: one engine and one `active()`, resolved on first use. */
 type PassCtx = {
@@ -132,10 +162,16 @@ const isTerminal = (r: RemoteSessionRow) =>
   r.state === "error" &&
   (r.error_code === "unknown_session" || r.error_code === "revoked");
 const cut = (s: string, n: number) => [...s].slice(0, n).join("");
+const decodedBytes = (files: EngineFile[]) =>
+  files.reduce((n, f) => n + Buffer.byteLength(f.data, "base64"), 0);
 
 /** C3's actions on a member's remote sessions; the row is the only state (S10). */
 export class RemoteSessions {
+  /** F3: shared by sends, deliveries and downloads. */
+  readonly fileGate = new FileGate();
   readonly #ensuring = new Map<string, Promise<void>>();
+  /** F3: when each row's last file delivery failed. */
+  readonly #fileFailedAt = new Map<string, number>();
   readonly #chatCreates = slidingWindow(
     () => this.deps.now(),
     CHAT_CREATES_PER_MIN,
@@ -304,19 +340,33 @@ export class RemoteSessions {
       .execute()) as RemoteSessionRow[];
   }
 
+  /** `gateHeld`: the caller already holds `fileGate` for this send's files. */
   async send(
     row: RemoteSessionRow,
     prompt: string,
     messageId: string,
     turn?: CloudTurn,
+    opts: { gateHeld?: boolean } = {},
   ): Promise<ActionResult<{ messageId: string; alreadyPresent: boolean }>> {
+    const files = turn?.files ?? [];
     const early = sendRefusal(row, messageId);
     if (early !== undefined) return early;
+    if (files.length > 0 && !row.cloud_chat) return FILES_UNSUPPORTED;
     if (
       turn?.model !== undefined &&
       !(await listOfferedModels(this.deps)).includes(turn.model)
     )
       return MODEL_GONE;
+    // F7: a run records the org default when the send names no model; none when it is unset.
+    const modelId = !row.cloud_chat
+      ? null
+      : (turn?.model ??
+        (await orgDefaultModel(this.deps, () =>
+          listOfferedModels(this.deps),
+        ).catch((e) => {
+          if (e instanceof HttpError) return null;
+          throw e;
+        })));
     return withUserLock(rowLock(row.id), async () => {
       const cur = await this.owned(row.user_id, row.id);
       if (cur === null) return UNKNOWN;
@@ -324,24 +374,85 @@ export class RemoteSessions {
       if (refused !== undefined) return refused;
       const queue = async () => {
         const now = this.#now();
-        return (await this.deps.db.kysely
-          .updateTable("app.remote_sessions")
-          .set((eb) => ({
-            state: "starting",
-            queued_text: prompt,
-            queued_message_id: messageId,
-            queued_at: now,
-            queued_agent: turn?.agent ?? null,
-            queued_model: turn?.model ?? null,
-            error_code: null,
-            error_message: null,
-            version: eb("version", "+", 1),
-            updated_at: now,
-          }))
-          .where("id", "=", cur.id)
-          .where("queued_text", "is", null)
-          .returningAll()
-          .executeTakeFirst()) as RemoteSessionRow | undefined;
+        const [queued, line] = await withTx(this.deps.db, async (trx) => {
+          const q = (await trx
+            .updateTable("app.remote_sessions")
+            .set((eb) => ({
+              state: "starting",
+              queued_text: prompt,
+              queued_message_id: messageId,
+              queued_at: now,
+              queued_agent: turn?.agent ?? null,
+              queued_model: turn?.model ?? null,
+              error_code: null,
+              error_message: null,
+              version: eb("version", "+", 1),
+              updated_at: now,
+            }))
+            .where("id", "=", cur.id)
+            .where("queued_text", "is", null)
+            .returningAll()
+            .executeTakeFirst()) as RemoteSessionRow | undefined;
+          if (q === undefined || !cur.cloud_chat) return [q, null] as const;
+          // F2: a requeue after an error replaces the message's files.
+          await trx
+            .deleteFrom("app.cloud_chat_files")
+            .where("session_id", "=", cur.id)
+            .where("message_id", "=", messageId)
+            .execute();
+          if (files.length > 0)
+            await trx
+              .insertInto("app.cloud_chat_files")
+              .values(
+                files.map((f, idx) => ({
+                  session_id: cur.id,
+                  message_id: messageId,
+                  idx,
+                  name: f.name,
+                  mime: f.mime,
+                  data: Buffer.from(f.data, "base64"),
+                })),
+              )
+              .execute();
+          // F7: the previous run's status as the row ends it; a steered turn's end is not known.
+          await trx
+            .updateTable("app.cloud_chat_runs")
+            .set({
+              status: isOpen(cur) ? "unknown" : endStatusOf(cur),
+            })
+            .where("session_id", "=", cur.id)
+            .where("status", "is", null)
+            .where("message_id", "!=", messageId)
+            .execute();
+          await trx
+            .insertInto("app.cloud_chat_runs")
+            .values({
+              id: newRunId(),
+              session_id: cur.id,
+              message_id: messageId,
+              user_id: cur.user_id,
+              model_id: modelId,
+            })
+            .onConflict((oc) =>
+              oc.columns(["session_id", "message_id"]).doNothing(),
+            )
+            .execute();
+          if (files.length === 0) return [q, null] as const;
+          return [
+            q,
+            await appendAudit(trx, {
+              actorSub: cur.user_id,
+              actorKind: "user",
+              action: "remote_session.send",
+              targetType: "remote_session",
+              targetId: cur.id,
+              after: { files: files.length, bytes: decodedBytes(files) },
+              result: "ok",
+            }),
+          ] as const;
+        });
+        if (line !== null) this.deps.log(line);
+        return queued;
       };
       // CC12: reopening a cloud chat counts against the cap; row lock, then member lock.
       // shortcut: process-local lock, one replica; move the count into the update's where clause before running two.
@@ -359,8 +470,14 @@ export class RemoteSessions {
         this.#wake(cur.user_id);
         return { messageId, alreadyPresent: false };
       }
-      const failed = await this.#deliverLocked(queued);
-      return failed ?? { messageId, alreadyPresent: false };
+      const failed = await this.#deliverLocked(queued, undefined, {
+        files,
+        gateHeld: opts.gateHeld,
+      });
+      // "later": the queue holds it and the pass delivers it.
+      return typeof failed === "object"
+        ? failed
+        : { messageId, alreadyPresent: false };
     });
   }
 
@@ -523,6 +640,14 @@ export class RemoteSessions {
       if (d.status === "fulfilled") changed += d.value;
       else this.deps.log(`remote-sessions: pass ${errName(d.reason)}`);
     await this.#sweep();
+    // F2: files whose message is no longer queued: delivered elsewhere, or the queue ended.
+    await sql`delete from app.cloud_chat_files f using app.remote_sessions r
+      where r.id = f.session_id
+        and r.queued_message_id is distinct from f.message_id`.execute(
+      this.deps.db.kysely,
+    );
+    for (const [id, at] of this.#fileFailedAt)
+      if (this.deps.now() - at >= FILE_RETRY_MS) this.#fileFailedAt.delete(id);
     return changed;
   }
 
@@ -856,71 +981,135 @@ export class RemoteSessions {
     if (line !== null) this.deps.log(line);
   }
 
+  /** F2: a queued message's files, as base64 from SQL: node-postgres hands bytea over as hex text, twice the size. */
+  async #waitingFiles(sessionId: string, messageId: string) {
+    return (await this.deps.db.kysely
+      .selectFrom("app.cloud_chat_files")
+      .select([
+        "name",
+        "mime",
+        sql<string>`translate(encode(data, 'base64'), E'\\n', '')`.as("data"),
+      ])
+      .where("session_id", "=", sessionId)
+      .where("message_id", "=", messageId)
+      .orderBy("idx")
+      .execute()) satisfies EngineFile[];
+  }
+
   /**
    * S14: the only code that creates the engine session or sends a prompt; the caller holds
-   * the row's lock and the row's queue is set. Undefined when delivered.
+   * the row's lock and the row's queue is set. Undefined when delivered; "later" when its files
+   * wait for the gate or for FILE_RETRY_MS (F3), with no pod call.
    */
   async #deliverLocked(
     row: RemoteSessionRow,
     ctx?: PassCtx,
-  ): Promise<Refusal | undefined> {
+    given?: { files: EngineFile[]; gateHeld?: boolean },
+  ): Promise<Refusal | "later" | undefined> {
     const { db } = this.deps;
-    const failed = await this.#engineCall(
-      row,
-      async (e) => {
-        const model =
-          row.queued_model === null
-            ? undefined
-            : { id: row.queued_model, providerID: OCW_PROVIDER_ID };
-        if (!row.engine_created) {
-          await e.createSession(row.id, row.title, {
-            ...(row.queued_agent !== null && { agent: row.queued_agent }),
-            ...(model && { model }),
-          });
-          await db.kysely
-            .updateTable("app.remote_sessions")
-            .set({ engine_created: true })
-            .where("id", "=", row.id)
-            .where("engine_created", "=", false)
-            .execute();
-        } else {
-          // D61: the v2 prompt takes neither, so a later turn switches first.
-          if (row.queued_agent !== null)
-            await e.switchAgent(row.id, row.queued_agent);
-          if (model) await e.switchModel(row.id, model);
-        }
-        await e.prompt(
-          row.id,
-          row.queued_text as string,
-          row.queued_message_id as string,
-        );
-      },
-      ctx,
-    );
-    if (failed !== undefined) return failed;
+    const mid = row.queued_message_id as string;
+    // F2: a send has its files in hand; the pass sizes the waiting rows before reading any.
+    let count = 0;
+    let bytes = 0;
+    if (given !== undefined) {
+      count = given.files.length;
+      bytes = decodedBytes(given.files);
+    } else if (row.cloud_chat) {
+      const size = await db.kysely
+        .selectFrom("app.cloud_chat_files")
+        .select((eb) => [
+          eb.fn.countAll<number>().as("n"),
+          sql<string>`coalesce(sum(octet_length(data)), 0)`.as("bytes"),
+        ])
+        .where("session_id", "=", row.id)
+        .where("message_id", "=", mid)
+        .executeTakeFirstOrThrow();
+      count = Number(size.n);
+      bytes = Number(size.bytes);
+    }
+    const failedAt = this.#fileFailedAt.get(row.id);
+    if (
+      count > 0 &&
+      failedAt !== undefined &&
+      this.deps.now() - failedAt < FILE_RETRY_MS
+    )
+      return "later";
+    const release =
+      bytes > GATE_MIN && !given?.gateHeld ? this.fileGate.tryTake() : () => {};
+    if (release === null) return "later";
+    let failed: Refusal | undefined;
+    try {
+      const files =
+        count === 0
+          ? undefined
+          : (given?.files ?? (await this.#waitingFiles(row.id, mid)));
+      failed = await this.#engineCall(
+        row,
+        async (e) => {
+          const model =
+            row.queued_model === null
+              ? undefined
+              : { id: row.queued_model, providerID: OCW_PROVIDER_ID };
+          if (!row.engine_created) {
+            await e.createSession(row.id, row.title, {
+              ...(row.queued_agent !== null && { agent: row.queued_agent }),
+              ...(model && { model }),
+            });
+            await db.kysely
+              .updateTable("app.remote_sessions")
+              .set({ engine_created: true })
+              .where("id", "=", row.id)
+              .where("engine_created", "=", false)
+              .execute();
+          } else {
+            // D61: the v2 prompt takes neither, so a later turn switches first.
+            if (row.queued_agent !== null)
+              await e.switchAgent(row.id, row.queued_agent);
+            if (model) await e.switchModel(row.id, model);
+          }
+          await e.prompt(row.id, row.queued_text as string, mid, files);
+        },
+        ctx,
+      );
+    } finally {
+      release();
+    }
+    if (failed !== undefined) {
+      if (count > 0) this.#fileFailedAt.set(row.id, this.deps.now());
+      return failed;
+    }
+    this.#fileFailedAt.delete(row.id);
     const now = this.#now();
-    await db.kysely
-      .updateTable("app.remote_sessions")
-      .set((eb) => ({
-        state: "running",
-        last_message_id: row.queued_message_id,
-        delivered_at: now,
-        queued_text: null,
-        queued_message_id: null,
-        queued_at: null,
-        queued_agent: null,
-        queued_model: null,
-        error_code: null,
-        error_message: null,
-        waiting_for: null,
-        pending: null,
-        waiting_since: null,
-        version: eb("version", "+", 1),
-        updated_at: now,
-      }))
-      .where("id", "=", row.id)
-      .where("queued_message_id", "=", row.queued_message_id)
-      .execute();
+    await withTx(db, async (trx) => {
+      await trx
+        .updateTable("app.remote_sessions")
+        .set((eb) => ({
+          state: "running",
+          last_message_id: row.queued_message_id,
+          delivered_at: now,
+          queued_text: null,
+          queued_message_id: null,
+          queued_at: null,
+          queued_agent: null,
+          queued_model: null,
+          error_code: null,
+          error_message: null,
+          waiting_for: null,
+          pending: null,
+          waiting_since: null,
+          version: eb("version", "+", 1),
+          updated_at: now,
+        }))
+        .where("id", "=", row.id)
+        .where("queued_message_id", "=", mid)
+        .execute();
+      if (count > 0)
+        await trx
+          .deleteFrom("app.cloud_chat_files")
+          .where("session_id", "=", row.id)
+          .where("message_id", "=", mid)
+          .execute();
+    });
     // S18: delivery is work, so neither the reaper nor an eviction takes the pod before the engine reports busy.
     await db.kysely
       .updateTable("app.workspaces")
