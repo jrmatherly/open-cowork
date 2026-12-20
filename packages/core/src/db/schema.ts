@@ -540,6 +540,28 @@ export type ArtifactsTable = {
   updated_at: DefaultedTimestamp;
 };
 
+/** One accepted cloud chat send. `status` is set only once a newer run exists; the newest run's status is read from its session row. */
+export type CloudChatRunsTable = {
+  id: string;
+  session_id: string;
+  message_id: string;
+  user_id: string;
+  model_id: string | null;
+  status: "completed" | "failed" | "cancelled" | "unknown" | null;
+  created_at: CreatedAt;
+};
+
+/** A file waiting with a queued cloud chat prompt, deleted once the pod takes the prompt. */
+export type CloudChatFilesTable = {
+  session_id: string;
+  message_id: string;
+  idx: number;
+  name: string;
+  mime: string;
+  data: Buffer;
+  created_at: CreatedAt;
+};
+
 /** The application's tables for Kysely, keyed `"app.<table>"`. */
 export type Database = {
   "app.users": UsersTable;
@@ -569,6 +591,8 @@ export type Database = {
   "app.agent_requests": AgentRequestsTable;
   "app.agent_memory": AgentMemoryTable;
   "app.remote_sessions": RemoteSessionsTable;
+  "app.cloud_chat_runs": CloudChatRunsTable;
+  "app.cloud_chat_files": CloudChatFilesTable;
   "app.notifications": NotificationsTable;
   "app.member_requests": MemberRequestsTable;
   "app.artifacts": ArtifactsTable;

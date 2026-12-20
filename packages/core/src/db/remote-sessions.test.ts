@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
-test("0024 is the latest migration", () => {
-  expect(latestMigration).toBe("0024_artifacts");
+test("0027 is the latest migration", () => {
+  expect(latestMigration).toBe("0027_cloud_chat_runs");
 });
 
 forEachEngine("schema 0018 remote sessions", ({ db }) => {
@@ -134,5 +134,101 @@ forEachEngine("schema 0020 cloud chats", ({ db }) => {
       queued_agent: "plan",
       queued_model: "m1",
     });
+  });
+});
+
+forEachEngine("schema 0027 cloud chat runs and files", ({ db }) => {
+  const session = async () => {
+    const user_id = randomUUID();
+    await insert(db, "app.users", {
+      id: user_id,
+      email: `${user_id}@x.test`,
+      name: user_id,
+    });
+    const id = `ses_${randomUUID().replaceAll("-", "")}`;
+    await insert(db, "app.remote_sessions", {
+      id,
+      user_id,
+      title: "T",
+      state: "idle",
+      cloud_chat: true,
+    });
+    return { id, user_id };
+  };
+  const run = (s: { id: string; user_id: string }, message_id = "msg_1") =>
+    insert(db, "app.cloud_chat_runs", {
+      id: `run_${randomUUID().replaceAll("-", "")}`,
+      session_id: s.id,
+      message_id,
+      user_id: s.user_id,
+    });
+  const file = (session_id: string, idx = 0) =>
+    insert(db, "app.cloud_chat_files", {
+      session_id,
+      message_id: "msg_1",
+      idx,
+      name: "a.png",
+      mime: "image/png",
+      data: Buffer.from("png"),
+    });
+
+  test("cloud_chat_runs_are_unique_per_message", async () => {
+    const s = await session();
+    await run(s);
+    await expect(run(s)).rejects.toMatchObject({ code: "23505" });
+    await run(s, "msg_2");
+  });
+
+  test("a_run_id_and_status_are_checked", async () => {
+    const s = await session();
+    for (const extra of [{ id: "run_x" }, { status: "running" }])
+      await expect(
+        insert(db, "app.cloud_chat_runs", {
+          id: `run_${"0".repeat(32)}`,
+          session_id: s.id,
+          message_id: "msg_9",
+          user_id: s.user_id,
+          ...extra,
+        }),
+      ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  test("cloud_chat_rows_go_with_their_session", async () => {
+    const s = await session();
+    await run(s);
+    await file(s.id);
+    await sql`delete from app.remote_sessions where id = ${s.id}`.execute(
+      db.kysely,
+    );
+    for (const table of [
+      "app.cloud_chat_runs",
+      "app.cloud_chat_files",
+    ] as const)
+      expect(
+        await db.kysely
+          .selectFrom(table)
+          .select("session_id")
+          .where("session_id", "=", s.id)
+          .execute(),
+      ).toEqual([]);
+  });
+
+  test("a_cloud_chat_file_index_stops_at_19", async () => {
+    const s = await session();
+    await file(s.id, 19);
+    await expect(file(s.id, 20)).rejects.toMatchObject({ code: "23514" });
+  });
+
+  test("a_cloud_chat_file_reads_back_byte_identical", async () => {
+    const s = await session();
+    await file(s.id);
+    const row = await db.kysely
+      .selectFrom("app.cloud_chat_files")
+      .select(
+        sql<string>`translate(encode(data, 'base64'), E'\n', '')`.as("b64"),
+      )
+      .where("session_id", "=", s.id)
+      .executeTakeFirstOrThrow();
+    expect(row.b64).toBe(Buffer.from("png").toString("base64"));
   });
 });
