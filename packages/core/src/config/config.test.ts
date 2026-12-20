@@ -415,6 +415,7 @@ test("workspaces reads _FILE variants and defaults idleMinutes 30, maxRunning 3,
     maxRunning: 3,
     storage: "10Gi",
     connectFence: false,
+    tools: false,
   });
 });
 
@@ -436,6 +437,7 @@ test("workspaces ignores PROMETHEUS_URL", () => {
     maxRunning: 5,
     storage: "20Gi",
     connectFence: false,
+    tools: false,
   });
 });
 
@@ -728,6 +730,32 @@ test("the connect fence refuses any other value", () => {
     expect((err as Error).message).toMatch(/WORKSPACE_CONNECT_FENCE/);
     expect((err as Error).message).not.toContain(value);
   }
+});
+
+const toolsOf = (value: string | undefined) =>
+  loadConfig({ ...base, ...ws, WORKSPACE_TOOLS: value }).workspaces?.tools;
+
+test("workspace_tools_is_off_by_default", () => {
+  for (const value of [undefined, ""])
+    expect(toolsOf(value), String(value)).toBe(false);
+});
+
+test("workspace_tools_reads_1_and_true", () => {
+  expect(toolsOf("1")).toBe(true);
+  expect(toolsOf("true")).toBe(true);
+  expect(toolsOf("0")).toBe(false);
+  expect(toolsOf("false")).toBe(false);
+});
+
+test("workspace_tools_refuses_other_values", () => {
+  let err: unknown;
+  try {
+    toolsOf("yes");
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(ConfigError);
+  expect((err as Error).message).toMatch(/WORKSPACE_TOOLS/);
 });
 
 test("the connect fence refuses an analytics host it cannot admit", () => {

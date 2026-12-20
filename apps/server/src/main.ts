@@ -192,6 +192,12 @@ export function buildDeps(
   }
   // new code: C3's remote sessions; the tools need the STS (internal-app.ts).
   const { workspaces } = deps;
+  // new code: Wave 3 workspace tools.
+  if (
+    config.workspaces?.tools === true &&
+    (workspaces === undefined || config.mcp?.exchangeClientSecret === undefined)
+  )
+    log("workspace-tools: off, needs workspaces and the MCP exchange secret");
   if (
     workspaces !== undefined &&
     (deps.models === undefined ||
