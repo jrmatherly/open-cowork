@@ -36,6 +36,8 @@ export type FakePod = {
   inbox: Map<string, number>;
   /** Form ids already replied to or rejected. */
   settled: Set<string>;
+  /** Sees every prompt body before the fake handles it. */
+  inspect?: (body: unknown) => void;
   /** When it returns a response, that answers the request in place of the fake. */
   answer?: (method: string, path: string) => Response | undefined;
   /** Runs a created shell; default a zero exit with empty output. A `running` status stays running. */
@@ -193,6 +195,7 @@ function route(
   const forms = p.forms.get(sid) ?? [];
   const perms = p.permissions.get(sid) ?? [];
   if (op === "POST prompt") {
+    p.inspect?.(body);
     let m = msgs.find((x) => x.id === body.id);
     if (m === undefined) {
       m = {
@@ -200,7 +203,15 @@ function route(
         id: body.id,
         time: { created: Date.now() },
         text: body.text,
-      };
+        // The pod stores each file inline, as measured; EngineMessage names only what reads keep.
+        ...(Array.isArray(body.files) && {
+          files: body.files.map((f: { uri: string; name?: string }) => {
+            const [, mime = "", data = ""] =
+              /^data:([^;]*);base64,(.*)$/s.exec(f.uri) ?? [];
+            return { data, mime, source: { type: "inline" }, name: f.name };
+          }),
+        }),
+      } as EngineMessage;
       if (p.noRoute.delete(sid)) {
         const end: EngineMessage = {
           type: "idle",
@@ -229,6 +240,12 @@ function route(
   if (op === "POST interrupt") {
     const interrupted = p.active.delete(sid);
     return json({ interrupted });
+  }
+  if (rest[0] === "message" && rest.length === 2 && method === "GET") {
+    const m = msgs.find((x) => x.id === rest[1]);
+    return m === undefined
+      ? json({ _tag: "MessageNotFoundError", messageID: rest[1] }, 404)
+      : json({ data: m });
   }
   if (op === "GET message") {
     const limit = Number(url.searchParams.get("limit") ?? 50);
