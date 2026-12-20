@@ -88,31 +88,39 @@ const BODY_MAX = 8 * 1024 * 1024;
 
 /** One file read: a 20 MiB file is about 28 MB of base64 and JSON. */
 export const FILE_READ_MAX = 29 * 1024 * 1024;
-/** Raw bytes a stripped read may move before it gives up. */
-export const READ_RAW_MAX = 64 * 1024 * 1024;
 export const FILE_CALL_TIMEOUT_MS = 60_000;
 
 const DATA_KEY = new TextEncoder().encode('"data":"');
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 const KEEP_MAX = 1024;
+const QUOTE_BYTE = Uint8Array.of(QUOTE);
 
 /**
  * F4: replaces every `"data":"<value>"` longer than 1024 bytes with `""` as the body streams, so only what is left counts
- * against `max`. In JSON an unescaped `"data":"` can only start a key and its value.
+ * against `max`. In JSON an unescaped `"data":"` can only start a key and its value. It relies on the pod's compact JSON
+ * (measured); a spaced `"data": "` is not stripped and hits `max`. Raw bytes are streamed, not held, so only the call's
+ * timeout bounds them: a page with several 20 MiB turns moves far more than `max`.
  */
 export async function stripInlineData(
   chunks: AsyncIterable<Uint8Array>,
   max: number,
 ): Promise<string> {
-  const out: Uint8Array[] = [];
+  // One growing buffer: per-piece arrays would let many short values cost far more heap than `max`.
+  let out = Buffer.allocUnsafe(Math.min(max, 64 * 1024));
   let emitted = 0;
-  let raw = 0;
   const emit = (b: Uint8Array) => {
+    if (emitted + b.byteLength > max)
+      throw new EngineError(502, "response_too_large");
+    if (emitted + b.byteLength > out.byteLength) {
+      const next = Buffer.allocUnsafe(
+        Math.min(max, Math.max(out.byteLength * 2, emitted + b.byteLength)),
+      );
+      out.copy(next, 0, 0, emitted);
+      out = next;
+    }
+    out.set(b, emitted);
     emitted += b.byteLength;
-    if (emitted > max) throw new EngineError(502, "response_too_large");
-    // A copy, so a view does not keep its whole network chunk alive.
-    out.push(new Uint8Array(b));
   };
   let matched = 0;
   let inValue = false;
@@ -120,8 +128,6 @@ export async function stripInlineData(
   let dropping = false;
   let value: number[] = [];
   for await (const chunk of chunks) {
-    raw += chunk.byteLength;
-    if (raw > READ_RAW_MAX) throw new EngineError(502, "response_too_large");
     let start = 0;
     for (let i = 0; i < chunk.byteLength; i++) {
       const b = chunk[i] as number;
@@ -141,7 +147,7 @@ export async function stripInlineData(
       start = i + 1;
       if (!escaped && b === QUOTE) {
         if (!dropping) emit(Uint8Array.from(value));
-        emit(Uint8Array.of(QUOTE));
+        emit(QUOTE_BYTE);
         inValue = false;
         continue;
       }
@@ -156,7 +162,7 @@ export async function stripInlineData(
     if (!inValue && start < chunk.byteLength) emit(chunk.subarray(start));
   }
   if (inValue && !dropping) emit(Uint8Array.from(value));
-  return Buffer.concat(out).toString("utf8");
+  return out.toString("utf8", 0, emitted);
 }
 
 async function cappedText(res: Response): Promise<string> {
@@ -230,7 +236,7 @@ type EngineDeps = Pick<ServerDeps, "db" | "config" | "fetch" | "log">;
 /** One member's pod behind openwork-server's v2 proxy; `base` is `/workspace/<activeId>/opencode2/api`. */
 export type PodApi = {
   base: string;
-  /** The answer's JSON, or undefined for an empty body; any non-2xx throws. */
+  /** The answer's JSON, or undefined for an empty body; any non-2xx throws. `strip` applies F4's inline-data stripping to a 2xx. */
   call(
     op: string,
     ref: string,
@@ -553,8 +559,15 @@ export async function engineFor(
         if (e instanceof EngineError && e.status === 404) return null;
         throw e;
       }
+      let parsed: unknown;
+      try {
+        // `body` is already a Buffer; decoding it in place avoids a second 28 MB copy.
+        parsed = JSON.parse(new TextDecoder().decode(body));
+      } catch {
+        unparsed("message-file", sid);
+      }
       const m = (
-        JSON.parse(Buffer.from(body).toString("utf8")) as {
+        parsed as {
           data?: { files?: unknown };
         }
       ).data;
