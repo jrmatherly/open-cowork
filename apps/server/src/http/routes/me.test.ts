@@ -683,6 +683,18 @@ forEachServerEngine(
       const incapable = await session();
       await desktopConfig(incapable.token, undefined, { [APPLIED]: hash });
       expect(await asCaller(incapable.id)).toBe("not_applied");
+      // A browser workspace's session sends the headers too, but only a desktop's read records (T6).
+      const before = new Set(await sessionIds());
+      const viaWorkspace = (
+        await createDesktopSession(deps, {
+          userId: U1,
+          orgId: deps.config.org.id,
+          via: "workspace",
+        })
+      ).token;
+      const wsId = (await sessionIds()).find((x) => !before.has(x)) ?? "";
+      await desktopConfig(viaWorkspace, undefined, { ...CAP, [APPLIED]: hash });
+      expect(await asCaller(wsId)).toBe("not_applied");
     });
 
     test("desktop_config_sends_managed_rules_to_a_capable_desktop", async () => {

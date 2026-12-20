@@ -1,5 +1,6 @@
 import { accepts } from "@open-cowork/contract";
 import type { Config } from "@open-cowork/core";
+import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import { startListeners } from "../main.js";
@@ -216,6 +217,36 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     } finally {
       memberTools.length = 0;
     }
+  });
+
+  test("the_member_tools_route_adds_workspace_tools_when_on", async () => {
+    const cfg = withMcp(config);
+    const listed = async (tools: boolean) => {
+      const deps = makeTestDeps({
+        db,
+        config: {
+          ...cfg,
+          mcp: cfg.mcp && { ...cfg.mcp, exchangeClientSecret: "x" },
+          workspaces: { ...testWorkspacesConfig, tools },
+        },
+      });
+      deps.workspaces = fakeWorkspaces() as never;
+      const res = await request(
+        internalApp(deps),
+        "POST",
+        "/mcp/member-tools",
+        {
+          host: INTERNAL,
+          body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+        },
+      );
+      const body = (await res.json()) as {
+        result: { tools: { name: string }[] };
+      };
+      return body.result.tools.map((t) => t.name);
+    };
+    expect(await listed(true)).toContain("workspace_shell");
+    expect(await listed(false)).not.toContain("workspace_shell");
   });
 
   test("member_tools_refuses_a_body_over_5_mib", async () => {

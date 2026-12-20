@@ -9,6 +9,8 @@ import {
   remoteSessionRpc,
 } from "../remote-sessions/mcp.js";
 import { stsRoute } from "../upstream/sts-route.js";
+// new code: Wave 3 workspace tools.
+import { workspaceTools } from "../workspace-tools/tools.js";
 import { helperRpc, type Reply } from "./helper-rpc.js";
 
 const bodyOf = (c: Context<AppEnv>): Promise<unknown> =>
@@ -65,7 +67,11 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
         // Passed explicitly: the route test swaps MEMBER_TOOLS via vi.mock, which a default parameter's binding would miss.
         return answer(
           c,
-          await memberToolsRpc(deps, bearer, body, MEMBER_TOOLS),
+          await memberToolsRpc(deps, bearer, body, [
+            ...MEMBER_TOOLS,
+            // new code: Wave 3 workspace tools.
+            ...workspaceTools(deps),
+          ]),
         );
       },
     );
