@@ -38,7 +38,7 @@ const TEXT: Record<string, string> = {
   request_not_pending: "This request is no longer waiting. Reload the page.",
   no_model_key:
     "This member has no model key, so there is nothing to reset. Decline the request.",
-  // The server sends this only from the key read before the reset call.
+  // The server sends this from the key read, or when the plugin refused our credentials: neither changes anything.
   upstream_unavailable:
     "The budget service is not answering. Nothing was changed.",
   reset_unconfirmed:

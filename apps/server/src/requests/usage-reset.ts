@@ -64,6 +64,7 @@ type Deps = Pick<ServerDeps, "db" | "log" | "now">;
 const WEEK_MS = 7 * 86_400_000;
 const KIND = "usage_reset";
 const NOT_PENDING = "This request is no longer waiting.";
+const PENDING = "You already have a request waiting for an admin.";
 const NOT_AVAILABLE =
   "This member has no usage limit to reset now. Decline the request.";
 const UNCONFIRMED =
@@ -178,14 +179,23 @@ export async function requestReset(
       "invalid_request",
       "Remove the NUL and unpaired surrogate characters from the reason.",
     );
+  const now = new Date(deps.now());
+  await expireResetRequests(deps.db, now);
+  const waiting = await deps.db.kysely
+    .selectFrom("app.member_requests")
+    .select("id")
+    .where("user_id", "=", userId)
+    .where("kind", "=", KIND)
+    .where("status", "=", "pending")
+    .executeTakeFirst();
+  if (waiting !== undefined)
+    throw new HttpError(409, "request_pending", PENDING);
   if (!bucket.canRequestReset)
     throw new HttpError(
       409,
       "reset_not_available",
       "You can ask once this limit runs out, and once for each period.",
     );
-  const now = new Date(deps.now());
-  await expireResetRequests(deps.db, now);
   const id = randomUUID();
   const detail: ResetDetail = {
     // gatewayUsageOf builds day and week buckets only.
@@ -229,11 +239,7 @@ export async function requestReset(
         .returningAll()
         .executeTakeFirst();
       if (row === undefined)
-        throw new HttpError(
-          409,
-          "request_pending",
-          "You already have a request waiting for an admin.",
-        );
+        throw new HttpError(409, "request_pending", PENDING);
       const user = await trx
         .selectFrom("app.users")
         .select(["id", "email", "name"])
@@ -360,10 +366,10 @@ export async function approveReset(
       return false;
     }
   };
+  // grants join the audit row only once the reset applied; an error row records what was asked.
   const after: Record<string, unknown> = {
     userId: req.user_id,
     bucketId: req.subject,
-    grants,
   };
   await auditedWrite(
     deps,
@@ -396,13 +402,11 @@ export async function approveReset(
       } catch (e) {
         // CpaAuthFailed and anything else never reached the plugin's reset: roll back as is.
         if (!(e instanceof UpstreamUnavailable)) throw e;
-        if (!(await applied())) {
-          // The error row records what was asked, not grants that were never confirmed.
-          delete after.grants;
+        if (!(await applied()))
           throw new HttpError(503, "reset_unconfirmed", UNCONFIRMED);
-        }
         after.confirmedBy = "re-read";
       }
+      after.grants = grants;
     },
   );
 }

@@ -211,7 +211,13 @@ forEachServerEngine("usage reset requests", ({ db, config, clock }) => {
     });
     expect(await lastAuditOf(db, "usage_reset.approve")).toMatchObject({
       result: "ok",
-      after: { userId: U2, bucketId: "wd" },
+      after: {
+        userId: U2,
+        bucketId: "wd",
+        grants: expect.arrayContaining([
+          expect.objectContaining({ bucketId: "wd", usedMicroUsd: 20_000_000 }),
+        ]),
+      },
     });
   });
 
@@ -332,6 +338,9 @@ forEachServerEngine("usage reset requests", ({ db, config, clock }) => {
     await expect(approve(r.id)).rejects.toBeInstanceOf(CpaAuthFailed);
     expect(reads).toBe(1);
     expect((await w.rowById(r.id)).status).toBe("pending");
+    expect(
+      (await lastAuditOf(db, "usage_reset.approve"))?.after,
+    ).not.toHaveProperty("grants");
   });
 
   test("a_plugin_down_at_the_key_read_is_upstream_unavailable", async () => {
@@ -430,7 +439,7 @@ forEachServerEngine("usage reset requests", ({ db, config, clock }) => {
     await w.ask("wd");
     await expect(w.ask("ww")).rejects.toMatchObject({
       status: 409,
-      code: "reset_not_available",
+      code: "request_pending",
     });
     await expect(
       requestReset(w.deps, { userId: U2, bucket: week, reason: "again" }),
