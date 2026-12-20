@@ -315,12 +315,15 @@ forEachServerEngine(
             used,
             remaining: 50 - used,
             used_percent: used * 2,
-            blocked: false,
+            blocked: used >= 50,
           },
         ],
       });
       billing.keyRows = [
-        keyRow(await scope(U2), [spent(86400, 50), spent(604800, 20)]),
+        // The plugin blocks the row when any window is blocked (p: quota.go:109-110).
+        keyRow(await scope(U2), [spent(86400, 50), spent(604800, 20)], {
+          blocked: true,
+        }),
       ];
     };
     const ask = (body: unknown) =>
@@ -353,6 +356,21 @@ forEachServerEngine(
         canRequestReset: false,
         resetRequestStatus: "pending",
       });
+    });
+
+    test("an_exhausted_key_is_blocked_and_offers_a_request", async () => {
+      await exhausted();
+      const res = await request(app, "GET", "/v1/gateway/usage-limits/me", {
+        bearer,
+      });
+      const body = (await json(res)) as {
+        state: string;
+        buckets: { id: string; canRequestReset: boolean }[];
+      };
+      expect(body.state).toBe("blocked");
+      expect(body.buckets.map((b) => [b.id, b.canRequestReset])).toContainEqual(
+        ["w86400", true],
+      );
     });
 
     test("post_refuses_bad_reasons", async () => {

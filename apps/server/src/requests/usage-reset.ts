@@ -344,6 +344,7 @@ export async function approveReset(
   }));
   const asked = grants.find((g) => g.bucketId === req.subject) as Grant;
   // A reset that timed out may still have applied: it did when the asked bucket's spend dropped in the same window.
+  // shortcut: after a key rotation the new key's spend may already be 0, so a late reset reads as unconfirmed; a retry is harmless.
   const applied = async () => {
     try {
       const again = (await deps.models.billing.listKeys()).find(
@@ -395,8 +396,11 @@ export async function approveReset(
       } catch (e) {
         // CpaAuthFailed and anything else never reached the plugin's reset: roll back as is.
         if (!(e instanceof UpstreamUnavailable)) throw e;
-        if (!(await applied()))
+        if (!(await applied())) {
+          // The error row records what was asked, not grants that were never confirmed.
+          delete after.grants;
           throw new HttpError(503, "reset_unconfirmed", UNCONFIRMED);
+        }
         after.confirmedBy = "re-read";
       }
     },

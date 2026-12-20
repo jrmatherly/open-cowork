@@ -28,8 +28,9 @@ export function requestAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     c.json({ requests: await listResetRequests(deps, new Date(deps.now())) }),
   );
   app.post("/api/admin/requests/:id/approve", admin, async (c) => {
+    const id = idOf(c.req.param("id"));
     await approveReset(modelsOf(deps), {
-      id: idOf(c.req.param("id")),
+      id,
       actor: c.var.principal as Principal,
       ip: clientIp(c, deps.config),
     });
