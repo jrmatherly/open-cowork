@@ -1,6 +1,6 @@
 // Copied from different-ai/openwork packages/types/src/den/gateway-usage-limits.ts @ cd51d80 (verbatim function bodies).
+// Re-copied at v0.18.81: GatewayUsageResetRequest, gatewayUsageResetRequestSchema.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
-// The reset-request type and schema were copied at v0.18.81.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only the status response's and the reset request's schemas are copied: the file's money helpers fail our noUncheckedIndexedAccess.
 import { z } from "zod"
