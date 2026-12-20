@@ -47,6 +47,14 @@ describe("stripInlineData", () => {
     expect(JSON.parse(out)).toEqual({ data: "", next: 1 });
   });
 
+  test("many_short_values_strip_exactly_at_the_cap", async () => {
+    const body = `[${Array(20_000).fill('{"data":""}').join(",")}]`;
+    expect(JSON.parse(await strip(body))).toHaveLength(20_000);
+    await expect(
+      stripInlineData(chunks(body), body.length - 1),
+    ).rejects.toMatchObject({ code: "response_too_large" });
+  });
+
   test("output_over_the_cap_is_too_large", async () => {
     await expect(
       stripInlineData(chunks(`{"text":"${"A".repeat(2000)}"}`), 1000),
@@ -279,6 +287,17 @@ forEachServerEngine("engine client", ({ db, config }) => {
         ? v.length > 1024
         : typeof v === "object" && v !== null && Object.values(v).some(long);
     expect(long(user)).toBe(false);
+  });
+
+  test("a_page_moving_more_than_64_mib_still_reads", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    for (let i = 0; i < 5; i++)
+      await e.prompt(SID, `turn ${i}`, newMessageId(), [
+        file(`f${i}.bin`, "application/octet-stream", 10 * 1024 * 1024),
+      ]);
+    const page = await e.messages(SID, 10);
+    expect(page).toHaveLength(5);
   });
 
   test("a_part_without_a_name_is_listed_as_file_index", async () => {
