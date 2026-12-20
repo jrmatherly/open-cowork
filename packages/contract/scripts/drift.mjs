@@ -249,7 +249,8 @@ const COPIES = [
     99,
     "whole file",
   ],
-  // Cloud chats, Task 2: the list, create, composer and turn schemas.
+  // Cloud chats, Task 2: the list, create, composer and turn schemas;
+  // files-live Task 2: the live reply and runs schemas.
   [
     "cloud-chats.ts",
     "packages/types/src/den/remote-sessions.ts",
@@ -261,8 +262,8 @@ const COPIES = [
     "cloud-chats.ts",
     "packages/types/src/den/remote-sessions.ts",
     12,
-    115,
-    "cloudChatSessionIdSchema .. CloudChatTurn",
+    163,
+    "cloudChatSessionIdSchema .. CloudChatRuns",
   ],
   [
     "gateway-usage-limits.ts",

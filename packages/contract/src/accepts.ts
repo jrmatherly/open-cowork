@@ -15,6 +15,8 @@ import { skillTrigger } from "./openwork-client/capability-inventory.js";
 import {
   cloudChatComposerSchema,
   cloudChatListSchema,
+  cloudChatLiveReplySchema,
+  cloudChatRunsSchema,
   cloudChatSchema,
   cloudChatTurnSchema,
   createCloudChatSchema,
@@ -381,6 +383,8 @@ export const accepts = {
   cloudChatComposer: parses(cloudChatComposerSchema),
   cloudChatCreateRequest: parses(createCloudChatSchema),
   cloudChatTurn: parses(cloudChatTurnSchema),
+  cloudChatLiveReply: parses(cloudChatLiveReplySchema),
+  cloudChatRuns: parses(cloudChatRunsSchema),
   notificationList: parses(notificationListSchema),
   notificationClaim: parses(claimNotificationResponseSchema),
 };

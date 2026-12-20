@@ -1,6 +1,6 @@
 // Copied from different-ai/openwork packages/types/src/den/remote-sessions.ts @ v0.18.81 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
-// Lines 1 and 12-115 only; scripts/drift.mjs checks both blocks against the source.
+// Lines 1 and 12-163 only; scripts/drift.mjs checks both blocks against the source.
 import { z } from "zod"
 
 export const cloudChatSessionIdSchema = z.string().max(240).regex(/^ses_[a-zA-Z0-9]+$/)
@@ -107,3 +107,51 @@ export const cloudChatTurnSchema = z.object({
   }).optional(),
 }).meta({ ref: "CloudChatTurn" })
 export type CloudChatTurn = z.infer<typeof cloudChatTurnSchema>
+
+const cloudChatMessageIdSchema = z.string().regex(/^msg_[a-zA-Z0-9_-]{1,236}$/)
+export const cloudChatLiveCursorSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)
+export const cloudChatLiveReplySchema = z.strictObject({
+  cursor: cloudChatLiveCursorSchema,
+  reply: z.strictObject({
+    messageId: cloudChatMessageIdSchema,
+    text: z.string().max(32_768),
+  }).nullable(),
+}).meta({ ref: "CloudChatLiveReply" })
+export type CloudChatLiveReply = z.infer<typeof cloudChatLiveReplySchema>
+
+const cloudChatComputerIdSchema = z.string().min(1).max(160)
+const cloudChatBindingRevisionSchema = z.string().min(1).max(240)
+const cloudConversationIdSchema = z.string().startsWith("conv_").min(6)
+
+export const cloudConversationSchema = z.object({
+  id: cloudConversationIdSchema,
+  organizationId: z.string().min(1),
+  createdBy: z.string().min(1),
+  projectId: z.null(),
+  runtimeHome: z.literal("workerd"),
+  nativeSessionId: cloudChatSessionIdSchema,
+  visibility: z.literal("private"),
+}).meta({ ref: "CloudConversation" })
+export type CloudConversation = z.infer<typeof cloudConversationSchema>
+
+export const cloudRunSchema = z.object({
+  id: z.string().startsWith("run_").min(5),
+  conversationId: cloudConversationIdSchema,
+  sessionId: cloudChatSessionIdSchema,
+  messageId: cloudChatMessageIdSchema,
+  requestedBy: z.string().min(1),
+  computerId: cloudChatComputerIdSchema.nullable(),
+  computerLabel: z.string().nullable(),
+  bindingRevision: cloudChatBindingRevisionSchema.nullable(),
+  folder: z.string().nullable(),
+  modelId: cloudChatModelIdSchema.optional(),
+  status: z.enum(["queued", "running", "waiting", "completed", "failed", "cancelled", "unknown"]),
+  createdAt: z.iso.datetime(),
+}).meta({ ref: "CloudRun" })
+export type CloudRun = z.infer<typeof cloudRunSchema>
+
+export const cloudChatRunsSchema = z.object({
+  conversation: cloudConversationSchema,
+  runs: z.array(cloudRunSchema).max(100),
+}).meta({ ref: "CloudChatRuns" })
+export type CloudChatRuns = z.infer<typeof cloudChatRunsSchema>
