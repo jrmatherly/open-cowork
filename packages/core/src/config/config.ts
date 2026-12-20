@@ -72,6 +72,8 @@ export type Config = {
     analytics?: { posthogKey: string; posthogHost: string };
     /** WORKSPACE_CONNECT_FENCE: the workspace page's route adds a connect-src policy. */
     connectFence: boolean;
+    /** WORKSPACE_TOOLS: the five pod tools on `member-tools` (D82). */
+    tools: boolean;
     /** One pinned commit of the org's skill repo, fetched at each workspace start; absent turns org skills off. */
     skills?: { repo: string; commit: string; path: string };
   };
@@ -326,6 +328,10 @@ const schema = z
       .enum(["1", "true", "0", "false"])
       .optional()
       .transform((f) => f === "1" || f === "true"),
+    WORKSPACE_TOOLS: z
+      .enum(["1", "true", "0", "false"])
+      .optional()
+      .transform((f) => f === "1" || f === "true"),
     // https only, with no credentials, port, query or fragment; it cannot start with a dash.
     WORKSPACE_SKILLS_REPO: z
       .string()
@@ -567,6 +573,7 @@ export function loadConfig(
                   }
                 : undefined,
             connectFence: v.WORKSPACE_CONNECT_FENCE,
+            tools: v.WORKSPACE_TOOLS,
             skills:
               v.WORKSPACE_SKILLS_REPO !== undefined &&
               v.WORKSPACE_SKILLS_COMMIT !== undefined

@@ -44,6 +44,7 @@ export const testWorkspacesConfig: NonNullable<Config["workspaces"]> = {
   maxRunning: 3,
   storage: "10Gi",
   connectFence: false,
+  tools: false,
 };
 
 /** An `automations` block for tests that turn automations on; `testConfig` keeps it absent. */
