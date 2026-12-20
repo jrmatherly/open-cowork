@@ -57,6 +57,8 @@ export type AdminRequest = {
   policyName: string;
   usedMicroUsd: number;
   baseAllowanceMicroUsd: number;
+  /** Base plus any extension still running when the member asked: what `usedMicroUsd` counts against. */
+  allowanceMicroUsd: number;
 };
 
 type Deps = Pick<ServerDeps, "db" | "log" | "now">;
@@ -292,6 +294,7 @@ export async function listResetRequests(
       policyName: d.policyName,
       usedMicroUsd: d.usedMicroUsd,
       baseAllowanceMicroUsd: d.baseAllowanceMicroUsd,
+      allowanceMicroUsd: d.allowanceMicroUsd,
     };
   });
 }

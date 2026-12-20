@@ -34,6 +34,7 @@ const WAITING = {
   policyName: "Default",
   usedMicroUsd: 10_250_000,
   baseAllowanceMicroUsd: 10_000_000,
+  allowanceMicroUsd: 10_000_000,
 };
 const APPROVED = {
   ...WAITING,
@@ -64,6 +65,22 @@ function page(
   });
   return at("/admin/requests");
 }
+
+it("the_limit_counts_an_earlier_extension", async () => {
+  // A week approval extended the day too; the day ran out again: the allowance includes the extension.
+  const c = await page([
+    {
+      ...WAITING,
+      usedMicroUsd: 70_000_000,
+      baseAllowanceMicroUsd: 50_000_000,
+      allowanceMicroUsd: 70_000_000,
+    },
+  ]);
+  const cells = [...row(c, "bea@x.test").querySelectorAll("td")].map(
+    (td) => td.textContent,
+  );
+  expect(cells[1]).toBe("Daily limit, $70.00 of $70.00");
+});
 
 it("shows_waiting_requests_with_the_limit_and_reason", async () => {
   const c = await page([WAITING]);

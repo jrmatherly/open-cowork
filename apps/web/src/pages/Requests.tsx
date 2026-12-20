@@ -17,6 +17,7 @@ type AdminRequest = {
   timeframe: "day" | "week";
   usedMicroUsd: number;
   baseAllowanceMicroUsd: number;
+  allowanceMicroUsd: number;
 };
 
 const APPROVE = "Approve: full fresh allowance, daily and weekly";
@@ -53,7 +54,7 @@ const STATUS = { approved: "Approved", denied: "Declined", expired: "Expired" };
 const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`;
 const member = (r: AdminRequest) => r.email ?? r.userId;
 const limit = (r: AdminRequest) =>
-  `${r.timeframe === "day" ? "Daily" : "Weekly"} limit, ${usd(r.usedMicroUsd)} of ${usd(r.baseAllowanceMicroUsd)}`;
+  `${r.timeframe === "day" ? "Daily" : "Weekly"} limit, ${usd(r.usedMicroUsd)} of ${usd(r.allowanceMicroUsd)}`;
 
 /** Requests: members' usage reset requests, approved or declined here. */
 export function Requests() {
