@@ -238,12 +238,17 @@ Deleting an agent in the desktop keeps its volume, so the namespace's storage qu
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Models and budgets | `CPA_MANAGEMENT_KEY` | |
+| Usage reset requests | Models and budgets on | A default budget, so members have limits that can run out. |
 | Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Desktop app only. |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
 | Personal agents | Automations on | The workspace storage class and the volume claim permissions in [Personal agents](#personal-agents). |
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
+
+## Usage reset requests
+
+A member whose daily or weekly limit has run out can ask for more from the Usage page of the desktop app. Administrators see the request under Requests in the admin portal. Approving gives the member a full fresh allowance: their daily and weekly spend both return to zero, and their plan does not change. The desktop app words the request as a smaller increase; the approval is larger than it says. A member can have one request waiting, and can ask once per limit per period. A request nobody reviews expires when its limit resets. Every request, approval and decline is in the audit log.
 
 ## Health checks
 
