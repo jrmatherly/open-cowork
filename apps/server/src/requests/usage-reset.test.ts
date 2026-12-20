@@ -302,7 +302,12 @@ forEachServerEngine("usage reset requests", ({ db, config, clock }) => {
     expect(w.billing.resets).toHaveLength(1);
     expect(await lastAuditOf(db, "usage_reset.approve")).toMatchObject({
       result: "ok",
-      after: { confirmedBy: "re-read" },
+      after: {
+        confirmedBy: "re-read",
+        grants: expect.arrayContaining([
+          expect.objectContaining({ bucketId: "wd", usedMicroUsd: 20_000_000 }),
+        ]),
+      },
     });
     const [day] = (await w.status()).buckets;
     expect(day?.extensionMicroUsd).toBe(20_000_000);
@@ -430,6 +435,13 @@ forEachServerEngine("usage reset requests", ({ db, config, clock }) => {
       status: 409,
       code: "request_not_pending",
     });
+    expect((await w.ask()).status).toBe("pending");
+  });
+
+  test("asking_again_after_the_window_needs_no_list_first", async () => {
+    // The member's POST expires the ended request itself (R6), before its pending check.
+    await w.ask();
+    clock.advance(7 * HOUR);
     expect((await w.ask()).status).toBe("pending");
   });
 
