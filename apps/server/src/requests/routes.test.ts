@@ -174,6 +174,7 @@ forEachServerEngine(
         policyName: "Default",
         usedMicroUsd: 20_000_000,
         baseAllowanceMicroUsd: 20_000_000,
+        allowanceMicroUsd: 20_000_000,
         expiresAt: at(6 * HOUR).toISOString(),
         createdAt: at(-3000).toISOString(),
       });
