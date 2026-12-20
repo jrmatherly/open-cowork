@@ -159,17 +159,21 @@ export function createApp(
     await next();
   });
 
-  app.use(
-    bodyLimit({
-      maxSize: 8 * 1024 * 1024,
-      onError: () => {
-        throw new HttpError(
-          413,
-          "payload_too_large",
-          "The request body is too large",
-        );
-      },
-    }),
+  const appLimit = bodyLimit({
+    maxSize: 8 * 1024 * 1024,
+    onError: () => {
+      throw new HttpError(
+        413,
+        "payload_too_large",
+        "The request body is too large",
+      );
+    },
+  });
+  // new code: D62's cloud send has its own limit, checked after sign-in (remote-sessions/routes.ts).
+  app.use((c, next) =>
+    c.req.method === "POST" && c.req.path === "/v1/remote-sessions/send"
+      ? next()
+      : appLimit(c, next),
   );
 
   // new code: ahead of the desktop handoff's GET /, which must not answer the admin host.

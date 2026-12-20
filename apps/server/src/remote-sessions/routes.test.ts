@@ -3,6 +3,7 @@ import {
   remoteSessionStatusRequestSchema,
 } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
+import { testConfig } from "@open-cowork/core/testing/config";
 import { Hono } from "hono";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -19,7 +20,7 @@ import {
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import { newMessageId, newSessionId } from "./engine.js";
-import { remoteSessionRoutes } from "./routes.js";
+import { remoteSessionRoutes, SEND_BODY_MAX } from "./routes.js";
 import { RemoteSessions } from "./service.js";
 import type { EnginePending, RemoteSessionRow } from "./view.js";
 
@@ -94,8 +95,16 @@ forEachServerEngine(
       );
     });
 
-    const call = (path: string, body: unknown, bearer = u1) =>
-      request(app, "POST", path, { host: PUBLIC, bearer, body });
+    // With its length, as the client sends a JSON string.
+    const call = (path: string, body: unknown, bearer = u1, to = app) =>
+      request(to, "POST", path, {
+        host: PUBLIC,
+        bearer,
+        body,
+        headers: {
+          "content-length": String(Buffer.byteLength(JSON.stringify(body))),
+        },
+      });
     const pod = () => fake.pod(SLUG);
     const open = async (
       over: Partial<Omit<RemoteSessionRow, "pending">> & {
@@ -597,30 +606,215 @@ forEachServerEngine(
       }
     });
 
-    test("a_cloud_send_with_files_is_refused_and_queues_nothing", async () => {
+    const queuedOf = (id: string) =>
+      db.kysely
+        .selectFrom("app.remote_sessions")
+        .select(["state", "queued_text"])
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+    const MiB = 1024 * 1024;
+    const file = (bytes: number, over: Record<string, unknown> = {}) => ({
+      name: "a.bin",
+      mime: "application/octet-stream",
+      data: Buffer.alloc(bytes, 7).toString("base64"),
+      ...over,
+    });
+    const cloudSend = (sessionId: string, files?: unknown[]) => ({
+      sessionId,
+      cloudChat: true,
+      messageId: newMessageId(),
+      prompt: "see attached",
+      ...(files !== undefined && { files }),
+    });
+
+    test("a_tool_send_with_files_is_refused", async () => {
+      ws.set(U1, "ready");
+      const files = [{ name: "a.txt", mime: "text/plain", data: "YQ==" }];
+      const { cloudChat: _, ...tool } = cloudSend((await chat()).id, files);
+      // A cloud send to a tool-started session keeps the refusal too.
+      for (const body of [tool, cloudSend((await open()).id, files)]) {
+        const out = await call(act("send"), body);
+        expect(out.status).toBe(200);
+        expect(await json(out)).toMatchObject({
+          error: "files_unsupported",
+          message: expect.any(String),
+        });
+        expect(await queuedOf(body.sessionId)).toMatchObject({
+          queued_text: null,
+        });
+      }
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("a_cloud_send_takes_twenty_mib_of_files", async () => {
       ws.set(U1, "ready");
       const r = await chat();
-      const out = await call(act("send"), {
-        sessionId: r.id,
-        cloudChat: true,
-        messageId: newMessageId(),
-        prompt: "see attached",
-        files: [{ name: "a.txt", mime: "text/plain", data: "YQ==" }],
-      });
+      const files = Array.from({ length: 20 }, () => file(MiB));
+      const body = cloudSend(r.id, files);
+      expect(accepts.cloudChatTurn({ prompt: body.prompt, files })).toBe(true);
+      const out = await call(act("send"), body);
       expect(out.status).toBe(200);
       expect(await json(out)).toEqual({
-        error: "files_unsupported",
-        message:
-          "Attachments aren't available in Cloud chats yet. Remove them and send again.",
+        state: "accepted",
+        sessionId: r.id,
+        messageId: body.messageId,
       });
+      // Delivered inside the send's own hold on the gate, not left for a pass.
+      expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(1);
+    });
+
+    test("bad_files_are_400", async () => {
+      const r = await chat();
+      const ok = { name: "a.txt", mime: "text/plain", data: "YQ==" };
+      const bad: [string, unknown[]][] = [
+        ["21 files", Array(21).fill(ok)],
+        ["20 MiB + 1 B", [file(10 * MiB), file(10 * MiB + 1)]],
+        ["non-canonical padding", [{ ...ok, data: "YR==" }]],
+        ["empty name", [{ ...ok, name: "" }]],
+        ["a path", [{ ...ok, name: "../a" }]],
+        ["a line break", [{ ...ok, name: "a\nb" }]],
+        ["mime text", [{ ...ok, mime: "text" }]],
+        ["an extra key", [{ ...ok, extra: 1 }]],
+      ];
+      for (const [what, files] of bad) {
+        expect(accepts.cloudChatTurn({ prompt: "hi", files }), what).toBe(
+          false,
+        );
+        const out = await call(act("send"), cloudSend(r.id, files));
+        expect(out.status, what).toBe(400);
+      }
+      expect(await queuedOf(r.id)).toMatchObject({ queued_text: null });
       expect(fake.calls).toEqual([]);
-      expect(
-        await db.kysely
-          .selectFrom("app.remote_sessions")
-          .select(["state", "queued_text"])
-          .where("id", "=", r.id)
-          .executeTakeFirstOrThrow(),
-      ).toEqual({ state: "idle", queued_text: null });
+    });
+
+    /** A JSON-ish body that counts the 1 MiB chunks read from it. */
+    const counted = (chunks: number) => {
+      let pulled = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(ctl) {
+          if (pulled === chunks) return ctl.close();
+          pulled++;
+          ctl.enqueue(new Uint8Array(MiB).fill(0x20));
+        },
+      });
+      return { body, pulled: () => pulled };
+    };
+    const rawSend = (body: ReadableStream, headers: Record<string, string>) =>
+      full.request(
+        new Request(
+          `${new URL(testConfig.publicUrl).protocol}//${PUBLIC}${act("send")}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", ...headers },
+            body,
+            duplex: "half",
+          } as RequestInit,
+        ),
+      );
+
+    test("an_unsigned_29_mib_send_is_401_unread", async () => {
+      const big = counted(29);
+      const out = await rawSend(big.body, {
+        origin: `${new URL(testConfig.publicUrl).protocol}//${PUBLIC}`,
+        "content-length": String(29 * MiB),
+      });
+      expect(out.status).toBe(401);
+      expect(big.pulled()).toBeLessThanOrEqual(1);
+    });
+
+    test("a_chunked_send_is_411", async () => {
+      const big = counted(4);
+      const out = await rawSend(big.body, {
+        authorization: `Bearer ${u1}`,
+        "transfer-encoding": "chunked",
+      });
+      expect(out.status).toBe(411);
+      expect(await json(out)).toMatchObject({ error: "length_required" });
+      expect(big.pulled()).toBeLessThanOrEqual(1);
+    });
+
+    test("a_signed_send_over_the_limit_is_413", async () => {
+      const r = await chat();
+      const sized = (n: number) => {
+        const body = cloudSend(r.id, [file(0)]);
+        const pad = n - Buffer.byteLength(JSON.stringify(body));
+        return cloudSend(r.id, [file(0, { data: "A".repeat(pad) })]);
+      };
+      const over = await call(act("send"), sized(SEND_BODY_MAX + 1));
+      expect(over.status).toBe(413);
+      expect(await json(over)).toMatchObject({ error: "payload_too_large" });
+      // At the limit it is read, and refused only for what it holds.
+      expect((await call(act("send"), sized(SEND_BODY_MAX))).status).toBe(400);
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("other_routes_keep_8_mib", async () => {
+      const r = await chat();
+      const out = await call(
+        act("read"),
+        { sessionId: r.id, pad: "x".repeat(9 * MiB) },
+        u1,
+        full,
+      );
+      expect(out.status).toBe(413);
+      expect(await json(out)).toMatchObject({ error: "payload_too_large" });
+    });
+
+    test("a_second_file_send_while_one_runs_is_busy", async () => {
+      ws.set(U1, "ready");
+      const first = await chat();
+      let reached!: () => void;
+      const atPod = new Promise<void>((r) => {
+        reached = r;
+      });
+      let release!: () => void;
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      deps.remoteSessions = new RemoteSessions(
+        {
+          ...deps,
+          config: { ...config, workspaces: testWorkspacesConfig },
+          fetch: (async (...[input, init]: Parameters<typeof fetch>) => {
+            const url = input instanceof Request ? input.url : String(input);
+            if (url.includes(first.id) && url.endsWith("/prompt")) {
+              reached();
+              await held;
+            }
+            return fake.fetch(input, init);
+          }) as typeof fetch,
+          workspaces: ws,
+          models: offered(["m1"]),
+        },
+        { timeoutMs: 5_000 },
+      );
+      const running = call(act("send"), cloudSend(first.id, [file(9 * MiB)]));
+      await atPod;
+      const second = await chat();
+      const busy = await call(
+        act("send"),
+        cloudSend(second.id, [file(9 * MiB)]),
+      );
+      expect(busy.status).toBe(200);
+      expect(await json(busy)).toEqual({
+        error: "server_busy",
+        message: "Another upload is in progress. Try again in a moment.",
+        retryable: true,
+      });
+      expect(await queuedOf(second.id)).toEqual({
+        state: "idle",
+        queued_text: null,
+      });
+      for (const files of [undefined, [file(100 * 1024)]]) {
+        const out = await call(
+          act("send"),
+          cloudSend((await chat()).id, files),
+        );
+        expect(await json(out)).toMatchObject({ state: "accepted" });
+      }
+      release();
+      expect(await json(await running)).toMatchObject({ state: "accepted" });
+      expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(3);
     });
 
     test("a_model_from_another_provider_is_400", async () => {

@@ -1,10 +1,11 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { storable } from "../agents/view.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
-import type { RemoteSessions } from "./service.js";
+import { FILES_UNSUPPORTED, GATE_MIN, type RemoteSessions } from "./service.js";
 import { type RemoteSessionRow, threadOf, unknownThread } from "./view.js";
 
 /** 503 after the session check when C3 is not wired. */
@@ -36,6 +37,54 @@ const Status = z.object({
   includePendingDetail: z.boolean().optional(),
 });
 export const SessionId = z.string().regex(/^ses_[A-Za-z0-9]{1,236}$/);
+
+// The client's file rules, written out by hand from our copy (packages/contract/src/openwork-client/cloud-chats.ts:21-56).
+const FILE_BYTES_MAX = 20 * 1024 * 1024;
+const base64Bytes = (data: string) =>
+  (data.length / 4) * 3 -
+  (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+const FileData = z
+  .string()
+  .max(Math.ceil(FILE_BYTES_MAX / 3) * 4)
+  .refine((data) => {
+    if (data.length % 4 !== 0 || base64Bytes(data) > FILE_BYTES_MAX)
+      return false;
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return false;
+    if (data.endsWith("=="))
+      return "AQgw".includes(data.charAt(data.length - 3));
+    if (data.endsWith("="))
+      return "AEIMQUYcgkosw048".includes(data.charAt(data.length - 2));
+    return true;
+  });
+export const cloudChatFilesInput = z
+  .array(
+    z.strictObject({
+      name: z
+        .string()
+        .min(1)
+        .max(255)
+        .refine(
+          (name) =>
+            !["", ".", ".."].includes(name.trim()) &&
+            !/[/\\<>:"|?*\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name),
+        ),
+      mime: z
+        .string()
+        .max(255)
+        .regex(
+          /^[a-z0-9][a-z0-9!$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!$&^_.+-]{0,126}$/i,
+        )
+        .toLowerCase(),
+      data: FileData,
+    }),
+  )
+  .max(20)
+  .refine(
+    (files) =>
+      files.reduce((n, f) => n + base64Bytes(f.data), 0) <= FILE_BYTES_MAX,
+  );
+/** F1: 20 MiB of files as base64, plus the prompt and its context. */
+export const SEND_BODY_MAX = 29 * 1024 * 1024;
 const RequestId = z.string().trim().min(1).max(240).refine(storable);
 const ACTIONS = {
   read: z.object({
@@ -65,7 +114,7 @@ const ACTIONS = {
       .optional(),
     // CC8: validated, never read; its text names tools the pod does not have.
     promptContext: z.string().min(1).max(100_000).optional(),
-    files: z.array(z.unknown()).optional(),
+    files: cloudChatFilesInput.optional(),
   }),
   stop: z.object({
     sessionId: SessionId,
@@ -96,12 +145,24 @@ const ACTIONS = {
   ]),
 };
 
-// CC9: refused, not dropped, so a turn never runs without what the member attached.
-const NO_FILES = {
-  error: "files_unsupported",
-  message:
-    "Attachments aren't available in Cloud chats yet. Remove them and send again.",
+const SERVER_BUSY = {
+  error: "server_busy",
+  message: "Another upload is in progress. Try again in a moment.",
+  retryable: true,
 };
+/** F3: a send over 8 MiB holds the file gate from before its body is read. */
+const holdsGate = (c: Context<AppEnv>) =>
+  Number(c.req.header("content-length")) > GATE_MIN;
+const sendLimit = bodyLimit({
+  maxSize: SEND_BODY_MAX,
+  onError: () => {
+    throw new HttpError(
+      413,
+      "payload_too_large",
+      "The request body is too large",
+    );
+  },
+});
 
 /** An action this server lacks is unrouted, so the log and the path inventory show it as a gap. */
 const knownAction: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -126,6 +187,28 @@ export function remoteSessionRoutes(
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const svc = (): RemoteSessions => deps.remoteSessions!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+
+  // F1: signed in, then sized, before any of the body is read.
+  app.use("/v1/remote-sessions/send", ...guard, async (c, next) => {
+    const h = c.req.raw.headers;
+    // bodyLimit buffers a body without a length before it can refuse it.
+    if (
+      c.req.raw.body !== null &&
+      (!h.has("content-length") || h.has("transfer-encoding"))
+    )
+      throw new HttpError(
+        411,
+        "length_required",
+        "Send the request with a Content-Length",
+      );
+    const release = holdsGate(c) ? svc().fileGate.tryTake() : () => {};
+    if (release === null) return c.json(SERVER_BUSY);
+    try {
+      await sendLimit(c, next);
+    } finally {
+      release();
+    }
+  });
 
   app.post("/v1/remote-sessions/status", ...guard, async (c) => {
     const body = await readBody(c, Status);
@@ -194,8 +277,9 @@ export function remoteSessionRoutes(
       case "send": {
         const b = await readBody(c, ACTIONS.send);
         const row = await owned(b.sessionId);
-        if (b.files !== undefined && b.files.length > 0)
-          return c.json(NO_FILES);
+        // CC9: refused, not dropped, so a turn never runs without what the member attached.
+        if (b.files?.length && !(b.cloudChat && row.cloud_chat))
+          return c.json(FILES_UNSUPPORTED);
         if (b.cloudChat === undefined)
           return c.json(await svc().send(row, b.prompt, b.messageId));
         const sent = await svc().send(
@@ -203,8 +287,9 @@ export function remoteSessionRoutes(
           b.prompt,
           b.messageId,
           row.cloud_chat
-            ? { agent: b.agent, model: b.model?.modelId }
+            ? { agent: b.agent, model: b.model?.modelId, files: b.files }
             : undefined,
+          { gateHeld: holdsGate(c) },
         );
         return c.json(
           "error" in sent
