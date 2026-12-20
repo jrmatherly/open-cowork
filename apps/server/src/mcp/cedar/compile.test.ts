@@ -8,11 +8,13 @@ import {
   compilePolicy,
   type Grant,
   GrantError,
+  NAMED_ONLY_TOOLS,
   ORG_AGENTS_READ_ID,
   SKILL_CANARY_ONLY,
   SKILL_CANARY_ONLY_ID,
   SKILL_CANARY_ONLY_PREVIOUS,
 } from "./compile.js";
+import { evaluateTool } from "./evaluate.js";
 import { validateCedar } from "./validate.js";
 
 const g = (o: Partial<Grant> = {}): Grant => ({
@@ -567,6 +569,15 @@ test("every_compiled_fixture_passes_validateCedar", async () => {
   const fixtures: Grant[][] = [
     [],
     [g()],
+    [g({ backend: "member-tools" })],
+    [
+      g({
+        subjectType: "user",
+        subject: "u",
+        backend: "member-tools",
+        tool: "workspace_read_file",
+      }),
+    ],
     [g({ subjectType: "user", subject: "u", tool: "t", actions: ["read"] })],
     [
       g({
@@ -714,4 +725,114 @@ test("cedar_blocks_backend_with_scope", () => {
   // A backend synced after the publish has no forbid yet (B8).
   const old = compilePolicy(everyone, ["context7"]).text;
   expect(callWithScopes(old, blocked, "github", "search_code")).toBe("allow");
+});
+
+// D83: a whole-backend permit on member-tools never covers a pod tool.
+const POD_TOOLS = [
+  "workspace_find_files",
+  "workspace_list_files",
+  "workspace_read_file",
+  "workspace_shell",
+  "workspace_write_file",
+];
+const MEMBER = {
+  sub: "u1",
+  email: "",
+  name: "",
+  clientId: "c",
+  scopes: [],
+  groups: ["eng"],
+};
+const onMemberTools = (
+  text: string,
+  tool: string,
+  op: "call" | "read" = "call",
+) =>
+  evaluateTool(
+    text,
+    MEMBER,
+    { backend: "member-tools", tool },
+    op === "call" ? CEDAR_ACTIONS.call : CEDAR_ACTIONS.read,
+    {},
+    op,
+  );
+const EXCLUDED =
+  "!(resource in [" +
+  POD_TOOLS.map((t) => `Tool::"member-tools_${t}"`).join(", ") +
+  "])";
+
+test("a_member_tools_backend_permit_excludes_the_named_only_tools", () => {
+  const { policies } = compilePolicy([g({ backend: "member-tools" })], []);
+  expect(policies).toContain(
+    `@id("grant-g1") permit(principal in THVGroup::"eng", action in [Action::"call_tool", Action::"read_tool"], resource in Backend::"member-tools") when { ${EXCLUDED} };`,
+  );
+  const withKind = compilePolicy(
+    [g({ backend: "member-tools", conditions: { clientKind: "desktop" } })],
+    [],
+  ).policies.find((p) => p.startsWith('@id("grant-g1")'));
+  expect(withKind).toMatch(
+    /when \{ principal has thv_client_id && .+ && !\(resource in \[/,
+  );
+});
+
+test("a_backend_permit_never_covers_a_pod_tool", () => {
+  const { text } = compilePolicy([g({ backend: "member-tools" })], []);
+  for (const op of ["call", "read"] as const) {
+    expect(onMemberTools(text, "notify", op).allowed).toBe(true);
+    for (const t of POD_TOOLS) {
+      const a = onMemberTools(text, t, op);
+      expect(a.allowed, `${t} ${op}`).toBe(false);
+      expect(a.forbidden, `${t} ${op}`).toBe(false);
+    }
+  }
+});
+
+test("a_per_tool_permit_covers_exactly_its_tool", () => {
+  const perTool = g({
+    id: "p",
+    subjectType: "user",
+    subject: "u1",
+    backend: "member-tools",
+    tool: "workspace_read_file",
+  });
+  const alone = compilePolicy([perTool], []).text;
+  expect(onMemberTools(alone, "workspace_read_file").allowed).toBe(true);
+  expect(onMemberTools(alone, "workspace_shell").allowed).toBe(false);
+  const both = compilePolicy(
+    [perTool, g({ backend: "member-tools" })],
+    [],
+  ).text;
+  for (const t of POD_TOOLS)
+    expect(onMemberTools(both, t).allowed, t).toBe(t === "workspace_read_file");
+  expect(onMemberTools(both, "notify").allowed).toBe(true);
+});
+
+test("a_backend_forbid_still_covers_the_pod_tools", () => {
+  const { text } = compilePolicy(
+    [
+      g({
+        id: "p",
+        subjectType: "user",
+        subject: "u1",
+        backend: "member-tools",
+        tool: "workspace_shell",
+      }),
+      g({ id: "f", backend: "member-tools", effect: "forbid" }),
+    ],
+    [],
+  );
+  const a = onMemberTools(text, "workspace_shell");
+  expect(a.allowed).toBe(false);
+  expect(a.forbidden).toBe(true);
+});
+
+test("other_backends_and_policies_without_the_grant_are_unchanged", () => {
+  const gh = compilePolicy([g({ backend: "github" })], []).policies.find((p) =>
+    p.startsWith('@id("grant-g1")'),
+  );
+  expect(gh).not.toContain("!(resource in");
+  expect(compilePolicy([], ["member-tools"]).sha256).toBe(
+    "9cdac36f9f3c6dbd346765e69a967f87b4ec6bf4468105806936487f2edd85e4",
+  );
+  expect(NAMED_ONLY_TOOLS["member-tools"]).toEqual(POD_TOOLS);
 });
