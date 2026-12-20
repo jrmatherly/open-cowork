@@ -1,0 +1,20 @@
+{
+  "id": "req_1",
+  "memberId": "usr_member",
+  "memberName": "Member One",
+  "memberEmail": "member@example.test",
+  "bucketId": "win_day",
+  "timeframe": "day",
+  "policyName": "Default",
+  "providerId": null,
+  "providerName": null,
+  "reason": "I need to finish a report today.",
+  "status": "pending",
+  "createdAt": "2026-12-19T10:00:00.000Z",
+  "reviewedBy": null,
+  "reviewedAt": null,
+  "baseAllowanceMicroUsd": 5000000,
+  "allowanceMicroUsd": 5000000,
+  "usedMicroUsd": 5000000,
+  "resetAt": "2026-12-20T00:00:00.000Z"
+}

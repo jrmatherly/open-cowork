@@ -299,6 +299,20 @@ const COPIES = [
     314,
     "bucket, provider usage and status schemas",
   ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    201,
+    220,
+    "GatewayUsageResetRequest",
+  ],
+  [
+    "gateway-usage-limits.ts",
+    "packages/types/src/den/gateway-usage-limits.ts",
+    315,
+    334,
+    "gatewayUsageResetRequestSchema",
+  ],
   // Cloud skills catalog, Task 5: the skill index the desktop reads from skill://index.json.
   [
     "skill-catalog.ts",

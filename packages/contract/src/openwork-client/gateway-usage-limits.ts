@@ -1,7 +1,8 @@
 // Copied from different-ai/openwork packages/types/src/den/gateway-usage-limits.ts @ cd51d80 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
+// The reset-request type and schema were copied at v0.18.81.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Only the status response's schemas are copied: the file's money helpers fail our noUncheckedIndexedAccess.
+// Only the status response's and the reset request's schemas are copied: the file's money helpers fail our noUncheckedIndexedAccess.
 import { z } from "zod"
 
 export const gatewayUsageTimeframeSchema = z.enum(["day", "week", "month"])
@@ -90,6 +91,26 @@ export type GatewayUsageStatus = {
   buckets: GatewayUsageBucket[]
   providers?: GatewayProviderUsage[]
 }
+export type GatewayUsageResetRequest = {
+  id: string
+  memberId: string
+  memberName: string
+  memberEmail: string
+  bucketId: string
+  timeframe: GatewayUsageTimeframe
+  policyName: string
+  providerId?: string | null
+  providerName?: string | null
+  reason: string
+  status: GatewayUsageResetStatus
+  createdAt: string
+  reviewedBy: string | null
+  reviewedAt: string | null
+  baseAllowanceMicroUsd: number
+  allowanceMicroUsd: number
+  usedMicroUsd: number
+  resetAt: string
+}
 const moneySchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const gatewayUsageBucketSchema: z.ZodType<GatewayUsageBucket> = z.object({
   id: z.string(),
@@ -145,4 +166,24 @@ export const gatewayUsageStatusSchema: z.ZodType<GatewayUsageStatus> = z.object(
   }),
   buckets: z.array(gatewayUsageBucketSchema),
   providers: z.array(gatewayProviderUsageSchema).optional(),
+})
+export const gatewayUsageResetRequestSchema: z.ZodType<GatewayUsageResetRequest> = z.object({
+  id: z.string(),
+  memberId: z.string(),
+  memberName: z.string(),
+  memberEmail: z.string(),
+  bucketId: z.string(),
+  timeframe: gatewayUsageTimeframeSchema,
+  policyName: z.string(),
+  providerId: z.string().nullable().optional(),
+  providerName: z.string().nullable().optional(),
+  reason: z.string(),
+  status: z.enum(["pending", "approved", "denied", "expired"]),
+  createdAt: z.iso.datetime(),
+  reviewedBy: z.string().nullable(),
+  reviewedAt: z.iso.datetime().nullable(),
+  baseAllowanceMicroUsd: moneySchema,
+  allowanceMicroUsd: moneySchema,
+  usedMicroUsd: moneySchema,
+  resetAt: z.iso.datetime(),
 })
