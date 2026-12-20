@@ -20,6 +20,7 @@ import {
   SKILL_PLUGIN_NAME,
 } from "../../skills/catalog.js";
 import { usableConnections } from "../../upstream/connections-route.js";
+import { recordAppliedConfig } from "../../workspace-tools/ask.js";
 import { HttpError } from "../errors.js";
 import { type Principal, requireUser } from "../principal.js";
 import { TESTED_DESKTOP_VERSION } from "./app-version.js";
@@ -163,6 +164,12 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
         ? desktopManagedConfig(row.config, row.version)
         : undefined;
     if (capable) {
+      const header = c.req.header(MANAGED_OPENCODE_CONFIG_APPLIED_HEADER);
+      // new code: Wave 3 workspace tools (T7).
+      recordAppliedConfig(
+        p.sessionId,
+        header !== undefined && /^[a-f0-9]{64}$/.test(header) ? header : null,
+      );
       const sent = managed?.hash.slice(0, 8) ?? null;
       const applied = hashHeader(
         c.req.header(MANAGED_OPENCODE_CONFIG_APPLIED_HEADER),
