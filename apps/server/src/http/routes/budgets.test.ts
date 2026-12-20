@@ -1205,6 +1205,37 @@ describe("gatewayUsageOf", () => {
     ]);
   });
 
+  test("a_declined_bucket_reset_by_another_approval_says_approved", () => {
+    // A week request was declined, then the day's approval reset the week too.
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 0, DAY_END), win(604800, 20, 0, WEEK_END)]),
+      resets: {
+        ...none,
+        statuses: { w86400: "approved", w604800: "denied" },
+        extensions: { w86400: 5_000_000, w604800: 20_000_000 },
+      },
+    });
+    expect(status.buckets.map(fields)).toEqual([
+      [true, false, "approved"],
+      [true, false, "approved"],
+    ]);
+  });
+
+  test("a_pending_request_wins_over_an_extension", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(604800, 20, 20, WEEK_END)]),
+      resets: {
+        ...none,
+        pending: true,
+        statuses: { w604800: "pending" },
+        extensions: { w604800: 20_000_000 },
+      },
+    });
+    expect(status.buckets.map(fields)).toEqual([[true, false, "pending"]]);
+  });
+
   test("an_extension_is_added_to_allowance_and_used", () => {
     const status = gatewayUsageOf({
       ...base,
