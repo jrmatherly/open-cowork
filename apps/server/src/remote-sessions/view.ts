@@ -1,5 +1,6 @@
 import {
   type RemoteSessionThreadStatus as ChangedThread,
+  type CloudChatLiveReply,
   cloudChatModelIdSchema,
   type RemoteSessionPending as Pending,
   type RemoteSessionReadResult as ReadResult,
@@ -126,7 +127,9 @@ const OPTIONS_MAX = 50;
 const ITEMS_MAX = 5;
 const UNSUPPORTED = new Set(["boolean", "number", "integer", "external"]);
 
-const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
+// UTF-16 units, as the client's limits count them; never ends on half a surrogate pair.
+const cut = (s: string, n: number) =>
+  s.length > n ? s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "") : s;
 // As the reference client (HT/pending.ts:181): free text unless a field says no.
 const customOf = (f: EngineField) =>
   f.type === "boolean"
@@ -320,6 +323,27 @@ const textOf = (m: EngineMessage): string =>
           p?.type === "text" && typeof p.text === "string" ? [p.text] : [],
         )
         .join("\n\n");
+const LIVE_TEXT_MAX = 32_768;
+const LIVE_ID = /^msg_[a-zA-Z0-9_-]{1,236}$/;
+const NO_LIVE: CloudChatLiveReply = { cursor: "0", reply: null };
+
+/** F9: the newest assistant message while it runs and has text; c: `cloudChatLiveReplySchema`. */
+export function liveReply(m: EngineMessage | undefined): CloudChatLiveReply {
+  if (
+    m?.type !== "assistant" ||
+    m.time?.completed !== undefined ||
+    typeof m.id !== "string" ||
+    !LIVE_ID.test(m.id)
+  )
+    return NO_LIVE;
+  const text = cut(textOf(m), LIVE_TEXT_MAX);
+  if (text === "") return NO_LIVE;
+  return {
+    cursor: `${m.id.slice(-40)}-${text.length.toString(36)}`,
+    reply: { messageId: m.id, text },
+  };
+}
+
 const isTurn = (m: EngineMessage) =>
   m?.type === "user" || m?.type === "assistant";
 

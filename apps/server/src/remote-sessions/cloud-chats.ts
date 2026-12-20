@@ -1,3 +1,4 @@
+import { cloudChatLiveCursorSchema } from "@open-cowork/contract";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { storable } from "../agents/view.js";
@@ -49,6 +50,13 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const svc = (): RemoteSessions => deps.remoteSessions!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+  /** The caller's own cloud chat, else 404 with no pod call. */
+  const chatOf = async (c: Context<AppEnv>, sessionId: string) => {
+    if (!SessionId.safeParse(sessionId).success) throw NOT_FOUND();
+    const row = await svc().owned(caller(c), sessionId);
+    if (!row?.cloud_chat) throw NOT_FOUND();
+    return row;
+  };
 
   app.get("/v1/cloud/chats", ...guard, async (c) => {
     const cursor = c.req.query("cursor");
@@ -92,13 +100,24 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // F7: answers from the database, so it works while the pod sleeps (S5).
   app.get("/v1/cloud/chats/:sessionId/runs", ...guard, async (c) => {
-    const sessionId = c.req.param("sessionId");
-    if (!SessionId.safeParse(sessionId).success) throw NOT_FOUND();
-    const row = await svc().owned(caller(c), sessionId);
-    if (!row?.cloud_chat) throw NOT_FOUND();
+    const row = await chatOf(c, c.req.param("sessionId"));
     return c.json(
       await svc().runsOf(row, (c.var.principal as Principal).orgId),
     );
+  });
+
+  // F9: answers at once (no long-poll); every failure is a 404, which ends the client's polling quietly.
+  app.get("/v1/cloud/chats/:sessionId/live", ...guard, async (c) => {
+    const cursor = c.req.query("cursor");
+    if (
+      cursor !== undefined &&
+      !cloudChatLiveCursorSchema.safeParse(cursor).success
+    )
+      throw new HttpError(400, "invalid_request", "cursor is not valid");
+    const row = await chatOf(c, c.req.param("sessionId"));
+    const live = await svc().liveOf(row);
+    if (live === null) throw NOT_FOUND();
+    return c.json(live);
   });
 
   // F6: the bytes of one file the member attached; S5, a read never wakes the pod.
@@ -108,13 +127,11 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
     async (c) => {
       const { sessionId, messageId, index } = c.req.param();
       if (
-        !SessionId.safeParse(sessionId).success ||
         !MessageId.safeParse(messageId).success ||
         !FileIndex.safeParse(index).success
       )
         throw NOT_FOUND();
-      const row = await svc().owned(caller(c), sessionId);
-      if (!row?.cloud_chat) throw NOT_FOUND();
+      const row = await chatOf(c, sessionId);
       let file: Awaited<ReturnType<RemoteSessions["fileOf"]>>;
       try {
         file = await svc().fileOf(row, messageId, Number(index));

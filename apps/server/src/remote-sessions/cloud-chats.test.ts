@@ -150,6 +150,14 @@ forEachServerEngine(
       ws.calls.length = 0;
       return sid;
     }
+    /** The member's own read of a cloud chat, as the transcript shows it. */
+    async function readOf(sid: string) {
+      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach.
+      const svc = d.remoteSessions!;
+      const row = await svc.owned(U1, sid);
+      if (row === null) throw new Error("no row");
+      return (await svc.read(row, 20)) as RemoteSessionReadResult;
+    }
     const stateOf = async (sid: string) =>
       await db.kysely
         .selectFrom("app.remote_sessions")
@@ -163,11 +171,7 @@ forEachServerEngine(
 
     test("a_cloud_read_lists_files_on_the_user_message", async () => {
       const sid = await chatWithFiles(40);
-      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach.
-      const svc = d.remoteSessions!;
-      const row = await svc.owned(U1, sid);
-      if (row === null) throw new Error("no row");
-      const out = (await svc.read(row, 20)) as RemoteSessionReadResult;
+      const out = await readOf(sid);
       expect(remoteSessionReadResultSchema.safeParse(out).success).toBe(true);
       const [user] = out.messages;
       expect(user?.role).toBe("user");
@@ -534,6 +538,167 @@ forEachServerEngine(
       });
     });
 
+    const liveUrl = (sid: string, cursor = "0") =>
+      `${CHATS}/${sid}/live?cursor=${cursor}`;
+    const asst = (
+      id: string,
+      texts: string[],
+      completed?: number,
+    ): EngineMessage =>
+      ({
+        type: "assistant",
+        id,
+        time: { created: 2, ...(completed !== undefined && { completed }) },
+        content: texts.map((text) => ({ type: "text", text })),
+      }) as EngineMessage;
+    /** A cloud chat on a ready pod holding a user message and `msgs` after it. */
+    async function liveChat(n: number, msgs: EngineMessage[]) {
+      const sid = await chatWithFiles(n);
+      pod.messages.get(sid)?.push(...msgs);
+      return sid;
+    }
+
+    test("live_returns_the_reply_in_progress", async () => {
+      const sid = await liveChat(70, [asst("msg_b1", ["Hel"])]);
+      const r = await get(liveUrl(sid));
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.cloudChatLiveReply(body)).toBe(true);
+      expect(body).toEqual({
+        cursor: "msg_b1-3",
+        reply: { messageId: "msg_b1", text: "Hel" },
+      });
+      pod.messages.set(sid, [asst("msg_b1", ["Hello"], 3)]);
+      expect((await readOf(sid)).messages.at(-1)?.id).toBe(
+        body.reply.messageId,
+      );
+    });
+
+    test("live_cursor_holds_while_nothing_changes", async () => {
+      const sid = await liveChat(71, [asst("msg_b1", ["Hel"])]);
+      const a = await json(await get(liveUrl(sid)));
+      const b = await json(await get(liveUrl(sid, a.cursor)));
+      expect(b).toEqual(a);
+      pod.messages.get(sid)?.splice(-1, 1, asst("msg_b1", ["Hello"]));
+      expect((await json(await get(liveUrl(sid, a.cursor)))).cursor).not.toBe(
+        a.cursor,
+      );
+    });
+
+    test("live_text_is_cut_at_32768", async () => {
+      const sid = await liveChat(72, [asst("msg_b1", ["x".repeat(40_000)])]);
+      const body = await json(await get(liveUrl(sid)));
+      expect(accepts.cloudChatLiveReply(body)).toBe(true);
+      expect(body.reply.text).toHaveLength(32_768);
+      // A surrogate pair is never split at the cut.
+      pod.messages.set(sid, [asst("msg_b2", [`${"x".repeat(32_767)}😀`])]);
+      const cut = await json(await get(liveUrl(sid)));
+      expect(accepts.cloudChatLiveReply(cut)).toBe(true);
+      expect(cut.reply.text).toBe("x".repeat(32_767));
+    });
+
+    test("live_while_asleep_is_404_and_wakes_nothing", async () => {
+      const sid = await liveChat(73, [asst("msg_b1", ["Hel"])]);
+      for (const s of ["suspended", "absent", "starting"] as const) {
+        ws.set(U1, s);
+        await expect404(await get(liveUrl(sid)), s);
+      }
+      expect(fake.calls).toEqual([]);
+      expect(ws.calls.filter((c) => !c.startsWith("status "))).toEqual([]);
+    });
+
+    test("live_of_another_members_chat_is_404", async () => {
+      const sid = await liveChat(74, [asst("msg_b1", ["Hel"])]);
+      await expect404(await get(liveUrl(sid), u2), "B");
+      await expect404(await get(liveUrl("ses_a-b")), "bad id");
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("live_before_the_engine_session_exists_is_404", async () => {
+      const sid = await chatWithFiles(75, false);
+      await expect404(await get(liveUrl(sid)), "no engine");
+      expect(fake.calls).toEqual([]);
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+    });
+
+    test("live_reads_one_assistant_message", async () => {
+      const sid = await liveChat(76, [asst("msg_b1", ["Hel"])]);
+      await get(liveUrl(sid));
+      const reads = fake.calls.filter((c) => c.includes("/message"));
+      expect(reads).toHaveLength(1);
+      expect(reads[0]).toContain("type=assistant");
+      expect(reads[0]).toContain("limit=1");
+    });
+
+    test("live_of_a_finished_message_is_null", async () => {
+      const sid = await liveChat(77, [asst("msg_b1", ["Hello"], 3)]);
+      expect(await json(await get(liveUrl(sid)))).toEqual({
+        cursor: "0",
+        reply: null,
+      });
+      // The pod holds only the user message.
+      const empty = await chatWithFiles(78);
+      expect(await json(await get(liveUrl(empty)))).toEqual({
+        cursor: "0",
+        reply: null,
+      });
+    });
+
+    test("live_across_a_tool_step", async () => {
+      const sid = await liveChat(79, [asst("msg_b1", [])]);
+      expect((await json(await get(liveUrl(sid)))).reply).toBeNull();
+      pod.messages.get(sid)?.push(asst("msg_b2", ["Done"]));
+      expect((await json(await get(liveUrl(sid)))).reply).toEqual({
+        messageId: "msg_b2",
+        text: "Done",
+      });
+    });
+
+    test("live_text_matches_the_read", async () => {
+      const sid = await liveChat(80, [asst("msg_b1", ["One", "Two"])]);
+      const live = await json(await get(liveUrl(sid)));
+      expect(live.reply.text).toBe("One\n\nTwo");
+      expect((await readOf(sid)).messages.at(-1)?.text).toBe(live.reply.text);
+    });
+
+    test("a_pod_failure_on_live_is_404_and_ends_nothing", async () => {
+      const sid = await liveChat(81, [asst("msg_b1", ["Hel"])]);
+      pod.answer = () => new Response("boom", { status: 500 });
+      await expect404(await get(liveUrl(sid)), "500");
+      pod.answer = undefined;
+      pod.sessions.delete(sid);
+      pod.messages.delete(sid);
+      await expect404(await get(liveUrl(sid)), "gone");
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+      // A pod that never answers: the call's own timeout ends it.
+      d.remoteSessions = new RemoteSessions(
+        {
+          ...d,
+          config: { ...config, workspaces: testWorkspacesConfig },
+          workspaces: ws,
+          fetch: (_url, init) =>
+            new Promise<Response>((_, reject) =>
+              init?.signal?.addEventListener("abort", () =>
+                reject(init.signal?.reason),
+              ),
+            ),
+        },
+        { timeoutMs: 200 },
+      );
+      await expect404(await get(liveUrl(sid)), "timeout");
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+    });
+
+    test("a_bad_live_cursor_is_400", async () => {
+      const sid = await liveChat(82, [asst("msg_b1", ["Hel"])]);
+      for (const cursor of ["x".repeat(81), "a%2Fb", "", "a.b"]) {
+        const r = await get(liveUrl(sid, cursor));
+        expect(r.status, cursor).toBe(400);
+        expect((await json(r)).error).toBe("invalid_request");
+      }
+      expect(fake.calls).toEqual([]);
+    });
+
     test("composer_lists_the_offered_models", async () => {
       await publishModel(d, "ocw-llms/m1");
       const r = await get(COMPOSER);
@@ -578,6 +743,7 @@ forEachServerEngine(
         ["GET", COMPOSER, undefined],
         ["GET", fileUrl(chatId(30), "msg_1", 0), undefined],
         ["GET", runsUrl(chatId(30)), undefined],
+        ["GET", liveUrl(chatId(30)), undefined],
       ] as const;
       for (const [method, path, body] of calls) {
         const r = await request(app, method, path, {
@@ -608,6 +774,7 @@ forEachServerEngine(
         ["GET", COMPOSER],
         ["GET", fileUrl(chatId(31), "msg_1", 0)],
         ["GET", runsUrl(chatId(31))],
+        ["GET", liveUrl(chatId(31))],
       ] as const) {
         const r = await request(app, method, path, {
           host: PUBLIC,
@@ -629,6 +796,7 @@ forEachServerEngine(
         ["GET", COMPOSER],
         ["GET", fileUrl(chatId(31), "msg_1", 0)],
         ["GET", runsUrl(chatId(31))],
+        ["GET", liveUrl(chatId(31))],
       ] as const) {
         const r = await request(app, method, path, {
           host: PUBLIC,

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
+  CloudChatLiveReply,
   RemoteSessionReadResult as ReadResult,
   RemoteSessionAnswerInput as RemoteSessionAnswer,
 } from "@open-cowork/contract";
@@ -33,6 +34,7 @@ import {
   type EnginePending,
   endStatusOf,
   formAnswer,
+  liveReply,
   pendingOf,
   type RemoteSessionRow,
   readResult,
@@ -630,6 +632,21 @@ export class RemoteSessions {
       return await e.messageFile(row.id, messageId, index);
     } finally {
       release();
+    }
+  }
+
+  /** F9: the reply being written, or null (404) for anything else; never wakes the pod or ends the row. */
+  async liveOf(row: RemoteSessionRow): Promise<CloudChatLiveReply | null> {
+    if (!row.cloud_chat || !row.engine_created) return null;
+    if ((await this.deps.workspaces.status(row.user_id)) !== "ready")
+      return null;
+    try {
+      const e = await this.#engine(row.user_id);
+      return liveReply((await e.messages(row.id, 1, "assistant"))[0]);
+    } catch (e) {
+      // The client stops polling quietly on any error; a 200 refusal would fail its strict parse.
+      if (e instanceof EngineError) return null;
+      throw e;
     }
   }
 

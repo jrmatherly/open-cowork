@@ -249,7 +249,14 @@ function route(
   }
   if (op === "GET message") {
     const limit = Number(url.searchParams.get("limit") ?? 50);
-    return json({ data: [...msgs].reverse().slice(0, limit), cursor: null });
+    const type = url.searchParams.get("type");
+    return json({
+      data: [...msgs]
+        .reverse()
+        .filter((m) => type === null || m.type === type)
+        .slice(0, limit),
+      cursor: null,
+    });
   }
   if (op === "GET permission") return json({ data: perms });
   if (op === "GET form") return json({ data: forms });
