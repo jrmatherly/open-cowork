@@ -507,6 +507,22 @@ export type NotificationsTable = {
   created_at: Timestamp;
 };
 
+/** A member's request for an admin's decision. `subject` names what is asked for (for `usage_reset`, the bucket id). */
+export type MemberRequestsTable = {
+  id: string;
+  kind: "usage_reset";
+  user_id: string;
+  status: "pending" | "approved" | "denied" | "expired";
+  subject: string;
+  reason: string;
+  /** JSON text on write; the service owns its shape. */
+  detail: Json;
+  expires_at: NullableTimestamp;
+  created_at: Timestamp;
+  reviewed_by: string | null;
+  reviewed_at: NullableTimestamp;
+};
+
 /** A saved HTML page owned by a member. Retiring a row frees its title for reuse. */
 export type ArtifactsTable = {
   id: string;
@@ -554,6 +570,7 @@ export type Database = {
   "app.agent_memory": AgentMemoryTable;
   "app.remote_sessions": RemoteSessionsTable;
   "app.notifications": NotificationsTable;
+  "app.member_requests": MemberRequestsTable;
   "app.artifacts": ArtifactsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
   "app.audit_log": AuditLogTable;

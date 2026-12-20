@@ -21,6 +21,7 @@ import * as personalAgents from "./migrations/0017_personal_agents.js";
 import * as remoteSessions from "./migrations/0018_remote_sessions.js";
 import * as agentSpend from "./migrations/0019_agent_spend.js";
 import * as cloudChats from "./migrations/0020_cloud_chats.js";
+import * as memberRequests from "./migrations/0021_member_requests.js";
 import * as agentMemory from "./migrations/0022_agent_memory.js";
 import * as notifications from "./migrations/0023_notifications.js";
 import * as artifacts from "./migrations/0024_artifacts.js";
@@ -64,6 +65,8 @@ export const migrations: readonly Migration[] = [
   ["0019_agent_spend", agentSpend.up],
   // new code: Wave 2 cloud chats.
   ["0020_cloud_chats", cloudChats.up],
+  // new code: Wave 2 member requests.
+  ["0021_member_requests", memberRequests.up],
   // new code: Wave 2 agent memory.
   ["0022_agent_memory", agentMemory.up],
   // new code: Wave 2 notifications.

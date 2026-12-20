@@ -63,6 +63,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "mcp_grants",
       "mcp_policy_versions",
       "mcp_tokens",
+      "member_requests",
       "memberships",
       "model_prices",
       "notifications",
