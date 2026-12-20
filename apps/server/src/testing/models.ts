@@ -203,8 +203,9 @@ export function fakeBilling(): BillingClient & {
       call();
       return rowsOf();
     },
-    /** As the plugin: every dimension of the named keys back to 0, each window's start and end kept. */
+    /** As the plugin: every dimension of the named keys back to 0, each window's start and end kept. Plans here are never shared, so no pool is reset. */
     async resetKeys(scopes: string[]) {
+      if (scopes.length === 0) throw new Error("resetKeys needs a scope");
       call();
       if (state.failReset !== undefined) throw state.failReset;
       // The plugin refuses the whole call for an unknown, deleted or planless key (an HTTP 400).

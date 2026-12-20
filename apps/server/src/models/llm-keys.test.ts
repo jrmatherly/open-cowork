@@ -713,6 +713,15 @@ test("fake resetKeys fails on fail, failReset or an unknown key without resettin
   expect(billing.resets).toEqual([]);
 });
 
+test("fake resetKeys refuses an empty list without a call", async () => {
+  const billing = fakeBilling();
+  await expect(billing.resetKeys([])).rejects.toThrow(
+    "resetKeys needs a scope",
+  );
+  expect(billing.calls).toBe(0);
+  expect(billing.resets).toEqual([]);
+});
+
 test("fake resetKeys refuses a deleted key and a key with no plan", async () => {
   const billing = fakeBilling();
   billing.keyRows = [
