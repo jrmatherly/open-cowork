@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -85,6 +86,8 @@ export const cloudChatFilesInput = z
   );
 /** F1: 20 MiB of files as base64, plus the prompt and its context. */
 export const SEND_BODY_MAX = 29 * 1024 * 1024;
+/** The client's own limit on a file send (c: den.ts CLOUD_CHAT_FILE_TRANSFER_TIMEOUT_MS), so no member waits longer. */
+const SEND_READ_MS = 120_000;
 const RequestId = z.string().trim().min(1).max(240).refine(storable);
 const ACTIONS = {
   read: z.object({
@@ -177,7 +180,7 @@ const realSleep = (ms: number) =>
 /** The desktop's two remote-session routes (C3); status never calls a pod. */
 export function remoteSessionRoutes(
   deps: ServerDeps,
-  opts: { sleep?: (ms: number) => Promise<void> } = {},
+  opts: { sleep?: (ms: number) => Promise<void>; sendReadMs?: number } = {},
 ): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const sleep = opts.sleep ?? realSleep;
@@ -203,9 +206,21 @@ export function remoteSessionRoutes(
       );
     const release = holdsGate(c) ? svc().fileGate.tryTake() : () => {};
     if (release === null) return c.json(SERVER_BUSY);
+    // F3: a body that trickles in cannot hold the gate past the client's own deadline.
+    const incoming = (c.env as { incoming?: IncomingMessage } | undefined)
+      ?.incoming;
+    const deadline = holdsGate(c)
+      ? setTimeout(() => {
+          if (incoming?.complete === false) {
+            deps.log("remote-sessions: send body deadline");
+            incoming.destroy();
+          }
+        }, opts.sendReadMs ?? SEND_READ_MS)
+      : undefined;
     try {
       await sendLimit(c, next);
     } finally {
+      clearTimeout(deadline);
       release();
     }
   });
