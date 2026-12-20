@@ -452,6 +452,8 @@ export class RemoteSessions {
           ] as const;
         });
         if (line !== null) this.deps.log(line);
+        // F3's backoff is for the failed delivery's retries, not the member's next send.
+        if (queued !== undefined) this.#fileFailedAt.delete(cur.id);
         return queued;
       };
       // CC12: reopening a cloud chat counts against the cap; row lock, then member lock.

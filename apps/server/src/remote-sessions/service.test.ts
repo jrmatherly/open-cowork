@@ -2851,6 +2851,40 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect((await row(r.id)).state).toBe("running");
   });
 
+  test("a_new_send_is_not_held_by_an_earlier_file_failure", async () => {
+    const r = await chatRow();
+    ws.set(U1, "ready");
+    pod().answer = (method, path) =>
+      method === "POST" && path.endsWith("/prompt")
+        ? new Response("{}", { status: 500 })
+        : undefined;
+    await svc.send(r, "hi", newMessageId(), { files: two() });
+    pod().answer = undefined;
+    await svc.stop(await row(r.id));
+    const m2 = newMessageId();
+    expect(
+      await svc.send(await row(r.id), "again", m2, { files: two() }),
+    ).toEqual({ messageId: m2, alreadyPresent: false });
+    expect(prompts()).toHaveLength(2);
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_ready_pod_send_waits_for_a_busy_gate", async () => {
+    const r = await chatRow();
+    ws.set(U1, "ready");
+    const release = svc.fileGate.tryTake() as () => void;
+    const m = newMessageId();
+    expect(
+      await svc.send(r, "hi", m, { files: [file("big.bin", 9 * MIB)] }),
+    ).toEqual({ messageId: m, alreadyPresent: false });
+    expect(prompts()).toEqual([]);
+    expect(await fileRows(r.id)).toHaveLength(1);
+    release();
+    await svc.pass();
+    expect(prompts()).toHaveLength(1);
+    expect(await fileRows(r.id)).toEqual([]);
+  });
+
   test("a_send_to_a_row_that_is_not_a_cloud_chat_keeps_refusing_files", async () => {
     ws.set(U1, "ready");
     const r = await open({ state: "idle" });
