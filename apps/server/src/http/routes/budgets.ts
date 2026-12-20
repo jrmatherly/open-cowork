@@ -24,7 +24,14 @@ import {
   setDefaultBudget,
   setUserBudget,
 } from "../../models/plans.js";
+import {
+  NO_RESETS,
+  type ResetState,
+  requestReset,
+  resetStateOf,
+} from "../../requests/usage-reset.js";
 import { type Price, priceAt } from "../../usage/ingest.js";
+import { clientIp } from "../client-ip.js";
 import { HttpError, readBody } from "../errors.js";
 import { type Principal, requireAdmin, requireUser } from "../principal.js";
 
@@ -85,6 +92,12 @@ const UserBody = z
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+// The client's limits (app/lib/den.ts:3292-3300).
+const ResetBody = z.object({
+  bucketId: z.string().min(1).max(64),
+  reason: z.string().trim().min(1).max(2000),
+});
+
 function windowStatus(
   row: KeyRow,
   periodSeconds: number,
@@ -115,7 +128,7 @@ function statusOf(row: KeyRow | undefined, limit: number): BudgetStatus {
   };
 }
 
-function modelsOf(deps: ServerDeps): ModelsDeps {
+export function modelsOf(deps: ServerDeps): ModelsDeps {
   const { models } = deps;
   if (models === undefined) throw new HttpError(503, "models_not_configured");
   return { ...deps, models };
@@ -143,7 +156,7 @@ const PERIOD_OF: Record<number, Period | undefined> = {
 const micro = (usd: number) => Math.round(usd * 1e6);
 
 type UsageInput = { orgId: string; memberId: string; now: Date } & (
-  | { row: KeyRow }
+  | { row: KeyRow; resets?: ResetState }
   | { plans: { period: Period; limitUsd: number }[] }
 );
 
@@ -170,24 +183,33 @@ export function gatewayUsageOf(input: UsageInput): GatewayUsageStatus {
     limitUsd: number;
     usedUsd: number;
     endAt?: string;
+    /** Only a bucket built from a plugin row can run out, so only it takes requests (R4). */
+    resets?: ResetState;
   }): GatewayUsageBucket => {
-    const allowance = micro(o.limitUsd);
+    const base = micro(o.limitUsd);
     const used = micro(o.usedUsd);
+    // R3: an approval's grant is shown as an extension until the bucket resets.
+    const extension = o.resets?.extensions[o.id] ?? 0;
+    const asked = o.resets?.statuses[o.id];
     return {
       id: o.id,
       timeframe: o.period,
       policyId: o.policyId,
       policyName: o.policyName,
-      baseAllowanceMicroUsd: allowance,
-      extensionMicroUsd: 0,
-      allowanceMicroUsd: allowance,
-      usedMicroUsd: used,
-      remainingMicroUsd: Math.max(0, allowance - used),
+      baseAllowanceMicroUsd: base,
+      extensionMicroUsd: extension,
+      allowanceMicroUsd: base + extension,
+      usedMicroUsd: extension + used,
+      remainingMicroUsd: Math.max(0, base - used),
       resetAt: resetAtOf(o.endAt, o.period, now),
       hardLimit: true,
-      allowRequestReset: false,
-      canRequestReset: false,
-      resetRequestStatus: null,
+      allowRequestReset: o.resets !== undefined,
+      canRequestReset:
+        o.resets !== undefined &&
+        used >= base &&
+        !o.resets.pending &&
+        asked === undefined,
+      resetRequestStatus: asked ?? (extension > 0 ? "approved" : null),
     };
   };
   const status = (
@@ -219,6 +241,7 @@ export function gatewayUsageOf(input: UsageInput): GatewayUsageStatus {
     );
   }
   const { row } = input;
+  const resets = input.resets ?? NO_RESETS;
   if (row.unlimited) return status("unlimited", []);
   const buckets = row.windows.flatMap((w) => {
     const period = PERIOD_OF[w.period_seconds];
@@ -233,6 +256,7 @@ export function gatewayUsageOf(input: UsageInput): GatewayUsageStatus {
         limitUsd: spend.limit,
         usedUsd: spend.used,
         endAt: w.end_at,
+        resets,
       }),
     ];
   });
@@ -368,7 +392,7 @@ async function memberModels(
 }
 
 /** The plugin's row for the caller's live key (undefined until its first use), or 404 no_model_key. */
-async function rowOf(
+export async function rowOf(
   d: ModelsDeps,
   userId: string,
 ): Promise<KeyRow | undefined> {
@@ -382,7 +406,7 @@ async function rowOf(
   return (await pluginRows(d)).get(key.caller_scope);
 }
 
-/** `GET /v1/me/budget` and the desktop's `GET /v1/gateway/usage-limits/me` and `GET /v1/gateway/usage/me`: the caller's own windows and usage. */
+/** `GET /v1/me/budget` and the desktop's `GET /v1/gateway/usage-limits/me`, `GET /v1/gateway/usage/me` and `POST /v1/gateway/usage-limit-reset-requests`: the caller's own windows, usage and reset requests. */
 export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.get("/v1/me/budget", requireUser(deps), async (c) => {
@@ -405,7 +429,14 @@ export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
       memberId: p.userId,
       now: new Date(deps.now()),
     };
-    if (row !== undefined) return c.json(gatewayUsageOf({ ...who, row }));
+    if (row !== undefined)
+      return c.json(
+        gatewayUsageOf({
+          ...who,
+          row,
+          resets: await resetStateOf(d, p.userId, who.now),
+        }),
+      );
     // Before the key's first use the plugin doesn't list it; show its plan with nothing spent, as /v1/me/budget does.
     const plan = await planRowsOf(d, p.userId);
     const plans =
@@ -419,6 +450,40 @@ export function meBudgetRoute(deps: ServerDeps): Hono<AppEnv> {
           ];
     return c.json(gatewayUsageOf({ ...who, plans }));
   });
+  app.post(
+    "/v1/gateway/usage-limit-reset-requests",
+    requireUser(deps),
+    async (c) => {
+      const body = await readBody(c, ResetBody);
+      const d = modelsOf(deps);
+      const p = c.var.principal as Principal;
+      const row = await rowOf(d, p.userId);
+      const now = new Date(deps.now());
+      const bucket =
+        row === undefined
+          ? undefined
+          : gatewayUsageOf({
+              orgId: p.orgId,
+              memberId: p.userId,
+              now,
+              row,
+              resets: await resetStateOf(d, p.userId, now),
+            }).buckets.find((b) => b.id === body.bucketId);
+      if (bucket === undefined)
+        throw new HttpError(
+          404,
+          "bucket_not_found",
+          "That usage limit was not found. Refresh your usage.",
+        );
+      const made = await requestReset(d, {
+        userId: p.userId,
+        bucket,
+        reason: body.reason,
+        ip: clientIp(c, deps.config),
+      });
+      return c.json(made, 201);
+    },
+  );
   app.get("/v1/gateway/usage/me", requireUser(deps), async (c) => {
     const d = modelsOf(deps);
     const p = c.var.principal as Principal;

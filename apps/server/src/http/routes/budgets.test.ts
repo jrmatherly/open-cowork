@@ -94,6 +94,7 @@ forEachServerEngine(
 
     beforeEach(async () => {
       for (const t of [
+        "app.member_requests",
         "app.usage_daily",
         "app.llm_keys",
         "app.budgets",
@@ -291,6 +292,105 @@ forEachServerEngine(
       const res = await request(app, "GET", "/v1/gateway/usage-limits/me", {
         bearer,
       });
+      expect(res.status).toBe(404);
+      expect(await json(res)).toEqual({ error: "no_model_key" });
+    });
+
+    // A day window spent out and a week window with room, both ending a day from the fake clock.
+    const exhausted = async () => {
+      await withDefault();
+      await models().keys.ensureKey(U2);
+      const end = new Date(clock.now() + 86_400_000).toISOString();
+      const spent = (period: number, used: number) => ({
+        ...window({
+          period,
+          name: String(period),
+          percent: used * 2,
+          endAt: end,
+        }),
+        dimensions: [
+          {
+            metric: "amount" as const,
+            limit: 50,
+            used,
+            remaining: 50 - used,
+            used_percent: used * 2,
+            blocked: false,
+          },
+        ],
+      });
+      billing.keyRows = [
+        keyRow(await scope(U2), [spent(86400, 50), spent(604800, 20)]),
+      ];
+    };
+    const ask = (body: unknown) =>
+      request(app, "POST", "/v1/gateway/usage-limit-reset-requests", {
+        bearer,
+        body,
+      });
+    const requestRows = () =>
+      db.kysely.selectFrom("app.member_requests").selectAll().execute();
+
+    test("post_answers_201_and_the_client_shape", async () => {
+      await exhausted();
+      const res = await ask({ bucketId: "w86400", reason: "  A report.  " });
+      expect(res.status).toBe(201);
+      const body = await json(res);
+      expect(accepts.gatewayUsageResetRequest(body)).toBe(true);
+      expect(body).toMatchObject({
+        memberId: U2,
+        bucketId: "w86400",
+        timeframe: "day",
+        reason: "A report.",
+        status: "pending",
+        usedMicroUsd: 50_000_000,
+      });
+      const status = await json(
+        await request(app, "GET", "/v1/gateway/usage-limits/me", { bearer }),
+      );
+      expect(accepts.gatewayUsageStatus(status)).toBe(true);
+      expect(status.buckets[0]).toMatchObject({
+        canRequestReset: false,
+        resetRequestStatus: "pending",
+      });
+    });
+
+    test("post_refuses_bad_reasons", async () => {
+      await exhausted();
+      for (const reason of ["   ", "x".repeat(2001), "a\u0000b", "a\ud800b"]) {
+        const res = await ask({ bucketId: "w86400", reason });
+        expect(res.status, JSON.stringify(reason)).toBe(400);
+        expect((await json(res)).error).toBe("invalid_request");
+      }
+      expect(await requestRows()).toEqual([]);
+    });
+
+    test("post_for_an_unknown_bucket_is_404", async () => {
+      await exhausted();
+      const res = await ask({ bucketId: "ocw-plan-day", reason: "more" });
+      expect(res.status).toBe(404);
+      expect((await json(res)).error).toBe("bucket_not_found");
+    });
+
+    test("post_for_a_bucket_with_room_is_409", async () => {
+      await exhausted();
+      const res = await ask({ bucketId: "w604800", reason: "more" });
+      expect(res.status).toBe(409);
+      expect((await json(res)).error).toBe("reset_not_available");
+      expect(await requestRows()).toEqual([]);
+    });
+
+    test("post_for_a_key_with_no_plugin_row_is_404", async () => {
+      await exhausted();
+      billing.keyRows = [];
+      const res = await ask({ bucketId: "w86400", reason: "more" });
+      expect(res.status).toBe(404);
+      expect((await json(res)).error).toBe("bucket_not_found");
+      expect(await requestRows()).toEqual([]);
+    });
+
+    test("post_without_a_key_is_404_no_model_key", async () => {
+      const res = await ask({ bucketId: "w86400", reason: "more" });
       expect(res.status).toBe(404);
       expect(await json(res)).toEqual({ error: "no_model_key" });
     });
@@ -1040,5 +1140,82 @@ describe("gatewayUsageOf", () => {
       state: "unlimited",
       buckets: [],
     });
+  });
+
+  const DAY_END = "2026-12-14T00:00:00Z";
+  const WEEK_END = "2026-12-16T13:00:00Z";
+  const fields = (b: {
+    allowRequestReset: boolean;
+    canRequestReset: boolean;
+    resetRequestStatus: string | null;
+  }) => [b.allowRequestReset, b.canRequestReset, b.resetRequestStatus];
+  const none = { pending: false, statuses: {}, extensions: {} };
+
+  test("an_exhausted_bucket_can_be_asked_for", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 5, DAY_END), win(604800, 20, 19.8, WEEK_END)]),
+    });
+    expect(status.buckets.map(fields)).toEqual([
+      [true, true, null],
+      [true, false, null],
+    ]);
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+  });
+
+  test("a_pending_request_blocks_every_bucket", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 5, DAY_END), win(604800, 20, 20, WEEK_END)]),
+      resets: { ...none, pending: true, statuses: { w86400: "pending" } },
+    });
+    expect(status.buckets.map(fields)).toEqual([
+      [true, false, "pending"],
+      [true, false, null],
+    ]);
+  });
+
+  test("a_denied_bucket_says_so_and_cannot_be_asked_again", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 5, 5, DAY_END), win(604800, 20, 20, WEEK_END)]),
+      resets: { ...none, statuses: { w86400: "denied" } },
+    });
+    expect(status.buckets.map(fields)).toEqual([
+      [true, false, "denied"],
+      [true, true, null],
+    ]);
+  });
+
+  test("an_extension_is_added_to_allowance_and_used", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      row: row([win(86400, 30, 2, DAY_END)]),
+      resets: { ...none, extensions: { w86400: 30_000_000 } },
+    });
+    expect(status.state).toBe("within_limit");
+    expect(status.buckets[0]).toMatchObject({
+      baseAllowanceMicroUsd: 30_000_000,
+      extensionMicroUsd: 30_000_000,
+      allowanceMicroUsd: 60_000_000,
+      usedMicroUsd: 32_000_000,
+      remainingMicroUsd: 28_000_000,
+      resetRequestStatus: "approved",
+    });
+    expect(accepts.gatewayUsageStatus(status)).toBe(true);
+  });
+
+  test("plan_only_buckets_stay_closed", () => {
+    const status = gatewayUsageOf({
+      ...base,
+      plans: [
+        { period: "day", limitUsd: 2 },
+        { period: "week", limitUsd: 10 },
+      ],
+    });
+    expect(status.buckets.map(fields)).toEqual([
+      [false, false, null],
+      [false, false, null],
+    ]);
   });
 });
