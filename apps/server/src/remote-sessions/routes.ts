@@ -38,6 +38,10 @@ const Status = z.object({
   includePendingDetail: z.boolean().optional(),
 });
 export const SessionId = z.string().regex(/^ses_[A-Za-z0-9]{1,236}$/);
+export const MessageId = z
+  .string()
+  .max(160)
+  .regex(/^msg_[a-zA-Z0-9]+$/);
 
 // The client's file rules, written out by hand from our copy (packages/contract/src/openwork-client/cloud-chats.ts:21-56).
 const FILE_BYTES_MAX = 20 * 1024 * 1024;
@@ -102,10 +106,7 @@ const ACTIONS = {
     sessionId: SessionId,
     // PostgreSQL refuses a NUL in the queued text.
     prompt: z.string().min(1).max(100_000).refine(storable),
-    messageId: z
-      .string()
-      .max(160)
-      .regex(/^msg_[a-zA-Z0-9]+$/),
+    messageId: MessageId,
     // D60: the Cloud chats turn. `expectedBindingRevision` is undeclared, so dropped.
     cloudChat: z.literal(true).optional(),
     agent: z.enum(["build", "plan"]).optional(),

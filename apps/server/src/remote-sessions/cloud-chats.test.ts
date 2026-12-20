@@ -1,4 +1,8 @@
-import { accepts } from "@open-cowork/contract";
+import {
+  accepts,
+  type RemoteSessionReadResult,
+  remoteSessionReadResultSchema,
+} from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { Hono } from "hono";
 import { beforeAll, beforeEach, expect, test } from "vitest";
@@ -17,6 +21,7 @@ import {
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import { cloudChatRoutes } from "./cloud-chats.js";
+import type { EngineMessage } from "./engine.js";
 import { RemoteSessions } from "./service.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
@@ -29,6 +34,31 @@ const hex = (n: number) => n.toString(16).padStart(32, "0");
 const chatId = (n: number) => `ses_${hex(n)}`;
 const offered = (ids: string[]) =>
   ({ offeredModels: async () => ids }) as unknown as ServerDeps["models"];
+const fileUrl = (sid: string, mid: string, index: string | number) =>
+  `${CHATS}/${sid}/messages/${mid}/files/${index}`;
+const A_BYTES = Buffer.from("hello file");
+const B_BYTES = Buffer.from([0, 1, 2, 255]);
+
+/** c: remote-session-thread.ts transcriptFiles with cloudChatFileInfoSchema's rules, copied. */
+const clientFiles = (value: unknown) => {
+  if (!Array.isArray(value) || value.length > 20) return undefined;
+  const files = value.map((f: { name?: unknown; mime?: unknown }) => {
+    const ok =
+      typeof f?.name === "string" &&
+      f.name.length >= 1 &&
+      f.name.length <= 255 &&
+      ![".", ".."].includes(f.name.trim()) &&
+      f.name.trim() !== "" &&
+      !/[/\\<>:"|?*\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(f.name) &&
+      typeof f?.mime === "string" &&
+      f.mime.length <= 255 &&
+      /^[a-z0-9][a-z0-9!$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!$&^_.+-]{0,126}$/i.test(
+        f.mime,
+      );
+    return ok ? { name: f.name as string, mime: f.mime as string } : null;
+  });
+  return files.some(Boolean) ? files : undefined;
+};
 
 forEachServerEngine(
   "cloud chat routes",
@@ -55,16 +85,21 @@ forEachServerEngine(
       u2 = await createDesktopSessionRow(db, U2);
     });
 
+    let fake: ReturnType<typeof fakeEngine>;
+    let ws: ReturnType<typeof fakeWorkspaces>;
+    let pod: ReturnType<ReturnType<typeof fakeEngine>["pod"]>;
+
     beforeEach(async () => {
-      const fake = fakeEngine();
+      fake = fakeEngine();
+      ws = fakeWorkspaces();
       const cfg = { ...config, workspaces: testWorkspacesConfig };
       await db.kysely.deleteFrom("app.remote_sessions").execute();
       await db.kysely.deleteFrom("app.workspaces").execute();
       await db.kysely.deleteFrom("app.org_config_versions").execute();
       await seedWorkspace(db, cfg, U1, SLUG);
-      fake.pod(SLUG);
+      pod = fake.pod(SLUG);
       d.remoteSessions = new RemoteSessions(
-        { ...d, config: cfg, fetch: fake.fetch, workspaces: fakeWorkspaces() },
+        { ...d, config: cfg, fetch: fake.fetch, workspaces: ws },
         { timeoutMs: 200 },
       );
     });
@@ -73,6 +108,186 @@ forEachServerEngine(
       request(app, "GET", path, { host: PUBLIC, bearer });
     const post = (body: unknown, bearer = u1) =>
       request(app, "POST", CHATS, { host: PUBLIC, bearer, body });
+
+    /** A cloud chat whose pod holds one user message with two files, the second unnamed; the pod is ready. */
+    async function chatWithFiles(n: number, engineCreated = true) {
+      const sid = chatId(n);
+      expect(
+        await d.remoteSessions?.createChat(U1, { sessionId: sid, title: "t" }),
+      ).toEqual({
+        sessionId: sid,
+        title: "t",
+      });
+      await db.kysely
+        .updateTable("app.remote_sessions")
+        .set({ engine_created: engineCreated })
+        .where("id", "=", sid)
+        .execute();
+      pod.sessions.set(sid, { title: "t" });
+      pod.messages.set(sid, [
+        {
+          type: "user",
+          id: "msg_1",
+          time: { created: 1 },
+          text: "see files",
+          files: [
+            {
+              data: A_BYTES.toString("base64"),
+              mime: "text/plain",
+              source: { type: "inline" },
+              name: "a.txt",
+            },
+            {
+              data: B_BYTES.toString("base64"),
+              mime: "application/octet-stream",
+              source: { type: "inline" },
+            },
+          ],
+        } as unknown as EngineMessage,
+      ]);
+      ws.set(U1, "ready");
+      fake.calls.length = 0;
+      ws.calls.length = 0;
+      return sid;
+    }
+    const stateOf = async (sid: string) =>
+      await db.kysely
+        .selectFrom("app.remote_sessions")
+        .select(["state", "error_code"])
+        .where("id", "=", sid)
+        .executeTakeFirstOrThrow();
+    const expect404 = async (r: Response, what: string) => {
+      expect(r.status, what).toBe(404);
+      expect((await json(r)).error, what).toBe("not_found");
+    };
+
+    test("a_cloud_read_lists_files_on_the_user_message", async () => {
+      const sid = await chatWithFiles(40);
+      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach.
+      const svc = d.remoteSessions!;
+      const row = await svc.owned(U1, sid);
+      if (row === null) throw new Error("no row");
+      const out = (await svc.read(row, 20)) as RemoteSessionReadResult;
+      expect(remoteSessionReadResultSchema.safeParse(out).success).toBe(true);
+      const [user] = out.messages;
+      expect(user?.role).toBe("user");
+      expect(clientFiles((user as { files?: unknown }).files)).toEqual([
+        { name: "a.txt", mime: "text/plain" },
+        { name: "file-1", mime: "application/octet-stream" },
+      ]);
+    });
+
+    test("download_serves_the_bytes", async () => {
+      const sid = await chatWithFiles(41);
+      for (const [i, bytes] of [A_BYTES, B_BYTES].entries()) {
+        const r = await get(fileUrl(sid, "msg_1", i));
+        expect(r.status).toBe(200);
+        expect(Buffer.from(await r.arrayBuffer())).toEqual(bytes);
+        expect(Object.fromEntries(r.headers)).toMatchObject({
+          "content-type": "application/octet-stream",
+          "content-disposition": "attachment",
+          "x-content-type-options": "nosniff",
+          "cache-control": "no-store",
+        });
+      }
+      // The gate is free again.
+      expect(d.remoteSessions?.fileGate.tryTake()).not.toBeNull();
+    });
+
+    test("download_of_another_members_file_is_404", async () => {
+      const sid = await chatWithFiles(42);
+      await expect404(await get(fileUrl(sid, "msg_1", 0), u2), "B");
+      expect(fake.calls).toEqual([]);
+      expect(ws.calls).toEqual([]);
+    });
+
+    test("download_of_a_session_that_is_not_a_cloud_chat_is_404", async () => {
+      const sid = await chatWithFiles(43);
+      await db.kysely
+        .updateTable("app.remote_sessions")
+        .set({ cloud_chat: false })
+        .where("id", "=", sid)
+        .execute();
+      await expect404(await get(fileUrl(sid, "msg_1", 0)), "tool session");
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("download_while_asleep_is_409", async () => {
+      const sid = await chatWithFiles(44);
+      for (const s of ["suspended", "absent", "starting"] as const) {
+        ws.set(U1, s);
+        const r = await get(fileUrl(sid, "msg_1", 0));
+        expect(r.status, s).toBe(409);
+        expect((await json(r)).error, s).toBe("workspace_asleep");
+      }
+      expect(fake.calls).toEqual([]);
+      expect(ws.calls.filter((c) => !c.startsWith("status "))).toEqual([]);
+    });
+
+    test("download_index_out_of_range_is_404", async () => {
+      const sid = await chatWithFiles(45);
+      await expect404(await get(fileUrl(sid, "msg_1", 2)), "index 2");
+      await expect404(await get(fileUrl(sid, "msg_9", 0)), "no message");
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+    });
+
+    test("download_of_a_gone_session_is_404_and_ends_nothing", async () => {
+      const sid = await chatWithFiles(46);
+      pod.sessions.delete(sid);
+      await expect404(await get(fileUrl(sid, "msg_1", 0)), "gone");
+      expect(fake.calls.some((c) => c.includes("/message/msg_1"))).toBe(true);
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+    });
+
+    test("download_index_not_a_number_is_404", async () => {
+      const sid = await chatWithFiles(47);
+      for (const index of ["-1", "1.5", "x", "01", "100", "%20"])
+        await expect404(await get(fileUrl(sid, "msg_1", index)), index);
+      for (const [s, m] of [
+        ["x", "msg_1"],
+        [sid, "x"],
+        [sid, "msg_a.b"],
+      ])
+        await expect404(await get(fileUrl(s ?? "", m ?? "", 0)), `${s} ${m}`);
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("download_before_the_engine_session_exists_is_404", async () => {
+      const sid = await chatWithFiles(48, false);
+      await expect404(await get(fileUrl(sid, "msg_1", 0)), "no engine");
+      expect(fake.calls).toEqual([]);
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+    });
+
+    test("download_while_the_gate_is_busy_is_503", async () => {
+      const sid = await chatWithFiles(49);
+      const release = d.remoteSessions?.fileGate.tryTake();
+      expect(release).toBeTypeOf("function");
+      const r = await get(fileUrl(sid, "msg_1", 0));
+      expect(r.status).toBe(503);
+      expect((await json(r)).error).toBe("server_busy");
+      expect(fake.calls).toEqual([]);
+      ws.set(U1, "suspended");
+      const asleep = await get(fileUrl(sid, "msg_1", 0));
+      expect(asleep.status).toBe(409);
+      expect((await json(asleep)).error).toBe("workspace_asleep");
+      ws.set(U1, "ready");
+      release?.();
+      expect((await get(fileUrl(sid, "msg_1", 0))).status).toBe(200);
+    });
+
+    test("a_pod_failure_on_download_is_502_and_frees_the_gate", async () => {
+      const sid = await chatWithFiles(50);
+      pod.answer = (_m, path) =>
+        path.includes("/message/")
+          ? new Response("boom", { status: 500 })
+          : undefined;
+      const r = await get(fileUrl(sid, "msg_1", 0));
+      expect(r.status).toBe(502);
+      expect((await json(r)).error).toBe("request_failed");
+      expect(d.remoteSessions?.fileGate.tryTake()).not.toBeNull();
+      expect(await stateOf(sid)).toEqual({ state: "idle", error_code: null });
+    });
 
     test("create_echoes_the_chat_and_list_shows_it", async () => {
       const made = await post({ sessionId: chatId(1), title: " Plan " });
@@ -192,6 +407,7 @@ forEachServerEngine(
         ["GET", CHATS, undefined],
         ["POST", CHATS, { sessionId: chatId(30), title: "t" }],
         ["GET", COMPOSER, undefined],
+        ["GET", fileUrl(chatId(30), "msg_1", 0), undefined],
       ] as const;
       for (const [method, path, body] of calls) {
         const r = await request(app, method, path, {
@@ -220,6 +436,7 @@ forEachServerEngine(
         ["GET", CHATS],
         ["POST", CHATS],
         ["GET", COMPOSER],
+        ["GET", fileUrl(chatId(31), "msg_1", 0)],
       ] as const) {
         const r = await request(app, method, path, {
           host: PUBLIC,
@@ -239,6 +456,7 @@ forEachServerEngine(
         ["GET", CHATS],
         ["POST", CHATS],
         ["GET", COMPOSER],
+        ["GET", fileUrl(chatId(31), "msg_1", 0)],
       ] as const) {
         const r = await request(app, method, path, {
           host: PUBLIC,

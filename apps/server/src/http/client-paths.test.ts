@@ -68,7 +68,6 @@ const UNSERVED = new Set([
   "POST /v1/cloud-coding/github/link/start",
   "GET /v1/cloud/chats/:p/computer",
   "PUT /v1/cloud/chats/:p/computer",
-  "GET /v1/cloud/chats/:p/messages/:p/files/:p",
   "GET /v1/cloud/chats/computers",
   "GET /v1/cloud/instance",
   "POST /v1/cloud/instance/update",
