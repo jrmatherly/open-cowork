@@ -230,6 +230,7 @@ export interface Engine {
 const hexId = () => randomUUID().replaceAll("-", "");
 export const newSessionId = () => `ses_${hexId()}`;
 export const newMessageId = () => `msg_${hexId()}`;
+export const newRunId = () => `run_${hexId()}`;
 
 type EngineDeps = Pick<ServerDeps, "db" | "config" | "fetch" | "log">;
 

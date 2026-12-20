@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import {
   forEachPostgresPair,
@@ -5,18 +6,20 @@ import {
 } from "@open-cowork/core/testing";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { ServerDeps } from "../deps.js";
+import { publishModel } from "../testing/agents.js";
 import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { withUserLock } from "../workspaces/lock.js";
-import type { EngineField, EngineMessage } from "./engine.js";
+import type { EngineField, EngineFile, EngineMessage } from "./engine.js";
 import { newMessageId, newSessionId } from "./engine.js";
 import { RemoteSessions } from "./service.js";
 import {
   type EnginePending,
   pendingOf,
   type RemoteSessionRow,
+  runStatusOf,
 } from "./view.js";
 
 const SLUG = "0123456789";
@@ -2560,6 +2563,329 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
       reason: null,
     });
     expect(await row(r.id)).toEqual(r);
+  });
+
+  // Cloud chat files and runs (D62).
+  const MIB = 1024 * 1024;
+  const file = (
+    name: string,
+    bytes: number,
+    mime = "text/plain",
+  ): EngineFile => ({
+    name,
+    mime,
+    data: Buffer.alloc(bytes, name).toString("base64"),
+  });
+  const two = () => [
+    file("a.txt", 3),
+    file("b.bin", 5, "application/octet-stream"),
+  ];
+  const fileRows = (id: string) =>
+    db.kysely
+      .selectFrom("app.cloud_chat_files")
+      .select(["message_id", "idx", "name", "mime"])
+      .where("session_id", "=", id)
+      .orderBy("message_id")
+      .orderBy("idx")
+      .execute();
+  const runs = (id: string) =>
+    db.kysely
+      .selectFrom("app.cloud_chat_runs")
+      .selectAll()
+      .where("session_id", "=", id)
+      .orderBy("created_at")
+      .execute();
+  const runOf = async (id: string, messageId: string) =>
+    (await runs(id)).find((x) => x.message_id === messageId);
+  /** The files of each prompt the pod got, in order. */
+  const promptFiles = () =>
+    bodies
+      .filter(
+        (b) => b.startsWith("POST ") && b.split(" ")[1]?.endsWith("/prompt"),
+      )
+      .map(
+        (b) =>
+          (JSON.parse(b.split(" ").slice(2).join(" ")).files ?? []) as {
+            uri: string;
+            name: string;
+          }[],
+      );
+  const chatRow = () =>
+    open({ state: "idle", engine_created: false, cloud_chat: true });
+
+  test("a_cloud_send_with_files_to_a_sleeping_pod_waits_in_postgres", async () => {
+    const r = await chatRow();
+    const m = newMessageId();
+    expect(await svc.send(r, "hi", m, { model: "m2", files: two() })).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+    expect(await fileRows(r.id)).toEqual([
+      { message_id: m, idx: 0, name: "a.txt", mime: "text/plain" },
+      {
+        message_id: m,
+        idx: 1,
+        name: "b.bin",
+        mime: "application/octet-stream",
+      },
+    ]);
+    const [run] = await runs(r.id);
+    expect(run).toMatchObject({
+      message_id: m,
+      user_id: U1,
+      model_id: "m2",
+      status: null,
+    });
+    expect(run?.id).toMatch(/^run_[a-f0-9]{32}$/);
+    expect(runStatusOf(await row(r.id))).toBe("queued");
+    expect(ws.calls).toContain(`ensure ${U1}`);
+    expect(prompts()).toEqual([]);
+
+    ws.set(U1, "ready");
+    await svc.pass();
+    expect(promptFiles()).toEqual([
+      [
+        { uri: `data:text/plain;base64,${two()[0]?.data}`, name: "a.txt" },
+        {
+          uri: `data:application/octet-stream;base64,${two()[1]?.data}`,
+          name: "b.bin",
+        },
+      ],
+    ]);
+    expect(await fileRows(r.id)).toEqual([]);
+    expect(runStatusOf(await row(r.id))).toBe("running");
+    expect(await runs(r.id)).toHaveLength(1);
+  });
+
+  test("a_repeated_send_with_files_prompts_once", async () => {
+    ws.set(U1, "ready");
+    const r = await chatRow();
+    const m = newMessageId();
+    expect(await svc.send(r, "hi", m, { files: two() })).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+    expect(await svc.send(await row(r.id), "hi", m, { files: two() })).toEqual({
+      messageId: m,
+      alreadyPresent: true,
+    });
+    expect(prompts()).toHaveLength(1);
+    expect(await runs(r.id)).toHaveLength(1);
+    expect(await fileRows(r.id)).toEqual([]);
+  });
+
+  test("a_send_without_a_model_records_the_org_default", async () => {
+    await db.kysely.deleteFrom("app.org_config_versions").execute();
+    await publishModel(deps, "ocw-llms/m1");
+    try {
+      const r = await chatRow();
+      const m = newMessageId();
+      await svc.send(r, "hi", m, { agent: "plan" });
+      expect((await runOf(r.id, m))?.model_id).toBe("m1");
+      // No default and no model: the run still counts, with no model.
+      const other = await chatRow();
+      await db.kysely.deleteFrom("app.org_config_versions").execute();
+      const n = newMessageId();
+      await svc.send(other, "hi", n);
+      expect((await runOf(other.id, n))?.model_id).toBeNull();
+    } finally {
+      await db.kysely.deleteFrom("app.org_config_versions").execute();
+    }
+  });
+
+  test("the_newest_run_reads_the_row", async () => {
+    const r = await open({ state: "idle", cloud_chat: true });
+    expect(runStatusOf(r)).toBe("completed");
+    const read = async (over: Partial<RemoteSessionRow>) =>
+      runStatusOf({ ...(await row(r.id)), ...over });
+    expect(await read({ state: "starting" })).toBe("queued");
+    expect(await read({ state: "running", queued_text: "x" })).toBe("queued");
+    expect(await read({ state: "running" })).toBe("running");
+    expect(await read({ state: "waiting" })).toBe("waiting");
+    expect(await read({ state: "error", error_code: "interrupted" })).toBe(
+      "cancelled",
+    );
+    expect(
+      await read({ state: "error", error_code: "workspace_timeout" }),
+    ).toBe("failed");
+    // A stop through the service, then an end through endOnAccessEnd's bulk update.
+    ws.set(U1, "ready");
+    await svc.send(r, "hi", newMessageId());
+    await svc.stop(await row(r.id));
+    expect(runStatusOf(await row(r.id))).toBe("cancelled");
+    await svc.send(await row(r.id), "again", newMessageId());
+    await svc.endOnAccessEnd(U1);
+    expect(runStatusOf(await row(r.id))).toBe("failed");
+  });
+
+  test("the_next_send_stamps_the_previous_run", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle", cloud_chat: true });
+    const [m1, m2, m3] = [newMessageId(), newMessageId(), newMessageId()];
+    await svc.send(r, "one", m1);
+    await db.kysely
+      .updateTable("app.remote_sessions")
+      .set({ state: "idle" })
+      .where("id", "=", r.id)
+      .execute();
+    await svc.send(await row(r.id), "two", m2);
+    expect((await runOf(r.id, m1))?.status).toBe("completed");
+    expect((await runOf(r.id, m2))?.status).toBeNull();
+    // A follow-up that steers a running turn.
+    expect((await row(r.id)).state).toBe("running");
+    await svc.send(await row(r.id), "three", m3);
+    expect((await runOf(r.id, m2))?.status).toBe("unknown");
+    expect((await runOf(r.id, m3))?.status).toBeNull();
+    expect((await runOf(r.id, m1))?.status).toBe("completed");
+  });
+
+  test("a_requeue_after_an_error_with_the_same_message_id", async () => {
+    const r = await chatRow();
+    const m = newMessageId();
+    await svc.send(r, "hi", m, { files: two() });
+    await svc.stop(await row(r.id), m);
+    expect((await row(r.id)).error_code).toBe("interrupted");
+    expect(await fileRows(r.id)).toHaveLength(2);
+    expect(await svc.send(await row(r.id), "hi", m, { files: two() })).toEqual({
+      messageId: m,
+      alreadyPresent: false,
+    });
+    expect(await fileRows(r.id)).toHaveLength(2);
+    expect(await runs(r.id)).toHaveLength(1);
+    expect(runStatusOf(await row(r.id))).toBe("queued");
+    expect((await runOf(r.id, m))?.status).toBeNull();
+    ws.set(U1, "ready");
+    await svc.pass();
+    expect(prompts()).toHaveLength(1);
+    expect(promptFiles()[0]).toHaveLength(2);
+    expect(await fileRows(r.id)).toEqual([]);
+  });
+
+  test("a_file_delivery_waits_for_the_gate", async () => {
+    const r = await chatRow();
+    await svc.send(r, "hi", newMessageId(), {
+      files: [file("big.bin", 9 * MIB)],
+    });
+    const release = svc.fileGate.tryTake() as () => void;
+    ws.set(U1, "ready");
+    await svc.pass();
+    expect(prompts()).toEqual([]);
+    expect(await row(r.id)).toMatchObject({
+      state: "starting",
+      error_code: null,
+    });
+    expect(await fileRows(r.id)).toHaveLength(1);
+    release();
+    await svc.pass();
+    expect(prompts()).toHaveLength(1);
+    expect(await fileRows(r.id)).toEqual([]);
+    expect(svc.fileGate.tryTake()).not.toBeNull();
+  });
+
+  test("a_small_file_delivery_skips_the_gate", async () => {
+    const r = await chatRow();
+    await svc.send(r, "hi", newMessageId(), {
+      files: [file("small.bin", 100 * 1024)],
+    });
+    expect(svc.fileGate.tryTake()).not.toBeNull();
+    ws.set(U1, "ready");
+    await svc.pass();
+    expect(prompts()).toHaveLength(1);
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_send_to_a_ready_pod_does_not_read_its_files_back", async () => {
+    ws.set(U1, "ready");
+    const r = await chatRow();
+    const from = vi.spyOn(db.kysely, "selectFrom");
+    try {
+      await svc.send(r, "hi", newMessageId(), { files: two() });
+      expect(
+        from.mock.calls.filter(([t]) => String(t).includes("cloud_chat_files")),
+      ).toEqual([]);
+    } finally {
+      from.mockRestore();
+    }
+    expect(promptFiles()[0]?.map((f) => f.uri)).toEqual(
+      two().map((f) => `data:${f.mime};base64,${f.data}`),
+    );
+    expect(await fileRows(r.id)).toEqual([]);
+  });
+
+  test("the_pass_delivers_files_as_base64_from_sql", async () => {
+    const bytes = randomBytes(MIB);
+    const r = await chatRow();
+    await svc.send(r, "hi", newMessageId(), {
+      files: [
+        { name: "r.bin", mime: "image/png", data: bytes.toString("base64") },
+      ],
+    });
+    ws.set(U1, "ready");
+    await svc.pass();
+    const uri = promptFiles()[0]?.[0]?.uri ?? "";
+    expect(uri.startsWith("data:image/png;base64,")).toBe(true);
+    const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+    expect(sha(Buffer.from(uri.split(",")[1] ?? "", "base64"))).toBe(
+      sha(bytes),
+    );
+  });
+
+  test("a_failed_file_delivery_waits_30_s", async () => {
+    const r = await chatRow();
+    await svc.send(r, "hi", newMessageId(), { files: two() });
+    ws.set(U1, "ready");
+    pod().answer = (method, path) =>
+      method === "POST" && path.endsWith("/prompt")
+        ? new Response("{}", { status: 500 })
+        : undefined;
+    await svc.pass();
+    expect(prompts()).toHaveLength(1);
+    pod().answer = undefined;
+    clock.advance(29_000);
+    await svc.pass();
+    expect(prompts()).toHaveLength(1);
+    expect((await row(r.id)).error_code).toBeNull();
+    clock.advance(1_000);
+    await svc.pass();
+    expect(prompts()).toHaveLength(2);
+    expect((await row(r.id)).state).toBe("running");
+  });
+
+  test("a_send_to_a_row_that_is_not_a_cloud_chat_keeps_refusing_files", async () => {
+    ws.set(U1, "ready");
+    const r = await open({ state: "idle" });
+    expect(
+      await svc.send(r, "hi", newMessageId(), { files: two() }),
+    ).toMatchObject({ error: "files_unsupported" });
+    expect(await row(r.id)).toEqual(r);
+    expect(await fileRows(r.id)).toEqual([]);
+    expect(await runs(r.id)).toEqual([]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("waiting_files_are_swept_when_the_queue_ends", async () => {
+    const r = await chatRow();
+    await svc.send(r, "hi", newMessageId(), { files: two() });
+    await svc.stop(await row(r.id));
+    expect((await row(r.id)).state).toBe("error");
+    expect(await fileRows(r.id)).toHaveLength(2);
+    await svc.pass();
+    expect(await fileRows(r.id)).toEqual([]);
+  });
+
+  test("a_cloud_send_with_files_is_audited_by_count_and_size", async () => {
+    const r = await chatRow();
+    await svc.send(r, "hi", newMessageId(), { files: two() });
+    const rows = await audits(r.id);
+    expect(rows).toEqual([
+      {
+        action: "remote_session.send",
+        actor_sub: U1,
+        after: { files: 2, bytes: 8 },
+      },
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/a\.txt|b\.bin/);
+    expect(logs.join("\n")).not.toMatch(/a\.txt|b\.bin/);
   });
 });
 

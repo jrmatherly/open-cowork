@@ -45,6 +45,30 @@ export type RemoteSessionRow = {
   updated_at: Date;
 };
 
+export type CloudRunStatus =
+  | "queued"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "unknown";
+
+/** F7: how a row that is no longer open ended its newest run. */
+export const endStatusOf = (row: RemoteSessionRow) =>
+  row.state === "idle"
+    ? "completed"
+    : row.error_code === "interrupted"
+      ? "cancelled"
+      : "failed";
+
+/** F7: the newest run's status, read from its row. */
+export function runStatusOf(row: RemoteSessionRow): CloudRunStatus {
+  if (row.queued_text !== null || row.state === "starting") return "queued";
+  if (row.state === "running" || row.state === "waiting") return row.state;
+  return endStatusOf(row);
+}
+
 const TEXT_MAX = 20_000;
 const QUESTIONS_MAX = 10;
 const OPTIONS_MAX = 50;
