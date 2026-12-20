@@ -1,8 +1,9 @@
-import type {
-  RemoteSessionThreadStatus as ChangedThread,
-  RemoteSessionPending as Pending,
-  RemoteSessionReadResult as ReadResult,
-  RemoteSessionThreadState as ThreadState,
+import {
+  type RemoteSessionThreadStatus as ChangedThread,
+  cloudChatModelIdSchema,
+  type RemoteSessionPending as Pending,
+  type RemoteSessionReadResult as ReadResult,
+  type RemoteSessionThreadState as ThreadState,
 } from "@open-cowork/contract";
 import { storable } from "../agents/turn-output.js";
 import type { EngineField, EngineMessage, EnginePart } from "./engine.js";
@@ -69,6 +70,54 @@ export function runStatusOf(row: RemoteSessionRow): CloudRunStatus {
   if (row.queued_text !== null || row.state === "starting") return "queued";
   if (row.state === "running" || row.state === "waiting") return row.state;
   return endStatusOf(row);
+}
+
+/** F8: an id the client's rule changes or rejects fails its whole composer or runs parse. */
+export const validModelId = (id: string) =>
+  cloudChatModelIdSchema.safeParse(id).data === id;
+
+export type CloudRunRow = {
+  id: string;
+  message_id: string;
+  user_id: string;
+  model_id: string | null;
+  status: CloudRunStatus | null;
+  created_at: Date;
+};
+
+/** F7: c: `cloudChatRunsSchema`; a run with no stored status is the newest and reads the row. */
+export function runsView(
+  row: RemoteSessionRow,
+  orgId: string,
+  runs: CloudRunRow[],
+) {
+  const conversationId = `conv_${row.id.slice(4)}`;
+  return {
+    conversation: {
+      id: conversationId,
+      organizationId: orgId,
+      createdBy: row.user_id,
+      projectId: null,
+      runtimeHome: "workerd" as const,
+      nativeSessionId: row.id,
+      visibility: "private" as const,
+    },
+    runs: runs.map((r) => ({
+      id: r.id,
+      conversationId,
+      sessionId: row.id,
+      messageId: r.message_id,
+      requestedBy: r.user_id,
+      computerId: null,
+      computerLabel: null,
+      bindingRevision: null,
+      folder: null,
+      ...(r.model_id !== null &&
+        validModelId(r.model_id) && { modelId: r.model_id }),
+      status: r.status ?? runStatusOf(row),
+      createdAt: r.created_at.toISOString(),
+    })),
+  };
 }
 
 const TEXT_MAX = 20_000;

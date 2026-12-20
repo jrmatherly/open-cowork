@@ -26,6 +26,7 @@ export {
   runAutomationNowSchema,
   updateAutomationSchema,
 } from "./openwork-client/automations.js";
+export { cloudChatModelIdSchema } from "./openwork-client/cloud-chats.js";
 export { OPENWORK_CLOUD_MCP_NAME } from "./openwork-client/cloud-mcp-health.js";
 export type { GatewayMemberUsageResponse } from "./openwork-client/gateway-member-usage.js";
 export type {

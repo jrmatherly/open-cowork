@@ -385,14 +385,183 @@ forEachServerEngine(
       }
     });
 
-    test("composer_names_the_default_model_and_has_no_models_key", async () => {
+    const runsUrl = (sid: string) => `${CHATS}/${sid}/runs`;
+    /** A cloud chat with one accepted send while the pod sleeps; the fakes' calls are cleared. */
+    async function chatWithRun(n: number, model?: string) {
+      const sid = chatId(n);
+      // biome-ignore lint/style/noNonNullAssertion: set in beforeEach.
+      const svc = d.remoteSessions!;
+      await svc.createChat(U1, { sessionId: sid, title: "t" });
+      const row = await svc.owned(U1, sid);
+      if (row === null) throw new Error("no row");
+      expect(
+        await svc.send(row, "hi", "msg_a1", model ? { model } : undefined),
+      ).toEqual({ messageId: "msg_a1", alreadyPresent: false });
+      fake.calls.length = 0;
+      ws.calls.length = 0;
+      return sid;
+    }
+    const insertRun = (
+      sid: string,
+      i: number,
+      over: { model_id?: string | null; status?: string | null } = {},
+    ) =>
+      db.kysely
+        .insertInto("app.cloud_chat_runs")
+        .values({
+          id: `run_${hex(i)}`,
+          session_id: sid,
+          message_id: `msg_r${i}`,
+          user_id: U1,
+          model_id: "m1",
+          status: "completed",
+          created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)),
+          ...over,
+        } as never)
+        .execute();
+
+    test("runs_answer_while_the_pod_sleeps", async () => {
+      await publishModel(d, "ocw-llms/m1");
+      const sid = await chatWithRun(60);
+      const r = await get(runsUrl(sid));
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.cloudChatRuns(body)).toBe(true);
+      const me = await json(
+        await request(full, "GET", "/v1/me", { host: PUBLIC, bearer: u1 }),
+      );
+      expect(body.conversation).toEqual({
+        id: `conv_${hex(60)}`,
+        organizationId: me.session.activeOrganizationId,
+        createdBy: me.user.id,
+        projectId: null,
+        runtimeHome: "workerd",
+        nativeSessionId: sid,
+        visibility: "private",
+      });
+      expect(body.runs).toEqual([
+        {
+          id: expect.stringMatching(/^run_[a-f0-9]{32}$/),
+          conversationId: `conv_${hex(60)}`,
+          sessionId: sid,
+          messageId: "msg_a1",
+          requestedBy: me.user.id,
+          computerId: null,
+          computerLabel: null,
+          bindingRevision: null,
+          folder: null,
+          modelId: "m1",
+          status: "queued",
+          createdAt: expect.any(String),
+        },
+      ]);
+      expect(fake.calls).toEqual([]);
+      expect(ws.calls.filter((c) => !c.startsWith("status "))).toEqual([]);
+    });
+
+    test("runs_of_another_members_chat_are_404", async () => {
+      const sid = await chatWithRun(61);
+      await expect404(await get(runsUrl(sid), u2), "B");
+      await expect404(await get(runsUrl("ses_a-b")), "bad id");
+      await db.kysely
+        .updateTable("app.remote_sessions")
+        .set({ cloud_chat: false })
+        .where("id", "=", sid)
+        .execute();
+      await expect404(await get(runsUrl(sid)), "tool session");
+      expect(fake.calls).toEqual([]);
+    });
+
+    test("runs_cap_at_100_newest_first", async () => {
+      const sid = await chatWithRun(62);
+      for (let i = 1; i <= 105; i++) await insertRun(sid, i);
+      const body = await json(await get(runsUrl(sid)));
+      expect(accepts.cloudChatRuns(body)).toBe(true);
+      expect(body.runs).toHaveLength(100);
+      // The send's own run is the newest (created now, after 2026-01-01).
+      expect(body.runs[0].messageId).toBe("msg_a1");
+      expect(body.runs[1].messageId).toBe("msg_r105");
+      expect(body.runs[99].messageId).toBe("msg_r7");
+    });
+
+    test("a_run_with_no_model_omits_model_id", async () => {
+      const sid = await chatWithRun(63);
+      const body = await json(await get(runsUrl(sid)));
+      expect(accepts.cloudChatRuns(body)).toBe(true);
+      expect("modelId" in body.runs[0]).toBe(false);
+    });
+
+    test("a_run_whose_model_the_client_would_reject_omits_model_id", async () => {
+      const sid = await chatWithRun(64);
+      await insertRun(sid, 1, { model_id: "gpt-5(high)" });
+      const body = await json(await get(runsUrl(sid)));
+      expect(accepts.cloudChatRuns(body)).toBe(true);
+      const run = body.runs.find(
+        (x: { messageId: string }) => x.messageId === "msg_r1",
+      );
+      expect("modelId" in run).toBe(false);
+    });
+
+    test("the_newest_run_status_comes_from_the_row", async () => {
+      const sid = await chatWithRun(65);
+      await insertRun(sid, 1, { status: "cancelled" });
+      const statuses = async () =>
+        Object.fromEntries(
+          (await json(await get(runsUrl(sid)))).runs.map(
+            (x: { messageId: string; status: string }) => [
+              x.messageId,
+              x.status,
+            ],
+          ),
+        );
+      expect(await statuses()).toEqual({
+        msg_a1: "queued",
+        msg_r1: "cancelled",
+      });
+      await db.kysely
+        .updateTable("app.remote_sessions")
+        .set({
+          state: "idle",
+          queued_text: null,
+          queued_message_id: null,
+          queued_at: null,
+        })
+        .where("id", "=", sid)
+        .execute();
+      expect(await statuses()).toEqual({
+        msg_a1: "completed",
+        msg_r1: "cancelled",
+      });
+    });
+
+    test("composer_lists_the_offered_models", async () => {
       await publishModel(d, "ocw-llms/m1");
       const r = await get(COMPOSER);
       expect(r.status).toBe(200);
       const body = await json(r);
-      expect(body).toEqual({ modelId: "m1", agents: ["build", "plan"] });
-      expect("models" in body).toBe(false);
+      expect(body).toEqual({
+        modelId: "m1",
+        agents: ["build", "plan"],
+        models: [{ id: "m1", name: "m1", protocol: "openai" }],
+      });
       expect(accepts.cloudChatComposer(body)).toBe(true);
+    });
+
+    test("composer_drops_ids_the_client_would_reject_and_dedupes", async () => {
+      await publishModel(d, "ocw-llms/m1");
+      for (const [ids, want] of [
+        [["m1", "bad id(1)", "gpt-5(high)", "constructor"], ["m1"]],
+        [
+          ["m1", "m1", "m2"],
+          ["m1", "m2"],
+        ],
+      ] as const) {
+        d.models = offered([...ids]);
+        const body = await json(await get(COMPOSER));
+        expect(accepts.cloudChatComposer(body), ids.join()).toBe(true);
+        expect(body.models.map((m: { id: string }) => m.id)).toEqual(want);
+      }
+      d.models = offered(["m1"]);
     });
 
     test("composer_without_a_default_model_is_409", async () => {
@@ -408,6 +577,7 @@ forEachServerEngine(
         ["POST", CHATS, { sessionId: chatId(30), title: "t" }],
         ["GET", COMPOSER, undefined],
         ["GET", fileUrl(chatId(30), "msg_1", 0), undefined],
+        ["GET", runsUrl(chatId(30)), undefined],
       ] as const;
       for (const [method, path, body] of calls) {
         const r = await request(app, method, path, {
@@ -437,6 +607,7 @@ forEachServerEngine(
         ["POST", CHATS],
         ["GET", COMPOSER],
         ["GET", fileUrl(chatId(31), "msg_1", 0)],
+        ["GET", runsUrl(chatId(31))],
       ] as const) {
         const r = await request(app, method, path, {
           host: PUBLIC,
@@ -457,6 +628,7 @@ forEachServerEngine(
         ["POST", CHATS],
         ["GET", COMPOSER],
         ["GET", fileUrl(chatId(31), "msg_1", 0)],
+        ["GET", runsUrl(chatId(31))],
       ] as const) {
         const r = await request(app, method, path, {
           host: PUBLIC,
