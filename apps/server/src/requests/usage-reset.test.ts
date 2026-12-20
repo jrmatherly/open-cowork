@@ -52,7 +52,7 @@ const spend = (limit: number, used: number) => ({
   blocked: used >= limit,
 });
 
-/** The member's key as the plugin lists it: the day spent out, the week at 40%. */
+/** The member's key as the plugin lists it: the day spent out (so the row is blocked), the week at 40%. */
 function keyRowOf(
   scope: string,
   clock: FakeClock,
@@ -66,7 +66,8 @@ function keyRowOf(
     plan_name: "Default",
     concurrency_limit: 3,
     current_concurrency: 0,
-    blocked: false,
+    // The plugin blocks the row when any window is blocked (p: quota.go:109-110).
+    blocked: true,
     unlimited: false,
     windows: [
       {
@@ -276,6 +277,9 @@ forEachServerEngine("usage reset requests", ({ db, config, clock }) => {
       result: "error",
       after: { error: "reset_unconfirmed" },
     });
+    expect(
+      (await lastAuditOf(db, "usage_reset.approve"))?.after,
+    ).not.toHaveProperty("grants");
   });
 
   test("a_reset_that_applied_but_answered_late_is_approved", async () => {

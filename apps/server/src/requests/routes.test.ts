@@ -91,7 +91,7 @@ forEachServerEngine(
         plan_id: "plan-1",
         concurrency_limit: 3,
         current_concurrency: 0,
-        blocked: false,
+        blocked: true,
         unlimited: false,
         windows: [win("wd", 86400, 20), win("ww", 604800, 50)],
       };
