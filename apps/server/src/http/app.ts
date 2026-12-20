@@ -20,6 +20,7 @@ import { tokenRoute } from "../mcp/token-route.js";
 import { notificationRoutes } from "../notifications/routes.js";
 import { cloudChatRoutes } from "../remote-sessions/cloud-chats.js";
 import { remoteSessionRoutes } from "../remote-sessions/routes.js";
+import { requestAdminRoutes } from "../requests/routes.js";
 import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
@@ -233,6 +234,8 @@ export function createApp(
   app.route("/", policyAdminRoutes(deps));
   app.route("/", upstreamAdminRoutes(deps));
   app.route("/", budgetAdminRoutes(deps));
+  // new code: Wave 2 member requests.
+  app.route("/", requestAdminRoutes(deps));
   // new code: P6's own admin routes.
   app.route("/", adminRoutes(deps));
 

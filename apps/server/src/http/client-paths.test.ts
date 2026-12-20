@@ -83,7 +83,6 @@ const UNSERVED = new Set([
   "POST /v1/config-objects/:p/delete",
   "POST /v1/config-objects/:p/versions",
   "GET /v1/config-objects/:p/versions/latest",
-  "POST /v1/gateway/usage-limit-reset-requests",
   "POST /v1/inference-providers",
   "GET /v1/inference-providers/:p/connect",
   "GET /v1/inference-providers/:p/credential-sets",
