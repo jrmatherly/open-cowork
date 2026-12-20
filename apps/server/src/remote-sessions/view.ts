@@ -9,6 +9,8 @@ import type { EngineField, EngineMessage, EnginePart } from "./engine.js";
 
 type PendingSummary = NonNullable<ChangedThread["pending"]>;
 type Message = ReadResult["messages"][number];
+/** F5: a user message lists its files; the client's download index is the position. */
+type ReadMessage = Message & { files?: { name: string; mime: string }[] };
 
 /** `sid` names a helper's session; absent means the row's own. */
 export type EnginePending = { sid?: string } & (
@@ -278,7 +280,7 @@ export function readResult(
   msgs: EngineMessage[],
   limit: number,
 ): ReadResult {
-  const messages: Message[] = msgs
+  const messages: ReadMessage[] = msgs
     .filter(isTurn)
     .slice(0, limit)
     .reverse()
@@ -292,6 +294,7 @@ export function readResult(
         truncated: text.length > TEXT_MAX,
         toolCalls: [],
         error: null,
+        ...(m.type === "user" && m.files !== undefined && { files: m.files }),
       };
     });
   const items = (row.pending ?? []).slice(0, ITEMS_MAX).map(pendingView);

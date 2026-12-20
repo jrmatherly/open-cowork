@@ -6,10 +6,20 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
 import { listOfferedModels } from "../models/offered.js";
-import { remoteSessionsOn, SessionId } from "./routes.js";
+import { EngineError } from "./engine.js";
+import { MessageId, remoteSessionsOn, SessionId } from "./routes.js";
 import type { RemoteSessions } from "./service.js";
 
 const PAGE = 50;
+/** c: at most 20 files a turn, so the index has one or two digits and no leading zero. */
+const FileIndex = z.string().regex(/^(0|[1-9][0-9]?)$/);
+const FILE_HEADERS = {
+  "content-type": "application/octet-stream",
+  "content-disposition": "attachment",
+  "x-content-type-options": "nosniff",
+  "cache-control": "no-store",
+};
+const NOT_FOUND = () => new HttpError(404, "not_found");
 
 const Create = z.strictObject({
   sessionId: z.string().regex(/^ses_[a-f0-9]{32}$/),
@@ -68,6 +78,49 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
       modelId: await orgDefaultModel(deps, () => listOfferedModels(deps)),
       agents: ["build", "plan"],
     }),
+  );
+
+  // F6: the bytes of one file the member attached; S5, a read never wakes the pod.
+  app.get(
+    "/v1/cloud/chats/:sessionId/messages/:messageId/files/:index",
+    ...guard,
+    async (c) => {
+      const { sessionId, messageId, index } = c.req.param();
+      if (
+        !SessionId.safeParse(sessionId).success ||
+        !MessageId.safeParse(messageId).success ||
+        !FileIndex.safeParse(index).success
+      )
+        throw NOT_FOUND();
+      const row = await svc().owned(caller(c), sessionId);
+      if (!row?.cloud_chat) throw NOT_FOUND();
+      let file: Awaited<ReturnType<RemoteSessions["fileOf"]>>;
+      try {
+        file = await svc().fileOf(row, messageId, Number(index));
+      } catch (e) {
+        if (e instanceof EngineError)
+          throw new HttpError(
+            502,
+            "request_failed",
+            "Your cloud computer couldn't send the file. Try again in a moment.",
+          );
+        throw e;
+      }
+      if (file === null) throw NOT_FOUND();
+      if (file === "asleep")
+        throw new HttpError(
+          409,
+          "workspace_asleep",
+          "Your cloud computer is asleep. Send a message to wake it.",
+        );
+      if (file === "busy")
+        throw new HttpError(
+          503,
+          "server_busy",
+          "Another file transfer is in progress. Try again in a moment.",
+        );
+      return new Response(file.bytes, { headers: FILE_HEADERS });
+    },
   );
 
   return app;

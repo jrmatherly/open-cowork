@@ -612,6 +612,26 @@ export class RemoteSessions {
     return failed ?? (out as ReadResult);
   }
 
+  /** F6: one attached file of a cloud chat's user message; never wakes the pod, and a pod 404 ends nothing. */
+  async fileOf(
+    row: RemoteSessionRow,
+    messageId: string,
+    index: number,
+  ): Promise<{ mime: string; bytes: Buffer } | "asleep" | "busy" | null> {
+    if (!row.cloud_chat || !row.engine_created) return null;
+    if ((await this.deps.workspaces.status(row.user_id)) !== "ready")
+      return "asleep";
+    // F3: the pod's single-message read carries every file of the message, so every download takes the gate.
+    const release = this.fileGate.tryTake();
+    if (release === null) return "busy";
+    try {
+      const e = await this.#engine(row.user_id);
+      return await e.messageFile(row.id, messageId, index);
+    } finally {
+      release();
+    }
+  }
+
   /** S11: every open session ends `revoked`; no pod call (P7 removes the pod first). */
   async endOnAccessEnd(userId: string): Promise<void> {
     await this.deps.db.kysely
