@@ -17,7 +17,6 @@ const TOLERATED = new Set([
   "GET /v1/automation-runners/presence", // lib/den.ts:3587 -> null
   "POST /v1/automations", // lib/den.ts:3626, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:235 shows our message
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3681, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
-  "GET /v1/cloud/chats/:p/live", // lib/den.ts:4162; use-cloud-live-reply.ts:61-69 does not retry or poll after an error, no preview (plan 5 serves it)
   "POST /v1/cloud/instance/retry", // lib/den.ts:3384, falls back to GET /v1/cloud/instance (unserved)
   "GET /v1/computers", // deliberate 404 feature_disabled; engine plugin, every prompt (sandbox-v2); caches off for 5 min on feature_disabled (computers/den.ts:31,68-71)
   "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error

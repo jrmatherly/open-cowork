@@ -5,7 +5,7 @@ import { activeWorkspace } from "../workspaces/activity.js";
 import { podOrigin } from "../workspaces/render.js";
 import { openWorkspaceTokens, workspaceRow } from "../workspaces/service.js";
 
-type Time = { created: number };
+type Time = { created: number; completed?: number };
 export type EnginePart =
   | { type: "text"; text: string }
   | { type: "reasoning"; text?: string }
@@ -203,8 +203,12 @@ export interface Engine {
     index: number,
   ): Promise<{ mime: string; bytes: Buffer } | null>;
   interrupt(sid: string): Promise<boolean>;
-  /** Newest first. */
-  messages(sid: string, limit: number): Promise<EngineMessage[]>;
+  /** Newest first; `type` keeps one message type (the pod filters on one only). */
+  messages(
+    sid: string,
+    limit: number,
+    type?: "assistant",
+  ): Promise<EngineMessage[]>;
   active(): Promise<Set<string>>;
   permissions(sid: string): Promise<EnginePermission[]>;
   forms(sid: string): Promise<EngineForm[]>;
@@ -586,12 +590,12 @@ export async function engineFor(
       )) as { interrupted?: unknown } | undefined;
       return b?.interrupted === true;
     },
-    async messages(sid, limit) {
+    async messages(sid, limit, type) {
       const b = (await call(
         "messages",
         sid,
         "GET",
-        `${at(sid, "message")}?limit=${limit}`,
+        `${at(sid, "message")}?limit=${limit}${type ? `&type=${type}` : ""}`,
         undefined,
         { strip: true },
       )) as { data?: EngineMessage[] } | undefined;
