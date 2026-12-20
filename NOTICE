@@ -162,6 +162,7 @@ packages/contract/src/openwork-client/notifications.ts | packages/types/src/den/
 packages/contract/src/openwork-client/cloud-chats.ts | packages/types/src/den/remote-sessions.ts | verbatim function bodies
 packages/contract/src/openwork-client/workflows.ts | packages/types/src/workflows.ts | verbatim function bodies
 packages/contract/src/openwork-client/mcp-app-html.ts | apps/app/src/components/chat/mcp-app-frame.tsx | verbatim function bodies
+packages/contract/src/openwork-client/gateway-usage-limits.ts | packages/types/src/den/gateway-usage-limits.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

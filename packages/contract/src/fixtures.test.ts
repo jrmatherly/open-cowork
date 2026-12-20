@@ -33,6 +33,7 @@ const expectations: Record<string, (body: unknown) => boolean> = {
   "device-share-options": accepts.deviceShareOptions,
   "remote-devices": accepts.remoteDevices,
   "gateway-usage-status": accepts.gatewayUsageStatus,
+  "gateway-usage-reset-request": accepts.gatewayUsageResetRequest,
   "notification-list": accepts.notificationList,
   "cloud-chat-list": accepts.cloudChatList,
   "cloud-chat-composer": accepts.cloudChatComposer,
@@ -296,6 +297,15 @@ test("usage status needs integer money and Z timestamps", () => {
       withBucket({ resetAt: "2026-12-14T00:00:00+00:00" }),
     ),
   ).toBe(false);
+});
+
+test("reset_request_refuses_an_offset_time_and_a_fractional_amount", () => {
+  const request = fixtures["gateway-usage-reset-request"] as object;
+  const accepted = (patch: Record<string, unknown>) =>
+    accepts.gatewayUsageResetRequest({ ...request, ...patch });
+  expect(accepted({ createdAt: "2026-12-19T10:00:00+00:00" })).toBe(false);
+  expect(accepted({ usedMicroUsd: 1.5 })).toBe(false);
+  expect(accepted({ status: "declined" })).toBe(false);
 });
 
 const T = 1_765_900_000_000;

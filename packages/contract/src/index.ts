@@ -30,6 +30,7 @@ export { OPENWORK_CLOUD_MCP_NAME } from "./openwork-client/cloud-mcp-health.js";
 export type { GatewayMemberUsageResponse } from "./openwork-client/gateway-member-usage.js";
 export type {
   GatewayUsageBucket,
+  GatewayUsageResetRequest,
   GatewayUsageStatus,
 } from "./openwork-client/gateway-usage-limits.js";
 export {

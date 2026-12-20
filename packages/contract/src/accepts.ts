@@ -59,7 +59,10 @@ import {
 import { deviceShareOptionsSchema } from "./openwork-client/device-provider-share.js";
 import { parseDownloadInfo } from "./openwork-client/drive-files.js";
 import { gatewayMemberUsageResponseSchema } from "./openwork-client/gateway-member-usage.js";
-import { gatewayUsageStatusSchema } from "./openwork-client/gateway-usage-limits.js";
+import {
+  gatewayUsageResetRequestSchema,
+  gatewayUsageStatusSchema,
+} from "./openwork-client/gateway-usage-limits.js";
 import { isGoogleDriveUploadSessionUrl } from "./openwork-client/google-drive-upload.js";
 import { isEngineV2PermissionRule } from "./openwork-client/managed-opencode-v2.js";
 import { secureMcpAppHtml } from "./openwork-client/mcp-app-html.js";
@@ -322,6 +325,8 @@ export const accepts = {
     deviceShareOptionsSchema.safeParse(body).success,
   gatewayUsageStatus: (body: unknown) =>
     gatewayUsageStatusSchema.safeParse(body).success,
+  gatewayUsageResetRequest: (body: unknown) =>
+    gatewayUsageResetRequestSchema.safeParse(body).success,
   gatewayMemberUsage: (body: unknown) =>
     gatewayMemberUsageResponseSchema.safeParse(body).success,
   memberPrompts: (body: unknown) => memberPromptsSchema.safeParse(body).success,
