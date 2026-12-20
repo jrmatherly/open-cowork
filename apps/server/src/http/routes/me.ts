@@ -165,7 +165,6 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
         : undefined;
     if (capable) {
       const header = c.req.header(MANAGED_OPENCODE_CONFIG_APPLIED_HEADER);
-      // new code: Wave 3 workspace tools (T7).
       recordAppliedConfig(
         p.sessionId,
         header !== undefined && /^[a-f0-9]{64}$/.test(header) ? header : null,

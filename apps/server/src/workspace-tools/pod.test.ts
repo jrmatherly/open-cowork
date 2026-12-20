@@ -11,6 +11,7 @@ import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import {
+  DATA_MARKER,
   listFiles,
   readFile,
   readyPod,
@@ -100,10 +101,54 @@ forEachServerEngine("pod client", ({ db, config }) => {
       { command: "sleep 99", timeoutSeconds: 0.01 },
       FAST,
     );
-    expect(r.status).toBe("killed");
+    expect(r.status).toBe("running");
     expect(r.output).toBe("partial");
     expect(fake.calls.at(-1)).toMatch(/^DELETE .*\/shell\/sh_1$/);
     expect(fake.pod(SLUG1).shells.size).toBe(0);
+  });
+
+  test("the_pods_own_kill_is_reported_as_killed", async () => {
+    fake.pod(SLUG1).shell = () => ({ status: "killed", output: "" });
+    const r = await runShell(
+      await pod(),
+      { command: "x", timeoutSeconds: 30 },
+      FAST,
+    );
+    expect(r.status).toBe("killed");
+  });
+
+  test("a_pod_that_ignores_the_limit_is_cut_locally", async () => {
+    const answer = (size: number) =>
+      new Response(
+        JSON.stringify({
+          data: { output: "a".repeat(100_000), cursor: 0, size },
+        }),
+      );
+    fake.pod(SLUG1).answer = (m, path) =>
+      m === "GET" && path.endsWith("/output") ? answer(10) : undefined;
+    const p = await pod();
+    const small = await runShell(p, { command: "x", timeoutSeconds: 30 }, FAST);
+    expect(Buffer.byteLength(small.output)).toBe(65_536);
+    fake.pod(SLUG1).answer = (m, path) =>
+      m === "GET" && path.endsWith("/output") ? answer(200_000) : undefined;
+    const big = await runShell(p, { command: "x", timeoutSeconds: 30 }, FAST);
+    const [head, tail] = big.output.split(/\n… \d+ bytes left out …\n/);
+    expect(Buffer.byteLength(head ?? "")).toBe(16_384);
+    expect(Buffer.byteLength(tail ?? "")).toBe(49_152);
+  });
+
+  test("a_shell_id_that_is_not_the_engines_shape_is_refused_unlogged", async () => {
+    fake.pod(SLUG1).answer = (m, path) =>
+      m === "POST" && path.endsWith("/shell")
+        ? new Response(
+            JSON.stringify({ data: { id: "sh_1\nforged", status: "running" } }),
+          )
+        : undefined;
+    const err = await errorOf(
+      runShell(await pod(), { command: "x", timeoutSeconds: 30 }, FAST),
+    );
+    expect(err).toMatchObject({ status: 502, code: "engine_error" });
+    expect(logs.join("\n")).not.toContain("forged");
   });
 
   test("output_over_the_cap_keeps_head_and_tail", async () => {
@@ -266,11 +311,21 @@ forEachServerEngine("pod client", ({ db, config }) => {
     const err = await errorOf(
       writeFile(await pod(), { path: "a", content: "x" }, FAST),
     );
-    expect(err).toMatchObject({
-      status: 400,
-      code: "write_failed",
-      message: "no space",
-    });
+    expect(err).toMatchObject({ status: 400, code: "write_failed" });
+    expect((err as Error).message).toBe(
+      `The file could not be written.\n\n${DATA_MARKER}\n\nno space`,
+    );
+  });
+
+  test("a_write_that_times_out_says_so", async () => {
+    fake.pod(SLUG1).shell = () => ({ status: "timeout", output: "" });
+    const err = await errorOf(
+      writeFile(await pod(), { path: "a", content: "x" }, FAST),
+    );
+    expect(err).toMatchObject({ status: 400, code: "write_failed" });
+    expect((err as Error).message).toBe(
+      "The file could not be written: the command did not finish in 30 s.",
+    );
   });
 
   test("ready_pod_resumes_and_waits", async () => {

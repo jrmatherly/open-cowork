@@ -8,7 +8,7 @@ import {
   withTx,
 } from "@open-cowork/core";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { ServerDeps } from "../deps.js";
 import { NAMED_ONLY_TOOLS } from "../mcp/cedar/compile.js";
 import { mintCliToken, mintMcpToken } from "../mcp/tokens.js";
@@ -22,7 +22,8 @@ import {
   makeTestDeps,
 } from "../testing/kit.js";
 import { recordAppliedConfig } from "./ask.js";
-import { DATA_MARKER, WORKSPACE_TOOLS, workspaceTools } from "./tools.js";
+import { DATA_MARKER } from "./pod.js";
+import { WORKSPACE_TOOLS, workspaceTools } from "./tools.js";
 
 const ADMIN_TEXT =
   'An administrator has not turned on "ask before use" for this tool, so it cannot run.';
@@ -55,6 +56,7 @@ forEachServerEngine("workspace tools", ({ db, config }) => {
       await publish(t, config.org.id, version, admin);
     });
   });
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     fake = fakeEngine();
     ws = fakeWorkspaces();
@@ -302,7 +304,7 @@ forEachServerEngine("workspace tools", ({ db, config }) => {
     expect(rows[0]?.target_id).toBeNull();
   });
 
-  test("an_answered_call_moves_last_active_at", async () => {
+  test("a_call_that_reaches_a_ready_pod_moves_last_active_at", async () => {
     const m = await member();
     const at = () =>
       db.kysely
@@ -312,14 +314,137 @@ forEachServerEngine("workspace tools", ({ db, config }) => {
         .executeTakeFirstOrThrow()
         .then((r) => r.last_active_at?.getTime() ?? null);
     clock.advance(60_000);
-    fake.pod(m.slug).answer = (_m, p) =>
-      p.endsWith("/fs/list") ? new Response("x", { status: 502 }) : undefined;
+    ws.set(m.userId, "absent");
     await call(m.token, "workspace_list_files", {});
     expect(await at()).not.toBe(clock.now());
-    fake.pod(m.slug).answer = undefined;
-    await call(m.token, "workspace_list_files", {});
-    expect(await at()).toBe(clock.now());
+    ws.set(m.userId, "ready");
+    // A pod's error answer is still the member using it.
+    for (const [path, status] of [
+      ["/fs/read/", 404],
+      ["/fs/list", 502],
+    ] as const) {
+      clock.advance(60_000);
+      fake.pod(m.slug).answer = (_m, p) =>
+        p.includes(path) ? new Response("x", { status }) : undefined;
+      await call(
+        m.token,
+        path === "/fs/list" ? "workspace_list_files" : "workspace_read_file",
+        path === "/fs/list" ? {} : { path: "a" },
+      );
+      expect(await at(), path).toBe(clock.now());
+    }
   });
+
+  test("activity_is_recorded_before_a_long_command_runs", async () => {
+    const m = await member();
+    clock.advance(60_000);
+    let during: Promise<number | null> = Promise.resolve(null);
+    fake.pod(m.slug).shell = () => {
+      // Read while the command "runs": the reaper looks at this value then.
+      during = db.kysely
+        .selectFrom("app.workspaces")
+        .select("last_active_at")
+        .where("user_id", "=", m.userId)
+        .executeTakeFirstOrThrow()
+        .then((r) => r.last_active_at?.getTime() ?? null);
+      return { status: "exited", exit: 0, output: "" };
+    };
+    await call(m.token, "workspace_shell", { command: "x" });
+    expect(await during).toBe(clock.now());
+  });
+
+  test("each_shell_end_has_its_own_text", async () => {
+    const m = await member();
+    for (const [run, head] of [
+      [{ status: "exited", exit: 3 }, "Exit code: 3"],
+      [{ status: "timeout" }, "Stopped after 30 s (timeout)."],
+      [
+        { status: "killed" },
+        "Stopped: the command was killed in the cloud computer.",
+      ],
+    ] as const) {
+      fake.pod(m.slug).shell = () => ({ ...run, output: "o" });
+      const r = await call(m.token, "workspace_shell", { command: "x" });
+      expect(r.text, run.status).toBe(`${DATA_MARKER}\n\n${head}\n\no`);
+    }
+  });
+
+  // Only Date is faked: the pg pool runs on real timers, and a jump in them drops its connections.
+  const jump = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  test("a_command_still_running_at_the_deadline_says_so", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const m = await member();
+    fake.pod(m.slug).shell = () => ({ status: "running", output: "" });
+    fake.pod(m.slug).answer = (method, path) => {
+      if (method === "GET" && /\/shell\/sh_\w+$/.test(path)) jump(10_000);
+      return undefined;
+    };
+    const r = await call(m.token, "workspace_shell", {
+      command: "x",
+      timeoutSeconds: 1,
+    });
+    expect(r.text).toBe(
+      `${DATA_MARKER}\n\nStopped: the command was still running after 1 s.\n\n`,
+    );
+  });
+
+  test("a_pod_still_starting_after_a_minute_answers_the_starting_text", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const m = await member();
+    let polls = 0;
+    ws.status = async () => {
+      if (polls++ === 1) jump(61_000);
+      return "starting";
+    };
+    // One real 2 s poll.
+    expect(await call(m.token, "workspace_list_files", {})).toMatchObject({
+      isError: true,
+      text: "Your cloud computer is starting. Try again in about a minute.",
+    });
+  }, 10_000);
+
+  test("a_cluster_error_while_waking_is_an_error_result", async () => {
+    const m = await member();
+    ws.status = async () => {
+      throw new Error("kube down");
+    };
+    const r = await call(m.token, "workspace_list_files", {});
+    expect(r).toMatchObject({
+      isError: true,
+      text: "Your cloud computer could not be reached. Try again in a moment.",
+    });
+    expect(await audits(m.userId)).toHaveLength(1);
+    expect(logs).toContain(`workspace-tools: wake ${m.userId} Error`);
+    expect(
+      logs.some((l) =>
+        l.includes(`workspace_list_files ${m.userId} workspace_unreachable`),
+      ),
+    ).toBe(true);
+  });
+
+  test("an_empty_file_says_so", async () => {
+    const m = await member();
+    fake.pod(m.slug).files.set("e.txt", new Uint8Array());
+    expect(
+      (await call(m.token, "workspace_read_file", { path: "e.txt" })).text,
+    ).toBe("The file is empty.");
+  });
+
+  test("the_3001st_call_in_a_day_is_refused", async () => {
+    const m = await member();
+    for (let i = 0; i < 3_000; i++) {
+      if (i > 0 && i % 60 === 0) clock.advance(60_001);
+      expect(
+        (await call(m.token, "workspace_list_files", {})).isError,
+        String(i),
+      ).toBe(false);
+    }
+    clock.advance(60_001);
+    expect((await call(m.token, "workspace_list_files", {})).text).toBe(
+      "The limit of 3,000 cloud computer tool calls in 24 hours is reached. Try again later.",
+    );
+  }, 120_000);
 
   test("each_accepted_call_writes_one_audit_row_first", async () => {
     const m = await member();
@@ -507,6 +632,7 @@ forEachServerEngine("workspace tools", ({ db, config }) => {
     const m = await member();
     for (const [name, args] of [
       ["workspace_shell", { command: "   " }],
+      ["workspace_shell", { command: "echo a\u0000b" }],
       ["workspace_read_file", { path: "a\u0000b" }],
       ["workspace_find_files", { query: "a\u0000" }],
     ] as const)
