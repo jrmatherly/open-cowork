@@ -88,10 +88,10 @@ const REQUEST_FAILED: Refusal = {
     "Your cloud computer couldn't take the message. Try again in a moment.",
   retryable: true,
 };
-const FILES_UNSUPPORTED: Refusal = {
+export const FILES_UNSUPPORTED: Refusal = {
   error: "files_unsupported",
   message:
-    "Attachments aren't available in Cloud chats yet. Remove them and send again.",
+    "This cloud task can't take attachments. Remove them and send again.",
 };
 const MODEL_GONE: Refusal = {
   error: "model_unavailable",
@@ -140,7 +140,7 @@ const REQUEST_DEADLINE = 30 * MIN; // S13
 const LIVENESS = 2 * MIN; // S16
 const SWEEP_WINDOW = MIN;
 const CLOCK_SKEW = 5_000; // FR-I1: the pod's clock against ours
-const GATE_MIN = 8 * 1024 * 1024; // F3: smaller deliveries run as any 8 MiB body does
+export const GATE_MIN = 8 * 1024 * 1024; // F3: smaller deliveries run as any 8 MiB body does
 const FILE_RETRY_MS = 30_000; // F3: a refusing pod is not sent 28 MB every pass
 
 /** One member's pod within a pass: one engine and one `active()`, resolved on first use. */
