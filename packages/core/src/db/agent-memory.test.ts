@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert, tablesIn } from "../testing/index.js";
 import { latestMigration, migrate } from "./migrate.js";
 
-test("0024_stays_the_latest_migration", () => {
-  expect(latestMigration).toBe("0024_artifacts");
+test("0027_stays_the_latest_migration", () => {
+  expect(latestMigration).toBe("0027_cloud_chat_runs");
 });
 
 forEachEngine("schema 0022 agent memory", ({ db }) => {

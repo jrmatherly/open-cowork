@@ -55,6 +55,8 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "audit_log",
       "automations",
       "budgets",
+      "cloud_chat_files",
+      "cloud_chat_runs",
       "device_codes",
       "groups",
       "handoff_grants",
@@ -671,5 +673,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0024_artifacts");
+  expect(latestMigration).toBe("0027_cloud_chat_runs");
 });
