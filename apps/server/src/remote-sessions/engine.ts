@@ -134,25 +134,65 @@ export const newMessageId = () => `msg_${hexId()}`;
 
 type EngineDeps = Pick<ServerDeps, "db" | "config" | "fetch" | "log">;
 
+/** One member's pod behind openwork-server's v2 proxy; `base` is `/workspace/<activeId>/opencode2/api`. */
+export type PodApi = {
+  base: string;
+  /** The answer's JSON, or undefined for an empty body; any non-2xx throws. */
+  call(
+    op: string,
+    ref: string,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<unknown>;
+  /** A GET whose body is read under `maxBytes`; any non-2xx throws. */
+  bytes(
+    op: string,
+    ref: string,
+    path: string,
+    opts: { headers?: Record<string, string>; maxBytes: number },
+  ): Promise<{ status: number; headers: Headers; body: Uint8Array }>;
+};
+
+async function cappedBytes(res: Response, max: number): Promise<Uint8Array> {
+  if (res.body === null) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for await (const chunk of res.body) {
+    n += chunk.byteLength;
+    if (n > max) throw new EngineError(502, "response_too_large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function errorCode(text: string): string {
+  try {
+    const b = JSON.parse(text) as { _tag?: unknown; code?: unknown };
+    if (typeof b._tag === "string") return b._tag;
+    if (typeof b.code === "string") return b.code;
+  } catch {}
+  return "engine_error";
+}
+
 /** Resolves the pod's origin, token and active workspace id once per call. */
-export async function engineFor(
+export async function podApi(
   deps: EngineDeps,
   userId: string,
   slug: string,
-  opts: { timeoutMs?: number } = {},
-): Promise<Engine> {
+  opts: { timeoutMs?: number; label?: string } = {},
+): Promise<PodApi> {
+  const label = opts.label ?? "remote-sessions";
   const ns = deps.config.workspaces?.namespace;
   const row =
     ns === undefined ? undefined : await workspaceRow(deps.db, userId);
   if (row === undefined || row.slug !== slug)
-    deps.log("remote-sessions: workspace - 503");
+    deps.log(`${label}: workspace - 503`);
   const tokens =
     row === undefined || row.slug !== slug
       ? undefined
       : await openWorkspaceTokens(deps.config, row).catch((e: unknown) => {
-          deps.log(
-            `remote-sessions: tokens ${e instanceof Error ? e.name : "error"}`,
-          );
+          deps.log(`${label}: tokens ${e instanceof Error ? e.name : "error"}`);
           return undefined;
         });
   if (ns === undefined || tokens === undefined)
@@ -162,10 +202,28 @@ export async function engineFor(
   const fetchFn = deps.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 10_000;
 
-  /** The answer's JSON, or undefined for an empty body; any non-2xx throws. */
+  function failed(op: string, ref: string, e: unknown): EngineError {
+    const err =
+      e instanceof EngineError
+        ? e
+        : e instanceof Error && e.name === "TimeoutError"
+          ? new EngineError(504, "timeout")
+          : e instanceof SyntaxError
+            ? new EngineError(502, "engine_error")
+            : new EngineError(502, "pod_unreachable");
+    const what =
+      e instanceof EngineError
+        ? e.status
+        : e instanceof Error
+          ? e.name
+          : "error";
+    deps.log(`${label}: ${op} ${ref} ${what}`);
+    return err;
+  }
+
   async function call(
     op: string,
-    sid: string,
+    ref: string,
     method: string,
     path: string,
     body?: unknown,
@@ -200,22 +258,30 @@ export async function engineFor(
       }
       return parsed;
     } catch (e) {
-      const err =
-        e instanceof EngineError
-          ? e
-          : e instanceof Error && e.name === "TimeoutError"
-            ? new EngineError(504, "timeout")
-            : e instanceof SyntaxError
-              ? new EngineError(502, "engine_error")
-              : new EngineError(502, "pod_unreachable");
-      const what =
-        e instanceof EngineError
-          ? e.status
-          : e instanceof Error
-            ? e.name
-            : "error";
-      deps.log(`remote-sessions: ${op} ${sid} ${what}`);
-      throw err;
+      throw failed(op, ref, e);
+    }
+  }
+
+  async function bytes(
+    op: string,
+    ref: string,
+    path: string,
+    o: { headers?: Record<string, string>; maxBytes: number },
+  ): Promise<{ status: number; headers: Headers; body: Uint8Array }> {
+    try {
+      const res = await fetchFn(`${origin}${path}`, {
+        headers: { ...o.headers, authorization: bearer },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok)
+        throw new EngineError(res.status, errorCode(await cappedText(res)));
+      return {
+        status: res.status,
+        headers: res.headers,
+        body: await cappedBytes(res, o.maxBytes),
+      };
+    } catch (e) {
+      throw failed(op, ref, e);
     }
   }
 
@@ -223,11 +289,25 @@ export async function engineFor(
     await call("workspaces", "-", "GET", "/workspaces"),
   );
   if (!ws.success) {
-    deps.log("remote-sessions: workspaces - parse");
+    deps.log(`${label}: workspaces - parse`);
     throw new EngineError(502, "engine_error");
   }
-  const base = `/workspace/${encodeURIComponent(ws.data.activeId)}/opencode2/api/session`;
-  const api = base.slice(0, -"/session".length);
+  return {
+    base: `/workspace/${encodeURIComponent(ws.data.activeId)}/opencode2/api`,
+    call,
+    bytes,
+  };
+}
+
+/** The remote-session engine over the member's pod (`podApi`). */
+export async function engineFor(
+  deps: EngineDeps,
+  userId: string,
+  slug: string,
+  opts: { timeoutMs?: number } = {},
+): Promise<Engine> {
+  const { call, base: api } = await podApi(deps, userId, slug, opts);
+  const base = `${api}/session`;
   const at = (sid: string, ...rest: string[]) =>
     [base, sid, ...rest]
       .map((s, i) => (i === 0 ? s : encodeURIComponent(s)))

@@ -4,10 +4,10 @@ import type {
   WorkspaceState,
 } from "../workspaces/service.js";
 
-/** `ensure` and `status` answering as told; every member starts `suspended`. */
+/** `ensure`, `resume` and `status` answering as told; every member starts `suspended`. */
 export function fakeWorkspaces(): Pick<
   WorkspaceService,
-  "ensure" | "status"
+  "ensure" | "resume" | "status"
 > & {
   /** What status and a settled ensure answer. */
   set(userId: string, s: WorkspaceState): void;
@@ -15,7 +15,7 @@ export function fakeWorkspaces(): Pick<
   holdEnsure(): () => void;
   /** When set, ensure rejects with it. */
   ensureError: Error | undefined;
-  /** "ensure <userId>", "status <userId>". */
+  /** "ensure <userId>", "resume <userId>", "status <userId>". */
   calls: string[];
 } {
   const states = new Map<string, WorkspaceState>();
@@ -37,6 +37,12 @@ export function fakeWorkspaces(): Pick<
     async status(userId: string) {
       fake.calls.push(`status ${userId}`);
       return states.get(userId) ?? "suspended";
+    },
+    /** A suspended member starts; any other state answers as set. */
+    async resume(userId: string) {
+      fake.calls.push(`resume ${userId}`);
+      const s = states.get(userId) ?? "suspended";
+      return s === "suspended" ? "starting" : s;
     },
     async ensure(userId: string) {
       fake.calls.push(`ensure ${userId}`);
