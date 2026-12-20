@@ -209,7 +209,13 @@ export function gatewayUsageOf(input: UsageInput): GatewayUsageStatus {
         used >= base &&
         !o.resets.pending &&
         asked === undefined,
-      resetRequestStatus: asked ?? (extension > 0 ? "approved" : null),
+      // A bucket another approval reset shows that grant, even after its own request was declined.
+      resetRequestStatus:
+        asked === "pending"
+          ? "pending"
+          : extension > 0
+            ? "approved"
+            : (asked ?? null),
     };
   };
   const status = (
