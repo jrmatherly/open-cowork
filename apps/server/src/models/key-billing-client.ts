@@ -144,6 +144,13 @@ export class KeyBillingClient implements KeyBillingPort {
     await this.send("POST", "/keys/label", { scope, label });
   }
 
+  /** A full fresh allowance for each key, plan unchanged; the window ends stay (p: internal/billing/quota_reset.go @ v1.5.6). */
+  async resetKeys(scopes: string[]): Promise<void> {
+    if (scopes.length === 0) throw new Error("resetKeys needs a scope");
+    // The plugin decodes this body strictly: send these two keys only.
+    await this.send("POST", "/keys/reset", { mode: "all", scopes });
+  }
+
   async listKeys(): Promise<KeyRow[]> {
     return (
       (await cpaJson<{ keys?: KeyRow[] }>(await this.send("GET", "/keys")))
