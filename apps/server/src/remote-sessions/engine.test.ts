@@ -6,9 +6,11 @@ import { seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import {
   EngineError,
+  type EngineFile,
   engineFor,
   newMessageId,
   newSessionId,
+  stripInlineData,
 } from "./engine.js";
 
 const SLUG = "0123456789";
@@ -19,6 +21,36 @@ describe("ids", () => {
     expect(newSessionId()).toMatch(/^ses_[0-9a-f]{32}$/);
     expect(newMessageId()).toMatch(/^msg_[0-9a-f]{32}$/);
     expect(newSessionId()).not.toBe(newSessionId());
+  });
+});
+
+describe("stripInlineData", () => {
+  async function* chunks(...parts: string[]) {
+    for (const part of parts) yield new TextEncoder().encode(part);
+  }
+  const strip = (...parts: string[]) =>
+    stripInlineData(chunks(...parts), 1024 * 1024);
+
+  test("strip_works_across_chunk_boundaries", async () => {
+    expect(await strip('{"da', `ta":"${"A".repeat(2000)}`, '"}')).toBe(
+      '{"data":""}',
+    );
+  });
+
+  test("a_short_data_value_is_kept", async () => {
+    expect(await strip('{"data":"abc"}')).toBe('{"data":"abc"}');
+  });
+
+  test("an_escaped_quote_does_not_end_a_long_value", async () => {
+    const value = `${"A".repeat(1000)}\\"${"B".repeat(1000)}`;
+    const out = await strip(`{"data":"${value}","next":1}`);
+    expect(JSON.parse(out)).toEqual({ data: "", next: 1 });
+  });
+
+  test("output_over_the_cap_is_too_large", async () => {
+    await expect(
+      stripInlineData(chunks(`{"text":"${"A".repeat(2000)}"}`), 1000),
+    ).rejects.toMatchObject({ status: 502, code: "response_too_large" });
   });
 });
 
@@ -194,6 +226,101 @@ forEachServerEngine("engine client", ({ db, config }) => {
       expect.objectContaining({ type: "user", id: mid, text: "hello" }),
     ]);
     expect(await e.active()).toEqual(new Set([SID]));
+  });
+
+  const file = (name: string, mime: string, bytes: number): EngineFile => ({
+    name,
+    mime,
+    data: Buffer.alloc(bytes, name).toString("base64"),
+  });
+
+  test("a_prompt_with_files_sends_data_urls", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    let sent: { files?: { uri: string; name: string }[] } | undefined;
+    fake.pod(SLUG).inspect = (body) => {
+      sent = body as typeof sent;
+    };
+    await e.prompt(SID, "see file", newMessageId(), [
+      file("a.txt", "text/plain", 3),
+    ]);
+    expect(sent?.files?.[0]?.uri).toMatch(/^data:text\/plain;base64,/);
+    expect(sent?.files?.[0]?.name).toBe("a.txt");
+  });
+
+  test("a_prompt_echo_over_8_mib_does_not_fail", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    await expect(
+      e.prompt(SID, "big", newMessageId(), [
+        file("a.txt", "text/plain", 10 * 1024 * 1024),
+      ]),
+    ).resolves.toBeUndefined();
+  });
+
+  test("messages_strip_inline_data_and_keep_file_names", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const mb = 10 * 1024 * 1024;
+    await e.prompt(SID, "two", newMessageId(), [
+      file("a.txt", "text/plain", mb),
+      file("b.bin", "application/octet-stream", mb),
+    ]);
+    const [user] = await e.messages(SID, 10);
+    expect(user).toMatchObject({
+      type: "user",
+      files: [
+        { name: "a.txt", mime: "text/plain" },
+        { name: "b.bin", mime: "application/octet-stream" },
+      ],
+    });
+    const long = (v: unknown): boolean =>
+      typeof v === "string"
+        ? v.length > 1024
+        : typeof v === "object" && v !== null && Object.values(v).some(long);
+    expect(long(user)).toBe(false);
+  });
+
+  test("a_part_without_a_name_is_listed_as_file_index", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const mid = newMessageId();
+    await e.prompt(SID, "x", mid, [file("a.txt", "text/plain", 3)]);
+    for (const m of fake.pod(SLUG).messages.get(SID) ?? [])
+      if (m.type === "user")
+        for (const f of (m as { files?: { name?: string }[] }).files ?? [])
+          delete f.name;
+    const [user] = await e.messages(SID, 10);
+    expect(user).toMatchObject({
+      files: [{ name: "file-0", mime: "text/plain" }],
+    });
+  });
+
+  test("a_prompt_refused_by_the_pod_still_reports_gone", async () => {
+    const e = await engine();
+    const err = await errorOf(
+      e.prompt(SID, "x", newMessageId(), [file("a.txt", "text/plain", 3)]),
+    );
+    expect(err).toMatchObject({ status: 404, code: "session_unavailable" });
+  });
+
+  test("message_file_decodes_one_part", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    const mid = newMessageId();
+    await e.prompt(SID, "x", mid, [
+      file("a.txt", "text/plain", 3),
+      file("b.bin", "application/octet-stream", 5),
+    ]);
+    const got = await e.messageFile(SID, mid, 1);
+    expect(got?.mime).toBe("application/octet-stream");
+    expect(got?.bytes.equals(Buffer.alloc(5, "b.bin"))).toBe(true);
+    expect(fake.calls.at(-1)).toBe(
+      `GET /workspace/wrk_7/opencode2/api/session/${SID}/message/${mid}`,
+    );
+    expect(await e.messageFile(SID, mid, 5)).toBeNull();
+    expect(await e.messageFile(SID, newMessageId(), 0)).toBeNull();
+    expect(await e.messageFile(newSessionId(), mid, 0)).toBeNull();
   });
 
   test("interrupt_reads_an_unwrapped_answer", async () => {

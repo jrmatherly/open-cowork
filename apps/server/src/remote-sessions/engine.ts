@@ -17,7 +17,14 @@ export type EnginePart =
     };
 /** The v2 messages view.ts reads; other fields are left out. */
 export type EngineMessage =
-  | { type: "user"; id: string; time: Time; text: string }
+  | {
+      type: "user";
+      id: string;
+      time: Time;
+      text: string;
+      /** In the pod's order; the position is the download's index. */
+      files?: { name: string; mime: string }[];
+    }
   | { type: "assistant"; id: string; time: Time; content: EnginePart[] }
   | {
       type: "idle";
@@ -26,6 +33,8 @@ export type EngineMessage =
       outcome?: string;
       error?: { type: string; message: string };
     };
+/** A file for the pod; `data` is standard base64. */
+export type EngineFile = { name: string; mime: string; data: string };
 /** The engine's `Model.Ref` without its variant. */
 export type EngineModel = { id: string; providerID: string };
 export type EngineField = {
@@ -77,6 +86,79 @@ export class EngineError extends Error {
 /** FR-I2: the server runs in a 192 MB heap and a pod is not trusted input. */
 const BODY_MAX = 8 * 1024 * 1024;
 
+/** One file read: a 20 MiB file is about 28 MB of base64 and JSON. */
+export const FILE_READ_MAX = 29 * 1024 * 1024;
+/** Raw bytes a stripped read may move before it gives up. */
+export const READ_RAW_MAX = 64 * 1024 * 1024;
+export const FILE_CALL_TIMEOUT_MS = 60_000;
+
+const DATA_KEY = new TextEncoder().encode('"data":"');
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const KEEP_MAX = 1024;
+
+/**
+ * F4: replaces every `"data":"<value>"` longer than 1024 bytes with `""` as the body streams, so only what is left counts
+ * against `max`. In JSON an unescaped `"data":"` can only start a key and its value.
+ */
+export async function stripInlineData(
+  chunks: AsyncIterable<Uint8Array>,
+  max: number,
+): Promise<string> {
+  const out: Uint8Array[] = [];
+  let emitted = 0;
+  let raw = 0;
+  const emit = (b: Uint8Array) => {
+    emitted += b.byteLength;
+    if (emitted > max) throw new EngineError(502, "response_too_large");
+    // A copy, so a view does not keep its whole network chunk alive.
+    out.push(new Uint8Array(b));
+  };
+  let matched = 0;
+  let inValue = false;
+  let escaped = false;
+  let dropping = false;
+  let value: number[] = [];
+  for await (const chunk of chunks) {
+    raw += chunk.byteLength;
+    if (raw > READ_RAW_MAX) throw new EngineError(502, "response_too_large");
+    let start = 0;
+    for (let i = 0; i < chunk.byteLength; i++) {
+      const b = chunk[i] as number;
+      if (!inValue) {
+        matched = b === DATA_KEY[matched] ? matched + 1 : b === QUOTE ? 1 : 0;
+        if (matched === DATA_KEY.byteLength) {
+          emit(chunk.subarray(start, i + 1));
+          start = i + 1;
+          inValue = true;
+          matched = 0;
+          value = [];
+          dropping = false;
+          escaped = false;
+        }
+        continue;
+      }
+      start = i + 1;
+      if (!escaped && b === QUOTE) {
+        if (!dropping) emit(Uint8Array.from(value));
+        emit(Uint8Array.of(QUOTE));
+        inValue = false;
+        continue;
+      }
+      escaped = !escaped && b === BACKSLASH;
+      if (dropping) continue;
+      value.push(b);
+      if (value.length > KEEP_MAX) {
+        dropping = true;
+        value = [];
+      }
+    }
+    if (!inValue && start < chunk.byteLength) emit(chunk.subarray(start));
+  }
+  if (inValue && !dropping) emit(Uint8Array.from(value));
+  return Buffer.concat(out).toString("utf8");
+}
+
 async function cappedText(res: Response): Promise<string> {
   if (res.body === null) return "";
   const chunks: Uint8Array[] = [];
@@ -101,8 +183,19 @@ export interface Engine {
   switchAgent(sid: string, agent: string): Promise<void>;
   /** 204 whatever the model; one the pod lacks fails the next turn with `provider.no-route`. */
   switchModel(sid: string, model: EngineModel): Promise<void>;
-  /** A repeated messageId is deduped by the engine. */
-  prompt(sid: string, text: string, messageId: string): Promise<void>;
+  /** A repeated messageId is deduped by the engine. A file prompt waits up to `FILE_CALL_TIMEOUT_MS`; the echoed message is not read. */
+  prompt(
+    sid: string,
+    text: string,
+    messageId: string,
+    files?: EngineFile[],
+  ): Promise<void>;
+  /** One file of a user message, or null when the session, message or index is missing. */
+  messageFile(
+    sid: string,
+    messageId: string,
+    index: number,
+  ): Promise<{ mime: string; bytes: Buffer } | null>;
   interrupt(sid: string): Promise<boolean>;
   /** Newest first. */
   messages(sid: string, limit: number): Promise<EngineMessage[]>;
@@ -144,13 +237,26 @@ export type PodApi = {
     method: string,
     path: string,
     body?: unknown,
+    opts?: { strip?: boolean },
   ): Promise<unknown>;
+  /** A POST whose 2xx body is not read; any non-2xx throws with the pod's code. */
+  send(
+    op: string,
+    ref: string,
+    path: string,
+    body: unknown,
+    opts?: { timeoutMs?: number },
+  ): Promise<number>;
   /** A GET whose body is read under `maxBytes`; any non-2xx throws. */
   bytes(
     op: string,
     ref: string,
     path: string,
-    opts: { headers?: Record<string, string>; maxBytes: number },
+    opts: {
+      headers?: Record<string, string>;
+      maxBytes: number;
+      timeoutMs?: number;
+    },
   ): Promise<{ status: number; headers: Headers; body: Uint8Array }>;
 };
 
@@ -227,6 +333,7 @@ export async function podApi(
     method: string,
     path: string,
     body?: unknown,
+    o: { strip?: boolean } = {},
   ): Promise<unknown> {
     try {
       const res = await fetchFn(`${origin}${path}`, {
@@ -240,7 +347,10 @@ export async function podApi(
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
-      const text = await cappedText(res);
+      const text =
+        o.strip && res.ok && res.body !== null
+          ? await stripInlineData(res.body, BODY_MAX)
+          : await cappedText(res);
       let parsed: unknown;
       try {
         parsed = text === "" ? undefined : JSON.parse(text);
@@ -264,17 +374,45 @@ export async function podApi(
     }
   }
 
+  async function send(
+    op: string,
+    ref: string,
+    path: string,
+    body: unknown,
+    o: { timeoutMs?: number } = {},
+  ): Promise<number> {
+    try {
+      const res = await fetchFn(`${origin}${path}`, {
+        method: "POST",
+        headers: { authorization: bearer, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(o.timeoutMs ?? timeoutMs),
+      });
+      if (!res.ok)
+        throw new EngineError(res.status, errorCode(await cappedText(res)));
+      await res.body?.cancel();
+      return res.status;
+    } catch (e) {
+      throw failed(op, ref, e);
+    }
+  }
+
   async function bytes(
     op: string,
     ref: string,
     path: string,
-    o: { headers?: Record<string, string>; maxBytes: number },
+    o: {
+      headers?: Record<string, string>;
+      maxBytes: number;
+      timeoutMs?: number;
+    },
   ): Promise<{ status: number; headers: Headers; body: Uint8Array }> {
     try {
       const res = await fetchFn(`${origin}${path}`, {
         headers: { ...o.headers, authorization: bearer },
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(o.timeoutMs ?? timeoutMs),
       });
       if (!res.ok)
         throw new EngineError(res.status, errorCode(await cappedText(res)));
@@ -298,7 +436,27 @@ export async function podApi(
   return {
     base: `/workspace/${encodeURIComponent(ws.data.activeId)}/opencode2/api`,
     call,
+    send,
     bytes,
+  };
+}
+
+const filePart = z.object({
+  name: z.string().optional(),
+  mime: z.string(),
+  data: z.string(),
+});
+
+/** The pod's user message lists `{data, mime, source, name?}` parts; a read keeps only name and mime. */
+function withFileNames(m: EngineMessage): EngineMessage {
+  const files = (m as { files?: unknown }).files;
+  if (m.type !== "user" || !Array.isArray(files)) return m;
+  return {
+    ...m,
+    files: files.map((f: { name?: unknown; mime?: unknown }, i) => ({
+      name: typeof f?.name === "string" ? f.name : `file-${i}`,
+      mime: typeof f?.mime === "string" ? f.mime : "application/octet-stream",
+    })),
   };
 }
 
@@ -309,7 +467,12 @@ export async function engineFor(
   slug: string,
   opts: { timeoutMs?: number } = {},
 ): Promise<Engine> {
-  const { call, base: api } = await podApi(deps, userId, slug, opts);
+  const {
+    call,
+    send,
+    bytes,
+    base: api,
+  } = await podApi(deps, userId, slug, opts);
   const base = `${api}/session`;
   const at = (sid: string, ...rest: string[]) =>
     [base, sid, ...rest]
@@ -355,11 +518,53 @@ export async function engineFor(
     async switchModel(sid, model) {
       await call("model", sid, "POST", at(sid, "model"), { model });
     },
-    async prompt(sid, text, messageId) {
-      await call("prompt", sid, "POST", at(sid, "prompt"), {
-        text,
-        id: messageId,
-      });
+    async prompt(sid, text, messageId, files = []) {
+      await send(
+        "prompt",
+        sid,
+        at(sid, "prompt"),
+        {
+          text,
+          id: messageId,
+          ...(files.length > 0 && {
+            files: files.map((f) => ({
+              uri: `data:${f.mime};base64,${f.data}`,
+              name: f.name,
+            })),
+          }),
+        },
+        files.length > 0 ? { timeoutMs: FILE_CALL_TIMEOUT_MS } : {},
+      );
+    },
+    async messageFile(sid, messageId, index) {
+      let body: Uint8Array;
+      try {
+        ({ body } = await bytes(
+          "message-file",
+          sid,
+          at(sid, "message", messageId),
+          {
+            maxBytes: FILE_READ_MAX,
+            timeoutMs: FILE_CALL_TIMEOUT_MS,
+          },
+        ));
+      } catch (e) {
+        // Research: a missing message and a gone session are both 404; neither ends the row from here.
+        if (e instanceof EngineError && e.status === 404) return null;
+        throw e;
+      }
+      const m = (
+        JSON.parse(Buffer.from(body).toString("utf8")) as {
+          data?: { files?: unknown };
+        }
+      ).data;
+      const files = Array.isArray(m?.files) ? m.files : [];
+      const part = filePart.safeParse(files[index]);
+      if (!part.success) return null;
+      return {
+        mime: part.data.mime,
+        bytes: Buffer.from(part.data.data, "base64"),
+      };
     },
     async interrupt(sid) {
       const b = (await call(
@@ -371,8 +576,18 @@ export async function engineFor(
       )) as { interrupted?: unknown } | undefined;
       return b?.interrupted === true;
     },
-    messages: (sid, limit) =>
-      data("messages", sid, `${at(sid, "message")}?limit=${limit}`),
+    async messages(sid, limit) {
+      const b = (await call(
+        "messages",
+        sid,
+        "GET",
+        `${at(sid, "message")}?limit=${limit}`,
+        undefined,
+        { strip: true },
+      )) as { data?: EngineMessage[] } | undefined;
+      if (b?.data === undefined) unparsed("messages", sid);
+      return b.data.map(withFileNames);
+    },
     async active() {
       return new Set(
         Object.keys(
