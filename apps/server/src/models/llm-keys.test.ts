@@ -14,6 +14,7 @@ import {
 import { forEachServerEngine } from "../testing/kit.js";
 import { fakeBilling, fakeCpa } from "../testing/models.js";
 import { UpstreamUnavailable } from "./errors.js";
+import type { KeyRow } from "./key-billing-client.js";
 import { callerScope } from "./key-material.js";
 import {
   keyLabel,
@@ -618,4 +619,124 @@ forEachPostgresPair("llm key lifecycle on PostgreSQL", ({ a, b }) => {
       .executeTakeFirstOrThrow();
     expect(live.pushed_at).not.toBeNull();
   }, 30_000);
+});
+
+function exhaustedRow(scope: string): KeyRow {
+  const dim = (limit: number, used: number) => ({
+    metric: "amount" as const,
+    limit,
+    used,
+    remaining: Math.max(0, limit - used),
+    used_percent: (used / limit) * 100,
+    blocked: used >= limit,
+  });
+  return {
+    scope,
+    in_config: true,
+    plan_id: "plan-1",
+    concurrency_limit: 3,
+    current_concurrency: 0,
+    blocked: true,
+    unlimited: false,
+    windows: [
+      {
+        id: "plan-1-d",
+        name: "daily",
+        period_seconds: 86400,
+        started: true,
+        blocked: true,
+        start_at: "2026-12-19T13:00:00Z",
+        end_at: "2026-12-20T13:00:00Z",
+        dimensions: [dim(30, 30)],
+      },
+      {
+        id: "plan-1-w",
+        name: "weekly",
+        period_seconds: 604800,
+        started: true,
+        blocked: false,
+        start_at: "2026-12-16T13:00:00Z",
+        end_at: "2026-12-23T13:00:00Z",
+        dimensions: [dim(75, 30)],
+      },
+    ],
+  };
+}
+
+test("fake resetKeys zeroes the named key only and keeps its window ends", async () => {
+  const billing = fakeBilling();
+  billing.keyRows = [exhaustedRow("s1"), exhaustedRow("s2")];
+  await billing.resetKeys(["s1"]);
+  expect(billing.resets).toEqual([["s1"]]);
+  const [s1, s2] = await billing.listKeys();
+  expect(s1?.blocked).toBe(false);
+  expect(
+    s1?.windows.map((w) => [w.blocked, w.started, w.start_at, w.end_at]),
+  ).toEqual([
+    [false, true, "2026-12-19T13:00:00Z", "2026-12-20T13:00:00Z"],
+    [false, true, "2026-12-16T13:00:00Z", "2026-12-23T13:00:00Z"],
+  ]);
+  expect(s1?.windows.flatMap((w) => w.dimensions)).toEqual([
+    {
+      metric: "amount",
+      limit: 30,
+      used: 0,
+      remaining: 30,
+      used_percent: 0,
+      blocked: false,
+    },
+    {
+      metric: "amount",
+      limit: 75,
+      used: 0,
+      remaining: 75,
+      used_percent: 0,
+      blocked: false,
+    },
+  ]);
+  expect(s2).toEqual(exhaustedRow("s2"));
+});
+
+test("fake resetKeys fails on fail, failReset or an unknown key without resetting", async () => {
+  const billing = fakeBilling();
+  billing.keyRows = [exhaustedRow("s1")];
+  billing.failReset = new UpstreamUnavailable();
+  await expect(billing.resetKeys(["s1"])).rejects.toBe(billing.failReset);
+  expect(await billing.listKeys()).toEqual([exhaustedRow("s1")]);
+  billing.failReset = undefined;
+  await expect(billing.resetKeys(["s1", "gone"])).rejects.toBeInstanceOf(
+    UpstreamUnavailable,
+  );
+  expect(await billing.listKeys()).toEqual([exhaustedRow("s1")]);
+  billing.fail = new UpstreamUnavailable();
+  await expect(billing.resetKeys(["s1"])).rejects.toBe(billing.fail);
+  expect(billing.resets).toEqual([]);
+});
+
+test("fake resetKeys refuses a deleted key and a key with no plan", async () => {
+  const billing = fakeBilling();
+  billing.keyRows = [
+    { ...exhaustedRow("s1"), deleted_at: "2026-12-19T00:00:00Z" },
+  ];
+  await expect(billing.resetKeys(["s1"])).rejects.toBeInstanceOf(
+    UpstreamUnavailable,
+  );
+  billing.keyRows = null;
+  await billing.bindRoute("svc", "r1");
+  await expect(billing.resetKeys(["svc"])).rejects.toBeInstanceOf(
+    UpstreamUnavailable,
+  );
+  expect(billing.resets).toEqual([]);
+});
+
+test("fake lateReset applies the reset then throws", async () => {
+  const billing = fakeBilling();
+  billing.keyRows = [exhaustedRow("s1")];
+  billing.lateReset = new UpstreamUnavailable();
+  await expect(billing.resetKeys(["s1"])).rejects.toBe(billing.lateReset);
+  expect(billing.resets).toEqual([["s1"]]);
+  const [s1] = await billing.listKeys();
+  expect(s1?.windows.flatMap((w) => w.dimensions.map((d) => d.used))).toEqual([
+    0, 0,
+  ]);
 });

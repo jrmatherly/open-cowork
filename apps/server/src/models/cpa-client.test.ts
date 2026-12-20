@@ -138,6 +138,32 @@ test("setLabel posts {scope, label} to /keys/label", async () => {
   });
 });
 
+test("resetKeys posts {mode, scopes} to /keys/reset", async () => {
+  const fake = fakeCpaHttp();
+  await new KeyBillingClient({ ...opts, fetch: fake.fetch }).resetKeys(["s1"]);
+  expect(fake.seen.at(-1)?.method).toBe("POST");
+  // The plugin decodes the body strictly (p: internal/plugin/admin.go:230-240 @ v1.5.6).
+  expect(fake.lastBody("/keys/reset")).toStrictEqual({
+    mode: "all",
+    scopes: ["s1"],
+  });
+});
+
+test("resetKeys refuses an empty list without a call", async () => {
+  const fake = fakeCpaHttp();
+  await expect(
+    new KeyBillingClient({ ...opts, fetch: fake.fetch }).resetKeys([]),
+  ).rejects.toThrow();
+  expect(fake.seen).toHaveLength(0);
+});
+
+test("resetKeys is UpstreamUnavailable on a 400", async () => {
+  const fake = fakeCpaHttp({ status: 400 });
+  await expect(
+    new KeyBillingClient({ ...opts, fetch: fake.fetch }).resetKeys(["s1"]),
+  ).rejects.toBeInstanceOf(UpstreamUnavailable);
+});
+
 test("listPrices asks for the named models in batches and reads a bare array", async () => {
   const fake = fakeCpaHttp();
   const ids = Array.from({ length: 120 }, (_, i) => `m${i}`);

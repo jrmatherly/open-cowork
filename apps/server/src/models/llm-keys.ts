@@ -62,6 +62,7 @@ export const keyLabel = (user: { id: string; email: string }): string => {
 /** The plugin client as the rest of the server uses it; `KeyBillingClient` is the real one, `fakeBilling` the test one. */
 export type BillingClient = KeyBillingPort & {
   listKeys(): Promise<KeyRow[]>;
+  resetKeys(scopes: string[]): Promise<void>;
   listPlans(): Promise<PlanRow[]>;
   createPlan(p: { name: string } & PlanAmounts): Promise<string>;
   updatePlan(id: string, p: PlanAmounts): Promise<void>;

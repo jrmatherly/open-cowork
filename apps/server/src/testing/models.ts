@@ -83,7 +83,13 @@ export function fakeBilling(): BillingClient & {
   prices: PriceRow[];
   /** Every plan create and update, in order. */
   planCalls: { op: "create" | "update"; id: string; weeklyReset: string }[];
+  /** Every reset that applied, in order. */
+  resets: string[][];
   fail: Error | undefined;
+  /** Thrown by `resetKeys` only, before it applies: the reset failed while `listKeys` still answers. */
+  failReset: Error | undefined;
+  /** Thrown by `resetKeys` after it applies: a reset that answered after the client's timeout. */
+  lateReset: Error | undefined;
   calls: number;
 } {
   let n = 0;
@@ -103,8 +109,34 @@ export function fakeBilling(): BillingClient & {
       id: string;
       weeklyReset: string;
     }[],
+    resets: [] as string[][],
     fail: undefined as Error | undefined,
+    failReset: undefined as Error | undefined,
+    lateReset: undefined as Error | undefined,
     calls: 0,
+  };
+  const rowsOf = (): KeyRow[] => {
+    if (state.keyRows !== null) return state.keyRows;
+    // A key with only a route (a service key) is listed too, with no plan.
+    const scopes = new Set([
+      ...Object.keys(state.bindings),
+      ...Object.keys(state.routes),
+    ]);
+    return [...scopes].map((scope) => ({
+      scope,
+      label: state.labels[scope],
+      in_config: true,
+      plan_id: state.bindings[scope]?.planId,
+      concurrency_limit: state.bindings[scope]?.concurrency ?? 0,
+      current_concurrency: 0,
+      blocked: false,
+      unlimited: false,
+      route_bindings: {
+        ...state.rules[scope],
+        route_ids: state.routes[scope] ?? null,
+      },
+      windows: [],
+    }));
   };
   const call = () => {
     state.calls += 1;
@@ -169,27 +201,42 @@ export function fakeBilling(): BillingClient & {
     },
     async listKeys(): Promise<KeyRow[]> {
       call();
-      if (state.keyRows !== null) return state.keyRows;
-      // A key with only a route (a service key) is listed too, with no plan.
-      const scopes = new Set([
-        ...Object.keys(state.bindings),
-        ...Object.keys(state.routes),
-      ]);
-      return [...scopes].map((scope) => ({
-        scope,
-        label: state.labels[scope],
-        in_config: true,
-        plan_id: state.bindings[scope]?.planId,
-        concurrency_limit: state.bindings[scope]?.concurrency ?? 0,
-        current_concurrency: 0,
-        blocked: false,
-        unlimited: false,
-        route_bindings: {
-          ...state.rules[scope],
-          route_ids: state.routes[scope] ?? null,
-        },
-        windows: [],
-      }));
+      return rowsOf();
+    },
+    /** As the plugin: every dimension of the named keys back to 0, each window's start and end kept. */
+    async resetKeys(scopes: string[]) {
+      call();
+      if (state.failReset !== undefined) throw state.failReset;
+      // The plugin refuses the whole call for an unknown, deleted or planless key (an HTTP 400).
+      const rows = rowsOf();
+      if (
+        scopes.some(
+          (s) => !rows.some((r) => r.scope === s && r.plan_id && !r.deleted_at),
+        )
+      )
+        throw new UpstreamUnavailable();
+      state.resets.push([...scopes]);
+      if (state.keyRows !== null)
+        state.keyRows = state.keyRows.map((r) =>
+          scopes.includes(r.scope)
+            ? {
+                ...r,
+                blocked: false,
+                windows: r.windows.map((w) => ({
+                  ...w,
+                  blocked: false,
+                  dimensions: w.dimensions.map((d) => ({
+                    ...d,
+                    used: 0,
+                    remaining: d.limit,
+                    used_percent: 0,
+                    blocked: false,
+                  })),
+                })),
+              }
+            : r,
+        );
+      if (state.lateReset !== undefined) throw state.lateReset;
     },
     async listPlans() {
       call();
