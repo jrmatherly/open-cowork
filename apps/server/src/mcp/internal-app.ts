@@ -69,7 +69,6 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
           c,
           await memberToolsRpc(deps, bearer, body, [
             ...MEMBER_TOOLS,
-            // new code: Wave 3 workspace tools.
             ...workspaceTools(deps),
           ]),
         );
