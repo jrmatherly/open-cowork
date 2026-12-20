@@ -43,6 +43,7 @@ import {
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import { runLogin } from "../../testing/mock-idp.js";
 import { seedProviders } from "../../upstream/providers.js";
+import { askInForce } from "../../workspace-tools/ask.js";
 import { TESTED_DESKTOP_VERSION } from "./app-version.js";
 import { GOOGLE_TOOLS_PROMPT } from "./me.js";
 
@@ -643,6 +644,46 @@ forEachServerEngine(
     };
     const sentLine = (sent: string, applied: string) =>
       `desktop-config: user ${U1} managed config sent ${sent} applied ${applied}`;
+
+    test("desktop_config_records_the_applied_hash_for_the_session", async () => {
+      const cfg = {
+        permission: { "tools_member-tools_workspace_shell": "ask" },
+      };
+      const hash =
+        desktopManagedConfig(cfg, await publishConfig(cfg))?.hash ?? "";
+      const sessionIds = async () =>
+        (
+          await db.kysely
+            .selectFrom("app.sessions_desktop")
+            .select("id")
+            .execute()
+        ).map((r) => r.id);
+      /** A new desktop session for U1 and its row id. */
+      const session = async () => {
+        const before = new Set(await sessionIds());
+        const token = await desktopToken();
+        const id = (await sessionIds()).find((x) => !before.has(x)) ?? "";
+        return { token, id };
+      };
+      const asCaller = async (subjectRef: string) =>
+        askInForce(
+          deps,
+          { userId: U1, kind: "desktop", subjectRef, isAdmin: false },
+          "workspace_shell",
+        );
+      const fresh = await session();
+      await desktopConfig(fresh.token, undefined, { ...CAP, [APPLIED]: hash });
+      expect(await asCaller(fresh.id)).toBe("ok");
+      const malformed = await session();
+      await desktopConfig(malformed.token, undefined, {
+        ...CAP,
+        [APPLIED]: "nothex",
+      });
+      expect(await asCaller(malformed.id)).toBe("not_applied");
+      const incapable = await session();
+      await desktopConfig(incapable.token, undefined, { [APPLIED]: hash });
+      expect(await asCaller(incapable.id)).toBe("not_applied");
+    });
 
     test("desktop_config_sends_managed_rules_to_a_capable_desktop", async () => {
       const cfg = { permission: { tools_github_create_issue: "ask" } };
