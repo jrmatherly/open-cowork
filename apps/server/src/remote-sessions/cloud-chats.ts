@@ -9,6 +9,7 @@ import { listOfferedModels } from "../models/offered.js";
 import { EngineError } from "./engine.js";
 import { MessageId, remoteSessionsOn, SessionId } from "./routes.js";
 import type { RemoteSessions } from "./service.js";
+import { validModelId } from "./view.js";
 
 const PAGE = 50;
 /** c: at most 20 files a turn, so the index has one or two digits and no leading zero. */
@@ -73,12 +74,32 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json(made);
   });
 
-  app.get("/v1/cloud/chats/composer", ...guard, async (c) =>
-    c.json({
-      modelId: await orgDefaultModel(deps, () => listOfferedModels(deps)),
+  app.get("/v1/cloud/chats/composer", ...guard, async (c) => {
+    // Asked only once a default is published, as before (a sweep without CPA stays a 409).
+    let offered: Promise<string[]> | undefined;
+    const list = () => (offered ??= listOfferedModels(deps));
+    const modelId = await orgDefaultModel(deps, list);
+    // F8: the client rejects duplicate ids, and needs the default in the list.
+    const ids = [...new Set(await list())].filter(validModelId);
+    return c.json({
+      modelId,
       agents: ["build", "plan"],
-    }),
-  );
+      ...(validModelId(modelId) && {
+        models: ids.map((id) => ({ id, name: id, protocol: "openai" })),
+      }),
+    });
+  });
+
+  // F7: answers from the database, so it works while the pod sleeps (S5).
+  app.get("/v1/cloud/chats/:sessionId/runs", ...guard, async (c) => {
+    const sessionId = c.req.param("sessionId");
+    if (!SessionId.safeParse(sessionId).success) throw NOT_FOUND();
+    const row = await svc().owned(caller(c), sessionId);
+    if (!row?.cloud_chat) throw NOT_FOUND();
+    return c.json(
+      await svc().runsOf(row, (c.var.principal as Principal).orgId),
+    );
+  });
 
   // F6: the bytes of one file the member attached; S5, a read never wakes the pod.
   app.get(

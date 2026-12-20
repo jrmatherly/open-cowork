@@ -36,6 +36,7 @@ import {
   pendingOf,
   type RemoteSessionRow,
   readResult,
+  runsView,
   summaryOf,
 } from "./view.js";
 
@@ -630,6 +631,26 @@ export class RemoteSessions {
     } finally {
       release();
     }
+  }
+
+  /** F7: the chat's run history from the database, newest first; never calls the pod. */
+  async runsOf(row: RemoteSessionRow, orgId: string) {
+    const runs = await this.deps.db.kysely
+      .selectFrom("app.cloud_chat_runs")
+      .select([
+        "id",
+        "message_id",
+        "user_id",
+        "model_id",
+        "status",
+        "created_at",
+      ])
+      .where("session_id", "=", row.id)
+      .orderBy("created_at", "desc")
+      .orderBy("id", "desc")
+      .limit(100)
+      .execute();
+    return runsView(row, orgId, runs);
   }
 
   /** S11: every open session ends `revoked`; no pod call (P7 removes the pod first). */
