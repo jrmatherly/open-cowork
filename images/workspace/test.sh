@@ -331,6 +331,19 @@ api "$v2/api/websearch/provider" | jq -e '[.data[].id] == ["cowork"]' || { api "
 api -H 'content-type: application/json' -d '{"query":"opencode release notes"}' "$v2/api/websearch" |
   jq -e '.data.providerID == "cowork" and .data.results[0].url == "https://opencode.ai/changelog"' ||
   { api -H 'content-type: application/json' -d '{"query":"x"}' "$v2/api/websearch" >&2; exit 1; }
+# Workspace tools (D82) drive these routes through the proxy with the workspace token; a bump that breaks one fails here.
+shell_run() { api -H 'content-type: application/json' -d "$(jq -n --arg c "$1" '{command:$c}')" "$v2/api/shell" | jq -er .data.id; }
+shell_exited() { api "$v2/api/shell/$1" | jq -e '.data.status == "exited" and .data.exit == 0' >/dev/null; }
+shell_id=$(shell_run 'echo ocw-shell; printf abcdef > ocw-read.txt')
+poll 20 shell_exited "$shell_id" || { api "$v2/api/shell/$shell_id" >&2; exit 1; }
+api "$v2/api/shell/$shell_id/output?cursor=0&limit=65536" | jq -e '.data.output | contains("ocw-shell")'
+api -X DELETE "$v2/api/shell/$shell_id"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer t' "$v2/api/shell/$shell_id")" = 404 ]
+api "$v2/api/fs/list" | jq -e '[.data[].path] | index("ocw-read.txt") != null'
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer t' -H 'Range: bytes=0-3' "$v2/api/fs/read/ocw-read.txt")" = 206 ]
+[ "$(api -H 'Range: bytes=0-3' "$v2/api/fs/read/ocw-read.txt")" = abcd ]
+# T9: the proxy takes only JSON bodies; if this starts passing, workspace_write_file can use the route.
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer t' -H 'content-type: application/octet-stream' --data-binary hello "$v2/api/experimental/fs/write?path=raw.txt")" = 400 ]
 # The org set loads, and its ws-skill wins over the member's: the org directory is the last `skills` entry.
 # Wait for both ids, then assert the winner once.
 both_skills() { api "$v2/api/skill" | jq -e '[.data[].id] | index("org-skill") != null and index("ws-skill") != null' >/dev/null; }
