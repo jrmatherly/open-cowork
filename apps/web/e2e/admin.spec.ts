@@ -17,6 +17,7 @@ const NAV = [
   "Users & Groups",
   "Model keys & Budgets",
   "Usage",
+  "Requests",
   "MCP Grants",
   "Upstream connections",
   "Workspaces",
@@ -32,7 +33,7 @@ async function open(page: Page, path: string, ready: string | RegExp) {
 }
 
 // The first test in this file, so the server has no default budget, grants or org config versions yet.
-test("admin signs in, sees nine nav items, every page passes axe", async ({
+test("admin signs in, sees ten nav items, every page passes axe", async ({
   page,
 }) => {
   await signIn(page, ADMIN_URL, E2E_ADMIN, "/admin/users");
@@ -75,6 +76,10 @@ test("admin signs in, sees nine nav items, every page passes axe", async ({
   await page.getByLabel("To (UTC)").fill("2020-01-07");
   await page.getByRole("button", { name: "Show" }).click();
   await expect(page.getByText("No usage in this range")).toBeVisible();
+  await expectAccessible(page);
+
+  // Requests: none waiting (the e2e fake plugin lists no exhausted key).
+  await open(page, "/admin/requests", "No requests are waiting.");
   await expectAccessible(page);
 
   // MCP Grants: none, then one on the fake cluster's backend.

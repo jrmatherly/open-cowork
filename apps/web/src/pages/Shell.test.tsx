@@ -56,7 +56,7 @@ it("Shell renders the nav and the NotFound page at /admin/nope", async () => {
   expect(container.querySelector("h1")?.textContent).toBe("Not found");
 });
 
-it("shows the nine admin pages in nav order", async () => {
+it("shows the ten admin pages in nav order", async () => {
   reply(200, ME);
   // A page still a stub, since this fetch answers ME to every path.
   const { container } = await at("/admin/audit");
@@ -65,6 +65,7 @@ it("shows the nine admin pages in nav order", async () => {
     "Users & Groups",
     "Model keys & Budgets",
     "Usage",
+    "Requests",
     "MCP Grants",
     "Upstream connections",
     "Workspaces",
@@ -123,7 +124,7 @@ it("a network failure on a later navigation keeps the page and nav", async () =>
   await act(async () => {
     await router.navigate("/admin/usage");
   });
-  expect(navLinks(container)).toHaveLength(9);
+  expect(navLinks(container)).toHaveLength(10);
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.querySelector("h1")?.textContent).toBe("Usage");
 });
@@ -282,7 +283,7 @@ it("a failed sign-out says so", async () => {
   const { container } = await at("/admin/nope");
   await act(async () => button(container, "Sign out").click());
   expect(alertText(container)).toEqual(["Could not sign out. Try again."]);
-  expect(navLinks(container)).toHaveLength(9);
+  expect(navLinks(container)).toHaveLength(10);
   expect(statusText(container)).not.toContain("Loading");
 });
 
