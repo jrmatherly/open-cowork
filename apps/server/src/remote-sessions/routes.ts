@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { cloudChatFilesSchema } from "@open-cowork/contract";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -18,7 +19,7 @@ export const remoteSessionsOn =
     await next();
   };
 
-// The client's shapes (automations.ts), parsed here: the contract package is a dev dependency.
+// The client's shapes (automations.ts), written by hand.
 const Status = z.object({
   threads: z
     .array(
@@ -43,55 +44,10 @@ export const MessageId = z
   .max(160)
   .regex(/^msg_[a-zA-Z0-9]+$/);
 
-// The client's file rules, written out by hand from our copy (packages/contract/src/openwork-client/cloud-chats.ts:21-56).
-const FILE_BYTES_MAX = 20 * 1024 * 1024;
-const base64Bytes = (data: string) =>
-  (data.length / 4) * 3 -
-  (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
-const FileData = z
-  .string()
-  .max(Math.ceil(FILE_BYTES_MAX / 3) * 4)
-  .refine((data) => {
-    if (data.length % 4 !== 0 || base64Bytes(data) > FILE_BYTES_MAX)
-      return false;
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return false;
-    if (data.endsWith("=="))
-      return "AQgw".includes(data.charAt(data.length - 3));
-    if (data.endsWith("="))
-      return "AEIMQUYcgkosw048".includes(data.charAt(data.length - 2));
-    return true;
-  });
-export const cloudChatFilesInput = z
-  .array(
-    z.strictObject({
-      name: z
-        .string()
-        .min(1)
-        .max(255)
-        .refine(
-          (name) =>
-            !["", ".", ".."].includes(name.trim()) &&
-            !/[/\\<>:"|?*\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name),
-        ),
-      mime: z
-        .string()
-        .max(255)
-        .regex(
-          /^[a-z0-9][a-z0-9!$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!$&^_.+-]{0,126}$/i,
-        )
-        .toLowerCase(),
-      data: FileData,
-    }),
-  )
-  .max(20)
-  .refine(
-    (files) =>
-      files.reduce((n, f) => n + base64Bytes(f.data), 0) <= FILE_BYTES_MAX,
-  );
 /** F1: 20 MiB of files as base64, plus the prompt and its context. */
 export const SEND_BODY_MAX = 29 * 1024 * 1024;
-/** The client's own limit on a file send (c: den.ts CLOUD_CHAT_FILE_TRANSFER_TIMEOUT_MS), so no member waits longer. */
-const SEND_READ_MS = 120_000;
+/** The client's own limit on a file send or download (c: den.ts CLOUD_CHAT_FILE_TRANSFER_TIMEOUT_MS), so no member waits longer. */
+export const FILE_TRANSFER_MS = 120_000;
 const RequestId = z.string().trim().min(1).max(240).refine(storable);
 const ACTIONS = {
   read: z.object({
@@ -118,7 +74,7 @@ const ACTIONS = {
       .optional(),
     // CC8: validated, never read; its text names tools the pod does not have.
     promptContext: z.string().min(1).max(100_000).optional(),
-    files: cloudChatFilesInput.optional(),
+    files: cloudChatFilesSchema.optional(),
   }),
   stop: z.object({
     sessionId: SessionId,
@@ -216,7 +172,7 @@ export function remoteSessionRoutes(
             deps.log("remote-sessions: send body deadline");
             incoming.destroy();
           }
-        }, opts.sendReadMs ?? SEND_READ_MS)
+        }, opts.sendReadMs ?? FILE_TRANSFER_MS)
       : undefined;
     try {
       await sendLimit(c, next);

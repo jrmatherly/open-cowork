@@ -2761,6 +2761,21 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await fileRows(r.id)).toEqual([]);
   });
 
+  test("a_message_sent_again_after_a_later_one_is_the_newest_run", async () => {
+    const r = await chatRow();
+    const [m1, m2] = [newMessageId(), newMessageId()];
+    await svc.send(r, "one", m1);
+    await svc.stop(await row(r.id), m1);
+    await svc.send(await row(r.id), "two", m2);
+    await svc.stop(await row(r.id), m2);
+    expect((await runOf(r.id, m1))?.status).toBe("cancelled");
+    await svc.send(await row(r.id), "one", m1, { model: "m2" });
+    expect(await runs(r.id)).toMatchObject([
+      { message_id: m2, status: "cancelled" },
+      { message_id: m1, status: null, model_id: "m2" },
+    ]);
+  });
+
   test("a_file_delivery_waits_for_the_gate", async () => {
     const r = await chatRow();
     await svc.send(r, "hi", newMessageId(), {
@@ -2776,7 +2791,12 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     });
     expect(await fileRows(r.id)).toHaveLength(1);
     release();
+    let held: boolean | undefined;
+    fake.pod(SLUG).inspect = () => {
+      held = svc.fileGate.tryTake() === null;
+    };
     await svc.pass();
+    expect(held).toBe(true);
     expect(prompts()).toHaveLength(1);
     expect(await fileRows(r.id)).toEqual([]);
     expect(svc.fileGate.tryTake()).not.toBeNull();

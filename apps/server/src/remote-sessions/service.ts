@@ -427,6 +427,12 @@ export class RemoteSessions {
             .where("status", "is", null)
             .where("message_id", "!=", messageId)
             .execute();
+          // A message sent again after a later one is the newest run again.
+          await trx
+            .deleteFrom("app.cloud_chat_runs")
+            .where("session_id", "=", cur.id)
+            .where("message_id", "=", messageId)
+            .execute();
           await trx
             .insertInto("app.cloud_chat_runs")
             .values({
@@ -436,9 +442,6 @@ export class RemoteSessions {
               user_id: cur.user_id,
               model_id: modelId,
             })
-            .onConflict((oc) =>
-              oc.columns(["session_id", "message_id"]).doNothing(),
-            )
             .execute();
           if (files.length === 0) return [q, null] as const;
           return [
@@ -615,23 +618,31 @@ export class RemoteSessions {
     return failed ?? (out as ReadResult);
   }
 
-  /** F6: one attached file of a cloud chat's user message; never wakes the pod, and a pod 404 ends nothing. */
+  /** F6: one attached file of a cloud chat's user message; never wakes the pod, and a pod 404 ends nothing. A large one holds the gate until `sent`. */
   async fileOf(
     row: RemoteSessionRow,
     messageId: string,
     index: number,
-  ): Promise<{ mime: string; bytes: Buffer } | "asleep" | "busy" | null> {
+    sent: Promise<unknown>,
+  ): Promise<Buffer | "asleep" | "busy" | null> {
     if (!row.cloud_chat || !row.engine_created) return null;
     if ((await this.deps.workspaces.status(row.user_id)) !== "ready")
       return "asleep";
     // F3: the pod's single-message read carries every file of the message, so every download takes the gate.
     const release = this.fileGate.tryTake();
     if (release === null) return "busy";
+    let sending = false;
     try {
       const e = await this.#engine(row.user_id);
-      return await e.messageFile(row.id, messageId, index);
+      const file = await e.messageFile(row.id, messageId, index);
+      // A large file stays in memory until the member has read it.
+      if (file !== null && file.length > GATE_MIN) {
+        sending = true;
+        void sent.then(release);
+      }
+      return file;
     } finally {
-      release();
+      if (!sending) release();
     }
   }
 

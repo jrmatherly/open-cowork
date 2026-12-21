@@ -201,7 +201,7 @@ export interface Engine {
     sid: string,
     messageId: string,
     index: number,
-  ): Promise<{ mime: string; bytes: Buffer } | null>;
+  ): Promise<Buffer | null>;
   interrupt(sid: string): Promise<boolean>;
   /** Newest first; `type` keeps one message type (the pod filters on one only). */
   messages(
@@ -257,7 +257,7 @@ export type PodApi = {
     path: string,
     body: unknown,
     opts?: { timeoutMs?: number },
-  ): Promise<number>;
+  ): Promise<void>;
   /** A GET whose body is read under `maxBytes`; any non-2xx throws. */
   bytes(
     op: string,
@@ -391,7 +391,7 @@ export async function podApi(
     path: string,
     body: unknown,
     o: { timeoutMs?: number } = {},
-  ): Promise<number> {
+  ): Promise<void> {
     try {
       const res = await fetchFn(`${origin}${path}`, {
         method: "POST",
@@ -403,7 +403,6 @@ export async function podApi(
       if (!res.ok)
         throw new EngineError(res.status, errorCode(await cappedText(res)));
       await res.body?.cancel();
-      return res.status;
     } catch (e) {
       throw failed(op, ref, e);
     }
@@ -454,15 +453,12 @@ export async function podApi(
 
 const OCTET = "application/octet-stream";
 
-const filePart = z.object({
-  mime: z.string().catch(OCTET),
-  data: z.string(),
-});
+const filePart = z.object({ data: z.string() });
 
 /** The pod's user message lists `{data, mime, source, name?}` parts; a read keeps only name and mime. */
 function withFileNames(m: EngineMessage): EngineMessage {
-  const files = (m as { files?: unknown }).files;
-  if (m.type !== "user" || !Array.isArray(files)) return m;
+  const files = (m as { files?: unknown } | null)?.files;
+  if (m?.type !== "user" || !Array.isArray(files)) return m;
   return {
     ...m,
     files: files.map((f: { name?: unknown; mime?: unknown }, i) => ({
@@ -575,10 +571,7 @@ export async function engineFor(
       const files = Array.isArray(m?.files) ? m.files : [];
       const part = filePart.safeParse(files[index]);
       if (!part.success) return null;
-      return {
-        mime: part.data.mime,
-        bytes: Buffer.from(part.data.data, "base64"),
-      };
+      return Buffer.from(part.data.data, "base64");
     },
     async interrupt(sid) {
       const b = (await call(
