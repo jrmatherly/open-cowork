@@ -48,6 +48,7 @@ jobs:
           cache: pnpm # zizmor: ignore[cache-poisoning]
       # new code: the agent guard's self-test, the same command lefthook runs; it needs no install.
       - run: .claude/hooks/guard.test.sh
+      - run: node --test scripts/cpa/pod.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck

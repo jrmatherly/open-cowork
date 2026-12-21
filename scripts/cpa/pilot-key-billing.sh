@@ -16,16 +16,16 @@
 # PILOT_STATE (default ~/.cache/ocw-pilot) keeps the throwaway pilot key and
 # plan id, mode 600. PILOT_CAP_USD (default 0.004) is the plan's daily cap;
 # a re-run needs plan "pilot" deleted in the plugin's page and PILOT_STATE
-# removed. Service keys are read inside the manager pod and never printed;
+# removed. Service keys are read inside the server pod and never printed;
 # only the pilot key (capped at PILOT_CAP_USD a day) and the route check's
 # throwaway carrier key (removed when the check ends) leave it.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 MGMT="$HERE/mgmt.sh"
-NS=${CPA_NAMESPACE:-llms}
-POD=${CPA_MANAGER:-deploy/cpa-manager}
-PROXY=${CPA_PROXY_URL:-http://cliproxyapi:8317}
+NS=${CPA_NAMESPACE:-open-cowork}
+POD=${CPA_POD:-deploy/open-cowork}
+PROXY=${CPA_PROXY_URL:-http://cliproxyapi.llms.svc.cluster.local:8317}
 STATE=${PILOT_STATE:-$HOME/.cache/ocw-pilot}
 KB=/v0/management/plugins/cpa-key-billing
 MODEL=claude-haiku-5-5
@@ -33,9 +33,8 @@ MODEL=claude-haiku-5-5
 CAP=${PILOT_CAP_USD:-0.004}
 
 in_pod() {
-  script=$1
-  shift
-  kubectl exec -n "$NS" "$POD" -- env PROXY="$PROXY" sh -c "$script" sh "$@"
+  kubectl exec -i -n "$NS" "$POD" -c app -- env PROXY="$PROXY" \
+    node --max-old-space-size=64 --input-type=module - "$@" <"$HERE/pod.mjs"
 }
 
 need_host() {
@@ -75,34 +74,7 @@ chat() {
 }
 
 # Add or remove one client key in CPA's list, read-modify-write under If-Match.
-edit_cpa_key() {
-  # shellcheck disable=SC2016 # expanded inside the pod
-  in_pod '
-    set -eu
-    op=$1 k=$2
-    url="$PROXY/v8/management/config/access/api-keys"
-    for attempt in 1 2 3; do
-      hdrs=$(wget -q -S -O /dev/null --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$url" 2>&1)
-      etag=$(printf "%s\n" "$hdrs" | sed -n "s/^ *[Ee][Tt][Aa][Gg]: *//p" | tr -d "\r" | tail -n 1)
-      list=$(wget -q -O- --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$url")
-      inner=$(printf "%s" "$list" | sed "s/^\[//; s/\]\$//")
-      quoted="\"$k\""
-      kept=$(printf "%s" "$inner" | tr "," "\n" | grep -vxF "$quoted" | tr "\n" "," | sed "s/,\$//" || true)
-      if [ "$op" = add ]; then
-        case ",$inner," in *",$quoted,"*) echo "already present"; exit 0 ;; esac
-        next="[${kept:+$kept,}$quoted]"
-      else
-        next="[$kept]"
-      fi
-      if wget -q -O /dev/null --method=PUT --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" \
-        --header "Content-Type: application/json" --header "If-Match: $etag" --body-data="$next" "$url"; then
-        echo "$op: ok"
-        exit 0
-      fi
-      echo "attempt $attempt: changed underneath, retrying" >&2
-    done
-    exit 1' "$1" "$2"
-}
+edit_cpa_key() { in_pod edit-key "$1" "$2"; }
 
 # A refusal's error code, so a concurrency 429 and a cap 429 can be told apart.
 refusal() {
@@ -230,24 +202,7 @@ case ${1:-} in
     "$MGMT" GET "$KB/routes" 2>/dev/null
     echo
     ;;
-  service-keys)
-    # shellcheck disable=SC2016 # expanded inside the pod
-    in_pod '
-      set -eu
-      model=$1
-      keys=$(wget -q -O- --header "Authorization: Bearer $CPA_MANAGEMENT_KEY" "$PROXY/v0/management/api-keys" |
-        sed -n "s/.*\"api-keys\":\\[\\([^]]*\\)\\].*/\\1/p" | tr "," "\n" | sed "s/^\"//; s/\"\$//")
-      i=0
-      printf "%s\n" "$keys" | while IFS= read -r k; do
-        case $k in "" | ocw_k_*) continue ;; esac
-        i=$((i + 1))
-        hdrs=$(wget -q -S -O /dev/null --method=POST --header "Authorization: Bearer $k" \
-          --header "Content-Type: application/json" \
-          --body-data="{\"model\":\"$model\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":\"say ok\"}]}" \
-          "$PROXY/v1/chat/completions" 2>&1 || true)
-        echo "service key $i: $(printf "%s\n" "$hdrs" | sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" | tail -n 1) (expect 200)"
-      done' "${2:-$MODEL}"
-    ;;
+  service-keys) in_pod service-keys "${2:-$MODEL}" ;;
   route)
     need_host
     key=$(pilot_key)
