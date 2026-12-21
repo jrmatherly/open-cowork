@@ -246,6 +246,25 @@ async function revoke(provider, tokens) {
   return status;
 }
 
+/** What a member's refresh meets once the vendor ended the grant: only a `dead` code asks them to reconnect. */
+async function replayAfterRevoke(provider, refreshToken) {
+  const replay = await refresh(provider, refreshToken);
+  if (!replay.ok) {
+    // Not a clear refusal, so the vendor may have issued new tokens.
+    if (!replay.dead) grantMayRemain = true;
+    // Wider than vendorFailure: an odd code is what this looks for, and every secret is known to `redact` by now.
+    const error = /^[\w.-]{1,64}$/.test(replay.error)
+      ? replay.error
+      : "vendor_error";
+    return { error, dead: replay.dead };
+  }
+  // The revoke left the grant alive, and this just used it.
+  secrets.push(replay.tokens.accessToken, replay.tokens.refreshToken);
+  grantMayRemain = true;
+  revokeError = "still_live";
+  return "still_live";
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -368,6 +387,11 @@ async function main() {
     // Also after a failure, so a failed check leaves no live grant.
     revokeStatus = await revoke(provider, current);
   }
+  const revoked = provider.revokeUrl !== null && revokeError === null;
+  const refreshAfterRevoke =
+    revoked && current.refreshToken !== null
+      ? await replayAfterRevoke(provider, current.refreshToken)
+      : null;
   console.log(
     redact(
       JSON.stringify({
@@ -383,6 +407,7 @@ async function main() {
         tool_names: names,
         after_refresh_tools: afterRefresh,
         revoke_status: revokeStatus,
+        refresh_after_revoke: refreshAfterRevoke,
       }),
     ),
   );
