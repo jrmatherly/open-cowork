@@ -453,6 +453,9 @@ export async function podApi(
 
 const OCTET = "application/octet-stream";
 
+const fileMessage = z.object({
+  data: z.object({ files: z.array(z.unknown()).nullish() }),
+});
 const filePart = z.object({ data: z.string() });
 
 /** The pod's user message lists `{data, mime, source, name?}` parts; a read keeps only name and mime. */
@@ -561,17 +564,17 @@ export async function engineFor(
         if (e instanceof EngineError && e.status === 404) return null;
         throw e;
       }
-      let parsed: unknown;
+      let json: unknown;
       try {
-        parsed = JSON.parse(new TextDecoder().decode(body));
+        json = JSON.parse(new TextDecoder().decode(body));
       } catch {
         unparsed("message-file", sid);
       }
-      const m = (parsed as { data?: { files?: unknown } } | null)?.data;
-      const files = Array.isArray(m?.files) ? m.files : [];
-      const part = filePart.safeParse(files[index]);
-      if (!part.success) return null;
-      return Buffer.from(part.data.data, "base64");
+      const { files } = parsed("message-file", sid, fileMessage, json).data;
+      const part = files?.[index];
+      if (part === undefined) return null;
+      const { data } = parsed("message-file", sid, filePart, part);
+      return Buffer.from(data, "base64");
     },
     async interrupt(sid) {
       const b = (await call(

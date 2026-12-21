@@ -22,6 +22,8 @@ import {
   runStatusOf,
 } from "./view.js";
 
+// PGlite took 9 s to store a 9 MiB file on a CI runner.
+const SLOW_STORE_MS = 30_000;
 const SLUG = "0123456789";
 const LIMIT =
   "You already have 5 cloud tasks running. Stop one or wait for one to finish.";
@@ -1017,6 +1019,8 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
   const EXPIRED =
     "No one answered within 30 minutes, so the request was declined.";
   const TIMEOUT = "Your cloud computer didn't start in time. Try again.";
+  const UNDELIVERED =
+    "Your message couldn't be delivered to your cloud computer. Send it again, with fewer or smaller files if it had any.";
 
   test("the_pass_delivers_the_queue_when_the_pod_is_ready", async () => {
     const r = (await svc.create(U1, { prompt: "p" })) as RemoteSessionRow;
@@ -1996,7 +2000,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toMatchObject({
       state: "error",
       error_code: "workspace_timeout",
-      error_message: TIMEOUT,
+      error_message: UNDELIVERED,
       queued_text: null,
       queued_message_id: null,
       queued_at: null,
@@ -2776,43 +2780,93 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     ]);
   });
 
-  test("a_file_delivery_waits_for_the_gate", async () => {
+  test(
+    "a_file_delivery_waits_for_the_gate",
+    async () => {
+      const r = await chatRow();
+      await svc.send(r, "hi", newMessageId(), {
+        files: [file("big.bin", 9 * MIB)],
+      });
+      const release = svc.fileGate.tryTake() as () => void;
+      ws.set(U1, "ready");
+      await svc.pass();
+      expect(prompts()).toEqual([]);
+      expect(await row(r.id)).toMatchObject({
+        state: "starting",
+        error_code: null,
+      });
+      expect(await fileRows(r.id)).toHaveLength(1);
+      release();
+      let held: boolean | undefined;
+      fake.pod(SLUG).inspect = () => {
+        held = svc.fileGate.tryTake() === null;
+      };
+      await svc.pass();
+      expect(held).toBe(true);
+      expect(prompts()).toHaveLength(1);
+      expect(await fileRows(r.id)).toEqual([]);
+      expect(svc.fileGate.tryTake()).not.toBeNull();
+    },
+    SLOW_STORE_MS,
+  );
+
+  test(
+    "a_file_message_that_never_gets_the_gate_ends_undelivered",
+    async () => {
+      const r = await chatRow();
+      await svc.send(r, "hi", newMessageId(), {
+        files: [file("big.bin", 9 * MIB)],
+      });
+      svc.fileGate.tryTake();
+      ws.set(U1, "ready");
+      clock.advance(5 * MIN);
+      await svc.pass();
+      expect(await row(r.id)).toMatchObject({
+        state: "error",
+        error_code: "workspace_timeout",
+        error_message: UNDELIVERED,
+      });
+      expect(logs).toContain(`remote-sessions: queue deadline ${r.id} ready`);
+    },
+    SLOW_STORE_MS,
+  );
+
+  test("a_stopped_messages_files_do_not_ride_on_the_next", async () => {
     const r = await chatRow();
-    await svc.send(r, "hi", newMessageId(), {
-      files: [file("big.bin", 9 * MIB)],
+    const m = newMessageId();
+    await svc.send(r, "one", m, { files: [file("old.txt", 3)] });
+    await svc.stop(await row(r.id), m);
+    await svc.send(await row(r.id), "two", newMessageId(), {
+      files: [file("new.txt", 3)],
     });
-    const release = svc.fileGate.tryTake() as () => void;
     ws.set(U1, "ready");
     await svc.pass();
-    expect(prompts()).toEqual([]);
-    expect(await row(r.id)).toMatchObject({
-      state: "starting",
-      error_code: null,
-    });
-    expect(await fileRows(r.id)).toHaveLength(1);
-    release();
-    let held: boolean | undefined;
-    fake.pod(SLUG).inspect = () => {
-      held = svc.fileGate.tryTake() === null;
-    };
-    await svc.pass();
-    expect(held).toBe(true);
-    expect(prompts()).toHaveLength(1);
-    expect(await fileRows(r.id)).toEqual([]);
-    expect(svc.fileGate.tryTake()).not.toBeNull();
+    expect(promptFiles()[0]?.map((f) => f.name)).toEqual(["new.txt"]);
   });
 
-  test("a_small_file_delivery_skips_the_gate", async () => {
-    const r = await chatRow();
-    await svc.send(r, "hi", newMessageId(), {
-      files: [file("small.bin", 100 * 1024)],
-    });
-    expect(svc.fileGate.tryTake()).not.toBeNull();
-    ws.set(U1, "ready");
-    await svc.pass();
-    expect(prompts()).toHaveLength(1);
-    expect((await row(r.id)).state).toBe("running");
+  test("a_send_stamps_only_its_own_chats_run", async () => {
+    const [a, b] = [await chatRow(), await chatRow()];
+    const m = newMessageId();
+    await svc.send(a, "one", m);
+    await svc.send(b, "two", newMessageId());
+    expect((await runOf(a.id, m))?.status).toBeNull();
   });
+
+  test(
+    "a_small_file_delivery_skips_the_gate",
+    async () => {
+      const r = await chatRow();
+      await svc.send(r, "hi", newMessageId(), {
+        files: [file("small.bin", 8 * MIB)],
+      });
+      expect(svc.fileGate.tryTake()).not.toBeNull();
+      ws.set(U1, "ready");
+      await svc.pass();
+      expect(prompts()).toHaveLength(1);
+      expect((await row(r.id)).state).toBe("running");
+    },
+    SLOW_STORE_MS,
+  );
 
   test("a_send_to_a_ready_pod_does_not_read_its_files_back", async () => {
     ws.set(U1, "ready");
@@ -2889,21 +2943,25 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect((await row(r.id)).state).toBe("running");
   });
 
-  test("a_ready_pod_send_waits_for_a_busy_gate", async () => {
-    const r = await chatRow();
-    ws.set(U1, "ready");
-    const release = svc.fileGate.tryTake() as () => void;
-    const m = newMessageId();
-    expect(
-      await svc.send(r, "hi", m, { files: [file("big.bin", 9 * MIB)] }),
-    ).toEqual({ messageId: m, alreadyPresent: false });
-    expect(prompts()).toEqual([]);
-    expect(await fileRows(r.id)).toHaveLength(1);
-    release();
-    await svc.pass();
-    expect(prompts()).toHaveLength(1);
-    expect(await fileRows(r.id)).toEqual([]);
-  });
+  test(
+    "a_ready_pod_send_waits_for_a_busy_gate",
+    async () => {
+      const r = await chatRow();
+      ws.set(U1, "ready");
+      const release = svc.fileGate.tryTake() as () => void;
+      const m = newMessageId();
+      expect(
+        await svc.send(r, "hi", m, { files: [file("big.bin", 9 * MIB)] }),
+      ).toEqual({ messageId: m, alreadyPresent: false });
+      expect(prompts()).toEqual([]);
+      expect(await fileRows(r.id)).toHaveLength(1);
+      release();
+      await svc.pass();
+      expect(prompts()).toHaveLength(1);
+      expect(await fileRows(r.id)).toEqual([]);
+    },
+    SLOW_STORE_MS,
+  );
 
   test("a_send_to_a_row_that_is_not_a_cloud_chat_keeps_refusing_files", async () => {
     ws.set(U1, "ready");
