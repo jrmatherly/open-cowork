@@ -23,8 +23,12 @@ import {
 
 const TIMEOUT_MS = 10_000;
 const MAX_PAGES = 50;
+const HINT =
+  "The vendor may still hold a live grant: remove the app's access in the vendor's account settings.";
 
 let step = "config";
+let revokeError = null;
+let grantMayRemain = false;
 const secrets = [];
 /** Scopes, tool names and error codes come from the vendor, which could echo a secret in them. */
 const redact = (text) =>
@@ -208,9 +212,14 @@ function mcpClient(url) {
   };
 }
 
-/** The vendor's HTTP status for the revoke, or null when none was sent or it failed. */
+/** Answers the revoke's HTTP status, or null when none came back, and records a revoke the vendor did not confirm. */
 async function revoke(provider, tokens) {
+  if (provider.revokeUrl === null) {
+    grantMayRemain = true;
+    return null;
+  }
   let status = null;
+  let confirmed = false;
   await revokeAtProvider(
     provider,
     {
@@ -218,12 +227,25 @@ async function revoke(provider, tokens) {
       refresh: tokens.refreshToken,
       accessExpiresAt: tokens.accessExpiresAt,
     },
-    async (...args) => {
-      const res = await fetch(...args);
+    async (url, init) => {
+      const res = await fetch(url, init);
+      // revokeAtProvider may refresh first.
+      if (String(url) === provider.tokenUrl) return res;
       status = res.status;
+      // Slack answers a refused revoke with HTTP 200 and ok:false.
+      confirmed =
+        res.ok &&
+        (provider.id !== "slack" || (await res.clone().json())?.ok === true);
       return res;
     },
   );
+  if (!confirmed) {
+    grantMayRemain = true;
+    revokeError =
+      status === null || (status >= 200 && status < 300)
+        ? "not_confirmed"
+        : `http_${status}`;
+  }
   return status;
 }
 
@@ -296,6 +318,10 @@ async function main() {
     { now },
   ).catch((e) => {
     const [, code] = /^token exchange failed: (.*)$/s.exec(e.message) ?? [];
+    // Without an OAuth error from the vendor, it may have issued tokens we never read.
+    grantMayRemain =
+      code === undefined ||
+      /^(?:server_error|invalid_response|http_\d{3}|id_token_\w+)$/.test(code);
     throw code === undefined ? e : vendorFailure(code);
   });
   secrets.push(first.accessToken, first.refreshToken);
@@ -313,7 +339,10 @@ async function main() {
     if (first.refreshToken !== null) {
       step = "refresh";
       const refreshed = await refresh(provider, first.refreshToken);
-      if (!refreshed.ok) throw vendorFailure(refreshed.error);
+      if (!refreshed.ok) {
+        grantMayRemain = true;
+        throw vendorFailure(refreshed.error);
+      }
       current = refreshed.tokens;
       secrets.push(current.accessToken, current.refreshToken);
       step = "tools/list after refresh";
@@ -349,3 +378,8 @@ try {
   console.error(redact(`${step}: ${codeOf(e)}`));
   process.exitCode = 1;
 }
+if (revokeError !== null) {
+  console.error(`revoke: ${revokeError}`);
+  process.exitCode = 1;
+}
+if (grantMayRemain) console.error(HINT);
