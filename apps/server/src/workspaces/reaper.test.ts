@@ -1116,11 +1116,11 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(on.startRemoteSessions).toBeDefined();
     // After P7's own handler, which removes the pod first (S11).
     expect(on.accessRevoked.map((f) => f.name)).toEqual([
-      "revokeUpstreamOnAccessEnd",
       "endArtifactsOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
       "revokeWorkspaceOnAccessEnd",
       "endRemoteSessionsOnAccessEnd",
+      "revokeUpstreamOnAccessEnd",
     ]);
 
     const offLog: string[] = [];

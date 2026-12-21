@@ -153,10 +153,6 @@ export function buildDeps(
   };
   // new code: Phase B's skill catalog canary, off without MCP or the policy cluster.
   deps.skillCanary = skillCanary(deps);
-  // new code: P4's upstream connections go with the user's access.
-  if (config.mcp !== undefined) {
-    deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
-  }
   // new code: Wave 2 saved artifacts.
   deps.accessRevoked.push(function endArtifactsOnAccessEnd(userId) {
     return retireMemberArtifacts(deps, userId);
@@ -263,6 +259,10 @@ export function buildDeps(
       // After suspendOnAccessEnd; the model key and tokens are revoked before either runs.
       deps.accessRevoked.push(stopTurnsOnAccessEnd(db, turns, log));
     }
+  }
+  // new code: P4's upstream connections go with the user's access. Last, because it waits on the vendors.
+  if (config.mcp !== undefined) {
+    deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
   }
   return deps;
 }

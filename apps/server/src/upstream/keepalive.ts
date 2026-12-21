@@ -216,7 +216,7 @@ export function revokeUpstreamOnAccessEnd(
       .select(["user_id", "provider"])
       .where("user_id", "=", userId)
       .execute();
-    // At once: a hung vendor holds its row for up to 20 s, and the other access-end handlers wait.
+    // At once: a hung vendor takes up to 20 s, and endAccess waits for them all.
     await Promise.all(rows.map((row) => purge(store, row)));
   };
 }
