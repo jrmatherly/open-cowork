@@ -370,6 +370,10 @@ async function main() {
       }),
     ),
   );
+  if (names.length === 0 || afterRefresh === 0) {
+    step = names.length === 0 ? "tools/list" : "tools/list after refresh";
+    throw failure("no_tools");
+  }
 }
 
 try {

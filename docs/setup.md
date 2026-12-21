@@ -109,7 +109,7 @@ Users connect their own accounts, and vMCP uses those connections through the to
 
 Atlassian, Notion and Linear need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
-To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. It works for providers with an MCP server of their own and a client you configure here, so not for Microsoft or the ones that register dynamically. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, refreshes the token once, lists the tools again, and revokes the access it was given. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` uses the `${PUBLIC_URL}` redirect above, and you paste the address the browser ends on into the script. The vendor's app must list the redirect you use. `--dry-run` prints the link and stops. The link carries the client id. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code. If it cannot confirm that the access was revoked, it says so, and you remove the app in the vendor's account settings.
+To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. It works for providers with an MCP server of their own and a client you configure here, so not for Microsoft or the ones that register dynamically. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, refreshes the token once, lists the tools again, and revokes the access it was given. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` reads `PUBLIC_URL` from the environment and uses the redirect above, and you paste the address the browser ends on into the script. The vendor's app must list the redirect you use. The link carries the client id. `--dry-run` prints the link with a placeholder client id and stops, so it needs no client variables. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code. The check also fails when the vendor lists no tools. If it cannot confirm that the access was revoked, it says so, and you remove the app in the vendor's account settings.
 
 #### File transfers
 
@@ -143,7 +143,7 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 | `UPSTREAM_GOOGLE_CLIENT_ID`, `UPSTREAM_GOOGLE_CLIENT_SECRET` | Google OAuth client. |
 | `UPSTREAM_MICROSOFT_TENANT_ID`, `UPSTREAM_MICROSOFT_CLIENT_ID`, `UPSTREAM_MICROSOFT_CLIENT_SECRET` | Microsoft Entra app. The tenant id is a UUID, and all three are needed. |
 | `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
-| `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app, with MCP turned on in the Canva Developer Portal. |
+| `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app, with MCP turned on and the scopes the connector requests enabled in the Canva Developer Portal. |
 
 ### Models (CLIProxyAPI)
 
