@@ -109,6 +109,8 @@ Users connect their own accounts, and vMCP uses those connections through the to
 
 Atlassian, Notion and Linear need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
+To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. It works for providers with an MCP server of their own and a client you configure here, so not for Microsoft or the ones that register dynamically. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, refreshes the token once, lists the tools again, and revokes the access it was given. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` uses the `${PUBLIC_URL}` redirect above, and you paste the address the browser ends on into the script. The vendor's app must list the redirect you use. `--dry-run` prints the link and stops. The link carries the client id. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code.
+
 #### File transfers
 
 The desktop has built-in tools that move whole files. The server serves them for Google: pulling a Drive file into the workspace, pushing or uploading a local file to Drive, and creating a Gmail draft with attachments. Microsoft 365 and Slack transfers are still refused, with a message that points the agent to the organization's own tools.
