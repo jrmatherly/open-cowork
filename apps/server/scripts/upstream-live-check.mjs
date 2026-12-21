@@ -71,8 +71,8 @@ async function registerThrowaway(provider) {
   return registeredFields(registration);
 }
 
-/** Prints the authorize URL once the listener is up, then answers the one callback's query. */
-async function loopbackCallback(port, redirectUri, authorizeUrl) {
+/** Answers the one callback's query. `signInLink` may register a client, so it runs only once the port is ours. */
+async function loopbackCallback(port, redirectUri, signInLink) {
   const path = new URL(redirectUri).pathname;
   const { promise, resolve } = Promise.withResolvers();
   const server = createServer((req, res) => {
@@ -91,8 +91,8 @@ async function loopbackCallback(port, redirectUri, authorizeUrl) {
   });
   server.listen(port, "127.0.0.1");
   await once(server, "listening");
-  console.log(authorizeUrl);
   try {
+    console.log(await signInLink());
     return await promise;
   } finally {
     server.close();
@@ -291,9 +291,7 @@ async function main() {
     ),
     client: null,
   };
-  if (values.register)
-    provider = { ...provider, ...(await registerThrowaway(provider)) };
-  else
+  if (!values.register)
     provider.client = values["dry-run"]
       ? { id: "dry-run", secret: "dry-run" }
       : { id: env(`${key}_ID`), secret: env(`${key}_SECRET`) };
@@ -302,22 +300,29 @@ async function main() {
   const codeVerifier = provider.pkce
     ? oauth.generateRandomCodeVerifier()
     : null;
-  secrets.push(provider.client.id, provider.client.secret, state, codeVerifier);
-  const authorizeUrl = buildAuthorizeUrl(provider, {
-    state,
-    codeChallenge:
-      codeVerifier && (await oauth.calculatePKCECodeChallenge(codeVerifier)),
-    redirectUri,
-  }).href;
+  const signInLink = async () => {
+    if (values.register)
+      provider = { ...provider, ...(await registerThrowaway(provider)) };
+    const { client } = provider;
+    secrets.push(client.id, client.secret, state, codeVerifier);
+    const { href } = buildAuthorizeUrl(provider, {
+      state,
+      codeChallenge:
+        codeVerifier && (await oauth.calculatePKCECodeChallenge(codeVerifier)),
+      redirectUri,
+    });
+    step = "callback";
+    return href;
+  };
   if (values["dry-run"]) {
-    console.log(authorizeUrl);
+    console.log(await signInLink());
     return;
   }
 
   step = "callback";
   const params = values.paste
-    ? await pastedCallback(authorizeUrl)
-    : await loopbackCallback(port, redirectUri, authorizeUrl);
+    ? await pastedCallback(await signInLink())
+    : await loopbackCallback(port, redirectUri, signInLink);
   secrets.push(params.get("code"));
   const checked = validateCallback(provider, params, state);
   if (!checked.ok) throw vendorFailure(checked.error);
