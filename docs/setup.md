@@ -100,12 +100,12 @@ With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `worksp
 
 ### Upstream connections
 
-Turning on a GitHub, Google, Microsoft or Slack provider takes two steps.
+Turning on a GitHub, Google, Microsoft, Slack or Canva provider takes two steps.
 
 1. Set its client id and secret, listed below. The provider is then available, but still off.
 2. An admin enables it in the admin portal.
 
-Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft` or `slack`.
+Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack` or `canva`.
 
 Atlassian, Notion and Linear need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
@@ -143,6 +143,7 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 | `UPSTREAM_GOOGLE_CLIENT_ID`, `UPSTREAM_GOOGLE_CLIENT_SECRET` | Google OAuth client. |
 | `UPSTREAM_MICROSOFT_TENANT_ID`, `UPSTREAM_MICROSOFT_CLIENT_ID`, `UPSTREAM_MICROSOFT_CLIENT_SECRET` | Microsoft Entra app. The tenant id is a UUID, and all three are needed. |
 | `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
+| `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app, with MCP turned on in the Canva Developer Portal. |
 
 ### Models (CLIProxyAPI)
 

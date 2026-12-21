@@ -4,8 +4,15 @@ import { lastAuditOf, PUBLIC, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import { fakeAs } from "../testing/upstream.js";
+import { listUpstreamProviders } from "./admin.js";
 import { createStartTicket } from "./connections-route.js";
-import { redirectUriFor, seedProviders } from "./providers.js";
+import {
+  PROVIDER_CATALOGUE,
+  PROVIDER_IDS,
+  type ProviderId,
+  redirectUriFor,
+  seedProviders,
+} from "./providers.js";
 
 const TEN_MIN = 600_000;
 
@@ -71,7 +78,7 @@ forEachServerEngine(
       provider.seen.length = 0;
     });
 
-    const ticket = (userId = U1, p: "github" | "slack" = "github") =>
+    const ticket = (userId = U1, p: ProviderId = "github") =>
       createStartTicket(
         db,
         userId,
@@ -163,6 +170,30 @@ forEachServerEngine(
       ).toBe(405);
       expect(await states()).toHaveLength(1);
       expect((await start(t)).status).toBe(302);
+    });
+
+    test.each(
+      PROVIDER_IDS.filter((id) => PROVIDER_CATALOGUE[id].kind === "static"),
+    )("a_static_provider_without_a_client_is_unavailable %s", async (id) => {
+      await db.kysely
+        .updateTable("app.upstream_providers")
+        .set({ enabled: true })
+        .where("id", "=", id)
+        .execute();
+      const configured = deps.config;
+      deps.config = { ...configured, upstream: undefined };
+      try {
+        const res = await start(await ticket(U1, id));
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "provider_unavailable" });
+        const views = await listUpstreamProviders(db, deps.config);
+        expect(views.find((v) => v.id === id)).toMatchObject({
+          enabled: true,
+          clientConfigured: false,
+        });
+      } finally {
+        deps.config = configured;
+      }
     });
 
     test("start_redirects_with_pkce_and_state", async () => {

@@ -7,7 +7,8 @@ export type ProviderId =
   | "slack"
   | "atlassian"
   | "notion"
-  | "linear";
+  | "linear"
+  | "canva";
 
 export type ConnectionStatus = "connected" | "reconnect_required" | "revoked";
 
@@ -19,6 +20,7 @@ export const PROVIDER_IDS: readonly ProviderId[] = [
   "atlassian",
   "notion",
   "linear",
+  "canva",
 ];
 
 export type ProviderSeed = {
@@ -78,6 +80,12 @@ const ATLASSIAN_SCOPES = [
   "write:confluence:agent-interface",
   "search:confluence:agent-interface",
 ];
+
+// The 16 the Connect MCP names, in its order. Each must also be enabled on the Canva app.
+export const CANVA_SCOPES: readonly string[] =
+  "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write".split(
+    " ",
+  );
 
 const dcr = (
   displayName: string,
@@ -258,6 +266,24 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
     ["read", "write"],
     { refreshWindowDays: 25, refreshMaxDays: null },
   ),
+  // Connect MCP (D100); access 4 h, refresh single-use, idle lifetime undocumented.
+  canva: {
+    displayName: "Canva",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://api.canva.com/connect/v1/mcp",
+    vmcpBackends: ["canva"],
+    authorizeUrl: "https://www.canva.com/api/oauth/authorize",
+    tokenUrl: "https://api.canva.com/auth/v1/oauth/token",
+    revokeUrl: "https://api.canva.com/rest/v1/oauth/revoke",
+    issuer: "https://www.canva.com",
+    scopes: [...CANVA_SCOPES],
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: null,
+    refreshMaxDays: null,
+  },
 };
 
 type ScopeRule =
@@ -287,6 +313,7 @@ const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   },
   google: { editable: true, allowed: null, required: ["openid", "email"] },
   slack: { editable: true, allowed: null, required: [] },
+  canva: { editable: true, allowed: CANVA_SCOPES, required: [] },
 };
 
 /** The scope rule as the admin view reports it; a fixed provider allows and requires nothing. */

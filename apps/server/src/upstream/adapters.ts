@@ -163,4 +163,5 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
   atlassian: plain,
   notion: plain,
   linear: plain,
+  canva: plain,
 };

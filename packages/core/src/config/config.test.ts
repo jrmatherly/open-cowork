@@ -306,6 +306,17 @@ test("upstream_config_per_provider_and_tenant_uuid", () => {
   ).toThrow(ConfigError);
 });
 
+test("canva_client_comes_from_both_env_vars", () => {
+  const id = { UPSTREAM_CANVA_CLIENT_ID: "cv-id" };
+  const secret = { UPSTREAM_CANVA_CLIENT_SECRET: "cv-secret" };
+  expect(loadConfig({ ...base, ...id, ...secret }).upstream?.canva).toEqual({
+    clientId: "cv-id",
+    clientSecret: "cv-secret",
+  });
+  for (const half of [id, secret])
+    expect(loadConfig({ ...base, ...half }).upstream?.canva).toBeUndefined();
+});
+
 test("cpa is absent without CPA_MANAGEMENT_KEY", () => {
   expect(loadConfig(base).cpa).toBeUndefined();
 });

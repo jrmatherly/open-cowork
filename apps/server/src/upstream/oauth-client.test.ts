@@ -7,7 +7,7 @@ import {
   revokeAtProvider,
   validateCallback,
 } from "./oauth-client.js";
-import { PROVIDER_IDS } from "./providers.js";
+import { CANVA_SCOPES, PROVIDER_IDS } from "./providers.js";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const DAY = 86_400_000;
@@ -42,6 +42,21 @@ test("slack_authorize_has_no_code_challenge", () => {
   expect(u.searchParams.get("scope")).toContain("chat:write");
 });
 
+test("canva_authorize_url_has_no_resource", () => {
+  const p = providerRow("canva");
+  const u = buildAuthorizeUrl(p, {
+    state: "st",
+    codeChallenge: "ch",
+    redirectUri: REDIRECT,
+  });
+  expect(u.origin + u.pathname).toBe(
+    "https://www.canva.com/api/oauth/authorize",
+  );
+  expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+  expect(u.searchParams.get("scope")).toBe(CANVA_SCOPES.join(" "));
+  expect(u.searchParams.has("resource")).toBe(false);
+});
+
 test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () => {
   const prompt = Object.fromEntries(
     PROVIDER_IDS.map((id) => {
@@ -61,6 +76,7 @@ test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () =>
     atlassian: null,
     linear: null,
     notion: null,
+    canva: null,
   });
   const google = buildAuthorizeUrl(providerRow("google"), {
     state: "st",

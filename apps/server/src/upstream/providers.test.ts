@@ -4,6 +4,7 @@ import { forEachServerEngine } from "../testing/kit.js";
 import { buildAuthorizeUrl } from "./oauth-client.js";
 import {
   audienceFor,
+  CANVA_SCOPES,
   checkScopeOverride,
   loadProvider,
   missingScopes,
@@ -23,7 +24,12 @@ const IDS: ProviderId[] = [
   "atlassian",
   "notion",
   "linear",
+  "canva",
 ];
+const CANVA_SIXTEEN =
+  "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write".split(
+    " ",
+  );
 
 forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
   const withTenant = (): Config => ({
@@ -43,7 +49,7 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
     await db.kysely.deleteFrom("app.upstream_providers").execute();
   });
 
-  test("seed_inserts_seven_disabled_providers", async () => {
+  test("seed_inserts_every_provider_disabled", async () => {
     await seedProviders(db, config);
     const rows = await db.kysely
       .selectFrom("app.upstream_providers")
@@ -208,6 +214,37 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
     );
     expect(await authorize()).toBe("openid profile offline_access Mail.Read");
   });
+});
+
+test("canva_is_a_static_provider_on_the_connect_mcp", () => {
+  expect(PROVIDER_CATALOGUE.canva).toMatchObject({
+    kind: "static",
+    displayUrl: "https://api.canva.com/connect/v1/mcp",
+    mcpResourceUrl: null,
+    issuer: "https://www.canva.com",
+    authorizeUrl: "https://www.canva.com/api/oauth/authorize",
+    tokenUrl: "https://api.canva.com/auth/v1/oauth/token",
+    revokeUrl: "https://api.canva.com/rest/v1/oauth/revoke",
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: null,
+    refreshMaxDays: null,
+    vmcpBackends: ["canva"],
+  });
+});
+
+test("canva_requests_the_sixteen_resource_scopes", () => {
+  expect(CANVA_SCOPES).toEqual(CANVA_SIXTEEN);
+  expect(PROVIDER_CATALOGUE.canva.scopes).toEqual(CANVA_SIXTEEN);
+});
+
+test("canva_scope_override_stays_within_its_scopes", () => {
+  expect(checkScopeOverride("canva", ["design:meta:read"])).toBeNull();
+  expect(
+    checkScopeOverride("canva", ["design:meta:read", "files.permanent_delete"])
+      ?.error,
+  ).toBe("scope_forbidden");
+  expect(checkScopeOverride("canva", [])?.error).toBe("scope_required");
 });
 
 test.each([
