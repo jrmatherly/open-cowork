@@ -317,6 +317,26 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     expect(await conn(U1, "linear")).toBeUndefined();
     expect(as.seen.some((s) => s.url.pathname === "/revoke")).toBe(true);
   });
+
+  test("access_end_revokes_every_provider_at_once", async () => {
+    let arrived = 0;
+    const both = Promise.withResolvers<void>();
+    const as = fakeAs((app) =>
+      app.post("/revoke", async (c) => {
+        arrived += 1;
+        if (arrived === 2) both.resolve();
+        // Neither vendor answers until the other one was asked too.
+        await both.promise;
+        return c.body(null, 200);
+      }),
+    );
+    await connect(U1, "linear", new Date(now.getTime() + 20 * DAY));
+    await connect(U1, "notion", new Date(now.getTime() + 20 * DAY));
+    await revokeUpstreamOnAccessEnd(deps(as.fetch))(U1);
+    expect(arrived).toBe(2);
+    expect(await conn(U1, "linear")).toBeUndefined();
+    expect(await conn(U1, "notion")).toBeUndefined();
+  });
 });
 
 forEachPostgresPair("upstream keep-alive on PostgreSQL", ({ a, b }) => {

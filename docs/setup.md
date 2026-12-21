@@ -110,7 +110,7 @@ Users connect their own accounts, and vMCP uses those connections through the to
 - **HubSpot** has no revoke endpoint. When a member disconnects, the server deletes its copy of the tokens, but the grant stays at HubSpot until the member removes it there.
 - **Asana:** under Manage distribution, choose "Specific workspaces" and add your workspace, or choose "Any workspace". Members of a workspace that is not covered cannot connect.
 - **Box** needs a Box enterprise, and its admin creates the credentials.
-- **Zoom:** an unpublished app works only for members of the Zoom account that owns it.
+- **Zoom:** an unpublished app works only for members of the Zoom account that owns it. Each member needs a Zoom Workplace Pro license or higher, with Meeting summary or Smart Recording on.
 - **Dropbox:** only the app's owner can connect until you turn on "Enable additional users" for the app.
 
 Atlassian, Notion, Linear, Airtable, Miro and monday.com need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
