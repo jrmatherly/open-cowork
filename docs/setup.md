@@ -156,7 +156,7 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 | `UPSTREAM_HUBSPOT_CLIENT_ID`, `UPSTREAM_HUBSPOT_CLIENT_SECRET` | HubSpot MCP connector, created under Development > MCP Connectors. It has no scopes to set. |
 | `UPSTREAM_BOX_CLIENT_ID`, `UPSTREAM_BOX_CLIENT_SECRET` | Integration credentials that a Box admin adds to "Box MCP server" under Admin Console > Integrations. Select the access scopes `root_readwrite` and `ai.readwrite` there. |
 | `UPSTREAM_ZOOM_CLIENT_ID`, `UPSTREAM_ZOOM_CLIENT_SECRET` | General app from the Zoom App Marketplace. Add the scopes the admin portal lists for Zoom to the app. |
-| `UPSTREAM_DROPBOX_CLIENT_ID`, `UPSTREAM_DROPBOX_CLIENT_SECRET` | Dropbox app from the Dropbox App Console. |
+| `UPSTREAM_DROPBOX_CLIENT_ID`, `UPSTREAM_DROPBOX_CLIENT_SECRET` | Dropbox app from the Dropbox App Console, with Scoped access and Full Dropbox access. Turn on the eight scopes the admin portal lists for Dropbox. |
 
 ### Models (CLIProxyAPI)
 
