@@ -276,6 +276,29 @@ it("save confirm names the provider-side step", async () => {
   expect(writes(calls)).toEqual([]);
 });
 
+it("adding a Canva scope names the Canva step", async () => {
+  const canva = provider({
+    id: "canva",
+    displayName: "Canva",
+    scopes: ["profile:read"],
+    defaultScopes: ["profile:read", "asset:read"],
+    allowedScopes: ["profile:read", "asset:read"],
+  });
+  page([canva]);
+  const confirm = confirmWith(false);
+  const c = await at("/admin/upstream");
+  await act(async () => button(c, "Edit scopes for Canva").click());
+  const box = form(c, "Scopes for Canva")?.querySelector<HTMLInputElement>(
+    'input[value="asset:read"]',
+  );
+  await act(async () => box?.click());
+  await submit(c, "Canva");
+  const text = confirm.mock.calls[0]?.[0] as string;
+  expect(text).toContain("Added: asset:read");
+  expect(text).toContain("Canva Developer Portal");
+  expect(text).not.toContain("undefined");
+});
+
 it("an empty scope list is refused before any confirm", async () => {
   const calls = page([GOOGLE]);
   const confirm = confirmWith(true);
