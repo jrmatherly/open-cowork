@@ -120,6 +120,7 @@ export type UpstreamClients = {
   google?: UpstreamClient;
   microsoft?: UpstreamClient & { tenantId: string };
   slack?: UpstreamClient;
+  canva?: UpstreamClient;
 };
 
 const AUTH_SECRET_ENTRY = /^(\d+):(.{32,})$/;
@@ -287,6 +288,8 @@ const schema = z
     UPSTREAM_MICROSOFT_CLIENT_SECRET: nonEmpty.optional(),
     UPSTREAM_SLACK_CLIENT_ID: nonEmpty.optional(),
     UPSTREAM_SLACK_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_CANVA_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_CANVA_CLIENT_SECRET: nonEmpty.optional(),
     // In-cluster, so plain http is allowed.
     CPA_BASE_URL: z
       .url({ protocol: /^https?$/ })
@@ -480,6 +483,7 @@ function upstreamOf(v: Env): UpstreamClients | undefined {
         ? { ...ms, tenantId: v.UPSTREAM_MICROSOFT_TENANT_ID }
         : undefined,
     slack: client(v.UPSTREAM_SLACK_CLIENT_ID, v.UPSTREAM_SLACK_CLIENT_SECRET),
+    canva: client(v.UPSTREAM_CANVA_CLIENT_ID, v.UPSTREAM_CANVA_CLIENT_SECRET),
   };
   const set = Object.entries(all).filter(([, c]) => c !== undefined);
   return set.length > 0 ? Object.fromEntries(set) : undefined;

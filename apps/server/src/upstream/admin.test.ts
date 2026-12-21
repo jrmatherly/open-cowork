@@ -10,6 +10,7 @@ import {
 } from "./admin.js";
 import {
   PROVIDER_CATALOGUE,
+  PROVIDER_IDS,
   type ProviderId,
   seedProviders,
 } from "./providers.js";
@@ -223,7 +224,7 @@ forEachServerEngine(
       const list = await json(
         await call("GET", "/api/admin/upstream-providers"),
       );
-      expect(list.providers).toHaveLength(7);
+      expect(list.providers).toHaveLength(PROVIDER_IDS.length);
     });
 
     test("register_dcr_conflict_without_force", async () => {
