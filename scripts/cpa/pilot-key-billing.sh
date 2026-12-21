@@ -23,19 +23,11 @@ set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 MGMT="$HERE/mgmt.sh"
-NS=${CPA_NAMESPACE:-open-cowork}
-POD=${CPA_POD:-deploy/open-cowork}
-PROXY=${CPA_PROXY_URL:-http://cliproxyapi.llms.svc.cluster.local:8317}
 STATE=${PILOT_STATE:-$HOME/.cache/ocw-pilot}
 KB=/v0/management/plugins/cpa-key-billing
 MODEL=claude-haiku-5-5
 # Below what overshoot spends: six ~2k-token Haiku 5.5 answers cost about USD 0.006.
 CAP=${PILOT_CAP_USD:-0.004}
-
-in_pod() {
-  kubectl exec -i -n "$NS" "$POD" -c app -- env PROXY="$PROXY" \
-    node --max-old-space-size=64 --input-type=module - "$@" <"$HERE/pod.mjs"
-}
 
 need_host() {
   [ -n "${COWORK_HOST:-}" ] || {
@@ -74,7 +66,7 @@ chat() {
 }
 
 # Add or remove one client key in CPA's list, read-modify-write under If-Match.
-edit_cpa_key() { in_pod edit-key "$1" "$2"; }
+edit_cpa_key() { "$MGMT" edit-key "$1" "$2"; }
 
 # A refusal's error code, so a concurrency 429 and a cap 429 can be told apart.
 refusal() {
@@ -202,7 +194,7 @@ case ${1:-} in
     "$MGMT" GET "$KB/routes" 2>/dev/null
     echo
     ;;
-  service-keys) in_pod service-keys "${2:-$MODEL}" ;;
+  service-keys) "$MGMT" service-keys "${2:-$MODEL}" ;;
   route)
     need_host
     key=$(pilot_key)
@@ -213,7 +205,7 @@ case ${1:-} in
     echo "chat without a key (404; 403 bad_origin for a POST without Origin): $(chat - 20 'say ok')"
     echo "models (200): $(st -H "Authorization: Bearer $key" "https://$COWORK_HOST/llm/v1/models")"
     echo "unknown ocw_k_ (401): $(chat "$fake" 20 'say ok')"
-    for p in /llm/v0/management/config /llm/v1/tunnel /anthropic/callback; do
+    for p in /llm/v0/management/config /llm/v8/management/config /llm/v1/tunnel /anthropic/callback; do
       echo "$p (404): $(st -H "Authorization: Bearer $key" "https://$COWORK_HOST$p")"
     done
     # A throwaway CPA client key stands in for a service key, so no real key ever
