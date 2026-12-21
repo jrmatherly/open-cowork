@@ -49,6 +49,8 @@ const STEP: Record<string, string> = {
   google:
     "Add the new scopes to the OAuth consent screen in the Google Cloud console, and finish Google's verification for restricted scopes, first.",
   slack: "Add the new scopes to the Slack app's user token scopes first.",
+  canva:
+    "Enable the new scopes on the Canva app in the Canva Developer Portal first.",
 };
 const SLACK_ADDITIVE =
   "Slack scopes are additive: a removal is enforced only by revoking each Slack connection.";
