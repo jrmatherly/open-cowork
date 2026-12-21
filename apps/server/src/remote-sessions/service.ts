@@ -54,7 +54,7 @@ export type CloudTurn = {
   files?: EngineFile[];
 };
 
-/** F3: one file transfer over 8 MiB at a time; `RemoteSessions` holds the process's only one. */
+/** F3: one send or delivery over 8 MiB, or one download, at a time; `RemoteSessions` holds the process's only gate. */
 export class FileGate {
   #held = false;
 
@@ -126,6 +126,8 @@ const FULL_MESSAGE =
   "All cloud computers are busy right now. Try again in a few minutes.";
 const REVOKED_MESSAGE = "Your access has ended.";
 const TIMEOUT_MESSAGE = "Your cloud computer didn't start in time. Try again.";
+const UNDELIVERED_MESSAGE =
+  "Your message couldn't be delivered to your cloud computer. Send it again, with fewer or smaller files if it had any.";
 const RESTARTED_MESSAGE = "Your cloud computer restarted, so the task stopped.";
 const GONE_REQUEST_MESSAGE =
   "Your cloud computer restarted, so the request was dropped.";
@@ -808,7 +810,13 @@ export class RemoteSessions {
         cur.queued_at !== null &&
         now - cur.queued_at.getTime() >= QUEUE_DEADLINE
       ) {
-        await this.#toError(cur, "workspace_timeout", TIMEOUT_MESSAGE, OPEN);
+        this.deps.log(`remote-sessions: queue deadline ${cur.id} ${ws}`);
+        await this.#toError(
+          cur,
+          "workspace_timeout",
+          ws === "ready" ? UNDELIVERED_MESSAGE : TIMEOUT_MESSAGE,
+          OPEN,
+        );
         return true;
       }
       if (ws === "ready") {
@@ -1070,7 +1078,7 @@ export class RemoteSessions {
   /**
    * S14: the only code that creates the engine session or sends a prompt; the caller holds
    * the row's lock and the row's queue is set. Undefined when delivered; "later" when its files
-   * wait for the gate or for FILE_RETRY_MS (F3), with no pod call.
+   * wait for the gate or for FILE_RETRY_MS (F3), with no pod call; otherwise the refusal.
    */
   async #deliverLocked(
     row: RemoteSessionRow,

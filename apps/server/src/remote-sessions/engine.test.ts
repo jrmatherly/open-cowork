@@ -31,6 +31,11 @@ describe("stripInlineData", () => {
   const strip = (...parts: string[]) =>
     stripInlineData(chunks(...parts), 1024 * 1024);
 
+  test("a_value_ending_in_a_backslash_ends_at_its_quote", async () => {
+    const body = JSON.stringify({ data: `${"A".repeat(2000)}\\`, next: 1 });
+    expect(JSON.parse(await strip(body))).toEqual({ data: "", next: 1 });
+  });
+
   test("strip_works_across_chunk_boundaries", async () => {
     expect(await strip('{"da', `ta":"${"A".repeat(2000)}`, '"}')).toBe(
       '{"data":""}',
@@ -361,14 +366,42 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(await e.messages(SID, 10)).toEqual([null]);
   });
 
-  test("a_message_file_answer_of_null_is_no_file", async () => {
+  test("file_calls_outlast_the_default_timeout", async () => {
+    await (await engine()).createSession(SID, "t");
+    const slow = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (/\/(prompt|message\/.*)$/.test(new URL(String(input)).pathname))
+        await new Promise((r) => setTimeout(r, 400));
+      init?.signal?.throwIfAborted();
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+    const e = await engineFor({ ...deps(), fetch: slow }, U1, SLUG, {
+      timeoutMs: 200,
+    });
+    const mid = newMessageId();
+    await e.prompt(SID, "x", mid, [file("a.txt", "text/plain", 3)]);
+    expect(await e.messageFile(SID, mid, 0)).toHaveLength(3);
+  });
+
+  test("an_unreadable_message_file_answer_is_an_error_not_a_missing_file", async () => {
     const e = await engine();
     await e.createSession(SID, "t");
-    fake.pod(SLUG).answer = (method, path) =>
-      method === "GET" && path.includes("/message/")
-        ? new Response("null")
-        : undefined;
-    expect(await e.messageFile(SID, newMessageId(), 0)).toBeNull();
+    for (const body of [
+      "null",
+      "{}",
+      '{"data":{"files":"x"}}',
+      '{"data":{"files":[{"uri":"x"}]}}',
+    ]) {
+      logs.length = 0;
+      fake.pod(SLUG).answer = (method, path) =>
+        method === "GET" && path.includes("/message/")
+          ? new Response(body)
+          : undefined;
+      const err = await errorOf(e.messageFile(SID, newMessageId(), 0));
+      expect(err, body).toMatchObject({ status: 502, code: "engine_error" });
+      expect(logs, body).toEqual([
+        `remote-sessions: message-file ${SID} parse`,
+      ]);
+    }
   });
 
   test("a_prompt_refused_by_the_pod_still_reports_gone", async () => {

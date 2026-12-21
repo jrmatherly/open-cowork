@@ -287,7 +287,11 @@ forEachServerEngine(
             })
           : undefined;
       const slow = new Hono<AppEnv>();
-      slow.route("/", cloudChatRoutes(d, { fileTransferMs: 2_000 }));
+      const log = vi.fn();
+      slow.route(
+        "/",
+        cloudChatRoutes({ ...d, log }, { fileTransferMs: 2_000 }),
+      );
       const server = serve({
         fetch: slow.fetch,
         port: 0,
@@ -322,6 +326,7 @@ forEachServerEngine(
         await once(stalled, "readable");
         expect(tryTake()).toBeNull();
         await vi.waitFor(() => expect(tryTake()).not.toBeNull(), 6_000);
+        expect(log).toHaveBeenCalledWith("remote-sessions: download deadline");
         stalled.destroy();
       } finally {
         await new Promise((done) => server.close(done));

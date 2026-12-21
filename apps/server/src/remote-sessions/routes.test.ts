@@ -28,6 +28,8 @@ import { remoteSessionRoutes, SEND_BODY_MAX } from "./routes.js";
 import { RemoteSessions } from "./service.js";
 import type { EnginePending, RemoteSessionRow } from "./view.js";
 
+// PGlite took 9 s to store a 9 MiB file on a CI runner.
+const SLOW_STORE_MS = 30_000;
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
 
@@ -650,22 +652,28 @@ forEachServerEngine(
       expect(fake.calls).toEqual([]);
     });
 
-    test("a_cloud_send_takes_twenty_mib_of_files", async () => {
-      ws.set(U1, "ready");
-      const r = await chat();
-      const files = Array.from({ length: 20 }, () => file(MiB));
-      const body = cloudSend(r.id, files);
-      expect(accepts.cloudChatTurn({ prompt: body.prompt, files })).toBe(true);
-      const out = await call(act("send"), body);
-      expect(out.status).toBe(200);
-      expect(await json(out)).toEqual({
-        state: "accepted",
-        sessionId: r.id,
-        messageId: body.messageId,
-      });
-      // Delivered inside the send's own hold on the gate, not left for a pass.
-      expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(1);
-    });
+    test(
+      "a_cloud_send_takes_twenty_mib_of_files",
+      async () => {
+        ws.set(U1, "ready");
+        const r = await chat();
+        const files = Array.from({ length: 20 }, () => file(MiB));
+        const body = cloudSend(r.id, files);
+        expect(accepts.cloudChatTurn({ prompt: body.prompt, files })).toBe(
+          true,
+        );
+        const out = await call(act("send"), body);
+        expect(out.status).toBe(200);
+        expect(await json(out)).toEqual({
+          state: "accepted",
+          sessionId: r.id,
+          messageId: body.messageId,
+        });
+        // Delivered inside the send's own hold on the gate, not left for a pass.
+        expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(1);
+      },
+      SLOW_STORE_MS,
+    );
 
     test("bad_files_are_400", async () => {
       const r = await chat();
@@ -794,62 +802,66 @@ forEachServerEngine(
       expect(await json(out)).toMatchObject({ error: "payload_too_large" });
     });
 
-    test("a_second_file_send_while_one_runs_is_busy", async () => {
-      ws.set(U1, "ready");
-      const first = await chat();
-      let reached!: () => void;
-      const atPod = new Promise<void>((r) => {
-        reached = r;
-      });
-      let release!: () => void;
-      const held = new Promise<void>((r) => {
-        release = r;
-      });
-      deps.remoteSessions = new RemoteSessions(
-        {
-          ...deps,
-          config: { ...config, workspaces: testWorkspacesConfig },
-          fetch: (async (...[input, init]: Parameters<typeof fetch>) => {
-            const url = input instanceof Request ? input.url : String(input);
-            if (url.includes(first.id) && url.endsWith("/prompt")) {
-              reached();
-              await held;
-            }
-            return fake.fetch(input, init);
-          }) as typeof fetch,
-          workspaces: ws,
-          models: offered(["m1"]),
-        },
-        { timeoutMs: 5_000 },
-      );
-      const running = call(act("send"), cloudSend(first.id, [file(9 * MiB)]));
-      await atPod;
-      const second = await chat();
-      const busy = await call(
-        act("send"),
-        cloudSend(second.id, [file(9 * MiB)]),
-      );
-      expect(busy.status).toBe(200);
-      expect(await json(busy)).toEqual({
-        error: "server_busy",
-        message: "Another upload is in progress. Try again in a moment.",
-        retryable: true,
-      });
-      expect(await queuedOf(second.id)).toEqual({
-        state: "idle",
-        queued_text: null,
-      });
-      for (const files of [undefined, [file(100 * 1024)]]) {
-        const out = await call(
-          act("send"),
-          cloudSend((await chat()).id, files),
+    test(
+      "a_second_file_send_while_one_runs_is_busy",
+      async () => {
+        ws.set(U1, "ready");
+        const first = await chat();
+        let reached!: () => void;
+        const atPod = new Promise<void>((r) => {
+          reached = r;
+        });
+        let release!: () => void;
+        const held = new Promise<void>((r) => {
+          release = r;
+        });
+        deps.remoteSessions = new RemoteSessions(
+          {
+            ...deps,
+            config: { ...config, workspaces: testWorkspacesConfig },
+            fetch: (async (...[input, init]: Parameters<typeof fetch>) => {
+              const url = input instanceof Request ? input.url : String(input);
+              if (url.includes(first.id) && url.endsWith("/prompt")) {
+                reached();
+                await held;
+              }
+              return fake.fetch(input, init);
+            }) as typeof fetch,
+            workspaces: ws,
+            models: offered(["m1"]),
+          },
+          { timeoutMs: 5_000 },
         );
-        expect(await json(out)).toMatchObject({ state: "accepted" });
-      }
-      release();
-      expect(await json(await running)).toMatchObject({ state: "accepted" });
-      expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(3);
-    });
+        const running = call(act("send"), cloudSend(first.id, [file(9 * MiB)]));
+        await atPod;
+        const second = await chat();
+        const busy = await call(
+          act("send"),
+          cloudSend(second.id, [file(9 * MiB)]),
+        );
+        expect(busy.status).toBe(200);
+        expect(await json(busy)).toEqual({
+          error: "server_busy",
+          message: "Another upload is in progress. Try again in a moment.",
+          retryable: true,
+        });
+        expect(await queuedOf(second.id)).toEqual({
+          state: "idle",
+          queued_text: null,
+        });
+        for (const files of [undefined, [file(100 * 1024)]]) {
+          const out = await call(
+            act("send"),
+            cloudSend((await chat()).id, files),
+          );
+          expect(await json(out)).toMatchObject({ state: "accepted" });
+        }
+        release();
+        expect(await json(await running)).toMatchObject({ state: "accepted" });
+        expect(fake.calls.filter((c) => c.endsWith("/prompt"))).toHaveLength(3);
+      },
+      SLOW_STORE_MS,
+    );
 
     test("a_model_from_another_provider_is_400", async () => {
       const r = await chat();

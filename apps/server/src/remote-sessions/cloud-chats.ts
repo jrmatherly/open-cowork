@@ -66,10 +66,10 @@ export function cloudChatRoutes(
         ?.outgoing;
       // A reader that already left closes nothing more.
       if (out === undefined || out.destroyed) return done();
-      const deadline = setTimeout(
-        () => out.destroy(),
-        opts.fileTransferMs ?? FILE_TRANSFER_MS,
-      );
+      const deadline = setTimeout(() => {
+        deps.log("remote-sessions: download deadline");
+        out.destroy();
+      }, opts.fileTransferMs ?? FILE_TRANSFER_MS);
       out.once("close", () => {
         clearTimeout(deadline);
         done();
@@ -108,7 +108,7 @@ export function cloudChatRoutes(
   });
 
   app.get("/v1/cloud/chats/composer", ...guard, async (c) => {
-    // Asked only once a default is published, as before (a sweep without CPA stays a 409).
+    // Asked only once a default is published (a sweep without CPA stays a 409).
     let offered: Promise<string[]> | undefined;
     const list = () => (offered ??= listOfferedModels(deps));
     const modelId = await orgDefaultModel(deps, list);
@@ -131,7 +131,7 @@ export function cloudChatRoutes(
     );
   });
 
-  // F9: answers at once (no long-poll); every failure is a 404, which ends the client's polling quietly.
+  // F9: answers at once (no long-poll); a chat that isn't live or a pod failure is a 404, which ends the client's polling quietly.
   app.get("/v1/cloud/chats/:sessionId/live", ...guard, async (c) => {
     const cursor = c.req.query("cursor");
     if (
