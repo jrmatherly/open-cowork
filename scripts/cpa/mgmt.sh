@@ -8,7 +8,7 @@
 #   mgmt.sh sync-keys                           CPA's client keys into the plugin; prints only the counts
 #   mgmt.sh price-gaps                          offered models the plugin cannot price
 #
-# Only the runbook's paths are allowed (allowed_path); the rest can print secrets.
+# <path> must be one of the runbook's (allowed_path); the rest can print secrets.
 # Needs kubectl pointed at the cluster. Env: CPA_NAMESPACE and CPA_POD (the server
 # pod), CPA_PROXY_URL (the proxy as that pod reaches it).
 set -eu
