@@ -702,13 +702,13 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     // C2's agents ride on automations (S2).
     expect(built.agents?.turns).toBeDefined();
     expect(built.startAgents).toBeDefined();
-    // After P5's key revoke, so the owner already has no key when P8 suspends.
+    // After P5's key revoke, so the owner already has no key when P8 suspends; the vendors' revoke is last.
     expect(built.accessRevoked.map((f) => f.name)).toEqual([
-      "revokeUpstreamOnAccessEnd",
       "endArtifactsOnAccessEnd",
       "revokeModelKeyOnAccessEnd",
       "suspendAutomationsOnAccessEnd",
       "stopAgentTurnsOnAccessEnd",
+      "revokeUpstreamOnAccessEnd",
     ]);
     expect(built.models?.events.listenerCount("key-changed")).toBe(1);
 
