@@ -164,4 +164,7 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
   notion: plain,
   linear: plain,
   canva: plain,
+  airtable: plain,
+  miro: plain,
+  monday: plain,
 };

@@ -8,7 +8,10 @@ export type ProviderId =
   | "atlassian"
   | "notion"
   | "linear"
-  | "canva";
+  | "canva"
+  | "airtable"
+  | "miro"
+  | "monday";
 
 export type ConnectionStatus = "connected" | "reconnect_required" | "revoked";
 
@@ -21,6 +24,9 @@ export const PROVIDER_IDS: readonly ProviderId[] = [
   "notion",
   "linear",
   "canva",
+  "airtable",
+  "miro",
+  "monday",
 ];
 
 export type ProviderSeed = {
@@ -86,6 +92,18 @@ export const CANVA_SCOPES: readonly string[] =
   "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write".split(
     " ",
   );
+
+const AIRTABLE_SCOPES = [
+  "data.records:read",
+  "data.records:write",
+  "schema.bases:read",
+  "schema.bases:write",
+  "data.recordComments:read",
+  "data.recordComments:write",
+  "workspacesAndBases:read",
+];
+
+const MIRO_SCOPES = ["boards:read", "boards:write"];
 
 const dcr = (
   displayName: string,
@@ -284,6 +302,32 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
     refreshWindowDays: null,
     refreshMaxDays: null,
   },
+  // The PRM names the root as the resource; /mcp is only the endpoint.
+  airtable: dcr(
+    "Airtable",
+    "https://mcp.airtable.com",
+    "https://mcp.airtable.com/mcp",
+    "airtable",
+    AIRTABLE_SCOPES,
+    { refreshWindowDays: 60, refreshMaxDays: null },
+  ),
+  miro: dcr(
+    "Miro",
+    "https://mcp.miro.com/",
+    "https://mcp.miro.com/",
+    "miro",
+    MIRO_SCOPES,
+    { refreshWindowDays: null, refreshMaxDays: null },
+  ),
+  // Each monday account's admin approves the connector before members can connect.
+  monday: dcr(
+    "monday.com",
+    "https://mcp.monday.com/mcp",
+    "https://mcp.monday.com/mcp",
+    "monday",
+    [],
+    { refreshWindowDays: null, refreshMaxDays: null },
+  ),
 };
 
 type ScopeRule =
@@ -295,7 +339,7 @@ type ScopeRule =
       required: readonly string[];
     };
 
-// GitHub takes App permissions (D16); Notion and Linear register by DCR, where `scope` may be ignored.
+// GitHub takes App permissions (D16); Notion and Linear may ignore `scope`; monday.com has no scopes to choose.
 // Microsoft needs id_token oid/preferred_username and a refresh token; Google id_token sub/email.
 const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   github: { editable: false },
@@ -314,6 +358,9 @@ const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   google: { editable: true, allowed: null, required: ["openid", "email"] },
   slack: { editable: true, allowed: null, required: [] },
   canva: { editable: true, allowed: CANVA_SCOPES, required: [] },
+  airtable: { editable: true, allowed: AIRTABLE_SCOPES, required: [] },
+  miro: { editable: true, allowed: MIRO_SCOPES, required: [] },
+  monday: { editable: false },
 };
 
 /** The scope rule as the admin view reports it; a fixed provider allows and requires nothing. */

@@ -1,5 +1,5 @@
 // Checks one upstream connector against the live vendor: sign-in, code exchange, MCP tools, refresh, revoke.
-// Usage: node apps/server/scripts/upstream-live-check.mjs <id> [--port 8765] [--paste] [--dry-run]
+// Usage: node apps/server/scripts/upstream-live-check.mjs <id> [--port 8765] [--paste] [--dry-run | --register]
 // shortcut: no automated test; the live run is its check. Add one if it grows past one flow.
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import * as oauth from "oauth4webapi";
+import { discoverAndRegister, registeredFields } from "../dist/upstream/dcr.js";
 import {
   buildAuthorizeUrl,
   exchangeCode,
@@ -53,6 +54,21 @@ function env(name) {
   const value = process.env[name];
   if (!value) throw failure(`missing_env ${name}`);
   return value;
+}
+
+/** The fields of a throwaway client: held in memory here, and left behind at the vendor. */
+async function registerThrowaway(provider) {
+  step = "register";
+  const registration = await discoverAndRegister(
+    provider,
+    fetch,
+    provider.redirectUri,
+  ).catch((e) => {
+    if (e instanceof oauth.ResponseBodyError) throw vendorFailure(e.error);
+    // discoverAndRegister's own errors carry no code.
+    throw e.name === "Error" ? failure("invalid_registration") : e;
+  });
+  return registeredFields(registration);
 }
 
 /** Prints the authorize URL once the listener is up, then answers the one callback's query. */
@@ -256,6 +272,7 @@ async function main() {
       port: { type: "string", default: "8765" },
       paste: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
+      register: { type: "boolean", default: false },
     },
   });
   const [id] = positionals;
@@ -265,12 +282,18 @@ async function main() {
   if (!Number.isInteger(port) || port < 1 || port > 65_535)
     throw failure("invalid_port");
   const seed = PROVIDER_CATALOGUE[id];
-  // DCR rows get their endpoints at registration; Microsoft's hold a tenant placeholder and its URL is no MCP server.
-  if (seed.authorizeUrl === null || id === "microsoft")
-    throw failure("unsupported_provider");
+  // Microsoft's endpoints hold a tenant placeholder and its URL is no MCP server.
+  if (id === "microsoft") throw failure("unsupported_provider");
+  if (seed.kind === "mcp_dcr" && !values.register)
+    throw failure("register_required");
+  if (seed.kind === "static" && values.register)
+    throw failure("register_not_supported");
+  // A dry run never calls the vendor, and a DCR provider has no link before it registers.
+  if (values.register && values["dry-run"])
+    throw failure("register_with_dry_run");
 
   const key = `UPSTREAM_${id.toUpperCase()}_CLIENT`;
-  const provider = {
+  let provider = {
     ...seed,
     id,
     enabled: true,
@@ -280,10 +303,14 @@ async function main() {
       values.paste ? env("PUBLIC_URL") : `http://127.0.0.1:${port}`,
       id,
     ),
-    client: values["dry-run"]
-      ? { id: "dry-run", secret: "dry-run" }
-      : { id: env(`${key}_ID`), secret: env(`${key}_SECRET`) },
+    client: null,
   };
+  if (values.register)
+    provider = { ...provider, ...(await registerThrowaway(provider)) };
+  else
+    provider.client = values["dry-run"]
+      ? { id: "dry-run", secret: "dry-run" }
+      : { id: env(`${key}_ID`), secret: env(`${key}_SECRET`) };
   const { redirectUri } = provider;
   const state = randomBytes(32).toString("base64url");
   const codeVerifier = provider.pkce
