@@ -216,7 +216,12 @@ async function liveAccess(
 }
 
 /** These end the grant with a live access token; the rest take the refresh token (RFC 7009). */
-const REVOKES_WITH_ACCESS: readonly ProviderId[] = ["github", "slack"];
+const REVOKES_WITH_ACCESS: readonly ProviderId[] = [
+  "github",
+  "slack",
+  "dropbox",
+  "zoom",
+];
 
 /** `status` is the revoke's own HTTP status, null when none came back; `confirmed` when the provider accepted it. */
 export type RevokeResult = { status: number | null; confirmed: boolean };
@@ -257,7 +262,7 @@ export async function revokeAtProvider(
           signal,
         },
       );
-    } else if (p.id === "slack") {
+    } else if (p.id === "slack" || p.id === "dropbox") {
       res = await fetchImpl(p.revokeUrl, {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },

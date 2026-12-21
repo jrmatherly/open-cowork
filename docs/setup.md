@@ -100,12 +100,17 @@ With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `worksp
 
 ### Upstream connections
 
-Turning on a GitHub, Google, Microsoft, Slack or Canva provider takes two steps.
+Turning on a GitHub, Google, Microsoft, Slack, Canva, HubSpot, Box, Zoom or Dropbox provider takes two steps.
 
 1. Set its client id and secret, listed below. The provider is then available, but still off.
 2. An admin enables it in the admin portal.
 
-Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack` or `canva`.
+Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack`, `canva`, `hubspot`, `box`, `zoom` or `dropbox`.
+
+- **HubSpot** has no revoke endpoint. When a member disconnects, the server deletes its copy of the tokens, but the grant stays at HubSpot until the member removes it there.
+- **Box** needs a Box enterprise, and its admin creates the credentials.
+- **Zoom:** an unpublished app works only for members of the Zoom account that owns it.
+- **Dropbox:** only the app's owner can connect until you turn on "Enable additional users" for the app.
 
 Atlassian, Notion, Linear, Airtable, Miro and monday.com need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
@@ -148,6 +153,10 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 | `UPSTREAM_MICROSOFT_TENANT_ID`, `UPSTREAM_MICROSOFT_CLIENT_ID`, `UPSTREAM_MICROSOFT_CLIENT_SECRET` | Microsoft Entra app. The tenant id is a UUID, and all three are needed. |
 | `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
 | `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app from the Canva Developer Portal, with Canva MCP turned on. The portal's scope list is for the Canva REST APIs, which can stay off. |
+| `UPSTREAM_HUBSPOT_CLIENT_ID`, `UPSTREAM_HUBSPOT_CLIENT_SECRET` | HubSpot MCP connector, created under Development > MCP Connectors. It has no scopes to set. |
+| `UPSTREAM_BOX_CLIENT_ID`, `UPSTREAM_BOX_CLIENT_SECRET` | Integration credentials that a Box admin adds to "Box MCP server" under Admin Console > Integrations. Select the access scopes `root_readwrite` and `ai.readwrite` there. |
+| `UPSTREAM_ZOOM_CLIENT_ID`, `UPSTREAM_ZOOM_CLIENT_SECRET` | General app from the Zoom App Marketplace. Add the scopes the admin portal lists for Zoom to the app. |
+| `UPSTREAM_DROPBOX_CLIENT_ID`, `UPSTREAM_DROPBOX_CLIENT_SECRET` | Dropbox app from the Dropbox App Console. |
 
 ### Models (CLIProxyAPI)
 

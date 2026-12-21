@@ -11,7 +11,11 @@ export type ProviderId =
   | "canva"
   | "airtable"
   | "miro"
-  | "monday";
+  | "monday"
+  | "hubspot"
+  | "box"
+  | "zoom"
+  | "dropbox";
 
 export type ConnectionStatus = "connected" | "reconnect_required" | "revoked";
 
@@ -27,6 +31,10 @@ export const PROVIDER_IDS: readonly ProviderId[] = [
   "airtable",
   "miro",
   "monday",
+  "hubspot",
+  "box",
+  "zoom",
+  "dropbox",
 ];
 
 export type ProviderSeed = {
@@ -104,6 +112,36 @@ const AIRTABLE_SCOPES = [
 ];
 
 const MIRO_SCOPES = ["boards:read", "boards:write"];
+
+// The read set, then four writes. Left out on purpose: deletes, in-meeting controls, docs collaborators and workflow edits.
+const ZOOM_SCOPES = [
+  "meeting:read:search",
+  "meeting:read:assets",
+  "cloud_recording:read:list_user_recordings",
+  "cloud_recording:read:content",
+  "my_notes:read:content",
+  "hub:read:content",
+  "docs:read:export",
+  "docs:read:list_file_collaborators",
+  "agentic_search:read:search",
+  "workflow:read:definition",
+  "workflow:read:list_definitions",
+  "meeting:write:meeting",
+  "meeting:update:meeting",
+  "hub:write:content",
+  "docs:write:import",
+];
+
+const DROPBOX_SCOPES = [
+  "account_info.read",
+  "files.metadata.read",
+  "files.content.read",
+  "files.content.write",
+  "sharing.read",
+  "sharing.write",
+  "file_requests.read",
+  "file_requests.write",
+];
 
 const dcr = (
   displayName: string,
@@ -328,6 +366,76 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
     [],
     { refreshWindowDays: null, refreshMaxDays: null },
   ),
+  // The connector's scopes follow its tools and what the member grants, so none are sent.
+  hubspot: {
+    displayName: "HubSpot",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://mcp.hubspot.com",
+    vmcpBackends: ["hubspot"],
+    authorizeUrl: "https://mcp.hubspot.com/oauth/authorize/user",
+    tokenUrl: "https://mcp.hubspot.com/oauth/v3/token",
+    revokeUrl: null,
+    issuer: "https://mcp.hubspot.com",
+    scopes: [],
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: null,
+    refreshMaxDays: null,
+  },
+  box: {
+    displayName: "Box",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://mcp.box.com",
+    vmcpBackends: ["box"],
+    authorizeUrl: "https://account.box.com/api/oauth2/authorize",
+    tokenUrl: "https://api.box.com/oauth2/token",
+    revokeUrl: "https://api.box.com/oauth2/revoke",
+    issuer: "https://api.box.com",
+    scopes: ["root_readwrite", "ai.readwrite"],
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: 60,
+    refreshMaxDays: null,
+  },
+  zoom: {
+    displayName: "Zoom",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://mcp.zoom.us/mcp/zoom/streamable",
+    vmcpBackends: ["zoom"],
+    authorizeUrl: "https://zoom.us/oauth/authorize",
+    tokenUrl: "https://zoom.us/oauth/token",
+    revokeUrl: "https://zoom.us/oauth/revoke",
+    issuer: "https://zoom.us",
+    scopes: ZOOM_SCOPES,
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_basic",
+    pkce: true,
+    refreshWindowDays: 90,
+    refreshMaxDays: null,
+  },
+  dropbox: {
+    displayName: "Dropbox",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://mcp.dropbox.com/mcp",
+    vmcpBackends: ["dropbox"],
+    authorizeUrl: "https://www.dropbox.com/oauth2/authorize",
+    tokenUrl: "https://api.dropboxapi.com/oauth2/token",
+    revokeUrl: "https://api.dropboxapi.com/2/auth/token/revoke",
+    issuer: "https://www.dropbox.com",
+    scopes: DROPBOX_SCOPES,
+    // Without it Dropbox issues no refresh token.
+    extraAuthParams: { token_access_type: "offline" },
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: null,
+    refreshMaxDays: null,
+  },
 };
 
 type ScopeRule =
@@ -339,7 +447,8 @@ type ScopeRule =
       required: readonly string[];
     };
 
-// GitHub takes App permissions (D16); Notion and Linear may ignore `scope`; monday.com has no scopes to choose.
+// GitHub takes App permissions (D16); Notion and Linear may ignore `scope`; monday.com and HubSpot have
+// no scopes to choose; Box's are fixed by its admin and none is read-only.
 // Microsoft needs id_token oid/preferred_username and a refresh token; Google id_token sub/email.
 const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   github: { editable: false },
@@ -361,6 +470,10 @@ const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   airtable: { editable: true, allowed: AIRTABLE_SCOPES, required: [] },
   miro: { editable: true, allowed: MIRO_SCOPES, required: [] },
   monday: { editable: false },
+  hubspot: { editable: false },
+  box: { editable: false },
+  zoom: { editable: true, allowed: ZOOM_SCOPES, required: [] },
+  dropbox: { editable: true, allowed: DROPBOX_SCOPES, required: [] },
 };
 
 /** The scope rule as the admin view reports it; a fixed provider allows and requires nothing. */

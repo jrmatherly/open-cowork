@@ -121,6 +121,10 @@ export type UpstreamClients = {
   microsoft?: UpstreamClient & { tenantId: string };
   slack?: UpstreamClient;
   canva?: UpstreamClient;
+  hubspot?: UpstreamClient;
+  box?: UpstreamClient;
+  zoom?: UpstreamClient;
+  dropbox?: UpstreamClient;
 };
 
 const AUTH_SECRET_ENTRY = /^(\d+):(.{32,})$/;
@@ -290,6 +294,14 @@ const schema = z
     UPSTREAM_SLACK_CLIENT_SECRET: nonEmpty.optional(),
     UPSTREAM_CANVA_CLIENT_ID: nonEmpty.optional(),
     UPSTREAM_CANVA_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_HUBSPOT_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_HUBSPOT_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_BOX_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_BOX_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_ZOOM_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_ZOOM_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_DROPBOX_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_DROPBOX_CLIENT_SECRET: nonEmpty.optional(),
     // In-cluster, so plain http is allowed.
     CPA_BASE_URL: z
       .url({ protocol: /^https?$/ })
@@ -484,6 +496,16 @@ function upstreamOf(v: Env): UpstreamClients | undefined {
         : undefined,
     slack: client(v.UPSTREAM_SLACK_CLIENT_ID, v.UPSTREAM_SLACK_CLIENT_SECRET),
     canva: client(v.UPSTREAM_CANVA_CLIENT_ID, v.UPSTREAM_CANVA_CLIENT_SECRET),
+    hubspot: client(
+      v.UPSTREAM_HUBSPOT_CLIENT_ID,
+      v.UPSTREAM_HUBSPOT_CLIENT_SECRET,
+    ),
+    box: client(v.UPSTREAM_BOX_CLIENT_ID, v.UPSTREAM_BOX_CLIENT_SECRET),
+    zoom: client(v.UPSTREAM_ZOOM_CLIENT_ID, v.UPSTREAM_ZOOM_CLIENT_SECRET),
+    dropbox: client(
+      v.UPSTREAM_DROPBOX_CLIENT_ID,
+      v.UPSTREAM_DROPBOX_CLIENT_SECRET,
+    ),
   };
   const set = Object.entries(all).filter(([, c]) => c !== undefined);
   return set.length > 0 ? Object.fromEntries(set) : undefined;

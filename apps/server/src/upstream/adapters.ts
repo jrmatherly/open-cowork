@@ -167,4 +167,8 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
   airtable: plain,
   miro: plain,
   monday: plain,
+  hubspot: plain,
+  box: plain,
+  zoom: plain,
+  dropbox: plain,
 };
