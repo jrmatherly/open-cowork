@@ -337,6 +337,31 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     expect(await conn(U1, "linear")).toBeUndefined();
     expect(await conn(U1, "notion")).toBeUndefined();
   });
+
+  test("access_end_names_the_provider_that_failed", async () => {
+    const as = fakeAs((app) => app.post("/revoke", (c) => c.body(null, 200)));
+    await connect(U1, "linear", new Date(now.getTime() + 20 * DAY));
+    await connect(U1, "notion", new Date(now.getTime() + 20 * DAY));
+    const lines: string[] = [];
+    let failed = false;
+    const d = {
+      ...deps(as.fetch),
+      log: (l: string) => {
+        if (!failed && l.includes("upstream.disconnected")) {
+          failed = true;
+          throw new TypeError("boom");
+        }
+        lines.push(l);
+      },
+    };
+    await revokeUpstreamOnAccessEnd(d)(U1);
+    expect(lines.filter((l) => l.startsWith("error:"))).toEqual([
+      expect.stringMatching(
+        /^error: upstream access-end (linear|notion) TypeError$/,
+      ),
+    ]);
+    expect(as.seen.filter((s) => s.url.pathname === "/revoke")).toHaveLength(1);
+  });
 });
 
 forEachPostgresPair("upstream keep-alive on PostgreSQL", ({ a, b }) => {

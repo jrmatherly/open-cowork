@@ -508,13 +508,20 @@ export async function disconnect(
   if (out === null) return false;
   deps.log(out.line);
   const { row } = out;
+  const skipped = (e: unknown) =>
+    deps.log(
+      `upstream: ${p} provider revoke skipped (${e instanceof Error ? e.name : "error"})`,
+    );
   const access = await unseal(
     deps.keyring,
     row.access_token_enc,
     row.access_token_nonce,
     row.key_id,
     aad(userId, p, "access"),
-  ).catch(() => null);
+  ).catch((e: unknown) => {
+    skipped(e);
+    return null;
+  });
   const refreshToken = await unseal(
     deps.keyring,
     row.refresh_token_enc,
@@ -527,9 +534,7 @@ export async function disconnect(
     access === null
       ? null
       : await deps.providers(p).catch((e: unknown) => {
-          deps.log(
-            `upstream: ${p} provider revoke skipped (${e instanceof Error ? e.name : "error"})`,
-          );
+          skipped(e);
           return null;
         });
   if (access !== null && provider !== null) {
@@ -540,7 +545,7 @@ export async function disconnect(
     );
     if (!confirmed && provider.revokeUrl !== null)
       deps.log(
-        `upstream: ${p} provider revoke not confirmed (${status ?? "no answer"})`,
+        `upstream: ${p} provider revoke not confirmed (${status ?? "not sent or no answer"})`,
       );
   }
   return true;

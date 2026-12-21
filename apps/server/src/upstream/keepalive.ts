@@ -217,6 +217,14 @@ export function revokeUpstreamOnAccessEnd(
       .where("user_id", "=", userId)
       .execute();
     // At once: a hung vendor takes up to 20 s, and endAccess waits for them all.
-    await Promise.all(rows.map((row) => purge(store, row)));
+    await Promise.all(
+      rows.map((row) =>
+        purge(store, row).catch((e: unknown) =>
+          deps.log(
+            `error: upstream access-end ${row.provider} ${e instanceof Error ? e.name : "error"}`,
+          ),
+        ),
+      ),
+    );
   };
 }

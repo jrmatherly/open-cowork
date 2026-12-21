@@ -168,6 +168,18 @@ test("airtable_resource_is_the_root", () => {
   expect(u.searchParams.get("resource")).toBe("https://mcp.airtable.com");
 });
 
+test.each(["github", "monday", "hubspot"] as const)(
+  "no_scopes_sends_no_scope_parameter %s",
+  (id) => {
+    const u = buildAuthorizeUrl(providerRow(id), {
+      state: "st",
+      codeChallenge: "ch",
+      redirectUri: REDIRECT,
+    });
+    expect(u.searchParams.has("scope")).toBe(false);
+  },
+);
+
 test("dropbox_asks_for_offline_access", () => {
   const u = buildAuthorizeUrl(providerRow("dropbox"), {
     state: "st",
@@ -375,7 +387,7 @@ test("github_revoke_uses_basic_and_json_body", async () => {
     revokeUrl: "https://as.example.test/applications/{client_id}/grant",
     tokenUrl: "https://as.example.test/login/oauth/access_token",
   });
-  await revokeAtProvider(
+  const r = await revokeAtProvider(
     p,
     {
       access: "ghu_live",
@@ -384,6 +396,7 @@ test("github_revoke_uses_basic_and_json_body", async () => {
     },
     as.fetch,
   );
+  expect(r).toEqual({ status: 204, confirmed: true });
   const del = as.seen.find((s) => s.method === "DELETE");
   expect(del?.url.pathname).toBe("/applications/github-client/grant");
   expect(del?.headers.get("authorization")).toBe(
@@ -533,7 +546,7 @@ test("a_hung_revoke_times_out", async () => {
       ? Promise.reject(init.signal.reason)
       : Promise.resolve(new Response(null, { status: 200 }));
   }) as typeof fetch;
-  for (const id of ["dropbox", "linear"] as const)
+  for (const id of ["dropbox", "github", "linear"] as const)
     expect(
       await revokeAtProvider(
         providerRow(id, LOCAL),
@@ -565,6 +578,26 @@ test.each([
     ).toEqual({ status, confirmed });
   },
 );
+
+test.each(["google", "canva", "asana", "box"] as const)(
+  "generic_revoke_sends_the_refresh_token_without_refreshing %s",
+  async (id) => {
+    const as = fakeAs((app) => app.post("/revoke", (c) => c.body(null, 200)));
+    await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, as.fetch);
+    expect(as.seen.map((s) => s.url.pathname)).toEqual(["/revoke"]);
+    expect(as.seen[0]?.form.get("token")).toBe("r");
+  },
+);
+
+test("generic_revoke_falls_back_to_the_access_token", async () => {
+  const as = fakeAs((app) => app.post("/revoke", (c) => c.body(null, 200)));
+  await revokeAtProvider(
+    providerRow("linear", LOCAL),
+    { ...LIVE, refresh: null },
+    as.fetch,
+  );
+  expect(as.seen[0]?.form.get("token")).toBe("live");
+});
 
 test("revoke_without_an_endpoint_sends_nothing", async () => {
   const as = fakeAs(() => {});
