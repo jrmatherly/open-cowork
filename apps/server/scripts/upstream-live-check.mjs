@@ -235,26 +235,12 @@ async function revoke(provider, tokens) {
     grantMayRemain = true;
     return null;
   }
-  let status = null;
-  let confirmed = false;
-  await revokeAtProvider(
-    provider,
-    {
-      access: tokens.accessToken,
-      refresh: tokens.refreshToken,
-      // Just issued, so revokeAtProvider never refreshes first and every fetch below is the revoke.
-      accessExpiresAt: null,
-    },
-    async (url, init) => {
-      const res = await fetch(url, init);
-      status = res.status;
-      // Slack answers a refused revoke with HTTP 200 and ok:false.
-      confirmed =
-        res.ok &&
-        (provider.id !== "slack" || (await res.clone().json())?.ok === true);
-      return res;
-    },
-  );
+  const { status, confirmed } = await revokeAtProvider(provider, {
+    access: tokens.accessToken,
+    refresh: tokens.refreshToken,
+    // Just issued, so revokeAtProvider never refreshes first.
+    accessExpiresAt: null,
+  });
   if (!confirmed) {
     grantMayRemain = true;
     revokeError =

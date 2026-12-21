@@ -1,6 +1,6 @@
 import * as oauth from "oauth4webapi";
 import { ADAPTERS, isParseError, type TokenSet } from "./adapters.js";
-import type { ProviderRow } from "./providers.js";
+import type { ProviderId, ProviderRow } from "./providers.js";
 
 export type { TokenSet };
 export type RefreshResult =
@@ -193,37 +193,58 @@ export async function refresh(
   };
 }
 
+type StoredTokens = {
+  access: string;
+  refresh: string | null;
+  accessExpiresAt: Date | null;
+};
+
+/** The stored access token, refreshed first when it has expired. Null: the refresh failed, so there is nothing live to send. */
+async function liveAccess(
+  p: ProviderRow,
+  tokens: StoredTokens,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  if (
+    tokens.accessExpiresAt === null ||
+    tokens.accessExpiresAt.getTime() > Date.now() ||
+    tokens.refresh === null
+  )
+    return tokens.access;
+  const r = await refresh(p, tokens.refresh, fetchImpl);
+  return r.ok ? r.tokens.accessToken : null;
+}
+
+/** These end the grant with a live access token; the rest take the refresh token (RFC 7009). */
+const REVOKES_WITH_ACCESS: readonly ProviderId[] = ["github", "slack"];
+
+/** `status` is the revoke's own HTTP status, null when none came back; `confirmed` when the provider accepted it. */
+export type RevokeResult = { status: number | null; confirmed: boolean };
+
 /** Best effort: never throws. GitHub revokes the whole grant with the app's credentials. */
 export async function revokeAtProvider(
   p: ProviderRow,
-  tokens: {
-    access: string;
-    refresh: string | null;
-    accessExpiresAt: Date | null;
-  },
+  tokens: StoredTokens,
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+): Promise<RevokeResult> {
+  let status: number | null = null;
   try {
+    if (p.revokeUrl === null || p.client === null)
+      return { status, confirmed: false };
+    const token = REVOKES_WITH_ACCESS.includes(p.id)
+      ? await liveAccess(p, tokens, fetchImpl)
+      : (tokens.refresh ?? tokens.access);
+    if (token === null) return { status, confirmed: false };
+    // Started after the refresh, which has its own limit: a slow one must not use up the revoke's time.
     const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
-    if (p.revokeUrl === null || p.client === null) return;
+    let res: Response;
     if (p.id === "github") {
       // DELETE .../grant removes every token of the user's authorization, so a reconnect finished during this
       // post-commit revoke dies too and heals at next use as reconnect_required; kept because offboarding needs it.
-      let access = tokens.access;
-      // GitHub's grant endpoint needs a live token.
-      if (
-        tokens.accessExpiresAt !== null &&
-        tokens.accessExpiresAt.getTime() <= Date.now() &&
-        tokens.refresh !== null
-      ) {
-        const r = await refresh(p, tokens.refresh, fetchImpl);
-        if (!r.ok) return;
-        access = r.tokens.accessToken;
-      }
       const basic = Buffer.from(`${p.client.id}:${p.client.secret}`).toString(
         "base64",
       );
-      await fetchImpl(
+      res = await fetchImpl(
         p.revokeUrl.replace("{client_id}", encodeURIComponent(p.client.id)),
         {
           method: "DELETE",
@@ -232,28 +253,34 @@ export async function revokeAtProvider(
             accept: "application/vnd.github+json",
             "content-type": "application/json",
           },
-          body: JSON.stringify({ access_token: access }),
+          body: JSON.stringify({ access_token: token }),
           signal,
         },
       );
-      return;
-    }
-    if (p.id === "slack") {
-      await fetchImpl(p.revokeUrl, {
+    } else if (p.id === "slack") {
+      res = await fetchImpl(p.revokeUrl, {
         method: "POST",
-        headers: { authorization: `Bearer ${tokens.access}` },
+        headers: { authorization: `Bearer ${token}` },
         signal,
       });
-      return;
+    } else {
+      res = await oauth.revocationRequest(
+        authServer(p),
+        { client_id: p.client.id },
+        clientAuth(p),
+        token,
+        { [oauth.customFetch]: fetchImpl, signal },
+      );
     }
-    await oauth.revocationRequest(
-      authServer(p),
-      { client_id: p.client.id },
-      clientAuth(p),
-      tokens.refresh ?? tokens.access,
-      { [oauth.customFetch]: fetchImpl, signal },
-    );
+    status = res.status;
+    // Slack answers a refused revoke with HTTP 200 and ok:false.
+    const confirmed =
+      res.ok &&
+      (p.id !== "slack" ||
+        ((await res.json()) as { ok?: unknown } | null)?.ok === true);
+    return { status, confirmed };
   } catch {
     // Best effort: the row is removed either way.
+    return { status, confirmed: false };
   }
 }

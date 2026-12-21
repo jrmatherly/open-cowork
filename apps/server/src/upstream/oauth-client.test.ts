@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { fakeAs, idToken, providerRow } from "../testing/upstream.js";
 import {
   buildAuthorizeUrl,
@@ -8,6 +8,10 @@ import {
   validateCallback,
 } from "./oauth-client.js";
 import { CANVA_SCOPES, PROVIDER_IDS } from "./providers.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const DAY = 86_400_000;
@@ -393,6 +397,116 @@ test("github_revoke_uses_basic_and_json_body", async () => {
   expect(again.seen[1]?.json).toEqual({ access_token: "ghu_new" });
 });
 
+test("github_expired_access_without_a_refresh_token_is_still_sent", async () => {
+  const as = fakeAs((app) =>
+    app.delete("/applications/:client/grant", (c) => c.body(null, 404)),
+  );
+  const r = await revokeAtProvider(
+    providerRow("github", {
+      revokeUrl: "https://as.example.test/applications/{client_id}/grant",
+    }),
+    { access: "ghu_old", refresh: null, accessExpiresAt: new Date(0) },
+    as.fetch,
+  );
+  expect(as.seen.map((s) => s.json)).toEqual([{ access_token: "ghu_old" }]);
+  expect(r).toEqual({ status: 404, confirmed: false });
+});
+
+const LIVE_ACCESS_REVOKES = ["slack"] as const;
+const LOCAL = {
+  tokenUrl: "https://as.example.test/token",
+  revokeUrl: "https://as.example.test/revoke",
+};
+const EXPIRED = { access: "old", refresh: "r", accessExpiresAt: new Date(0) };
+
+test.each(LIVE_ACCESS_REVOKES)(
+  "expired_access_is_refreshed_before_revoke %s",
+  async (id) => {
+    const as = fakeAs((app) => {
+      app.post("/token", (c) =>
+        c.json({
+          ok: true,
+          access_token: "fresh",
+          token_type: "bearer",
+          refresh_token: "r2",
+        }),
+      );
+      app.post("/revoke", (c) => c.json({ ok: true }));
+    });
+    const r = await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, as.fetch);
+    expect(r).toEqual({ status: 200, confirmed: true });
+    expect(as.seen.map((s) => s.url.pathname)).toEqual(["/token", "/revoke"]);
+    const sent = as.seen[1];
+    expect(
+      sent?.form.get("token") ?? sent?.headers.get("authorization"),
+    ).toMatch(/^(Bearer )?fresh$/);
+
+    const dead = fakeAs((app) =>
+      app.post("/token", (c) => c.json({ error: "invalid_grant" }, 400)),
+    );
+    expect(
+      await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, dead.fetch),
+    ).toEqual({ status: null, confirmed: false });
+    expect(dead.seen.map((s) => s.url.pathname)).toEqual(["/token"]);
+  },
+);
+
+test("a_slow_refresh_leaves_the_revoke_its_own_time", async () => {
+  const timers: AbortController[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const c = new AbortController();
+    timers.push(c);
+    return c.signal;
+  });
+  const slow = (async (url: string, init?: RequestInit) => {
+    if (url === LOCAL.tokenUrl) {
+      // The refresh answers just as every timer started so far runs out.
+      for (const t of timers) t.abort();
+      return Response.json({ ok: true, access_token: "fresh" });
+    }
+    init?.signal?.throwIfAborted();
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  expect(
+    await revokeAtProvider(providerRow("slack", LOCAL), EXPIRED, slow),
+  ).toEqual({ status: 200, confirmed: true });
+});
+
+test.each([
+  ["slack", 200, '{"ok":true}', true],
+  ["slack", 200, '{"ok":false,"error":"invalid_auth"}', false],
+  ["slack", 200, "not json", false],
+  ["linear", 200, "", true],
+  ["linear", 200, "not json", true],
+  ["linear", 503, "", false],
+] as const)(
+  "revoke_reports_the_outcome %s %i %j",
+  async (id, status, body, confirmed) => {
+    const as = fakeAs((app) =>
+      app.post("/revoke", (c) => c.body(body, status)),
+    );
+    expect(
+      await revokeAtProvider(
+        providerRow(id, LOCAL),
+        { access: "a", refresh: "r", accessExpiresAt: null },
+        as.fetch,
+      ),
+    ).toEqual({ status, confirmed });
+  },
+);
+
+test("revoke_without_an_endpoint_sends_nothing", async () => {
+  const as = fakeAs(() => {});
+  expect(
+    await revokeAtProvider(
+      providerRow("microsoft"),
+      { access: "a", refresh: "r", accessExpiresAt: null },
+      as.fetch,
+    ),
+  ).toEqual({ status: null, confirmed: false });
+  expect(as.seen).toEqual([]);
+});
+
 test("revoke_swallows_errors", async () => {
   const boom = (() => Promise.reject(new Error("network"))) as typeof fetch;
   for (const id of [
@@ -411,6 +525,6 @@ test("revoke_swallows_errors", async () => {
         { access: "a", refresh: "r", accessExpiresAt: null },
         boom,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ status: null, confirmed: false });
   }
 });
