@@ -108,6 +108,7 @@ test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () =>
     miro: null,
     monday: null,
     hubspot: null,
+    asana: null,
     box: null,
     zoom: null,
     dropbox: null,

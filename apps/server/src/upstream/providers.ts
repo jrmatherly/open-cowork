@@ -13,6 +13,7 @@ export type ProviderId =
   | "miro"
   | "monday"
   | "hubspot"
+  | "asana"
   | "box"
   | "zoom"
   | "dropbox";
@@ -32,6 +33,7 @@ export const PROVIDER_IDS: readonly ProviderId[] = [
   "miro",
   "monday",
   "hubspot",
+  "asana",
   "box",
   "zoom",
   "dropbox",
@@ -384,6 +386,24 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
     refreshWindowDays: null,
     refreshMaxDays: null,
   },
+  // Its tokens come from an "MCP app" and work only on the MCP server.
+  asana: {
+    displayName: "Asana",
+    kind: "static",
+    mcpResourceUrl: null,
+    displayUrl: "https://mcp.asana.com/v2/mcp",
+    vmcpBackends: ["asana"],
+    authorizeUrl: "https://app.asana.com/-/oauth_authorize",
+    tokenUrl: "https://app.asana.com/-/oauth_token",
+    revokeUrl: "https://app.asana.com/-/oauth_revoke",
+    issuer: "https://app.asana.com",
+    scopes: ["default"],
+    extraAuthParams: {},
+    tokenAuthMethod: "client_secret_post",
+    pkce: true,
+    refreshWindowDays: null,
+    refreshMaxDays: null,
+  },
   box: {
     displayName: "Box",
     kind: "static",
@@ -448,7 +468,7 @@ type ScopeRule =
     };
 
 // GitHub takes App permissions (D16); Notion and Linear may ignore `scope`; monday.com and HubSpot have
-// no scopes to choose; Box's are fixed by its admin and none is read-only.
+// no scopes to choose; Asana has only `default`; Box's are fixed by its admin and none is read-only.
 // Microsoft needs id_token oid/preferred_username and a refresh token; Google id_token sub/email.
 const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   github: { editable: false },
@@ -471,6 +491,7 @@ const SCOPE_RULES: Record<ProviderId, ScopeRule> = {
   miro: { editable: true, allowed: MIRO_SCOPES, required: [] },
   monday: { editable: false },
   hubspot: { editable: false },
+  asana: { editable: false },
   box: { editable: false },
   zoom: { editable: true, allowed: ZOOM_SCOPES, required: [] },
   dropbox: { editable: true, allowed: DROPBOX_SCOPES, required: [] },

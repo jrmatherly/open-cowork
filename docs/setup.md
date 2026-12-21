@@ -100,14 +100,15 @@ With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `worksp
 
 ### Upstream connections
 
-Turning on a GitHub, Google, Microsoft, Slack, Canva, HubSpot, Box, Zoom or Dropbox provider takes two steps.
+Turning on a GitHub, Google, Microsoft, Slack, Canva, HubSpot, Asana, Box, Zoom or Dropbox provider takes two steps.
 
 1. Set its client id and secret, listed below. The provider is then available, but still off.
 2. An admin enables it in the admin portal.
 
-Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack`, `canva`, `hubspot`, `box`, `zoom` or `dropbox`.
+Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack`, `canva`, `hubspot`, `asana`, `box`, `zoom` or `dropbox`.
 
 - **HubSpot** has no revoke endpoint. When a member disconnects, the server deletes its copy of the tokens, but the grant stays at HubSpot until the member removes it there.
+- **Asana:** under Manage distribution, choose "Specific workspaces" and add your workspace, or choose "Any workspace". Members of a workspace that is not covered cannot connect.
 - **Box** needs a Box enterprise, and its admin creates the credentials.
 - **Zoom:** an unpublished app works only for members of the Zoom account that owns it.
 - **Dropbox:** only the app's owner can connect until you turn on "Enable additional users" for the app.
@@ -118,7 +119,7 @@ Atlassian, Notion, Linear, Airtable, Miro and monday.com need no variables. An a
 - **monday.com:** an admin of each monday.com account must approve the connector before its members can connect.
 - **Miro Enterprise:** a Miro admin must turn MCP on first.
 
-To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. For a provider that registers dynamically, add `--register` instead of setting variables. The script then registers a throwaway client with the vendor and keeps it only in memory. That client registration stays at the vendor after the check. The script does not work for Microsoft, which has no MCP server of its own. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, and revokes the access it was given. If the vendor issued a refresh token, it also refreshes the token once and lists the tools again before the revoke. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` reads `PUBLIC_URL` from the environment and uses the redirect above, and you paste the address the browser ends on into the script. A vendor app you created must list the redirect you use. The link carries the client id. `--dry-run` prints the link with a placeholder client id and stops, so it needs no client variables. It never calls the vendor, so it cannot be combined with `--register`. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code. The check also fails when the vendor lists no tools. If it cannot confirm that the access was revoked, it says so, and you remove the app in the vendor's account settings.
+To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. For a provider that registers dynamically, add `--register` instead of setting variables. The script then registers a throwaway client with the vendor and keeps it only in memory. That client registration stays at the vendor after the check. The script does not work for Microsoft, which has no MCP server of its own. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, and revokes the access it was given. If the vendor issued a refresh token, it also refreshes the token once and lists the tools again before the revoke. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` reads `PUBLIC_URL` from the environment and uses the redirect above, and you paste the address the browser ends on into the script. Asana needs `--paste`, because it accepts only https redirects. A vendor app you created must list the redirect you use. The link carries the client id. `--dry-run` prints the link with a placeholder client id and stops, so it needs no client variables. It never calls the vendor, so it cannot be combined with `--register`. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code. The check also fails when the vendor lists no tools. If it cannot confirm that the access was revoked, it says so, and you remove the app in the vendor's account settings.
 
 #### File transfers
 
@@ -154,6 +155,7 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 | `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
 | `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app from the Canva Developer Portal, with Canva MCP turned on. The portal's scope list is for the Canva REST APIs, which can stay off. |
 | `UPSTREAM_HUBSPOT_CLIENT_ID`, `UPSTREAM_HUBSPOT_CLIENT_SECRET` | HubSpot MCP connector, created under Development > MCP Connectors. It has no scopes to set. |
+| `UPSTREAM_ASANA_CLIENT_ID`, `UPSTREAM_ASANA_CLIENT_SECRET` | Asana app of the type "MCP app", created in the Asana developer console. |
 | `UPSTREAM_BOX_CLIENT_ID`, `UPSTREAM_BOX_CLIENT_SECRET` | Integration credentials that a Box admin adds to "Box MCP server" under Admin Console > Integrations. Select the access scopes `root_readwrite` and `ai.readwrite` there. |
 | `UPSTREAM_ZOOM_CLIENT_ID`, `UPSTREAM_ZOOM_CLIENT_SECRET` | General app from the Zoom App Marketplace. Add the scopes the admin portal lists for Zoom to the app. |
 | `UPSTREAM_DROPBOX_CLIENT_ID`, `UPSTREAM_DROPBOX_CLIENT_SECRET` | Dropbox app from the Dropbox App Console, with Scoped access and Full Dropbox access. Turn on the eight scopes the admin portal lists for Dropbox. |

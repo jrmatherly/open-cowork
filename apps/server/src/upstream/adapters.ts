@@ -142,6 +142,19 @@ const slack: Adapter = {
 
 const plain: Adapter = { parseToken: (s, b, c) => standard(s, b, c) };
 
+/** Asana names the user in the token body's `data`, not in an id_token. */
+const asana: Adapter = {
+  parseToken(status, body, ctx) {
+    const parsed = standard(status, body, ctx);
+    if (isParseError(parsed) || !isRecord(body) || !isRecord(body.data))
+      return parsed;
+    return {
+      ...parsed,
+      account: { id: str(body.data.gid), label: str(body.data.email) },
+    };
+  },
+};
+
 export const ADAPTERS: Record<ProviderId, Adapter> = {
   github: plain,
   google: {
@@ -168,6 +181,7 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
   miro: plain,
   monday: plain,
   hubspot: plain,
+  asana,
   box: plain,
   zoom: plain,
   dropbox: plain,

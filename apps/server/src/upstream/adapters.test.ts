@@ -83,6 +83,44 @@ test("slack_dead_errors_vs_transient", () => {
   }
 });
 
+test("asana_token_names_the_account", () => {
+  const t = ADAPTERS.asana.parseToken(
+    200,
+    {
+      access_token: "a",
+      refresh_token: "r",
+      expires_in: 3600,
+      token_type: "bearer",
+      data: { gid: "123", email: "u@example.test", name: "U" },
+    },
+    ctx("asana"),
+  );
+  expect(t).toMatchObject({
+    accessToken: "a",
+    refreshToken: "r",
+    account: { id: "123", label: "u@example.test" },
+  });
+});
+
+test("asana_token_without_data_still_parses", () => {
+  const t = ADAPTERS.asana.parseToken(
+    200,
+    { access_token: "a", refresh_token: "r", expires_in: 3600 },
+    ctx("asana"),
+  );
+  expect(t).toMatchObject({
+    accessToken: "a",
+    refreshToken: "r",
+    account: { id: null, label: null },
+  });
+});
+
+test("asana_refused_grant_is_dead", () => {
+  expect(
+    ADAPTERS.asana.parseToken(400, { error: "invalid_grant" }, ctx("asana")),
+  ).toEqual({ error: "invalid_grant", dead: true });
+});
+
 test("a_body_without_access_token_is_an_error_not_a_token", () => {
   expect(
     ADAPTERS.linear.parseToken(200, { token_type: "Bearer" }, ctx("linear")),

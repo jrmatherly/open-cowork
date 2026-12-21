@@ -122,6 +122,7 @@ export type UpstreamClients = {
   slack?: UpstreamClient;
   canva?: UpstreamClient;
   hubspot?: UpstreamClient;
+  asana?: UpstreamClient;
   box?: UpstreamClient;
   zoom?: UpstreamClient;
   dropbox?: UpstreamClient;
@@ -296,6 +297,8 @@ const schema = z
     UPSTREAM_CANVA_CLIENT_SECRET: nonEmpty.optional(),
     UPSTREAM_HUBSPOT_CLIENT_ID: nonEmpty.optional(),
     UPSTREAM_HUBSPOT_CLIENT_SECRET: nonEmpty.optional(),
+    UPSTREAM_ASANA_CLIENT_ID: nonEmpty.optional(),
+    UPSTREAM_ASANA_CLIENT_SECRET: nonEmpty.optional(),
     UPSTREAM_BOX_CLIENT_ID: nonEmpty.optional(),
     UPSTREAM_BOX_CLIENT_SECRET: nonEmpty.optional(),
     UPSTREAM_ZOOM_CLIENT_ID: nonEmpty.optional(),
@@ -500,6 +503,7 @@ function upstreamOf(v: Env): UpstreamClients | undefined {
       v.UPSTREAM_HUBSPOT_CLIENT_ID,
       v.UPSTREAM_HUBSPOT_CLIENT_SECRET,
     ),
+    asana: client(v.UPSTREAM_ASANA_CLIENT_ID, v.UPSTREAM_ASANA_CLIENT_SECRET),
     box: client(v.UPSTREAM_BOX_CLIENT_ID, v.UPSTREAM_BOX_CLIENT_SECRET),
     zoom: client(v.UPSTREAM_ZOOM_CLIENT_ID, v.UPSTREAM_ZOOM_CLIENT_SECRET),
     dropbox: client(
