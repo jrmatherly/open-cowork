@@ -251,7 +251,10 @@ async function replayAfterRevoke(provider, refreshToken) {
   const replay = await refresh(provider, refreshToken);
   if (!replay.ok) {
     // Not a clear refusal, so the vendor may have issued new tokens.
-    if (!replay.dead) grantMayRemain = true;
+    if (!replay.dead) {
+      grantMayRemain = true;
+      revokeError = "refresh_not_dead";
+    }
     // Wider than vendorFailure: an odd code is what this looks for, and every secret is known to `redact` by now.
     const error = /^[\w.-]{1,64}$/.test(replay.error)
       ? replay.error
@@ -384,7 +387,7 @@ async function main() {
       afterRefresh = (await mcp.toolNames(current.accessToken)).length;
     }
   } finally {
-    // Also after a failure, so a failed check leaves no live grant.
+    // Also after a failure, so a failed check does not skip the revoke.
     revokeStatus = await revoke(provider, current);
   }
   const revoked = provider.revokeUrl !== null && revokeError === null;
