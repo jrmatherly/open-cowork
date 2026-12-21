@@ -25,6 +25,9 @@ const IDS: ProviderId[] = [
   "notion",
   "linear",
   "canva",
+  "airtable",
+  "miro",
+  "monday",
 ];
 const CANVA_SIXTEEN =
   "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write".split(
@@ -63,7 +66,7 @@ forEachServerEngine("upstream provider catalogue", ({ db, config }) => {
         .filter((r) => r.kind === "mcp_dcr")
         .map((r) => r.id)
         .sort(),
-    ).toEqual(["atlassian", "linear", "notion"]);
+    ).toEqual(["airtable", "atlassian", "linear", "miro", "monday", "notion"]);
   });
 
   test("seed_preserves_enabled_and_dcr_columns_on_rerun", async () => {
@@ -247,11 +250,55 @@ test("canva_scope_override_stays_within_its_scopes", () => {
   expect(checkScopeOverride("canva", [])?.error).toBe("scope_required");
 });
 
+test("airtable_miro_and_monday_catalogue_values", () => {
+  expect(PROVIDER_CATALOGUE.airtable).toMatchObject({
+    kind: "mcp_dcr",
+    mcpResourceUrl: "https://mcp.airtable.com",
+    displayUrl: "https://mcp.airtable.com/mcp",
+    vmcpBackends: ["airtable"],
+    scopes: [
+      "data.records:read",
+      "data.records:write",
+      "schema.bases:read",
+      "schema.bases:write",
+      "data.recordComments:read",
+      "data.recordComments:write",
+      "workspacesAndBases:read",
+    ],
+  });
+  expect(PROVIDER_CATALOGUE.miro).toMatchObject({
+    kind: "mcp_dcr",
+    mcpResourceUrl: "https://mcp.miro.com/",
+    displayUrl: "https://mcp.miro.com/",
+    vmcpBackends: ["miro"],
+    scopes: ["boards:read", "boards:write"],
+  });
+  expect(PROVIDER_CATALOGUE.monday).toMatchObject({
+    kind: "mcp_dcr",
+    displayName: "monday.com",
+    mcpResourceUrl: "https://mcp.monday.com/mcp",
+    displayUrl: "https://mcp.monday.com/mcp",
+    vmcpBackends: ["monday"],
+    scopes: [],
+  });
+});
+
+test("airtable_window_is_sixty_days", () => {
+  expect(PROVIDER_CATALOGUE.airtable.refreshWindowDays).toBe(60);
+  expect(PROVIDER_CATALOGUE.miro.refreshWindowDays).toBeNull();
+  expect(PROVIDER_CATALOGUE.monday.refreshWindowDays).toBeNull();
+  for (const id of ["airtable", "miro", "monday"] as const)
+    expect(PROVIDER_CATALOGUE[id].refreshMaxDays).toBeNull();
+});
+
 test.each([
   ["github", null, "scopes_not_editable"],
   ["github", ["offline_access"], "scopes_not_editable"],
   ["notion", ["read"], "scopes_not_editable"],
   ["linear", null, "scopes_not_editable"],
+  ["monday", ["x"], "scopes_not_editable"],
+  ["airtable", ["data.records:read", "webhook:manage"], "scope_forbidden"],
+  ["miro", ["boards:read", "team:read"], "scope_forbidden"],
   ["atlassian", ["offline_access", "delete:jira"], "scope_forbidden"],
   [
     "atlassian",
@@ -331,6 +378,8 @@ test.each([
   ["google", ["openid", "email"]],
   ["microsoft", ["openid", "profile", "offline_access"]],
   ["atlassian", ["offline_access", "read:jira:agent-interface"]],
+  ["airtable", ["data.records:read"]],
+  ["miro", ["boards:read"]],
 ] as const)("check_scope_override %s %j passes", (id, scopes) => {
   expect(
     checkScopeOverride(id, scopes === null ? null : [...scopes]),

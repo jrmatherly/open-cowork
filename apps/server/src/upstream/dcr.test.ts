@@ -1,8 +1,8 @@
 import { DecryptError, open } from "@open-cowork/core";
 import { beforeEach, expect, test } from "vitest";
 import { forEachServerEngine } from "../testing/kit.js";
-import { fakeAs } from "../testing/upstream.js";
-import { registerDcrClient } from "./dcr.js";
+import { fakeAs, providerRow } from "../testing/upstream.js";
+import { discoverAndRegister, registerDcrClient } from "./dcr.js";
 import { loadProvider, seedProviders } from "./providers.js";
 
 forEachServerEngine("upstream dcr", ({ db, config }) => {
@@ -146,4 +146,51 @@ forEachServerEngine("upstream dcr", ({ db, config }) => {
     expect(p.client).toEqual({ id: "gh", secret: "s" });
     expect((await loadProvider(db, config, "slack")).client).toBeNull();
   });
+});
+
+/** Airtable's real shape: the PRM at the root, basic auth only, no revocation endpoint. */
+test("discover_and_register_uses_the_given_redirect_and_the_root_resource", async () => {
+  const as = fakeAs((app) => {
+    app.get("/.well-known/oauth-protected-resource", (c) =>
+      c.json({
+        resource: "https://mcp.airtable.com",
+        authorization_servers: ["https://airtable.example.test"],
+      }),
+    );
+    app.get("/.well-known/oauth-authorization-server", (c) =>
+      c.json({
+        issuer: "https://airtable.example.test",
+        authorization_endpoint: "https://airtable.example.test/authorize",
+        token_endpoint: "https://airtable.example.test/token",
+        registration_endpoint: "https://airtable.example.test/register",
+        token_endpoint_auth_methods_supported: ["client_secret_basic", "none"],
+      }),
+    );
+    app.post("/register", (c) =>
+      c.json(
+        {
+          client_id: "dcr-client",
+          client_secret: "dcr-secret",
+          client_secret_expires_at: 0,
+        },
+        201,
+      ),
+    );
+  });
+  const redirect = "http://127.0.0.1:8765/oauth/upstream/callback/airtable";
+  const r = await discoverAndRegister(
+    providerRow("airtable"),
+    as.fetch,
+    redirect,
+  );
+  expect(as.seen[2]?.json).toMatchObject({
+    redirect_uris: [redirect],
+    token_endpoint_auth_method: "client_secret_basic",
+  });
+  expect(r).toMatchObject({
+    method: "client_secret_basic",
+    clientId: "dcr-client",
+    clientSecret: "dcr-secret",
+  });
+  expect(r.as.revocation_endpoint).toBeUndefined();
 });

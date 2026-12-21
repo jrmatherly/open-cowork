@@ -100,6 +100,9 @@ test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () =>
     linear: null,
     notion: null,
     canva: null,
+    airtable: null,
+    miro: null,
+    monday: null,
   });
   const google = buildAuthorizeUrl(providerRow("google"), {
     state: "st",
@@ -145,6 +148,15 @@ test("dcr_authorize_and_token_send_resource", async () => {
     "refresh_token",
   ]);
   expect(as.seen[0]?.form.get("code_verifier")).toBe("v".repeat(43));
+});
+
+test("airtable_resource_is_the_root", () => {
+  const u = buildAuthorizeUrl(providerRow("airtable"), {
+    state: "st",
+    codeChallenge: "ch",
+    redirectUri: REDIRECT,
+  });
+  expect(u.searchParams.get("resource")).toBe("https://mcp.airtable.com");
 });
 
 test("validate_callback_checks_state_and_iss", () => {
