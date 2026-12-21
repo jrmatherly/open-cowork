@@ -337,7 +337,7 @@ forEachServerEngine("engine client", ({ db, config }) => {
     });
   });
 
-  test("a_part_without_a_mime_downloads_as_octet_stream", async () => {
+  test("a_part_without_a_mime_is_listed_as_octet_stream", async () => {
     const e = await engine();
     await e.createSession(SID, "t");
     const mid = newMessageId();
@@ -349,9 +349,16 @@ forEachServerEngine("engine client", ({ db, config }) => {
     expect(user).toMatchObject({
       files: [{ mime: "application/octet-stream" }],
     });
-    expect((await e.messageFile(SID, mid, 0))?.mime).toBe(
-      "application/octet-stream",
-    );
+  });
+
+  test("a_null_entry_in_the_message_list_does_not_throw", async () => {
+    const e = await engine();
+    await e.createSession(SID, "t");
+    fake.pod(SLUG).answer = (method, path) =>
+      method === "GET" && path.endsWith("/message")
+        ? new Response('{"data":[null]}')
+        : undefined;
+    expect(await e.messages(SID, 10)).toEqual([null]);
   });
 
   test("a_message_file_answer_of_null_is_no_file", async () => {
@@ -381,8 +388,7 @@ forEachServerEngine("engine client", ({ db, config }) => {
       file("b.bin", "application/octet-stream", 5),
     ]);
     const got = await e.messageFile(SID, mid, 1);
-    expect(got?.mime).toBe("application/octet-stream");
-    expect(got?.bytes.equals(Buffer.alloc(5, "b.bin"))).toBe(true);
+    expect(got?.equals(Buffer.alloc(5, "b.bin"))).toBe(true);
     expect(fake.calls.at(-1)).toBe(
       `GET /workspace/wrk_7/opencode2/api/session/${SID}/message/${mid}`,
     );

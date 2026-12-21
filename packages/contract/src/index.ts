@@ -28,6 +28,8 @@ export {
 } from "./openwork-client/automations.js";
 export {
   type CloudChatLiveReply,
+  cloudChatFileInfoSchema,
+  cloudChatFilesSchema,
   cloudChatLiveCursorSchema,
   cloudChatModelIdSchema,
 } from "./openwork-client/cloud-chats.js";

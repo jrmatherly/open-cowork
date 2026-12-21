@@ -34,7 +34,7 @@ const MAX_RUNTIME_MS = 7_200_000;
 const CREATE_DEADLINE_SECONDS = 900;
 const RESULT_SUMMARY_CHARS = 20_000;
 
-// The client's model and action shapes (automations.ts), parsed here: the contract package is a dev dependency.
+// The client's model and action shapes (automations.ts), written by hand.
 export const Model = z.object({
   providerId: z.string().min(1),
   modelId: z.string().min(1),

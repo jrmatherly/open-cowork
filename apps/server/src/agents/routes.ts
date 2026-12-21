@@ -28,7 +28,7 @@ export const agentsOn =
     await next();
   };
 
-// The client's shapes (personal-agents.ts), parsed here: the contract package is a dev dependency.
+// The client's shapes (personal-agents.ts), written by hand.
 const Access = z.enum(["allow", "ask", "block"]);
 const LONE_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;

@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import { cloudChatLiveCursorSchema } from "@open-cowork/contract";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
@@ -8,7 +9,12 @@ import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
 import { listOfferedModels } from "../models/offered.js";
 import { EngineError } from "./engine.js";
-import { MessageId, remoteSessionsOn, SessionId } from "./routes.js";
+import {
+  FILE_TRANSFER_MS,
+  MessageId,
+  remoteSessionsOn,
+  SessionId,
+} from "./routes.js";
 import type { RemoteSessions } from "./service.js";
 import { validModelId } from "./view.js";
 
@@ -40,7 +46,10 @@ const desktopOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 /** The desktop's Cloud chats list, create and composer (D60). */
-export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
+export function cloudChatRoutes(
+  deps: ServerDeps,
+  opts: { fileTransferMs?: number } = {},
+): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const guard = [
     requireDesktop(deps),
@@ -50,6 +59,22 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const svc = (): RemoteSessions => deps.remoteSessions!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+  /** Settles once the response is sent or its reader is cut off at the client's own deadline. */
+  const sent = (c: Context<AppEnv>) =>
+    new Promise<void>((done) => {
+      const out = (c.env as { outgoing?: ServerResponse } | undefined)
+        ?.outgoing;
+      // A reader that already left closes nothing more.
+      if (out === undefined || out.destroyed) return done();
+      const deadline = setTimeout(
+        () => out.destroy(),
+        opts.fileTransferMs ?? FILE_TRANSFER_MS,
+      );
+      out.once("close", () => {
+        clearTimeout(deadline);
+        done();
+      });
+    });
   /** The caller's own cloud chat, else 404 with no pod call. */
   const chatOf = async (c: Context<AppEnv>, sessionId: string) => {
     if (!SessionId.safeParse(sessionId).success) throw NOT_FOUND();
@@ -134,7 +159,7 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
       const row = await chatOf(c, sessionId);
       let file: Awaited<ReturnType<RemoteSessions["fileOf"]>>;
       try {
-        file = await svc().fileOf(row, messageId, Number(index));
+        file = await svc().fileOf(row, messageId, Number(index), sent(c));
       } catch (e) {
         if (e instanceof EngineError)
           throw new HttpError(
@@ -157,7 +182,7 @@ export function cloudChatRoutes(deps: ServerDeps): Hono<AppEnv> {
           "server_busy",
           "Another file transfer is in progress. Try again in a moment.",
         );
-      return new Response(file.bytes, { headers: FILE_HEADERS });
+      return new Response(file, { headers: FILE_HEADERS });
     },
   );
 

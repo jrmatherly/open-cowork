@@ -1,11 +1,16 @@
+import { once } from "node:events";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { type AddressInfo, connect, Socket } from "node:net";
+import { serve } from "@hono/node-server";
 import {
   accepts,
+  cloudChatFileInfoSchema,
   type RemoteSessionReadResult,
   remoteSessionReadResultSchema,
 } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { Hono } from "hono";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { toErrorBody } from "../http/errors.js";
 import { publishModel } from "../testing/agents.js";
@@ -39,26 +44,9 @@ const fileUrl = (sid: string, mid: string, index: string | number) =>
 const A_BYTES = Buffer.from("hello file");
 const B_BYTES = Buffer.from([0, 1, 2, 255]);
 
-/** c: remote-session-thread.ts transcriptFiles with cloudChatFileInfoSchema's rules, copied. */
-const clientFiles = (value: unknown) => {
-  if (!Array.isArray(value) || value.length > 20) return undefined;
-  const files = value.map((f: { name?: unknown; mime?: unknown }) => {
-    const ok =
-      typeof f?.name === "string" &&
-      f.name.length >= 1 &&
-      f.name.length <= 255 &&
-      ![".", ".."].includes(f.name.trim()) &&
-      f.name.trim() !== "" &&
-      !/[/\\<>:"|?*\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(f.name) &&
-      typeof f?.mime === "string" &&
-      f.mime.length <= 255 &&
-      /^[a-z0-9][a-z0-9!$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!$&^_.+-]{0,126}$/i.test(
-        f.mime,
-      );
-    return ok ? { name: f.name as string, mime: f.mime as string } : null;
-  });
-  return files.some(Boolean) ? files : undefined;
-};
+/** c: remote-session-thread.ts transcriptFiles: an invalid entry becomes null, so positions hold. */
+const clientFiles = (value: unknown[]) =>
+  value.map((f) => cloudChatFileInfoSchema.safeParse(f).data ?? null);
 
 forEachServerEngine(
   "cloud chat routes",
@@ -175,7 +163,9 @@ forEachServerEngine(
       expect(remoteSessionReadResultSchema.safeParse(out).success).toBe(true);
       const [user] = out.messages;
       expect(user?.role).toBe("user");
-      expect(clientFiles((user as { files?: unknown }).files)).toEqual([
+      expect(
+        clientFiles((user as unknown as { files: unknown[] }).files),
+      ).toEqual([
         { name: "a.txt", mime: "text/plain" },
         { name: "file-1", mime: "application/octet-stream" },
       ]);
@@ -183,6 +173,12 @@ forEachServerEngine(
 
     test("download_serves_the_bytes", async () => {
       const sid = await chatWithFiles(41);
+      const held: boolean[] = [];
+      pod.answer = (_m, path) => {
+        if (path.includes("/message/"))
+          held.push(d.remoteSessions?.fileGate.tryTake() === null);
+        return undefined;
+      };
       for (const [i, bytes] of [A_BYTES, B_BYTES].entries()) {
         const r = await get(fileUrl(sid, "msg_1", i));
         expect(r.status).toBe(200);
@@ -194,6 +190,7 @@ forEachServerEngine(
           "cache-control": "no-store",
         });
       }
+      expect(held).toEqual([true, true]);
       // The gate is free again.
       expect(d.remoteSessions?.fileGate.tryTake()).not.toBeNull();
     });
@@ -278,6 +275,76 @@ forEachServerEngine(
       ws.set(U1, "ready");
       release?.();
       expect((await get(fileUrl(sid, "msg_1", 0))).status).toBe(200);
+    });
+
+    test("a_stalled_large_download_holds_the_gate_until_its_deadline", async () => {
+      const sid = await chatWithFiles(51);
+      const big = Buffer.alloc(20 * 1024 * 1024);
+      pod.answer = (_m, path) =>
+        path.includes("/message/")
+          ? Response.json({
+              data: { files: [{ data: big.toString("base64") }] },
+            })
+          : undefined;
+      const slow = new Hono<AppEnv>();
+      slow.route("/", cloudChatRoutes(d, { fileTransferMs: 2_000 }));
+      const server = serve({
+        fetch: slow.fetch,
+        port: 0,
+        hostname: "127.0.0.1",
+      });
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const tryTake = () => d.remoteSessions?.fileGate.tryTake() ?? null;
+      const ask = async () => {
+        const socket = connect(port, "127.0.0.1");
+        await once(socket, "connect");
+        socket.write(
+          `GET ${fileUrl(sid, "msg_1", 0)} HTTP/1.1\r\nhost: ${PUBLIC}\r\nauthorization: Bearer ${u1}\r\nconnection: close\r\n\r\n`,
+        );
+        return socket;
+      };
+      try {
+        const reader = await ask();
+        let n = 0;
+        reader.on("data", (b) => {
+          n += b.length;
+        });
+        await once(reader, "close");
+        expect(n).toBeGreaterThan(big.length);
+        await vi.waitFor(() => {
+          const release = tryTake();
+          expect(release).not.toBeNull();
+          release?.();
+        });
+
+        const stalled = await ask();
+        await once(stalled, "readable");
+        expect(tryTake()).toBeNull();
+        await vi.waitFor(() => expect(tryTake()).not.toBeNull(), 6_000);
+        stalled.destroy();
+      } finally {
+        await new Promise((done) => server.close(done));
+      }
+    }, 15_000);
+
+    test("a_large_download_whose_reader_already_left_frees_the_gate", async () => {
+      const sid = await chatWithFiles(52);
+      const data = Buffer.alloc(9 * 1024 * 1024).toString("base64");
+      pod.answer = (_m, path) =>
+        path.includes("/message/")
+          ? Response.json({ data: { files: [{ data }] } })
+          : undefined;
+      const outgoing = new ServerResponse(new IncomingMessage(new Socket()));
+      outgoing.destroy();
+      await once(outgoing, "close");
+      const r = await app.request(
+        `http://${PUBLIC}${fileUrl(sid, "msg_1", 0)}`,
+        { headers: { host: PUBLIC, authorization: `Bearer ${u1}` } },
+        { outgoing },
+      );
+      expect(r.status).toBe(200);
+      expect(d.remoteSessions?.fileGate.tryTake()).not.toBeNull();
     });
 
     test("a_pod_failure_on_download_is_502_and_frees_the_gate", async () => {
@@ -726,6 +793,13 @@ forEachServerEngine(
         expect(accepts.cloudChatComposer(body), ids.join()).toBe(true);
         expect(body.models.map((m: { id: string }) => m.id)).toEqual(want);
       }
+      d.models = offered(["m1"]);
+    });
+
+    test("composer_sends_no_models_when_the_client_would_reject_the_default", async () => {
+      await publishModel(d, "ocw-llms/gpt-5(high)");
+      d.models = offered(["gpt-5(high)", "m1"]);
+      expect(await json(await get(COMPOSER))).not.toHaveProperty("models");
       d.models = offered(["m1"]);
     });
 
