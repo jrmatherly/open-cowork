@@ -94,7 +94,10 @@ case ${1:-} in
     key=$(pilot_key)
     scope=$(scope_of "$key")
     edit_cpa_key add "$key"
-    "$MGMT" sync-keys
+    "$MGMT" sync-keys || {
+      echo "the pilot key is in CPA with no cap: run cleanup" >&2
+      exit 1
+    }
     if [ -s "$STATE/plan" ]; then
       plan=$(cat "$STATE/plan")
     else
@@ -211,9 +214,12 @@ case ${1:-} in
     # A throwaway CPA client key stands in for a service key, so no real key ever
     # goes into a public URL or header (Cloudflare and Envoy log query strings).
     carrier="pilot-carrier-$(head -c 64 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' | cut -c1-40)"
-    # Armed first (removing an absent key is harmless) and fully quiet, so a
-    # closed log pipe on Ctrl-C cannot kill the removal.
-    trap 'edit_cpa_key remove "$carrier" >/dev/null 2>&1; "$MGMT" sync-keys >/dev/null 2>&1' EXIT
+    # Armed first (removing an absent key is harmless) and quiet until both calls
+    # are done, so a closed log pipe on Ctrl-C cannot kill the removal.
+    trap '{ edit_cpa_key remove "$carrier" && "$MGMT" sync-keys; } >/dev/null 2>&1 || {
+      echo "WARNING: cleanup failed: remove the pilot-carrier- key from CPA, then run mgmt.sh sync-keys" >&2
+      exit 1
+    }' EXIT
     trap 'exit 130' INT TERM HUP
     edit_cpa_key add "$carrier"
     "$MGMT" sync-keys >/dev/null

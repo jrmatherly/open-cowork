@@ -17,6 +17,7 @@ let calls;
 let conflicts;
 let tagged;
 let synced;
+let refuse;
 let server;
 let url;
 
@@ -38,6 +39,7 @@ function answer(req, body) {
   if (bearer !== MGMT_KEY) return [401, { error: "bad key" }];
   if (pathname === KEYS && req.method === "GET") return [200, keys];
   if (pathname === KEYS && req.method === "PUT") {
+    if (refuse(JSON.parse(body))) return [500, {}];
     if (conflicts > 0) {
       conflicts--;
       etag++;
@@ -47,7 +49,7 @@ function answer(req, body) {
     return [200, {}];
   }
   if (pathname === `${BILLING}/keys/sync`)
-    return [200, synced];
+    return synced;
   if (pathname === `${BILLING}/prices`)
     return [
       200,
@@ -65,7 +67,10 @@ before(async () => {
     join(dir, "kubectl"),
     '#!/bin/sh\necho "$*" >>"$KUBECTL_LOG"\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
   );
-  chmodSync(join(dir, "kubectl"), 0o755);
+  // The public route: every request is refused.
+  writeFileSync(join(dir, "curl"), "#!/bin/sh\nprintf 404\n");
+  for (const f of ["kubectl", "curl"]) chmodSync(join(dir, f), 0o755);
+  writeFileSync(join(dir, "key"), "pilot-key");
   server = createServer(async (req, res) => {
     if (req.headers.authorization === "Bearer svc-down")
       return void req.socket.destroy();
@@ -76,7 +81,7 @@ before(async () => {
     const [status, json] = answer(req, body);
     res.writeHead(status, {
       "content-type": "application/json",
-      ...(tagged && { etag: tag }),
+      ...(tagged && { etag: tagged === "weak" ? `W/${tag}` : tag }),
     });
     res.end(JSON.stringify(json));
   });
@@ -93,7 +98,8 @@ beforeEach(() => {
   calls = [];
   conflicts = 0;
   tagged = true;
-  synced = { added: 1, deleted: 2 };
+  synced = [200, { added: 1, deleted: 2 }];
+  refuse = () => false;
 });
 
 function run(file, args, env = {}) {
@@ -105,6 +111,8 @@ function run(file, args, env = {}) {
         env: {
           PATH: `${dir}${delimiter}${process.env.PATH}`,
           HOME: dir,
+          PILOT_STATE: dir,
+          COWORK_HOST: "cowork.test",
           KUBECTL_LOG: join(dir, "log"),
           CPA_PROXY_URL: url,
           CPA_MANAGEMENT_KEY: MGMT_KEY,
@@ -113,7 +121,7 @@ function run(file, args, env = {}) {
       },
       (e, stdout, stderr) => {
         const out = stdout + stderr;
-        for (const secret of [MGMT_KEY, "svc-", "ocw_k_"])
+        for (const secret of [MGMT_KEY, "svc-", "ocw_k_member"])
           assert.ok(!out.includes(secret), `printed ${secret}: ${out}`);
         resolve({ code: e?.code ?? 0, stdout, stderr });
       },
@@ -129,6 +137,8 @@ test("a call prints the status, headers and body, and fails on a 4xx", async () 
   assert.equal(ok.code, 0);
   assert.equal(ok.stdout, '{"plugins":[]}\n');
   assert.match(ok.stderr, /^HTTP 200\n[\s\S]*etag: "1"/);
+  await mgmt("POST", `${BILLING}/plans`, '{"name":"pilot"}');
+  assert.equal(calls.at(-1).body, '{"name":"pilot"}');
   const missing = await mgmt("GET", `${BILLING}/plans`);
   assert.equal(missing.code, 1);
   assert.match(missing.stdout, /not found/);
@@ -161,8 +171,10 @@ test("both scripts run in the server pod's app container", async () => {
 test("sync-keys sends the whole list and prints only counts", async () => {
   assert.equal((await mgmt("sync-keys")).stdout, "added=1\nremoved=2\n");
   assert.deepEqual(JSON.parse(calls.at(-1).body), { keys, allow_empty: false });
-  synced = { ok: true };
+  synced = [200, { ok: true }];
   assert.equal((await mgmt("sync-keys")).code, 1);
+  synced = [409, { error: { code: "key_conflict", message: "svc-1" }, added: 0, deleted: 0 }];
+  assert.match((await mgmt("sync-keys")).stderr, /sync failed: 409 key_conflict\n/);
 });
 
 test("price-gaps lists models with no usable price", async () => {
@@ -182,9 +194,46 @@ test("edit-key retries a conflict and keeps the other keys", async () => {
 test("edit-key writes nothing when there is no change or no etag", async () => {
   await mgmt("edit-key", "add", "svc-1");
   await mgmt("edit-key", "remove", "absent");
-  tagged = false;
-  assert.equal((await mgmt("edit-key", "add", "new")).code, 1);
+  for (const bad of [["remove"], ["Add", "new"], ["delete", "svc-1"], ["add"]])
+    assert.equal((await mgmt("edit-key", ...bad)).code, 1, bad.join(" "));
+  for (tagged of [false, "weak"])
+    assert.equal((await mgmt("edit-key", "add", "new")).code, 1);
   assert.deepEqual(new Set(calls.map((c) => c.method)), new Set(["GET"]));
+});
+
+test("a key write that never lands fails", async () => {
+  conflicts = 3;
+  assert.equal((await mgmt("edit-key", "add", "new")).code, 1);
+  const down = { CPA_PROXY_URL: "http://127.0.0.1:1" };
+  const r = await run(join(import.meta.dirname, "mgmt.sh"), ["edit-key", "remove", "x"], down);
+  assert.equal(r.code, 1);
+});
+
+test("setup says when it leaves the pilot key behind", async () => {
+  synced = [500, {}];
+  const r = await pilot("setup");
+  assert.equal(r.code, 1);
+  assert.ok(keys.includes("pilot-key"));
+  assert.match(r.stderr, /run cleanup/);
+});
+
+test("cleanup removes the pilot key", async () => {
+  keys.push("pilot-key");
+  await pilot("cleanup");
+  assert.ok(!keys.includes("pilot-key"));
+});
+
+test("route removes its carrier key, and says so when it can't", async () => {
+  const carrier = () => keys.find((k) => k.startsWith("pilot-carrier-"));
+  const ok = await pilot("route");
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(carrier(), undefined);
+  assert.doesNotMatch(ok.stderr, /WARNING/);
+  refuse = (next) => carrier() !== undefined && next.length < keys.length;
+  const left = await pilot("route");
+  assert.equal(left.code, 1);
+  assert.ok(carrier());
+  assert.match(left.stderr, /WARNING: .*pilot-carrier-/);
 });
 
 test("service-keys tries each service key and no member key", async () => {

@@ -1,4 +1,4 @@
-// Runs inside the open-cowork server pod: mgmt.sh and pilot-key-billing.sh pipe it to `node -` there.
+// Runs inside the open-cowork server pod: mgmt.sh pipes it to `node -` there.
 // The management key and the service keys stay in this process and are never printed.
 const KEYS = "/v8/management/config/access/api-keys";
 const BILLING = "/v0/management/plugins/cpa-key-billing";
@@ -69,7 +69,7 @@ const commands = {
     });
     const answer = await res.json().catch(() => null);
     if (!res.ok || answer === null)
-      fail(`sync failed: ${res.status} ${answer?.error ?? ""}`);
+      fail(`sync failed: ${res.status} ${answer?.error?.code ?? ""}`);
     // Counts (p: internal/billing/keys.go:204 @ v1.5.6).
     if (!Number.isInteger(answer.added) || !Number.isInteger(answer.deleted))
       fail("unexpected keys/sync response");
@@ -108,6 +108,8 @@ const commands = {
 
   /** Adds or removes one client key, read-modify-write under If-Match. */
   async "edit-key"(op, key) {
+    if (!["add", "remove"].includes(op) || !key)
+      fail("usage: edit-key add|remove <key>");
     for (let attempt = 1; attempt <= 3; attempt++) {
       const { keys, etag } = await clientKeys();
       if (keys.includes(key) === (op === "add"))
