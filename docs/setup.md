@@ -143,7 +143,7 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 | `UPSTREAM_GOOGLE_CLIENT_ID`, `UPSTREAM_GOOGLE_CLIENT_SECRET` | Google OAuth client. |
 | `UPSTREAM_MICROSOFT_TENANT_ID`, `UPSTREAM_MICROSOFT_CLIENT_ID`, `UPSTREAM_MICROSOFT_CLIENT_SECRET` | Microsoft Entra app. The tenant id is a UUID, and all three are needed. |
 | `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
-| `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app, with MCP turned on and the scopes the connector requests enabled in the Canva Developer Portal. |
+| `UPSTREAM_CANVA_CLIENT_ID`, `UPSTREAM_CANVA_CLIENT_SECRET` | Canva app from the Canva Developer Portal, with Canva MCP turned on. The portal's scope list is for the Canva REST APIs, which can stay off. |
 
 ### Models (CLIProxyAPI)
 

@@ -92,7 +92,9 @@ function scopeChange(
     added.length > 0 &&
       (p.kind === "mcp_dcr"
         ? `${p.displayName} registers by DCR, so there is no console step.`
-        : `${STEP[p.id] ?? `Enable the new scopes on the ${p.displayName} app first.`} Until it is done, every sign-in to ${p.displayName} fails.`),
+        : p.id === "canva"
+          ? "Canva needs no change in its Developer Portal: it grants MCP scopes at sign-in."
+          : `${STEP[p.id] ?? `Enable the new scopes on the ${p.displayName} app first.`} Until it is done, every sign-in to ${p.displayName} fails.`),
     removed.length > 0 && p.id === "slack" && SLACK_ADDITIVE,
     requireReconnect
       ? `Every connected ${p.displayName} user moves to Reconnect required and must connect again.`

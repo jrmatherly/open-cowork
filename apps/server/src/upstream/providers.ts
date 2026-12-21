@@ -81,7 +81,7 @@ const ATLASSIAN_SCOPES = [
   "search:confluence:agent-interface",
 ];
 
-// The 16 the Connect MCP names, in its order. Each must also be enabled on the Canva app.
+// The 16 the Connect MCP names, in its order. Canva grants them at sign-in; the app needs only MCP turned on.
 export const CANVA_SCOPES: readonly string[] =
   "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write".split(
     " ",
