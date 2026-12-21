@@ -276,26 +276,30 @@ it("save confirm names the provider-side step", async () => {
   expect(writes(calls)).toEqual([]);
 });
 
-it("a provider without its own step text gets the default one", async () => {
-  const canva = provider({
-    id: "canva",
-    displayName: "Canva",
-    scopes: ["profile:read"],
-    defaultScopes: ["profile:read", "asset:read"],
-    allowedScopes: ["profile:read", "asset:read"],
-  });
-  page([canva]);
+it.each([
+  ["canva", "Canva", "Canva needs no change in its Developer Portal"],
+  ["other", "Other", "Enable the new scopes on the Other app first. Until"],
+])("adding a scope names the step for %s", async (id, name, step) => {
+  page([
+    provider({
+      id,
+      displayName: name,
+      scopes: ["profile:read"],
+      defaultScopes: ["profile:read", "asset:read"],
+      allowedScopes: ["profile:read", "asset:read"],
+    }),
+  ]);
   const confirm = confirmWith(false);
   const c = await at("/admin/upstream");
-  await act(async () => button(c, "Edit scopes for Canva").click());
-  const box = form(c, "Scopes for Canva")?.querySelector<HTMLInputElement>(
+  await act(async () => button(c, `Edit scopes for ${name}`).click());
+  const box = form(c, `Scopes for ${name}`)?.querySelector<HTMLInputElement>(
     'input[value="asset:read"]',
   );
   await act(async () => box?.click());
-  await submit(c, "Canva");
+  await submit(c, name);
   const text = confirm.mock.calls[0]?.[0] as string;
   expect(text).toContain("Added: asset:read");
-  expect(text).toContain("Enable the new scopes on the Canva app first.");
+  expect(text).toContain(step);
 });
 
 it("an empty scope list is refused before any confirm", async () => {
