@@ -300,6 +300,8 @@ it.each([
   const text = confirm.mock.calls[0]?.[0] as string;
   expect(text).toContain("Added: asset:read");
   expect(text).toContain(step);
+  // Only a provider with a step to do can fail until it is done.
+  expect(text.includes("Until it is done")).toBe(id !== "canva");
 });
 
 it("an empty scope list is refused before any confirm", async () => {
