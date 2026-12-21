@@ -358,6 +358,62 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     },
   );
 
+  test("disconnect_logs_a_revoke_it_never_sent", async () => {
+    const as = fakeAs(() => {});
+    const deps = storeDeps(db, {
+      fetch: as.fetch,
+      providers: async () => providerRow("zoom", { client: null }),
+    });
+    await saveConnection(deps, U1, "zoom", tokens());
+    await disconnect(deps, U1, "zoom", { kind: "system" });
+    expect(as.seen).toEqual([]);
+    expect(deps.lines).toContain(
+      "upstream: zoom provider revoke not confirmed (not sent or no answer)",
+    );
+  });
+
+  test("disconnect_logs_tokens_it_cannot_open", async () => {
+    const as = fakeAs(() => {});
+    const deps = storeDeps(db, { fetch: as.fetch });
+    await saveConnection(deps, U1, "linear", tokens());
+    await db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ key_id: "k99" })
+      .execute();
+    await disconnect(deps, U1, "linear", { kind: "system" });
+    expect(await row()).toBeUndefined();
+    expect(as.seen).toEqual([]);
+    expect(
+      deps.lines.filter((l) => l.includes("linear provider revoke skipped")),
+    ).toHaveLength(1);
+  });
+
+  test("disconnect_refreshes_an_expired_access_token_first", async () => {
+    const as = fakeAs((app) => {
+      app.post("/token", (c) =>
+        c.json({ access_token: "fresh", token_type: "bearer" }),
+      );
+      app.post("/revoke", (c) => c.body(null, 200));
+    });
+    const deps = storeDeps(db, {
+      fetch: as.fetch,
+      providers: async () =>
+        providerRow("dropbox", {
+          tokenUrl: "https://as.example.test/token",
+          revokeUrl: "https://as.example.test/revoke",
+        }),
+    });
+    await saveConnection(
+      deps,
+      U1,
+      "dropbox",
+      tokens({ accessExpiresAt: new Date(0) }),
+    );
+    await disconnect(deps, U1, "dropbox", { kind: "system" });
+    expect(as.seen.map((s) => s.url.pathname)).toEqual(["/token", "/revoke"]);
+    expect(as.seen[1]?.headers.get("authorization")).toBe("Bearer fresh");
+  });
+
   test("admin_revoke_sets_revoked_and_clears_tokens", async () => {
     const deps = storeDeps(db, { fetch: fakeAs(() => {}).fetch });
     await saveConnection(deps, U1, "linear", tokens());

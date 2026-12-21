@@ -5,10 +5,10 @@ import { dcrSecretAad, type ProviderRow } from "./providers.js";
 const TIMEOUT_MS = 10_000;
 
 /**
- * Registers open-cowork with a DCR provider's authorization server and stores nothing:
- * the MCP server's protected-resource metadata names the AS, whose RFC 8414
+ * Registers open-cowork with a DCR provider's authorization server.
+ * The MCP server's protected-resource metadata names the AS, whose RFC 8414
  * metadata (path inserted) gives the endpoints and the registration URL.
- * Answers the provider fields the registration fills in.
+ * Stores nothing; answers the provider fields the registration fills in.
  */
 export async function discoverAndRegister(
   p: ProviderRow,

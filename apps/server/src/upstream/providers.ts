@@ -115,7 +115,8 @@ const AIRTABLE_SCOPES = [
 
 const MIRO_SCOPES = ["boards:read", "boards:write"];
 
-// The read set, then four writes. Left out on purpose: deletes, in-meeting controls, docs collaborators and workflow edits.
+// The read set, then four writes. Left out on purpose: deletes, in-meeting controls, changes to docs collaborators,
+// workflow edits, and agentic_search:read:ask (it needs a ZoomMate licence).
 const ZOOM_SCOPES = [
   "meeting:read:search",
   "meeting:read:assets",

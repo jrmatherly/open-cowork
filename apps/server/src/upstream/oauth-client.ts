@@ -215,7 +215,7 @@ async function liveAccess(
   return r.ok ? r.tokens.accessToken : null;
 }
 
-/** These end the grant with a live access token; the rest take the refresh token (RFC 7009). */
+/** Their revoke endpoints need a live access token; the rest take the refresh token when there is one (RFC 7009). */
 const REVOKES_WITH_ACCESS: readonly ProviderId[] = [
   "github",
   "slack",
@@ -223,7 +223,7 @@ const REVOKES_WITH_ACCESS: readonly ProviderId[] = [
   "zoom",
 ];
 
-/** `status` is the revoke's own HTTP status, null when none came back; `confirmed` when the provider accepted it. */
+/** `status` is the revoke's own HTTP status, null when it was not sent or got no answer; `confirmed` when the provider accepted it. */
 export type RevokeResult = { status: number | null; confirmed: boolean };
 
 /** Best effort: never throws. GitHub revokes the whole grant with the app's credentials. */
