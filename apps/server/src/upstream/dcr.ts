@@ -4,23 +4,16 @@ import { dcrSecretAad, type ProviderRow } from "./providers.js";
 
 const TIMEOUT_MS = 10_000;
 
-type Registration = {
-  as: oauth.AuthorizationServer;
-  method: "client_secret_post" | "client_secret_basic";
-  clientId: string;
-  clientSecret: string;
-};
-
 /**
  * Registers open-cowork with a DCR provider's authorization server and stores nothing:
  * the MCP server's protected-resource metadata names the AS, whose RFC 8414
  * metadata (path inserted) gives the endpoints and the registration URL.
+ * Answers the provider fields the registration fills in.
  */
 export async function discoverAndRegister(
   p: ProviderRow,
   fetchImpl: typeof fetch,
-  redirectUri: string,
-): Promise<Registration> {
+) {
   if (p.kind !== "mcp_dcr" || p.mcpResourceUrl === null) {
     throw new Error(`upstream provider ${p.id} does not use DCR`);
   }
@@ -57,7 +50,7 @@ export async function discoverAndRegister(
       as,
       {
         client_name: "Open CoWork",
-        redirect_uris: [redirectUri],
+        redirect_uris: [p.redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: method,
@@ -69,22 +62,14 @@ export async function discoverAndRegister(
   if (typeof secret !== "string")
     throw new Error(`${p.id}: registration returned no client secret`);
   return {
-    as,
-    method,
-    clientId: registered.client_id,
-    clientSecret: secret,
+    authorizeUrl: as.authorization_endpoint ?? null,
+    tokenUrl: as.token_endpoint ?? null,
+    revokeUrl: as.revocation_endpoint ?? null,
+    issuer: as.issuer,
+    tokenAuthMethod: method,
+    client: { id: registered.client_id, secret },
   };
 }
-
-/** The provider fields a registration fills in. */
-export const registeredFields = (r: Registration) => ({
-  authorizeUrl: r.as.authorization_endpoint ?? null,
-  tokenUrl: r.as.token_endpoint ?? null,
-  revokeUrl: r.as.revocation_endpoint ?? null,
-  issuer: r.as.issuer,
-  tokenAuthMethod: r.method,
-  client: { id: r.clientId, secret: r.clientSecret },
-});
 
 /**
  * Registers a DCR provider once and stores its endpoints and sealed client.
@@ -98,9 +83,7 @@ export async function registerDcrClient(
   opts: { force?: boolean } = {},
 ): Promise<ProviderRow> {
   if (p.client !== null && opts.force !== true) return p;
-  const fields = registeredFields(
-    await discoverAndRegister(p, fetchImpl, p.redirectUri),
-  );
+  const fields = await discoverAndRegister(p, fetchImpl);
   const sealed = await seal(
     keyring,
     Buffer.from(fields.client.secret, "utf8"),

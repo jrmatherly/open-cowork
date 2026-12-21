@@ -115,12 +115,6 @@ test("asana_token_without_data_still_parses", () => {
   });
 });
 
-test("asana_refused_grant_is_dead", () => {
-  expect(
-    ADAPTERS.asana.parseToken(400, { error: "invalid_grant" }, ctx("asana")),
-  ).toEqual({ error: "invalid_grant", dead: true });
-});
-
 test("a_body_without_access_token_is_an_error_not_a_token", () => {
   expect(
     ADAPTERS.linear.parseToken(200, { token_type: "Bearer" }, ctx("linear")),

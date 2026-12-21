@@ -149,7 +149,7 @@ forEachServerEngine("upstream dcr", ({ db, config }) => {
 });
 
 /** Airtable's real shape: the PRM at the root, basic auth only, no revocation endpoint. */
-test("discover_and_register_uses_the_given_redirect_and_the_root_resource", async () => {
+test("discover_and_register_uses_the_rows_redirect_and_the_root_resource", async () => {
   const as = fakeAs((app) => {
     app.get("/.well-known/oauth-protected-resource", (c) =>
       c.json({
@@ -179,18 +179,19 @@ test("discover_and_register_uses_the_given_redirect_and_the_root_resource", asyn
   });
   const redirect = "http://127.0.0.1:8765/oauth/upstream/callback/airtable";
   const r = await discoverAndRegister(
-    providerRow("airtable"),
+    providerRow("airtable", { redirectUri: redirect }),
     as.fetch,
-    redirect,
   );
   expect(as.seen[2]?.json).toMatchObject({
     redirect_uris: [redirect],
     token_endpoint_auth_method: "client_secret_basic",
   });
-  expect(r).toMatchObject({
-    method: "client_secret_basic",
-    clientId: "dcr-client",
-    clientSecret: "dcr-secret",
+  expect(r).toEqual({
+    authorizeUrl: "https://airtable.example.test/authorize",
+    tokenUrl: "https://airtable.example.test/token",
+    revokeUrl: null,
+    issuer: "https://airtable.example.test",
+    tokenAuthMethod: "client_secret_basic",
+    client: { id: "dcr-client", secret: "dcr-secret" },
   });
-  expect(r.as.revocation_endpoint).toBeUndefined();
 });
