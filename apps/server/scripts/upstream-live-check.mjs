@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import * as oauth from "oauth4webapi";
-import { discoverAndRegister, registeredFields } from "../dist/upstream/dcr.js";
+import { discoverAndRegister } from "../dist/upstream/dcr.js";
 import {
   buildAuthorizeUrl,
   exchangeCode,
@@ -59,16 +59,11 @@ function env(name) {
 /** The fields of a throwaway client: held in memory here, and left behind at the vendor. */
 async function registerThrowaway(provider) {
   step = "register";
-  const registration = await discoverAndRegister(
-    provider,
-    fetch,
-    provider.redirectUri,
-  ).catch((e) => {
+  return discoverAndRegister(provider, fetch).catch((e) => {
     if (e instanceof oauth.ResponseBodyError) throw vendorFailure(e.error);
     // discoverAndRegister's own errors carry no code.
     throw e.name === "Error" ? failure("invalid_registration") : e;
   });
-  return registeredFields(registration);
 }
 
 /** Answers the one callback's query. `signInLink` may register a client, so it runs only once the port is ours. */

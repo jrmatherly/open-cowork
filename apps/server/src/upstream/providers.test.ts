@@ -261,6 +261,8 @@ test("airtable_miro_and_monday_catalogue_values", () => {
     mcpResourceUrl: "https://mcp.airtable.com",
     displayUrl: "https://mcp.airtable.com/mcp",
     vmcpBackends: ["airtable"],
+    refreshWindowDays: 60,
+    refreshMaxDays: null,
     scopes: [
       "data.records:read",
       "data.records:write",
@@ -276,6 +278,8 @@ test("airtable_miro_and_monday_catalogue_values", () => {
     mcpResourceUrl: "https://mcp.miro.com/",
     displayUrl: "https://mcp.miro.com/",
     vmcpBackends: ["miro"],
+    refreshWindowDays: null,
+    refreshMaxDays: null,
     scopes: ["boards:read", "boards:write"],
   });
   expect(PROVIDER_CATALOGUE.monday).toMatchObject({
@@ -284,16 +288,10 @@ test("airtable_miro_and_monday_catalogue_values", () => {
     mcpResourceUrl: "https://mcp.monday.com/mcp",
     displayUrl: "https://mcp.monday.com/mcp",
     vmcpBackends: ["monday"],
+    refreshWindowDays: null,
+    refreshMaxDays: null,
     scopes: [],
   });
-});
-
-test("airtable_window_is_sixty_days", () => {
-  expect(PROVIDER_CATALOGUE.airtable.refreshWindowDays).toBe(60);
-  expect(PROVIDER_CATALOGUE.miro.refreshWindowDays).toBeNull();
-  expect(PROVIDER_CATALOGUE.monday.refreshWindowDays).toBeNull();
-  for (const id of ["airtable", "miro", "monday"] as const)
-    expect(PROVIDER_CATALOGUE[id].refreshMaxDays).toBeNull();
 });
 
 test.each([
