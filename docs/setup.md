@@ -250,6 +250,12 @@ Deleting an agent in the desktop keeps its volume, so the namespace's storage qu
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
 
+## Cloud chat files
+
+A member can attach up to 20 files, 20 MiB in all, to a cloud chat message from the desktop app. Any proxy or web application firewall in front of the server must allow request bodies up to 29 MiB on `POST /v1/remote-sessions/send`, and must keep the `content-length` header. The server answers 413 to a larger body and 411 to a body without a length. A large send has 120 seconds to arrive, so set the proxy's request timeout no lower.
+
+The server handles one transfer over 8 MiB, or one download, at a time. Another member's large send or download is told to try again in a moment. Give the server container at least 512 MiB of memory: one 20 MiB send has been measured at up to 390 MiB.
+
 ## Usage reset requests
 
 A member whose daily or weekly limit has run out can ask for more from the Usage page of the desktop app. Administrators see the request under Requests in the admin portal. Approving gives the member a full fresh allowance: their daily and weekly spend both return to zero, and their plan does not change. The desktop app words the request as a smaller increase; the approval is larger than it says. A member can have one request waiting, and can ask once per limit per period. A request nobody reviews expires when its limit resets. Every request, approval and decline is in the audit log.
