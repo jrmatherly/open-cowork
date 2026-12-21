@@ -276,7 +276,7 @@ it("save confirm names the provider-side step", async () => {
   expect(writes(calls)).toEqual([]);
 });
 
-it("adding a Canva scope names the Canva step", async () => {
+it("a provider without its own step text gets the default one", async () => {
   const canva = provider({
     id: "canva",
     displayName: "Canva",
@@ -295,8 +295,7 @@ it("adding a Canva scope names the Canva step", async () => {
   await submit(c, "Canva");
   const text = confirm.mock.calls[0]?.[0] as string;
   expect(text).toContain("Added: asset:read");
-  expect(text).toContain("Canva Developer Portal");
-  expect(text).not.toContain("undefined");
+  expect(text).toContain("Enable the new scopes on the Canva app first.");
 });
 
 it("an empty scope list is refused before any confirm", async () => {
