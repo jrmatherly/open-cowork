@@ -48,6 +48,8 @@ allowed_path() {
 
 case ${1:-} in
   sync-keys | price-gaps) in_pod "$1" ;;
+  # For pilot-key-billing.sh.
+  edit-key | service-keys) in_pod "$@" ;;
   "" | -h | --help) usage ;;
   *)
     [ $# -ge 2 ] || usage

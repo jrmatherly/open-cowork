@@ -15,6 +15,8 @@ let keys;
 let etag;
 let calls;
 let conflicts;
+let tagged;
+let synced;
 let server;
 let url;
 
@@ -45,7 +47,7 @@ function answer(req, body) {
     return [200, {}];
   }
   if (pathname === `${BILLING}/keys/sync`)
-    return [200, { added: 1, deleted: 2 }];
+    return [200, synced];
   if (pathname === `${BILLING}/prices`)
     return [
       200,
@@ -72,7 +74,10 @@ before(async () => {
     // The etag of the list as read, so a conflict shows on the write.
     const tag = `"${etag}"`;
     const [status, json] = answer(req, body);
-    res.writeHead(status, { "content-type": "application/json", etag: tag });
+    res.writeHead(status, {
+      "content-type": "application/json",
+      ...(tagged && { etag: tag }),
+    });
     res.end(JSON.stringify(json));
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
@@ -87,6 +92,8 @@ beforeEach(() => {
   etag = 1;
   calls = [];
   conflicts = 0;
+  tagged = true;
+  synced = { added: 1, deleted: 2 };
 });
 
 function run(file, args, env = {}) {
@@ -114,10 +121,8 @@ function run(file, args, env = {}) {
   });
 }
 const mgmt = (...args) => run(join(import.meta.dirname, "mgmt.sh"), args);
-const pod = (...args) =>
-  run(process.execPath, [join(import.meta.dirname, "pod.mjs"), ...args], {
-    PROXY: url,
-  });
+const pilot = (...args) =>
+  run(join(import.meta.dirname, "pilot-key-billing.sh"), args);
 
 test("a call prints the status, headers and body, and fails on a 4xx", async () => {
   const ok = await mgmt("get", "/v8/management/plugins");
@@ -147,7 +152,7 @@ test("paths outside the runbook reach nothing", async () => {
 
 test("both scripts run in the server pod's app container", async () => {
   await mgmt("sync-keys");
-  await run(join(import.meta.dirname, "pilot-key-billing.sh"), ["service-keys"]);
+  await pilot("service-keys");
   const target = "exec -i -n open-cowork deploy/open-cowork -c app -- env PROXY=";
   const lines = readFileSync(join(dir, "log"), "utf8").trim().split("\n");
   for (const line of lines.slice(-2)) assert.ok(line.startsWith(target), line);
@@ -156,6 +161,8 @@ test("both scripts run in the server pod's app container", async () => {
 test("sync-keys sends the whole list and prints only counts", async () => {
   assert.equal((await mgmt("sync-keys")).stdout, "added=1\nremoved=2\n");
   assert.deepEqual(JSON.parse(calls.at(-1).body), { keys, allow_empty: false });
+  synced = { ok: true };
+  assert.equal((await mgmt("sync-keys")).code, 1);
 });
 
 test("price-gaps lists models with no usable price", async () => {
@@ -166,16 +173,23 @@ test("price-gaps lists models with no usable price", async () => {
 
 test("edit-key retries a conflict and keeps the other keys", async () => {
   conflicts = 1;
-  assert.equal((await pod("edit-key", "add", "new")).stdout, "add: ok\n");
+  assert.equal((await mgmt("edit-key", "add", "new")).stdout, "add: ok\n");
   assert.deepEqual(keys, ["svc-1", "svc-bad", "ocw_k_member", "new"]);
-  assert.equal((await pod("edit-key", "add", "new")).stdout, "already present\n");
-  await pod("edit-key", "remove", "new");
+  await mgmt("edit-key", "remove", "new");
   assert.deepEqual(keys, ["svc-1", "svc-bad", "ocw_k_member"]);
+});
+
+test("edit-key writes nothing when there is no change or no etag", async () => {
+  await mgmt("edit-key", "add", "svc-1");
+  await mgmt("edit-key", "remove", "absent");
+  tagged = false;
+  assert.equal((await mgmt("edit-key", "add", "new")).code, 1);
+  assert.deepEqual(new Set(calls.map((c) => c.method)), new Set(["GET"]));
 });
 
 test("service-keys tries each service key and no member key", async () => {
   keys = ["svc-1", "svc-down", "ocw_k_member", "svc-bad"];
-  const r = await run(join(import.meta.dirname, "pilot-key-billing.sh"), ["service-keys"]);
+  const r = await pilot("service-keys");
   assert.equal(
     r.stdout,
     "service key 1: 200 (expect 200)\n" +

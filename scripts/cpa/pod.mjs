@@ -71,6 +71,8 @@ const commands = {
     if (!res.ok || answer === null)
       fail(`sync failed: ${res.status} ${answer?.error ?? ""}`);
     // Counts (p: internal/billing/keys.go:204 @ v1.5.6).
+    if (!Number.isInteger(answer.added) || !Number.isInteger(answer.deleted))
+      fail("unexpected keys/sync response");
     console.log(`added=${answer.added}\nremoved=${answer.deleted}`);
   },
 
@@ -108,8 +110,10 @@ const commands = {
   async "edit-key"(op, key) {
     for (let attempt = 1; attempt <= 3; attempt++) {
       const { keys, etag } = await clientKeys();
-      if (op === "add" && keys.includes(key))
-        return console.log("already present");
+      if (keys.includes(key) === (op === "add"))
+        return console.log(`${op}: nothing to change`);
+      // Other writers share this list, so never write it unguarded.
+      if (!etag?.startsWith('"')) fail("access.api-keys has no strong etag");
       const next = keys.filter((k) => k !== key);
       if (op === "add") next.push(key);
       const res = await request("PUT", KEYS, {
