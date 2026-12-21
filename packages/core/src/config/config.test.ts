@@ -317,7 +317,7 @@ test("canva_client_comes_from_both_env_vars", () => {
     expect(loadConfig({ ...base, ...half }).upstream?.canva).toBeUndefined();
 });
 
-test.each(["hubspot", "box", "zoom", "dropbox"] as const)(
+test.each(["hubspot", "asana", "box", "zoom", "dropbox"] as const)(
   "static_client_vars_pair_up %s",
   (id) => {
     const key = `UPSTREAM_${id.toUpperCase()}_CLIENT`;

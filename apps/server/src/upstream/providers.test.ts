@@ -29,6 +29,7 @@ const IDS: ProviderId[] = [
   "miro",
   "monday",
   "hubspot",
+  "asana",
   "box",
   "zoom",
   "dropbox",
@@ -311,6 +312,20 @@ test.each([
     },
   ],
   [
+    "asana",
+    {
+      displayName: "Asana",
+      displayUrl: "https://mcp.asana.com/v2/mcp",
+      authorizeUrl: "https://app.asana.com/-/oauth_authorize",
+      tokenUrl: "https://app.asana.com/-/oauth_token",
+      revokeUrl: "https://app.asana.com/-/oauth_revoke",
+      issuer: "https://app.asana.com",
+      tokenAuthMethod: "client_secret_post",
+      scopes: ["default"],
+      refreshWindowDays: null,
+    },
+  ],
+  [
     "box",
     {
       displayName: "Box",
@@ -383,6 +398,7 @@ test("zoom_never_requests_destructive_scopes", () => {
 
 test.each([
   ["hubspot", ["x"], "scopes_not_editable"],
+  ["asana", ["default"], "scopes_not_editable"],
   ["box", ["root_readwrite"], "scopes_not_editable"],
   ["zoom", ["meeting:read:search", "user:read:user"], "scope_forbidden"],
   [
