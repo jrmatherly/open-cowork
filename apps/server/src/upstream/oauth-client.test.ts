@@ -523,6 +523,26 @@ test("a_slow_refresh_leaves_the_revoke_its_own_time", async () => {
   ).toEqual({ status: 200, confirmed: true });
 });
 
+test("a_hung_revoke_times_out", async () => {
+  const timer = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
+  const hung = ((_url: string, init?: RequestInit) => {
+    timer.abort();
+    // Without the signal the vendor "answers", so losing the timeout fails the test instead of hanging it.
+    return init?.signal?.aborted
+      ? Promise.reject(init.signal.reason)
+      : Promise.resolve(new Response(null, { status: 200 }));
+  }) as typeof fetch;
+  for (const id of ["dropbox", "linear"] as const)
+    expect(
+      await revokeAtProvider(
+        providerRow(id, LOCAL),
+        { access: "a", refresh: "r", accessExpiresAt: null },
+        hung,
+      ),
+    ).toEqual({ status: null, confirmed: false });
+});
+
 test.each([
   ["slack", 200, '{"ok":true}', true],
   ["slack", 200, '{"ok":false,"error":"invalid_auth"}', false],

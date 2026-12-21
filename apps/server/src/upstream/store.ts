@@ -533,11 +533,15 @@ export async function disconnect(
           return null;
         });
   if (access !== null && provider !== null) {
-    await revokeAtProvider(
+    const { status, confirmed } = await revokeAtProvider(
       provider,
       { access, refresh: refreshToken, accessExpiresAt: row.access_expires_at },
       deps.fetch ?? fetch,
     );
+    if (!confirmed && provider.revokeUrl !== null)
+      deps.log(
+        `upstream: ${p} provider revoke not confirmed (${status ?? "no answer"})`,
+      );
   }
   return true;
 }

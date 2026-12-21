@@ -336,6 +336,28 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     ).toBe(false);
   });
 
+  test.each([
+    ["refused", "https://as.example.test/revoke", 503, true],
+    ["confirmed", "https://as.example.test/revoke", 200, false],
+    ["without an endpoint", null, 200, false],
+  ] as const)(
+    "disconnect_logs_only_an_unconfirmed_revoke: %s",
+    async (_name, revokeUrl, status, logged) => {
+      const as = fakeAs((app) =>
+        app.post("/revoke", (c) => c.body(null, status)),
+      );
+      const deps = storeDeps(db, {
+        fetch: as.fetch,
+        providers: async () => providerRow("linear", { revokeUrl }),
+      });
+      await saveConnection(deps, U1, "linear", tokens());
+      await disconnect(deps, U1, "linear", { kind: "system" });
+      expect(deps.lines.filter((l) => l.includes("not confirmed"))).toEqual(
+        logged ? ["upstream: linear provider revoke not confirmed (503)"] : [],
+      );
+    },
+  );
+
   test("admin_revoke_sets_revoked_and_clears_tokens", async () => {
     const deps = storeDeps(db, { fetch: fakeAs(() => {}).fetch });
     await saveConnection(deps, U1, "linear", tokens());
