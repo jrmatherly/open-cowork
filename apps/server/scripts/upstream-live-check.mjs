@@ -149,6 +149,7 @@ async function resultOf(res, id) {
   return result;
 }
 
+/** Not mcp/session.ts: that one ignores the protocol version in the initialize result and waits for an open SSE stream to end. */
 function mcpClient(url) {
   const session = {};
   let lastId = 0;
@@ -225,12 +226,11 @@ async function revoke(provider, tokens) {
     {
       access: tokens.accessToken,
       refresh: tokens.refreshToken,
-      accessExpiresAt: tokens.accessExpiresAt,
+      // Just issued, so revokeAtProvider never refreshes first and every fetch below is the revoke.
+      accessExpiresAt: null,
     },
     async (url, init) => {
       const res = await fetch(url, init);
-      // revokeAtProvider may refresh first.
-      if (String(url) === provider.tokenUrl) return res;
       status = res.status;
       // Slack answers a refused revoke with HTTP 200 and ok:false.
       confirmed =
@@ -318,10 +318,8 @@ async function main() {
     { now },
   ).catch((e) => {
     const [, code] = /^token exchange failed: (.*)$/s.exec(e.message) ?? [];
-    // Without an OAuth error from the vendor, it may have issued tokens we never read.
-    grantMayRemain =
-      code === undefined ||
-      /^(?:server_error|invalid_response|http_\d{3}|id_token_\w+)$/.test(code);
+    // The sign-in was approved, so the vendor may hold a grant whatever the exchange answered.
+    grantMayRemain = true;
     throw code === undefined ? e : vendorFailure(code);
   });
   secrets.push(first.accessToken, first.refreshToken);
