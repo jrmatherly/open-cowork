@@ -107,6 +107,10 @@ test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () =>
     airtable: null,
     miro: null,
     monday: null,
+    hubspot: null,
+    box: null,
+    zoom: null,
+    dropbox: null,
   });
   const google = buildAuthorizeUrl(providerRow("google"), {
     state: "st",
@@ -161,6 +165,18 @@ test("airtable_resource_is_the_root", () => {
     redirectUri: REDIRECT,
   });
   expect(u.searchParams.get("resource")).toBe("https://mcp.airtable.com");
+});
+
+test("dropbox_asks_for_offline_access", () => {
+  const u = buildAuthorizeUrl(providerRow("dropbox"), {
+    state: "st",
+    codeChallenge: "ch",
+    redirectUri: REDIRECT,
+  });
+  expect(u.searchParams.get("token_access_type")).toBe("offline");
+  expect(u.searchParams.get("scope")).toBe(
+    "account_info.read files.metadata.read files.content.read files.content.write sharing.read sharing.write file_requests.read file_requests.write",
+  );
 });
 
 test("validate_callback_checks_state_and_iss", () => {
@@ -412,7 +428,41 @@ test("github_expired_access_without_a_refresh_token_is_still_sent", async () => 
   expect(r).toEqual({ status: 404, confirmed: false });
 });
 
-const LIVE_ACCESS_REVOKES = ["slack"] as const;
+const LIVE = {
+  access: "live",
+  refresh: "r",
+  accessExpiresAt: new Date(Date.now() + 3_600_000),
+};
+
+test("dropbox_revokes_with_a_bearer_access_token", async () => {
+  const as = fakeAs((app) =>
+    app.post("/2/auth/token/revoke", (c) => c.json(null)),
+  );
+  const r = await revokeAtProvider(providerRow("dropbox"), LIVE, as.fetch);
+  expect(r).toEqual({ status: 200, confirmed: true });
+  expect(as.seen).toHaveLength(1);
+  const [sent] = as.seen;
+  expect(sent?.method).toBe("POST");
+  expect(sent?.url.href).toBe("https://api.dropboxapi.com/2/auth/token/revoke");
+  expect(sent?.headers.get("authorization")).toBe("Bearer live");
+  expect(sent?.form.toString()).toBe("");
+});
+
+test("zoom_revokes_the_access_token_with_basic_auth", async () => {
+  const as = fakeAs((app) =>
+    app.post("/oauth/revoke", (c) => c.json({ status: "success" })),
+  );
+  const r = await revokeAtProvider(providerRow("zoom"), LIVE, as.fetch);
+  expect(r).toEqual({ status: 200, confirmed: true });
+  expect(as.seen).toHaveLength(1);
+  const [sent] = as.seen;
+  expect(sent?.method).toBe("POST");
+  expect(sent?.url.href).toBe("https://zoom.us/oauth/revoke");
+  expect(sent?.headers.get("authorization")).toMatch(/^Basic /);
+  expect(sent?.form.toString()).toBe("token=live");
+});
+
+const LIVE_ACCESS_REVOKES = ["slack", "dropbox", "zoom"] as const;
 const LOCAL = {
   tokenUrl: "https://as.example.test/token",
   revokeUrl: "https://as.example.test/revoke",

@@ -28,6 +28,10 @@ const IDS: ProviderId[] = [
   "airtable",
   "miro",
   "monday",
+  "hubspot",
+  "box",
+  "zoom",
+  "dropbox",
 ];
 const CANVA_SIXTEEN =
   "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write".split(
@@ -292,6 +296,101 @@ test("airtable_window_is_sixty_days", () => {
 });
 
 test.each([
+  [
+    "hubspot",
+    {
+      displayName: "HubSpot",
+      displayUrl: "https://mcp.hubspot.com",
+      authorizeUrl: "https://mcp.hubspot.com/oauth/authorize/user",
+      tokenUrl: "https://mcp.hubspot.com/oauth/v3/token",
+      revokeUrl: null,
+      issuer: "https://mcp.hubspot.com",
+      tokenAuthMethod: "client_secret_post",
+      scopes: [],
+      refreshWindowDays: null,
+    },
+  ],
+  [
+    "box",
+    {
+      displayName: "Box",
+      displayUrl: "https://mcp.box.com",
+      authorizeUrl: "https://account.box.com/api/oauth2/authorize",
+      tokenUrl: "https://api.box.com/oauth2/token",
+      revokeUrl: "https://api.box.com/oauth2/revoke",
+      issuer: "https://api.box.com",
+      tokenAuthMethod: "client_secret_post",
+      scopes: ["root_readwrite", "ai.readwrite"],
+      refreshWindowDays: 60,
+    },
+  ],
+  [
+    "zoom",
+    {
+      displayName: "Zoom",
+      displayUrl: "https://mcp.zoom.us/mcp/zoom/streamable",
+      authorizeUrl: "https://zoom.us/oauth/authorize",
+      tokenUrl: "https://zoom.us/oauth/token",
+      revokeUrl: "https://zoom.us/oauth/revoke",
+      issuer: "https://zoom.us",
+      tokenAuthMethod: "client_secret_basic",
+      scopes:
+        "meeting:read:search meeting:read:assets cloud_recording:read:list_user_recordings cloud_recording:read:content my_notes:read:content hub:read:content docs:read:export docs:read:list_file_collaborators agentic_search:read:search workflow:read:definition workflow:read:list_definitions meeting:write:meeting meeting:update:meeting hub:write:content docs:write:import".split(
+          " ",
+        ),
+      refreshWindowDays: 90,
+    },
+  ],
+  [
+    "dropbox",
+    {
+      displayName: "Dropbox",
+      displayUrl: "https://mcp.dropbox.com/mcp",
+      authorizeUrl: "https://www.dropbox.com/oauth2/authorize",
+      tokenUrl: "https://api.dropboxapi.com/oauth2/token",
+      revokeUrl: "https://api.dropboxapi.com/2/auth/token/revoke",
+      issuer: "https://www.dropbox.com",
+      tokenAuthMethod: "client_secret_post",
+      extraAuthParams: { token_access_type: "offline" },
+      refreshWindowDays: null,
+    },
+  ],
+] as const)("static_connectors_use_their_measured_endpoints %s", (id, row) => {
+  expect(PROVIDER_CATALOGUE[id]).toMatchObject({
+    kind: "static",
+    mcpResourceUrl: null,
+    vmcpBackends: [id],
+    pkce: true,
+    refreshMaxDays: null,
+    ...row,
+  });
+});
+
+test("zoom_never_requests_destructive_scopes", () => {
+  for (const s of [
+    "meeting:delete:meeting",
+    "meeting:update:in_meeting_controls",
+    "workflow:write:definition",
+    "docs:write:collaborator",
+    "docs:update:collaborator",
+    "docs:delete:collaborator",
+    "agentic_search:read:ask",
+  ]) {
+    expect(PROVIDER_CATALOGUE.zoom.scopes).not.toContain(s);
+    expect(checkScopeOverride("zoom", [s])?.error).toBe("scope_forbidden");
+  }
+});
+
+test.each([
+  ["hubspot", ["x"], "scopes_not_editable"],
+  ["box", ["root_readwrite"], "scopes_not_editable"],
+  ["zoom", ["meeting:read:search", "user:read:user"], "scope_forbidden"],
+  [
+    "dropbox",
+    ["files.content.read", "files.permanent_delete"],
+    "scope_forbidden",
+  ],
+  ["dropbox", ["files.metadata.write"], "scope_forbidden"],
   ["github", null, "scopes_not_editable"],
   ["github", ["offline_access"], "scopes_not_editable"],
   ["notion", ["read"], "scopes_not_editable"],
@@ -380,6 +479,8 @@ test.each([
   ["atlassian", ["offline_access", "read:jira:agent-interface"]],
   ["airtable", ["data.records:read"]],
   ["miro", ["boards:read"]],
+  ["zoom", ["meeting:read:search"]],
+  ["dropbox", ["files.content.read"]],
 ] as const)("check_scope_override %s %j passes", (id, scopes) => {
   expect(
     checkScopeOverride(id, scopes === null ? null : [...scopes]),

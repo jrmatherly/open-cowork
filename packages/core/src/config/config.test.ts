@@ -317,6 +317,20 @@ test("canva_client_comes_from_both_env_vars", () => {
     expect(loadConfig({ ...base, ...half }).upstream?.canva).toBeUndefined();
 });
 
+test.each(["hubspot", "box", "zoom", "dropbox"] as const)(
+  "static_client_vars_pair_up %s",
+  (id) => {
+    const key = `UPSTREAM_${id.toUpperCase()}_CLIENT`;
+    const clientId = { [`${key}_ID`]: "an-id" };
+    const secret = { [`${key}_SECRET`]: "a-secret" };
+    expect(
+      loadConfig({ ...base, ...clientId, ...secret }).upstream?.[id],
+    ).toEqual({ clientId: "an-id", clientSecret: "a-secret" });
+    for (const half of [clientId, secret])
+      expect(loadConfig({ ...base, ...half }).upstream?.[id]).toBeUndefined();
+  },
+);
+
 test("cpa is absent without CPA_MANAGEMENT_KEY", () => {
   expect(loadConfig(base).cpa).toBeUndefined();
 });
