@@ -57,6 +57,29 @@ test("canva_authorize_url_has_no_resource", () => {
   expect(u.searchParams.has("resource")).toBe(false);
 });
 
+test("canva_token_requests_carry_the_client_in_the_form", async () => {
+  const p = providerRow("canva", { tokenUrl: "https://as.example.test/token" });
+  const as = fakeAs((app) =>
+    app.post("/token", (c) =>
+      c.json({ access_token: "a", token_type: "Bearer", refresh_token: "r" }),
+    ),
+  );
+  await exchangeCode(
+    p,
+    { code: "c", codeVerifier: "v".repeat(43), redirectUri: REDIRECT },
+    as.fetch,
+    { now: NOW },
+  );
+  await refresh(p, "r", as.fetch, { now: NOW });
+  expect(as.seen).toHaveLength(2);
+  for (const s of as.seen) {
+    expect(s.form.get("client_id")).toBe("canva-client");
+    expect(s.form.get("client_secret")).toBe("canva-secret");
+    expect(s.headers.has("authorization")).toBe(false);
+    expect(s.form.has("resource")).toBe(false);
+  }
+});
+
 test("authorize_url_shows_the_account_chooser_where_the_provider_has_one", () => {
   const prompt = Object.fromEntries(
     PROVIDER_IDS.map((id) => {

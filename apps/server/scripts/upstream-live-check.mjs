@@ -310,6 +310,11 @@ async function main() {
   if (!checked.ok) throw vendorFailure(checked.error);
 
   step = "exchange";
+  // Ctrl-C from here on skips the revoke below.
+  process.once("SIGINT", () => {
+    console.error(HINT);
+    process.exit(130);
+  });
   const now = new Date();
   const first = await exchangeCode(
     provider,
