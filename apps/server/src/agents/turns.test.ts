@@ -109,11 +109,13 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       [...cluster.jobs.values()].filter(
         (j) => j.metadata?.labels?.["open-cowork.dev/agent-id"] === a.id,
       );
-    /** The blocker: never two unfinished turn Jobs (terminating included) for one agent. */
-    const onePod = () =>
-      expect(
-        ofAgent().filter((j) => runView(j).status === "running").length,
-      ).toBeLessThanOrEqual(1);
+    /** The blocker: never two unfinished turn Jobs (terminating included) for one thread. */
+    const onePod = () => {
+      const threads = ofAgent()
+        .filter((j) => runView(j).status === "running")
+        .map((j) => j.metadata?.labels?.["open-cowork.dev/thread-id"]);
+      expect(threads).toEqual([...new Set(threads)]);
+    };
     const createdJobs = () =>
       cluster.ops.filter((x) => x.startsWith("createJob"));
     /** The agent's turn config as the pod gets it. */
@@ -1407,53 +1409,56 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       .insertInto("app.mcp_backends")
       .values({ id: "github", kind: "entry", cr_name: "g", title: "G" })
       .execute();
-    const s = await setup();
-    await db.kysely
-      .updateTable("app.personal_agents")
-      .set({
-        tool_policy: JSON.stringify({ connections: { github: "block" } }),
-        monthly_budget_micros: 1,
-      })
-      .where("id", "=", s.agent.id)
-      .execute();
-    await spend(s.agent.id, "0.000002");
-    const { access, shareId } = await s.shareWithU2();
-    const { keys } = s.models.models;
-    const ensured = vi.spyOn(keys, "ensureKey");
-    vi.spyOn(keys, "getActiveKeyPlaintext").mockImplementation(
-      async (user) => `key of ${user}`,
-    );
-    const b = await s.send("b", "hi", access);
-    await b.started;
-    expect(ensured.mock.calls).toEqual([[U2]]);
-    expect(s.secretOf(shareId, "TOKEN")).toBe(`key of ${U2}`);
-    const token = await db.kysely
-      .selectFrom("app.mcp_tokens")
-      .select(["user_id", "client_id"])
-      .where("id", "=", (await s.row(b.turn.id)).token_id)
-      .executeTakeFirstOrThrow();
-    const client_id = `automation:${s.agent.id}`;
-    expect(token).toEqual({ user_id: U2, client_id });
-    expect(
-      await introspectionResponse(
-        db,
-        config,
-        s.secretOf(shareId, "COWORK_MCP_TOKEN"),
-        new Date(clock.now()),
-      ),
-    ).toMatchObject({
-      active: true,
-      sub: U2,
-      client_id,
-      scope: expect.stringContaining("block-backend:github"),
-    });
-    // The running turn is not ended by the agent's budget either.
-    expect(await s.turns.pass()).toBe(0);
-    expect((await s.row(b.turn.id)).status).toBe("running");
-    const a = await s.send("a");
-    await a.started;
-    expect((await s.row(a.turn.id)).error).toBe("over_budget");
-    await db.kysely.deleteFrom("app.mcp_backends").execute();
+    try {
+      const s = await setup();
+      await db.kysely
+        .updateTable("app.personal_agents")
+        .set({
+          tool_policy: JSON.stringify({ connections: { github: "block" } }),
+          monthly_budget_micros: 1,
+        })
+        .where("id", "=", s.agent.id)
+        .execute();
+      await spend(s.agent.id, "0.000002");
+      const { access, shareId } = await s.shareWithU2();
+      const { keys } = s.models.models;
+      const ensured = vi.spyOn(keys, "ensureKey");
+      vi.spyOn(keys, "getActiveKeyPlaintext").mockImplementation(
+        async (user) => `key of ${user}`,
+      );
+      const b = await s.send("b", "hi", access);
+      await b.started;
+      expect(ensured.mock.calls).toEqual([[U2]]);
+      expect(s.secretOf(shareId, "TOKEN")).toBe(`key of ${U2}`);
+      const token = await db.kysely
+        .selectFrom("app.mcp_tokens")
+        .select(["user_id", "client_id"])
+        .where("id", "=", (await s.row(b.turn.id)).token_id)
+        .executeTakeFirstOrThrow();
+      const client_id = `automation:${s.agent.id}`;
+      expect(token).toEqual({ user_id: U2, client_id });
+      expect(
+        await introspectionResponse(
+          db,
+          config,
+          s.secretOf(shareId, "COWORK_MCP_TOKEN"),
+          new Date(clock.now()),
+        ),
+      ).toMatchObject({
+        active: true,
+        sub: U2,
+        client_id,
+        scope: expect.stringContaining("block-backend:github"),
+      });
+      // The running turn is not ended by the agent's budget either.
+      expect(await s.turns.pass()).toBe(0);
+      expect((await s.row(b.turn.id)).status).toBe("running");
+      const a = await s.send("a");
+      await a.started;
+      expect((await s.row(a.turn.id)).error).toBe("over_budget");
+    } finally {
+      await db.kysely.deleteFrom("app.mcp_backends").execute();
+    }
   });
 
   test("a_job_without_a_thread_label_is_the_owners", async () => {
