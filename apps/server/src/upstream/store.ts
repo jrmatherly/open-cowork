@@ -695,7 +695,7 @@ export async function revokePending(deps: StoreDeps): Promise<void> {
           revokeOne(deps, r.user_id, r.provider as ProviderId).catch(
             async (e: unknown) => {
               deps.log(
-                `error: upstream revoke ${r.provider} ${e instanceof Error ? e.name : "error"}`,
+                `error: upstream revoke ${r.provider} ${r.user_id} ${e instanceof Error ? e.name : "error"}`,
               );
               await markUnanswered(deps, r.user_id, r.provider);
             },

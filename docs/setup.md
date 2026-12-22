@@ -152,7 +152,7 @@ The server refreshes a member's token when it is used within 120 seconds of its 
 
 When the vendor says the grant itself has ended (`invalid_grant`, for example), neither line is written. The connection shows "Needs reconnecting" on the member's `/connections` page, and the audit log records `upstream.refresh_failed` with the provider and the code.
 
-If one connection fails in the nightly pass, the server logs `error: upstream keep-alive <provider> <error name>` and goes on with the others.
+If one connection fails in the nightly pass, the server logs `error: upstream keep-alive <provider> <member id> <error name>` and goes on with the others.
 
 #### File transfers
 
