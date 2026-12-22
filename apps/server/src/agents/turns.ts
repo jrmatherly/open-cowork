@@ -554,8 +554,8 @@ export class TurnRunner {
 }
 
 /**
- * The `accessRevoked` handler: the member's model key and tokens are already revoked. Ends every
- * thread's turn of the agents they own, their shares of other people's agents, and their threads there.
+ * The `accessRevoked` handler: the member's model key and tokens are already revoked. Ends their
+ * shares of other people's agents, every thread's turn of the agents they own, and their threads there.
  */
 export function stopTurnsOnAccessEnd(
   db: Db,
@@ -573,13 +573,7 @@ export function stopTurnsOnAccessEnd(
       ),
     );
   return async function stopAgentTurnsOnAccessEnd(userId) {
-    const agents = await db.kysely
-      .selectFrom("app.personal_agents")
-      .select("id")
-      .where("user_id", "=", userId)
-      .execute();
-    await each(agents, (id) => turns.stop(id));
-    // The rows first, so a send in flight cannot start.
+    // The rows before any stop: a send in flight cannot start, and a crash cannot leave shares that return with the person.
     const shares = await db.kysely
       .updateTable("app.agent_shares")
       .set({ removed_at: new Date(now()) })
@@ -587,6 +581,12 @@ export function stopTurnsOnAccessEnd(
       .where("removed_at", "is", null)
       .returning("id")
       .execute();
+    const agents = await db.kysely
+      .selectFrom("app.personal_agents")
+      .select("id")
+      .where("user_id", "=", userId)
+      .execute();
+    await each(agents, (id) => turns.stop(id));
     await each(shares, (id) => turns.endThread(id));
   };
 }

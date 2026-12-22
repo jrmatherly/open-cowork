@@ -1676,6 +1676,26 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(rows).toEqual([{ removed_at: at }, { removed_at: at }]);
   });
 
+  test("a_leavers_shares_end_before_their_own_agents_stop", async () => {
+    const s = await setup();
+    const { shareId } = await s.shareWithU2();
+    await s.deps.agents?.service.create(
+      { name: "Own", brief: "B" },
+      { userId: U2 },
+    );
+    const removedAtStop: unknown[] = [];
+    vi.spyOn(s.turns, "stop").mockImplementation(async () => {
+      const share = await db.kysely
+        .selectFrom("app.agent_shares")
+        .select("removed_at")
+        .where("id", "=", shareId)
+        .executeTakeFirstOrThrow();
+      removedAtStop.push(share.removed_at);
+    });
+    await stopTurnsOnAccessEnd(db, s.turns, clock.now, () => {})(U2);
+    expect(removedAtStop).toEqual([new Date(clock.now())]);
+  });
+
   test("an_owner_leaving_stops_every_thread", async () => {
     const s = await setup();
     const { access } = await s.shareWithU2();
