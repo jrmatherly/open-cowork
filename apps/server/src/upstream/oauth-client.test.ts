@@ -612,6 +612,19 @@ test.each([
   },
 );
 
+test("google_dead_access_token_says_nothing_about_the_grant", async () => {
+  const as = fakeAs((app) =>
+    app.post("/revoke", (c) => c.json({ error: "invalid_token" }, 400)),
+  );
+  expect(
+    await revokeAtProvider(
+      providerRow("google", LOCAL),
+      { ...EXPIRED, refresh: null },
+      as.fetch,
+    ),
+  ).toEqual({ status: 400, confirmed: false, ...NO_REFRESH });
+});
+
 test("a_slow_refresh_leaves_the_revoke_its_own_time", async () => {
   const timers: AbortController[] = [];
   vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {

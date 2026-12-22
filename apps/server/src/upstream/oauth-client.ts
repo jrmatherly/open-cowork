@@ -262,7 +262,7 @@ function slackRevoked(body: unknown): boolean {
   return ok === true || error === "token_revoked";
 }
 
-/** Google's 400 for a token it no longer knows. Its refresh tokens do not rotate, so no newer one can be live. */
+/** Google's 400 for a refresh token it no longer knows: they do not rotate, so no newer one can be live. A dead access token proves nothing. */
 const googleForgot = (body: unknown): boolean =>
   (body as { error?: unknown } | null)?.error === "invalid_token";
 
@@ -326,7 +326,7 @@ export async function revokeAtProvider(
     result.status = res.status;
     if (p.id === "slack")
       result.confirmed = res.ok && slackRevoked(await res.json());
-    else if (p.id === "google" && res.status === 400)
+    else if (p.id === "google" && res.status === 400 && tokens.refresh !== null)
       result.confirmed = googleForgot(await res.json());
     else result.confirmed = res.ok;
   } catch {
