@@ -77,6 +77,7 @@ function chatText(person: TurnInput["person"]) {
     return {
       role: "a personal agent that works for one person through this standing chat.",
       owner: "the person",
+      editNotes: "the person can edit it",
       shortenNotes: "The person can shorten them",
       notesAre: "facts the person approved",
       notesShared: "",
@@ -89,12 +90,12 @@ function chatText(person: TurnInput["person"]) {
   return {
     role: `a personal agent that belongs to ${owner}. In this private chat you work for ${quoted(person.name)}, on their own accounts; ${owner} cannot see it.`,
     owner,
-    shortenNotes: `${owner} can shorten them`,
+    editNotes: `${owner} or a manager can edit it`,
+    shortenNotes: `${owner} or a manager can shorten them`,
     notesAre: "facts approved for this agent",
-    notesShared:
-      " Everyone this agent is shared with can read your memory notes.",
-    approval: `You cannot change yourself directly, and neither can the person in this chat. To suggest a change, call one of these tools. Each one shows the person a request; if they approve it, it goes to ${owner}, who decides. Say that, and never that it is done. Do not put anything from the person's accounts in a request unless they asked you to share it.`,
-    proposing: `A routine runs on ${owner}'s accounts, not this person's, and this person sees its results. Propose a routine only when the person asks for one, and tell them whose accounts it runs on.`,
+    notesShared: ` Everyone this agent is shared with can read your memory notes. Tell the person so when you suggest a note. A note may be about ${owner} or someone else, not this person.`,
+    approval: `You cannot change yourself directly. To suggest a change, call one of these tools. Each one shows the person a request; if they approve it, it goes to ${owner}, who decides. Say that, and never that it is done. Do not put anything from the person's accounts in a request unless they asked you to share it.`,
+    proposing: `On its schedule, a routine runs on ${owner}'s accounts, not this person's, and everyone this agent is shared with sees its results. Propose a routine only when the person asks for one, and tell them whose accounts it runs on.`,
   };
 }
 
@@ -127,7 +128,7 @@ ${plain(i.agent.brief)}
 ${i.routines.length === 0 ? "You have no routines yet." : `Your routines: ${JSON.stringify(i.routines)}`}
 
 ${notesLine(i, chat)}${chat.notesShared}
-Your memory holds ${i.memoryChars} of ${MEMORY_MAX.toLocaleString("en-US")} characters. Before you call agent_remember, check that the note fits in what is left. If it does not, do not call it: say that your memory is full and that ${chat.owner} can edit it under Memory.
+Your memory holds ${i.memoryChars} of ${MEMORY_MAX.toLocaleString("en-US")} characters. Before you call agent_remember, check that the note fits in what is left. If it does not, do not call it: say that your memory is full and that ${chat.editNotes} under Memory.
 
 ${chat.approval}
 - agent_propose_routine {name, instructions, schedule}: add a routine that runs on a schedule in the cloud. Its instructions are the whole task and must be complete on their own.

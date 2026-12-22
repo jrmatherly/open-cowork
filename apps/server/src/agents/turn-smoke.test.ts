@@ -319,3 +319,21 @@ test.skipIf(!BIN)(
   },
   120_000,
 );
+
+test.skipIf(!BIN)(
+  "a_colleagues_turn_tells_the_model_whose_chat_it_is",
+  async () => {
+    const { stdout } = await runTurn("hello", {
+      thread: { id: "11111111-2222-4333-8444-555555555555" },
+      person: { name: "Ben", ownerName: "Ada" },
+    });
+    expect(seen.at(-1)?.system).toContain(
+      'belongs to "Ada". In this private chat you work for "Ben"',
+    );
+    expect(parseTurnOutput(stdout)).toMatchObject({
+      reply: "Hello.",
+      error: null,
+    });
+  },
+  120_000,
+);
