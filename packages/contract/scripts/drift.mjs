@@ -875,6 +875,20 @@ const COPIES = [
   [
     "personal-agents.ts",
     "packages/types/src/den/personal-agents.ts",
+    104,
+    107,
+    "personalAgentShareListSchema",
+  ],
+  [
+    "personal-agents.ts",
+    "packages/types/src/den/personal-agents.ts",
+    110,
+    112,
+    "setPersonalAgentShareSchema",
+  ],
+  [
+    "personal-agents.ts",
+    "packages/types/src/den/personal-agents.ts",
     115,
     128,
     "personalAgentSchema",
@@ -1155,9 +1169,38 @@ const COPIES = [
   [
     "personal-agents.ts",
     "packages/types/src/den/personal-agents.ts",
+    745,
+    747,
+    "personalAgentPendingChangeSchema",
+  ],
+  [
+    "personal-agents.ts",
+    "packages/types/src/den/personal-agents.ts",
     772,
     784,
     "personalAgentMemorySchema",
+  ],
+  // Agent sharing, Task 1: the member directory the share picker reads from GET /v1/org.
+  [
+    "den-library.ts",
+    "apps/app/src/app/lib/den-library.ts",
+    45,
+    63,
+    "DenLibraryTeam, DenLibraryMember, DenLibraryOrgDirectory",
+  ],
+  [
+    "den-library.ts",
+    "apps/app/src/app/lib/den-library.ts",
+    78,
+    81,
+    "isRecord, readString",
+  ],
+  [
+    "den-library.ts",
+    "apps/app/src/app/lib/den-library.ts",
+    194,
+    223,
+    "parseDenLibraryOrgDirectory",
   ],
   [
     "plugin-agents.ts",
