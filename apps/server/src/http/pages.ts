@@ -156,7 +156,11 @@ ${r.keepsGrant ? html`<p>Disconnecting removes our copy. ${r.name} keeps the acc
 }
 </li>`;
 
-export const homePage = (opts: { email: string; workspaces: boolean }) =>
+export const homePage = (opts: {
+  email: string;
+  workspaces: boolean;
+  cloudChats: boolean;
+}) =>
   layout(
     "Open CoWork",
     html`<h1>Open CoWork</h1>
@@ -164,7 +168,7 @@ export const homePage = (opts: { email: string; workspaces: boolean }) =>
 <ul>
 <li><a href="/connections">Connected accounts</a></li>
 <li><a href="/cli">Use the OpenCode CLI</a></li>
-${opts.workspaces ? html`<li><a href="/workspace">Open your browser workspace</a></li>` : ""}
+${opts.workspaces ? html`<li><a href="/workspace">Open your browser workspace</a>${opts.cloudChats ? ". Your cloud chats are there too." : ""}</li>` : ""}
 </ul>`,
   );
 

@@ -154,6 +154,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
       homePage({
         email: access.user.email,
         workspaces: deps.workspaces !== undefined,
+        cloudChats: deps.remoteSessions !== undefined,
       }),
     );
   });
