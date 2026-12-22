@@ -55,9 +55,19 @@ async function openPostgres(url: string, poolMax?: number): Promise<Db> {
   // Without a listener, an idle client dropped by the server (restart, idle
   // timeout) is an unhandled 'error' that exits the process. The pool then
   // opens a new client on the next query. Only the code is logged, never the URL.
-  pool.on("error", (err: Error & { code?: string }) => {
-    console.error(`database: idle connection lost (${err.code ?? "no code"})`);
+  // new code: each client has the listener, because the pool's covers idle
+  // clients only, and a transaction that waits for a vendor has no query running
+  // to take the error. Its next query rejects. One drop can emit two errors.
+  pool.on("connect", (client) => {
+    let logged = false;
+    client.on("error", (err: Error & { code?: string }) => {
+      if (logged) return;
+      logged = true;
+      console.error(`database: connection lost (${err.code ?? "no code"})`);
+    });
   });
+  // new code: the client's listener has already logged it.
+  pool.on("error", () => {});
   const kysely = new Kysely<Database>({
     dialect: new PostgresDialect({ pool }),
   });
