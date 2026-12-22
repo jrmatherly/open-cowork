@@ -262,6 +262,10 @@ function slackRevoked(body: unknown): boolean {
   return ok === true || error === "token_revoked";
 }
 
+/** Google's 400 for a token it no longer knows. Its refresh tokens do not rotate, so no newer one can be live. */
+const googleForgot = (body: unknown): boolean =>
+  (body as { error?: unknown } | null)?.error === "invalid_token";
+
 /** Best effort: never throws. GitHub revokes the whole grant with the app's credentials. */
 export async function revokeAtProvider(
   p: ProviderRow,
@@ -320,8 +324,11 @@ export async function revokeAtProvider(
       );
     }
     result.status = res.status;
-    result.confirmed =
-      res.ok && (p.id !== "slack" || slackRevoked(await res.json()));
+    if (p.id === "slack")
+      result.confirmed = res.ok && slackRevoked(await res.json());
+    else if (p.id === "google" && res.status === 400)
+      result.confirmed = googleForgot(await res.json());
+    else result.confirmed = res.ok;
   } catch {
     // Best effort: `confirmed` stays false.
   }

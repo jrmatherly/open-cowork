@@ -591,20 +591,26 @@ test("a_refused_revoke_still_reports_the_rotated_pair", async () => {
   });
 });
 
-test("slack_dead_token_counts_as_revoked", async () => {
-  for (const [error, confirmed] of [
-    ["token_revoked", true],
-    ["token_expired", false],
-    ["fatal_error", false],
-  ] as const) {
+test.each([
+  ["slack", 200, '{"ok":false,"error":"token_revoked"}', true],
+  ["slack", 200, '{"ok":false,"error":"token_expired"}', false],
+  ["slack", 200, '{"ok":false,"error":"fatal_error"}', false],
+  ["google", 400, '{"error":"invalid_token"}', true],
+  ["google", 400, '{"error":"invalid_request"}', false],
+  ["google", 401, '{"error":"invalid_client"}', false],
+  ["google", 400, "<html>Bad Request</html>", false],
+  ["linear", 400, '{"error":"invalid_token"}', false],
+] as const)(
+  "dead_token_answers_count_as_revoked: %s %i %s",
+  async (id, status, body, confirmed) => {
     const as = fakeAs((app) =>
-      app.post("/revoke", (c) => c.json({ ok: false, error })),
+      app.post("/revoke", (c) => c.body(body, status)),
     );
     expect(
-      await revokeAtProvider(providerRow("slack", LOCAL), LIVE, as.fetch),
-    ).toEqual({ status: 200, confirmed, ...NO_REFRESH });
-  }
-});
+      await revokeAtProvider(providerRow(id, LOCAL), LIVE, as.fetch),
+    ).toEqual({ status, confirmed, ...NO_REFRESH });
+  },
+);
 
 test("a_slow_refresh_leaves_the_revoke_its_own_time", async () => {
   const timers: AbortController[] = [];
