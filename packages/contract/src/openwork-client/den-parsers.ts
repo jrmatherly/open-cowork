@@ -3,7 +3,7 @@
 // Blocks added in Phase B were taken at v0.18.79; drift.mjs lists their ranges.
 // Local stubs for the source's imports: DenUser, DenPluginConfigObjectType, DenAssignedMarketplaceCapability,
 // DenMeLibraryPlugin, DenPluginConfigObjectVersion, DenPluginConfigObject, DenPluginMembership, DenOrgPlugin,
-// DenOrgPluginResolved (from ./den-types) and DenOrgGatewayProvider (den.ts:402, from @openwork/types).
+// DenOrgPluginResolved (from ./den-types) and DenOrgGatewayProvider (den.ts:422, from @openwork/types).
 // new code: local stub for the type den.ts imports from ./den-types.
 type DenUser = {
   id: string;
@@ -195,7 +195,7 @@ export function parseDenMcpToken(payload: unknown): DenMcpToken | null {
   };
 }
 
-// new code: local stubs for the types the getters below use (den.ts:402 narrows @openwork/types' GatewayProviderSummary; the rest are from ./den-types).
+// new code: local stubs for the types the getters below use (den.ts:422 narrows @openwork/types' GatewayProviderSummary; the rest are from ./den-types).
 type DenOrgGatewayProvider = { id: string; providerId: string; name: string; source: "openwork_gateway" };
 type DenPluginConfigObjectType = "skill" | "agent" | "command" | "tool" | "mcp" | "hook" | "context" | "custom" | "workflow";
 type DenAssignedMarketplaceCapability = { configObjectId: string; marketplaceId: string | null; objectType: DenPluginConfigObjectType; pluginId: string };

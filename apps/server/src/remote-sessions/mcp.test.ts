@@ -39,7 +39,7 @@ const withMcp = (config: Config): Config => ({
   },
 });
 
-/** What the desktop's `remoteSessionOutputMatchesCall` checks per action (L/remote-session-thread.ts:225-249). */
+/** What the desktop's `remoteSessionOutputMatchesCall` checks per action (L/remote-session-thread.ts:234-259). */
 const uiAccepts = (action: string, r: Record<string, unknown>): boolean => {
   if (typeof r.error === "string") return false;
   const id = typeof r.sessionId === "string" && r.sessionId !== "";
