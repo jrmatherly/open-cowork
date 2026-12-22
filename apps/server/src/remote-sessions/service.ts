@@ -610,9 +610,9 @@ export class RemoteSessions {
         await this.deps.db.kysely
           .updateTable("app.remote_sessions")
           .set((eb) => ({
+            // Not `updated_at`: on an ended row that is when it ended, which the sweep reads.
             message_count: count,
             version: eb("version", "+", 1),
-            updated_at: this.#now(),
           }))
           .where("id", "=", row.id)
           .execute();
@@ -755,11 +755,10 @@ export class RemoteSessions {
         // A send may have reopened the row since the query; its turn is not ours to stop.
         const row = await this.owned(userId, id);
         if (row?.state !== "error" || !(await e.active()).has(id)) return;
-        // A newer user message was sent in the browser workspace; a helper's result is not a user message.
-        const newest = (await e.messages(id, 100)).find(
-          (m) => m?.type === "user",
-        );
-        if (newest !== undefined && newest.id !== row.last_message_id) return;
+        // A user message from after the stop was sent in the browser workspace; a helper's result is not one.
+        const sent = (await e.messages(id, 100)).find((m) => m?.type === "user")
+          ?.time?.created;
+        if (typeof sent === "number" && sent > row.updated_at.getTime()) return;
         await interruptTree(e, id);
       });
     }
