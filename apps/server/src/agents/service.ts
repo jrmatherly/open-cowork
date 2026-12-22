@@ -7,6 +7,7 @@ import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { withUserLock } from "../workspaces/lock.js";
+import { AGENT_COLUMNS, agentById, rowOf } from "./agent-row.js";
 import {
   type AgentAccess,
   accessTo,
@@ -38,9 +39,6 @@ export type AgentDeps = {
   automations: NonNullable<ServerDeps["automations"]>;
 };
 
-export const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const notFound = () => new HttpError(404, "not_found");
 
 const isUniqueViolation = (e: unknown) =>
@@ -50,19 +48,6 @@ const isUniqueViolation = (e: unknown) =>
 const policyOf = (p: Partial<ToolPolicy>): string =>
   JSON.stringify({ connections: p.connections ?? {}, tools: p.tools ?? {} });
 
-type Raw = Omit<AgentRow, "monthly_budget_micros" | "tool_policy"> & {
-  monthly_budget_micros: string | number | null;
-  tool_policy: unknown;
-};
-
-// PostgreSQL returns bigint as a string.
-const rowOf = (r: Raw): AgentRow => ({
-  ...r,
-  tool_policy: r.tool_policy as ToolPolicy,
-  monthly_budget_micros:
-    r.monthly_budget_micros === null ? null : Number(r.monthly_budget_micros),
-});
-
 export type AgentPatch = {
   name?: string;
   brief?: string;
@@ -70,22 +55,6 @@ export type AgentPatch = {
   toolPolicy?: Partial<ToolPolicy> | ((current: ToolPolicy) => ToolPolicy);
   monthlyBudgetMicros?: number | null;
 };
-
-const agentRows = (db: Db) =>
-  db.kysely
-    .selectFrom("app.personal_agents")
-    .select([
-      "id",
-      "org_id",
-      "user_id",
-      "name",
-      "brief",
-      "tool_policy",
-      "monthly_budget_micros",
-      "archived_at",
-      "created_at",
-      "updated_at",
-    ]);
 
 /** Users as the client shows a person, by id. */
 export async function peopleOf(
@@ -111,20 +80,13 @@ export async function personOf(db: Db, userId: string): Promise<Person> {
   return person;
 }
 
-/** Any owner's agent by id, with no check of who asks. */
-export async function agentById(
-  db: Db,
-  id: string,
-): Promise<AgentRow | undefined> {
-  const r = await agentRows(db).where("id", "=", id).executeTakeFirst();
-  return r && rowOf(r);
-}
-
 export class AgentService {
   constructor(private readonly deps: AgentDeps) {}
 
   #rows() {
-    return agentRows(this.deps.db);
+    return this.deps.db.kysely
+      .selectFrom("app.personal_agents")
+      .select(AGENT_COLUMNS);
   }
 
   /** Live agents only: the caller's own, then those shared with them, each by created_at then id. One Job list call per owner. */
@@ -354,18 +316,7 @@ export class AgentService {
                   created_at: now,
                   updated_at: now,
                 })
-                .returning([
-                  "id",
-                  "org_id",
-                  "user_id",
-                  "name",
-                  "brief",
-                  "tool_policy",
-                  "monthly_budget_micros",
-                  "archived_at",
-                  "created_at",
-                  "updated_at",
-                ])
+                .returning(AGENT_COLUMNS)
                 .executeTakeFirstOrThrow(),
             ),
         );
@@ -519,7 +470,6 @@ export class AgentService {
     stopTurn: (agentId: string) => Promise<void>,
   ): Promise<void> {
     return withUserLock(`agent:${id}`, async () => {
-      if (!UUID.test(id)) throw notFound();
       const a = await agentById(this.deps.db, id);
       if (a === undefined) throw notFound();
       if (a.archived_at === null)

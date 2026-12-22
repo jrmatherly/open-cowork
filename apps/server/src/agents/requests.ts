@@ -9,7 +9,7 @@ import { HttpError } from "../http/errors.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { appendNote, MEMORY_NOTE_MAX, oneLine } from "./memory.js";
 import { AGENT_TOOLS } from "./plugin.js";
-import { createRoutine, updateRoutine } from "./routine-routes.js";
+import { createRoutine, updateRoutine } from "./routines.js";
 import { type AgentDeps, peopleOf } from "./service.js";
 import {
   type AgentAccess,

@@ -1,6 +1,6 @@
 import type { Db } from "@open-cowork/core";
 import { BLOCK_BACKEND_SCOPE, NAME } from "../mcp/cedar/compile.js";
-import { UUID } from "./service.js";
+import { UUID } from "./agent-row.js";
 
 const PREFIX = "automation:";
 // The MCP spec's tool name limit; the policy schema allows the same.
