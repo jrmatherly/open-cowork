@@ -16,8 +16,15 @@ import {
   readMemory,
   writeMemory,
 } from "./memory.js";
-import { ownerOf } from "./service.js";
-import { type AgentRow, iso, storable } from "./view.js";
+import { personOf } from "./service.js";
+import {
+  type AgentAccess,
+  accessTo,
+  asOwner,
+  liveAccess,
+  requireRole,
+} from "./shares.js";
+import { iso, storable } from "./view.js";
 
 /** S2: agents need automations; 503 after the session check, with no cluster call. */
 export const agentsOn =
@@ -157,7 +164,7 @@ const copyName = (name: string) => {
   return `${name.slice(0, c >= 0xd800 && c <= 0xdbff ? 114 : 115).trimEnd()} copy`;
 };
 
-/** The desktop's personal agents (D37): each route answers only for the caller's own agents. */
+/** The desktop's personal agents (D37): each route answers only for the caller's own agents and those shared with them. */
 export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
@@ -184,38 +191,44 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
       { ...body, brief: briefOf(body.brief, body.never) },
       actor(c),
     );
-    return c.json(await svc().detail(agent), created ? 201 : 200);
+    return c.json(await svc().detail(asOwner(agent)), created ? 201 : 200);
   });
 
   app.patch(`${BASE}/:id`, ...guard, async (c) => {
-    const a = await svc().live(c.req.param("id"), caller(c));
+    const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner", "manager");
     const { defaultExecutionTarget, ...patch } = await readBody(c, Patch);
     cloudOnly(defaultExecutionTarget);
+    // A manager may only rename.
+    if (Object.keys(patch).some((k) => k !== "name")) requireRole(a, "owner");
     // Only defaultExecutionTarget: nothing to store, so no write and no audit row.
     if (Object.keys(patch).length === 0) return c.json(await svc().detail(a));
-    return c.json(
-      await svc().detail(await svc().update(a.id, patch, actor(c))),
-    );
+    const agent = await svc().update(a.agent, patch, actor(c));
+    return c.json(await svc().detail({ ...a, agent }));
   });
 
   app.delete(`${BASE}/:id`, ...guard, async (c) => {
-    const a = await svc().owned(c.req.param("id"), caller(c));
-    return c.json(
-      await svc().detail(
-        await svc().archive(a.id, actor(c), (id) => agents().turns.stop(id)),
-      ),
+    const a = await accessTo(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner");
+    const agent = await svc().archive(a.agent, actor(c), (id) =>
+      agents().turns.stop(id),
     );
+    return c.json(await svc().detail({ ...a, agent }));
   });
 
-  // AM9: the job and the notes; no routines, chat or requests. The client sends no body.
+  // AM9: the job and the notes; no routines, chat or requests, and the budget only for its owner. The client sends no body.
   app.post(`${BASE}/:id/duplicate`, ...guard, async (c) => {
-    const a = await svc().live(c.req.param("id"), caller(c));
+    const { agent: a, role } = await liveAccess(
+      deps,
+      c.req.param("id"),
+      caller(c),
+    );
     const { agent } = await svc().create(
       {
         name: copyName(a.name),
         brief: a.brief,
         toolPolicy: a.tool_policy,
-        monthlyBudgetMicros: a.monthly_budget_micros,
+        monthlyBudgetMicros: role === "owner" ? a.monthly_budget_micros : null,
       },
       actor(c),
     );
@@ -237,12 +250,12 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
           `error: agents duplicate memory ${agent.id} ${e instanceof Error ? e.name : "unknown"}`,
         ),
       );
-    return c.json(await svc().detail(agent), 201);
+    return c.json(await svc().detail(asOwner(agent)), 201);
   });
 
   // Sent after every create; the client ignores the answer, so nothing is stored.
   app.put(`${BASE}/:id/chat`, ...guard, async (c) => {
-    const a = await svc().owned(c.req.param("id"), caller(c));
+    const { agent: a } = await accessTo(deps, c.req.param("id"), caller(c));
     const body = await readBody(c, Chat);
     return c.json({
       chat: { agentId: a.id, ...body, updatedAt: iso(new Date(deps.now())) },
@@ -250,40 +263,44 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   // No skills and no shared logins keep that UI off.
-  app.get(`${BASE}/:id/tools`, ...guard, async (c) =>
-    c.json(await catalogue(await svc().owned(c.req.param("id"), caller(c)))),
-  );
+  app.get(`${BASE}/:id/tools`, ...guard, async (c) => {
+    const a = await accessTo(deps, c.req.param("id"), caller(c));
+    return c.json(await catalogue(a.agent, a.userId));
+  });
 
-  const memoryAnswer = async (a: AgentRow, row?: MemoryRow) =>
-    memoryOf(
-      row ?? (await readMemory(deps.db, a.id)),
-      a,
-      await ownerOf(deps.db, a.user_id),
-    );
+  const memoryAnswer = async (a: AgentAccess, written?: MemoryRow) => {
+    const row = written ?? (await readMemory(deps.db, a.agent.id));
+    const by = row?.updated_by;
+    return memoryOf(row, a, by ? await personOf(deps.db, by) : null);
+  };
 
   app.get(`${BASE}/:id/memory`, ...guard, async (c) =>
-    c.json(await memoryAnswer(await svc().owned(c.req.param("id"), caller(c)))),
+    c.json(
+      await memoryAnswer(await accessTo(deps, c.req.param("id"), caller(c))),
+    ),
   );
 
   app.put(`${BASE}/:id/memory`, ...guard, async (c) => {
-    const a = await svc().live(c.req.param("id"), caller(c));
+    const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner", "manager");
     const body = await readBody(c, MemoryPut);
     const row = await writeMemory(
       deps,
-      a.id,
+      a.agent.id,
       { ...body, updatedBy: caller(c), source: "edit" },
       actor(c),
     );
     return c.json(await memoryAnswer(a, row));
   });
 
-  // AM6: nothing in the client reaches this; the owner's note is appended at once.
+  // AM6: nothing in the client reaches this; the note is appended at once.
   app.post(`${BASE}/:id/memory/notes`, ...guard, async (c) => {
-    const a = await svc().live(c.req.param("id"), caller(c));
+    const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner", "manager");
     const { note } = await readBody(c, MemoryNote);
     const row = await appendNote(
       deps,
-      a.id,
+      a.agent.id,
       note,
       { updatedBy: caller(c), source: "note" },
       actor(c),

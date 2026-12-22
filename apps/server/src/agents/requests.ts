@@ -243,7 +243,7 @@ async function apply(
     return;
   }
   // biome-ignore lint/style/noNonNullAssertion: agentsOn has checked it.
-  await deps.agents!.service.update(agent.id, { brief: change.brief }, actor);
+  await deps.agents!.service.update(agent, { brief: change.brief }, actor);
 }
 
 /** D41: the owner's answer. Approve claims the row first, so two clicks apply once. */

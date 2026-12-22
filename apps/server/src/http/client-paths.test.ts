@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import { beforeAll, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
+import { AGENT_PATHS } from "../testing/agents.js";
 import { fullFeatureApp } from "../testing/full-app.js";
 import { PUBLIC, U1 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
@@ -112,9 +113,6 @@ const UNSERVED = new Set([
   "POST /v1/personal-agents/:p/requests",
   "GET /v1/personal-agents/:p/routines",
   "PUT /v1/personal-agents/:p/shared-logins/:p",
-  "GET /v1/personal-agents/:p/shares",
-  "DELETE /v1/personal-agents/:p/shares/:p",
-  "PUT /v1/personal-agents/:p/shares/:p",
   "PUT /v1/personal-agents/:p/skills/:p",
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
@@ -245,38 +243,13 @@ forEachServerEngine(
       }
     });
 
-    test("the 21 agent paths are served and the rest stay known gaps", () => {
-      // The 21st is GET /v1/org with personalAgents (routes/org.test.ts).
-      const served = [
-        "GET /v1/personal-agents",
-        "POST /v1/personal-agents",
-        "PATCH /v1/personal-agents/:p",
-        "DELETE /v1/personal-agents/:p",
-        "PUT /v1/personal-agents/:p/chat",
-        "GET /v1/personal-agents/:p/tools",
-        "GET /v1/personal-agents/:p/memory",
-        "PUT /v1/personal-agents/:p/memory",
-        "POST /v1/personal-agents/:p/memory/notes",
-        "POST /v1/personal-agents/:p/duplicate",
-        "GET /v1/personal-agents/:p/standing-chat",
-        "POST /v1/personal-agents/:p/standing-chat",
-        "POST /v1/personal-agents/:p/standing-chat/stop",
-        "POST /v1/personal-agents/:p/routines",
-        "PATCH /v1/personal-agents/:p/routines/:p",
-        "POST /v1/personal-agents/:p/run",
-        "GET /v1/personal-agents/:p/runs",
-        "GET /v1/personal-agents/:p/runs/:p",
-        "GET /v1/personal-agents/:p/requests",
-        "POST /v1/personal-agents/:p/requests/:p/decision",
-      ];
+    test("the 24 agent paths are served and the rest stay known gaps", () => {
+      // The 24th is GET /v1/org with personalAgents (routes/org.test.ts).
       const gaps = [
         "GET /v1/personal-agents/:p/chat",
         "POST /v1/personal-agents/:p/requests",
         "GET /v1/personal-agents/:p/routines",
         "PUT /v1/personal-agents/:p/shared-logins/:p",
-        "GET /v1/personal-agents/:p/shares",
-        "DELETE /v1/personal-agents/:p/shares/:p",
-        "PUT /v1/personal-agents/:p/shares/:p",
         "PUT /v1/personal-agents/:p/skills/:p",
         "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
         "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
@@ -288,10 +261,10 @@ forEachServerEngine(
         "GET /v1/sessions",
         "GET /v1/tool-approvals",
       ];
-      expect(served.filter((c) => !clientCalls.has(c))).toEqual([]);
-      expect(served.filter((c) => UNSERVED.has(c) || TOLERATED.has(c))).toEqual(
-        [],
-      );
+      expect(AGENT_PATHS.filter((c) => !clientCalls.has(c))).toEqual([]);
+      expect(
+        AGENT_PATHS.filter((c) => UNSERVED.has(c) || TOLERATED.has(c)),
+      ).toEqual([]);
       expect(gaps.filter((c) => !UNSERVED.has(c) && !TOLERATED.has(c))).toEqual(
         [],
       );

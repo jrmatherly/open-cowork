@@ -516,7 +516,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const s = await setup();
     s.cluster.beforeCreateJob = async () => {
       s.cluster.beforeCreateJob = undefined;
-      await s.deps.agents?.service.archive(s.agent.id, { userId: U1 }, (id) =>
+      await s.deps.agents?.service.archive(s.agent, { userId: U1 }, (id) =>
         s.turns.stop(id),
       );
     };

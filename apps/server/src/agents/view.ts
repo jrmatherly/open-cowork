@@ -1,6 +1,7 @@
 import type { ClientSchedule } from "../automations/member-schedule.js";
 import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
+import type { Role, ShareRow } from "./shares.js";
 import { type AgentSpend, isOverBudget } from "./spend.js";
 import type { TurnPart } from "./turn-output.js";
 
@@ -83,6 +84,16 @@ export function routineSummaryOf(d: Detail): RoutineSummary {
   };
 }
 
+/** The client's PersonalAgentShare. */
+export const shareOf = (s: ShareRow & { name: string }) => ({
+  memberId: s.user_id,
+  name: s.name,
+  role: s.role,
+  createdAt: iso(s.created_at),
+});
+
+export type PersonalAgentShare = ReturnType<typeof shareOf>;
+
 export type AgentDetail = ReturnType<typeof agentDetailOf>;
 
 /** The client's PersonalAgentDetail, sent whole: it casts the answer, so no field may rely on a default. */
@@ -92,6 +103,7 @@ export function agentDetailOf(
   routines: RoutineSummary[],
   openRequestCount: number,
   spend: AgentSpend,
+  view: { role: Role; sharedWith: PersonalAgentShare[] },
 ) {
   const digest = agentRevisionDigest(a);
   const revisionId = `rev_${digest.slice(0, 24)}`;
@@ -121,9 +133,9 @@ export function agentDetailOf(
       createdAt: iso(a.updated_at),
     },
     routineCount: routines.filter((r) => r.state !== "archived").length,
-    role: "owner",
+    role: view.role,
     owner,
-    sharedWith: [],
+    sharedWith: view.sharedWith,
     routines,
     // B2: the owner's budget is the only one, so it is also the limit that applies.
     spend: {

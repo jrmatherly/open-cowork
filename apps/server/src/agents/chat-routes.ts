@@ -4,6 +4,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
 import { agentsOn } from "./routes.js";
+import { accessTo, liveAccess, requireRole } from "./shares.js";
 import { storable, turnOf } from "./view.js";
 
 // The client's sendPersonalAgentChatMessageSchema (personal-agents.ts), with our own limits.
@@ -27,17 +28,22 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const agents = () => deps.agents!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+  // One thread per agent, so every route here is its owner's only.
   const BASE = "/v1/personal-agents/:id/standing-chat";
 
   // Polled every 1.5 s while a turn runs: Postgres only, no cluster call.
   app.get(BASE, ...guard, async (c) => {
-    const a = await agents().service.owned(c.req.param("id"), caller(c));
-    return c.json({ turns: (await agents().turns.thread(a.id)).map(turnOf) });
+    const a = await accessTo(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner");
+    return c.json({
+      turns: (await agents().turns.thread(a.agent.id)).map(turnOf),
+    });
   });
 
   // The client times out at 12 s, so the Job starts after the answer.
   app.post(BASE, ...guard, async (c) => {
-    const a = await agents().service.live(c.req.param("id"), caller(c));
+    const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner");
     const body = await readBody(c, Send);
     if (body.attachments?.length)
       throw new HttpError(
@@ -47,13 +53,14 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
       );
     if (body.message === "")
       throw new HttpError(400, "invalid_request", "A message is required.");
-    const { turn, created } = await agents().turns.send(a, body);
+    const { turn, created } = await agents().turns.send(a.agent, body);
     return c.json({ turn: turnOf(turn) }, created ? 201 : 200);
   });
 
   app.post(`${BASE}/stop`, ...guard, async (c) => {
-    const a = await agents().service.owned(c.req.param("id"), caller(c));
-    await agents().turns.stop(a.id);
+    const a = await accessTo(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner");
+    await agents().turns.stop(a.agent.id);
     return c.json({ ok: true });
   });
 

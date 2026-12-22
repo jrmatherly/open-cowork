@@ -73,7 +73,7 @@ function notesLine(i: Pick<TurnInput, "memory" | "memoryChars">) {
 export function systemPromptOf(
   i: Pick<TurnInput, "agent" | "routines" | "memory" | "memoryChars">,
 ) {
-  return `You are "${i.agent.name}", a personal agent that works for one person through this standing chat. Reply in the first person, in one or two plain sentences, with no headings, tables or ids.
+  return `You are ${JSON.stringify(plain(i.agent.name))}, a personal agent that works for one person through this standing chat. Reply in the first person, in one or two plain sentences, with no headings, tables or ids.
 
 Your job, in the person's words:
 ${plain(i.agent.brief)}
