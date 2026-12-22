@@ -3,10 +3,12 @@ import type { V1Job } from "@kubernetes/client-node";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { runView } from "../automations/service.js";
 import { HttpError } from "../http/errors.js";
+import { introspectionResponse } from "../mcp/introspect-route.js";
 import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
 import { publishModel, testAgents } from "../testing/agents.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
+import { accessTo, asOwner, removeShare, setShare } from "./shares.js";
 import { TURN_CONFIG_MAX_BYTES } from "./turn-render.js";
 import { stopTurnsOnAccessEnd, TurnRunner } from "./turns.js";
 
@@ -73,8 +75,22 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       ).agent;
     const agent = await newAgent();
     const turns = agents.turns;
-    const send = (clientMessageId = "c-1", message = "hello", a = agent) =>
+    const owner = asOwner(agent);
+    const send = (clientMessageId = "c-1", message = "hello", a = owner) =>
       turns.send(a, { clientMessageId, message });
+    /** U2's access as a collaborator, and their share's id, which is their thread's. */
+    const shareWithU2 = async () => {
+      await setShare(deps, owner, U2, "collaborator", { userId: U1 });
+      const access = await accessTo(deps, agent.id, U2);
+      if (access.share === null) throw new Error("no share");
+      return { access, shareId: access.share.id };
+    };
+    /** One value of a stored Secret, decoded. */
+    const secretOf = (threadId: string, key: string) =>
+      Buffer.from(
+        cluster.secrets.get(`agt-${threadId}`)?.data?.[key] ?? "",
+        "base64",
+      ).toString();
     const row = (id: string) =>
       db.kysely
         .selectFrom("app.agent_turns")
@@ -101,12 +117,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const createdJobs = () =>
       cluster.ops.filter((x) => x.startsWith("createJob"));
     /** The agent's turn config as the pod gets it. */
-    const configText = () =>
-      Buffer.from(
-        cluster.secrets.get(`agt-${agent.id}`)?.data?.OPENCODE_CONFIG_CONTENT ??
-          "",
-        "base64",
-      ).toString();
+    const configText = () => secretOf(agent.id, "OPENCODE_CONFIG_CONTENT");
     const seedMemory = (notes: string) =>
       db.kysely
         .insertInto("app.agent_memory")
@@ -126,9 +137,12 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       cluster,
       models,
       agent,
+      owner,
       newAgent,
       turns,
       send,
+      shareWithU2,
+      secretOf,
       row,
       tokens,
       liveTokens,
@@ -1060,7 +1074,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const s = await setup();
     const other = await s.newAgent("Other");
     const a = await s.send("a");
-    const b = await s.send("b", "hi", other);
+    const b = await s.send("b", "hi", asOwner(other));
     await Promise.all([a.started, b.started]);
     for (const t of [a.turn, b.turn]) {
       conditionOn(s.cluster.jobs.get(`turn-${t.id}`), "Complete");
@@ -1113,7 +1127,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       offered: async () => ["m1"],
       fileRequests,
     });
-    const { turn, started } = await turns.send(s.agent, {
+    const { turn, started } = await turns.send(s.owner, {
       clientMessageId: "c-1",
       message: "make a routine",
     });
@@ -1153,7 +1167,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
         throw new TypeError("boom");
       },
     });
-    const { turn, started } = await turns.send(s.agent, {
+    const { turn, started } = await turns.send(s.owner, {
       clientMessageId: "c-1",
       message: "make a routine",
     });
@@ -1180,7 +1194,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const s = await setup();
     const other = await s.newAgent("Other");
     const a = await s.send("a");
-    const b = await s.send("b", "hi", other);
+    const b = await s.send("b", "hi", asOwner(other));
     await Promise.all([a.started, b.started]);
     const stop = s.turns.stop.bind(s.turns);
     vi.spyOn(s.turns, "stop").mockImplementation(async (id) => {
@@ -1341,5 +1355,242 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.createdJobs()).toEqual([`createJob turn-${turn.id}`]);
     await s.turns.pass();
     expect((await s.row(turn.id)).status).toBe("running");
+  });
+
+  test("two_people_get_two_jobs_secrets_and_claims", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    const [a, b] = await Promise.all([
+      s.send("c-1", "from U1"),
+      s.send("c-1", "from U2", access),
+    ]);
+    await Promise.all([a.started, b.started]);
+    const names = [`agt-${s.agent.id}`, `agt-${shareId}`].sort();
+    expect([...s.cluster.claims.keys()].sort()).toEqual(names);
+    expect([...s.cluster.secrets.keys()].sort()).toEqual(names);
+    expect(s.secretOf(s.agent.id, "OCW_PROMPT")).toBe("from U1");
+    expect(s.secretOf(shareId, "OCW_PROMPT")).toBe("from U2");
+    const jobs = () => [...s.cluster.jobs.keys()].sort();
+    const both = [`turn-${a.turn.id}`, `turn-${b.turn.id}`].sort();
+    expect(jobs()).toEqual(both);
+    expect(await s.turns.pass()).toBe(0);
+    expect(jobs()).toEqual(both);
+    expect(s.cluster.ops.filter((x) => x.startsWith("deleteJob"))).toEqual([]);
+  });
+
+  test("the_same_message_id_from_two_people_is_two_turns", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    const a = await s.send("c-1", "from U1");
+    const b = await s.send("c-1", "from U2", access);
+    await Promise.all([a.started, b.started]);
+    expect([a.created, b.created]).toEqual([true, true]);
+    for (const [who, own] of [
+      [s.owner, a.turn],
+      [access, b.turn],
+    ] as const) {
+      const again = await s.send("c-1", "resent", who);
+      expect(again).toMatchObject({
+        created: false,
+        turn: { id: own.id, message: own.message },
+      });
+    }
+    const thread = async (id: string) =>
+      (await s.turns.thread(id)).map((t) => t.message);
+    expect(await thread(s.agent.id)).toEqual(["from U1"]);
+    expect(await thread(shareId)).toEqual(["from U2"]);
+  });
+
+  test("a_collaborators_turn_uses_their_token_key_and_no_agent_budget", async () => {
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+    await db.kysely
+      .insertInto("app.mcp_backends")
+      .values({ id: "github", kind: "entry", cr_name: "g", title: "G" })
+      .execute();
+    const s = await setup();
+    await db.kysely
+      .updateTable("app.personal_agents")
+      .set({
+        tool_policy: JSON.stringify({ connections: { github: "block" } }),
+        monthly_budget_micros: 1,
+      })
+      .where("id", "=", s.agent.id)
+      .execute();
+    await spend(s.agent.id, "0.000002");
+    const { access, shareId } = await s.shareWithU2();
+    const { keys } = s.models.models;
+    const ensured = vi.spyOn(keys, "ensureKey");
+    vi.spyOn(keys, "getActiveKeyPlaintext").mockImplementation(
+      async (user) => `key of ${user}`,
+    );
+    const b = await s.send("b", "hi", access);
+    await b.started;
+    expect(ensured.mock.calls).toEqual([[U2]]);
+    expect(s.secretOf(shareId, "TOKEN")).toBe(`key of ${U2}`);
+    const token = await db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select(["user_id", "client_id"])
+      .where("id", "=", (await s.row(b.turn.id)).token_id)
+      .executeTakeFirstOrThrow();
+    const client_id = `automation:${s.agent.id}`;
+    expect(token).toEqual({ user_id: U2, client_id });
+    expect(
+      await introspectionResponse(
+        db,
+        config,
+        s.secretOf(shareId, "COWORK_MCP_TOKEN"),
+        new Date(clock.now()),
+      ),
+    ).toMatchObject({
+      active: true,
+      sub: U2,
+      client_id,
+      scope: expect.stringContaining("block-backend:github"),
+    });
+    // The running turn is not ended by the agent's budget either.
+    expect(await s.turns.pass()).toBe(0);
+    expect((await s.row(b.turn.id)).status).toBe("running");
+    const a = await s.send("a");
+    await a.started;
+    expect((await s.row(a.turn.id)).error).toBe("over_budget");
+    await db.kysely.deleteFrom("app.mcp_backends").execute();
+  });
+
+  test("a_job_without_a_thread_label_is_the_owners", async () => {
+    const s = await setup();
+    const { access } = await s.shareWithU2();
+    /** The Job as the previous release made it. */
+    const unlabel = (turnId: string) => {
+      const labels = s.cluster.jobs.get(`turn-${turnId}`)?.metadata?.labels;
+      if (labels?.["open-cowork.dev/thread-id"] === undefined)
+        throw new Error("no thread label");
+      delete labels["open-cowork.dev/thread-id"];
+    };
+    const old = await s.send("old");
+    await old.started;
+    unlabel(old.turn.id);
+    // Its own turn neither sweeps nor doubles it.
+    await s.turns.pass();
+    await s.turns.start(old.turn.id);
+    expect(s.createdJobs()).toHaveLength(1);
+    expect(s.cluster.ops.filter((x) => x.startsWith("deleteJob"))).toEqual([]);
+    await s.turns.stop(s.agent.id);
+
+    const a = await s.send("a");
+    const b = await s.send("b", "hi", access);
+    await Promise.all([a.started, b.started]);
+    expect(s.cluster.jobs.has(`turn-${a.turn.id}`)).toBe(false);
+    expect((await s.row(a.turn.id)).status).toBe("running");
+    expect(s.cluster.jobs.has(`turn-${b.turn.id}`)).toBe(true);
+    s.cluster.reap(`turn-${old.turn.id}`);
+    await s.turns.pass();
+    expect(s.cluster.jobs.has(`turn-${a.turn.id}`)).toBe(true);
+  });
+
+  test("a_removed_person_cannot_start_a_waiting_turn", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    // Their stopped turn's pod is still going, so the next turn waits.
+    const waiting = async (id: string) => {
+      const old = await s.send(`${id}-old`, "hi", access);
+      await old.started;
+      await s.turns.stopThread(shareId);
+      const next = await s.send(id, "hi", access);
+      await next.started;
+      expect((await s.row(next.turn.id)).status).toBe("running");
+      s.cluster.reap(`turn-${old.turn.id}`);
+      return next.turn.id;
+    };
+    const refused = async (turnId: string) => {
+      await s.turns.pass();
+      expect(await s.row(turnId)).toMatchObject({
+        status: "failed",
+        error: "stopped",
+        reply: null,
+      });
+      expect(s.cluster.jobs.size).toBe(0);
+      expect(await s.liveTokens()).toEqual([]);
+    };
+    const ownerless = await waiting("ownerless");
+    const row = { user_id: U1, group_name: "cowork_users" };
+    await db.kysely
+      .deleteFrom("app.user_groups")
+      .where("user_id", "=", U1)
+      .execute();
+    try {
+      await refused(ownerless);
+    } finally {
+      await db.kysely.insertInto("app.user_groups").values(row).execute();
+    }
+    const removed = await waiting("removed");
+    await removeShare(s.deps, s.owner, U2, { userId: U1 });
+    await refused(removed);
+  });
+
+  test("a_collaborator_who_is_not_a_member_never_reaches_the_key_call", async () => {
+    const s = await setup();
+    const { access } = await s.shareWithU2();
+    const row = { user_id: U2, group_name: "cowork_users" };
+    await db.kysely
+      .deleteFrom("app.user_groups")
+      .where("user_id", "=", U2)
+      .execute();
+    try {
+      const { turn, started } = await s.send("c-1", "hi", access);
+      await started;
+      expect((await s.row(turn.id)).error).toBe("key_unavailable");
+    } finally {
+      await db.kysely.insertInto("app.user_groups").values(row).execute();
+    }
+    expect(s.models.ensured).toBe(0);
+    expect(s.cluster.ops).toEqual([]);
+  });
+
+  test("archive_stops_every_thread", async () => {
+    const s = await setup();
+    const { access } = await s.shareWithU2();
+    const a = await s.send("a");
+    const b = await s.send("b", "hi", access);
+    await Promise.all([a.started, b.started]);
+    await s.deps.agents?.service.archive(s.agent, { userId: U1 }, (id) =>
+      s.turns.stop(id),
+    );
+    for (const t of [a.turn, b.turn]) {
+      expect((await s.row(t.id)).error).toBe("stopped");
+      expect(
+        s.cluster.jobs.get(`turn-${t.id}`)?.metadata?.deletionTimestamp,
+      ).toBeDefined();
+    }
+    expect(await s.liveTokens()).toEqual([]);
+  });
+
+  test("a_collaborators_turn_files_no_request", async () => {
+    const s = await setup();
+    const { access } = await s.shareWithU2();
+    const remember = JSON.stringify({
+      type: "tool_use",
+      part: {
+        id: "call_1",
+        tool: "agent_remember",
+        state: { status: "completed", input: { note: "N" }, output: "Sent." },
+      },
+    });
+    const requests = () =>
+      db.kysely
+        .selectFrom("app.agent_requests")
+        .select("turn_id")
+        .where("agent_id", "=", s.agent.id)
+        .execute();
+    const b = await s.send("b", "hi", access);
+    await b.started;
+    s.cluster.logs.set(`turn-${b.turn.id}`, remember);
+    conditionOn(s.cluster.jobs.get(`turn-${b.turn.id}`), "Complete");
+    expect(await s.turns.pass()).toBe(1);
+    expect(await requests()).toEqual([]);
+    const a = await s.send("a");
+    await a.started;
+    s.cluster.logs.set(`turn-${a.turn.id}`, remember);
+    await s.turns.pass();
+    expect(await requests()).toEqual([{ turn_id: a.turn.id }]);
   });
 });

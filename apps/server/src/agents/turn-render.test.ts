@@ -24,9 +24,11 @@ import {
 const config: Config = { ...testConfig, automations: testAutomationsConfig };
 const AGENT = "0f1e2d3c-4b5a-4968-8776-655443322110";
 const TURN = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+const SHARE = "11111111-2222-4333-8444-555555555555";
 
 const input = (over: Partial<TurnInput> = {}): TurnInput => ({
   agent: { id: AGENT, name: "Inbox helper", brief: "Keep my inbox tidy." },
+  thread: { id: AGENT },
   routines: [],
   turnId: TURN,
   message: "hello there",
@@ -207,7 +209,7 @@ test("the_job_is_c1s_pod_with_the_turn_changes", () => {
     "--agent",
     "personal",
     "--session",
-    sessionIdOf(AGENT),
+    "ses_0f1e2d3c4b5a49688776655443322110",
     "--title=$(OCW_TITLE)",
     "--format",
     "json",
@@ -243,8 +245,11 @@ test("the_turn_pod_is_pinned_to_the_workspace_node", () => {
   expect(podOf()?.securityContext?.fsGroupChangePolicy).toBe("OnRootMismatch");
   expect(WORKSPACE_NODE).toEqual({ "open-cowork.dev/workspace-node": "true" });
   expect(
-    (renderAgentClaim(AGENT, config) as { spec: { storageClassName: string } })
-      .spec.storageClassName,
+    (
+      renderAgentClaim(input(), config) as {
+        spec: { storageClassName: string };
+      }
+    ).spec.storageClassName,
   ).toBe(WORKSPACE_STORAGE_CLASS);
   const row: AutomationRow = {
     id: AGENT,
@@ -274,9 +279,35 @@ test("a_turn_job_has_no_c1_labels", () => {
     expect(labels).toEqual({
       "app.kubernetes.io/managed-by": "open-cowork",
       "open-cowork.dev/agent-id": AGENT,
+      "open-cowork.dev/thread-id": AGENT,
       "open-cowork.dev/turn-id": TURN,
     });
   }
+});
+
+test("another_persons_thread_has_its_own_volume_secret_and_session", () => {
+  const i = input({ thread: { id: SHARE } });
+  const labels = {
+    "app.kubernetes.io/managed-by": "open-cowork",
+    "open-cowork.dev/agent-id": AGENT,
+  };
+  const named = { metadata: { name: `agt-${SHARE}`, labels } };
+  expect(renderAgentClaim(i, config)).toMatchObject(named);
+  expect(renderTurnSecret(i, config, "k", "t")).toMatchObject(named);
+  const j = renderTurnJob(i, config);
+  const jobLabels = {
+    ...labels,
+    "open-cowork.dev/thread-id": SHARE,
+    "open-cowork.dev/turn-id": TURN,
+  };
+  expect(j.metadata?.labels).toEqual(jobLabels);
+  expect(j.spec?.template.metadata?.labels).toEqual(jobLabels);
+  // Nothing of the owner's thread is left in the pod but the agent's label.
+  const pod = JSON.stringify(j.spec?.template.spec);
+  expect(pod).not.toContain(AGENT);
+  expect(pod).toContain(`"claimName":"agt-${SHARE}"`);
+  expect(pod).toContain(`"secretRef":{"name":"agt-${SHARE}"`);
+  expect(pod).toContain('"ses_11111111222243338444555555555555"');
 });
 
 test("the_plugin_is_mounted_beside_web_search", () => {
@@ -406,7 +437,7 @@ test("names_fit_kubernetes", () => {
 });
 
 test("the_claim_is_one_gibibyte_on_the_workspace_class", () => {
-  expect(renderAgentClaim(AGENT, config)).toEqual({
+  expect(renderAgentClaim(input(), config)).toEqual({
     apiVersion: "v1",
     kind: "PersistentVolumeClaim",
     metadata: {

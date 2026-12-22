@@ -155,6 +155,10 @@ export function agentDetailOf(
 export type TurnRow = {
   id: string;
   agent_id: string;
+  /** Null in the owner's own thread. */
+  share_id: string | null;
+  /** Set for a Run now. */
+  routine_id: string | null;
   client_message_id: string;
   message: string;
   status: "running" | "succeeded" | "failed";

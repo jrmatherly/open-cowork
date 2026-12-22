@@ -20,6 +20,7 @@ import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { readMemory } from "./memory.js";
 import { type AgentDeps, agentById } from "./service.js";
+import { type AgentAccess, accessOfTurn, threadOf } from "./shares.js";
 import { agentMonthSpend, isOverBudget } from "./spend.js";
 import { agentBlockScopes } from "./tool-scopes.js";
 import {
@@ -54,6 +55,7 @@ const GRACE_MS = 60_000;
 /** The Job's own deadline plus room for the pass to see its final condition. */
 const OVERDUE_MS = (TURN_DEADLINE_SECONDS + 120) * 1000;
 const AGENT_LABEL = "open-cowork.dev/agent-id";
+const THREAD_LABEL = "open-cowork.dev/thread-id";
 const TURN_LABEL = "open-cowork.dev/turn-id";
 
 /** S5, S15: `turn.error` is never shown, so a refusal the member can act on is the reply. */
@@ -77,9 +79,12 @@ type End = {
 const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 const isUniqueViolation = (e: unknown) =>
   (e as { code?: unknown } | null)?.code === "23505";
+/** A Job with no thread label was made before threads, so it is the owner's. */
+const threadOfJob = ({ metadata }: V1Job) =>
+  metadata?.labels?.[THREAD_LABEL] ?? metadata?.labels?.[AGENT_LABEL];
 const partsJson = (p: TurnPart[]) => (p.length ? JSON.stringify(p) : null);
 
-/** Runs each chat turn as one Job on the agent's session; every row write is guarded by `status = 'running'`. */
+/** Runs each chat turn as one Job on its thread's session; every row write is guarded by `status = 'running'`. */
 export class TurnRunner {
   constructor(private readonly deps: TurnDeps) {}
 
@@ -90,24 +95,34 @@ export class TurnRunner {
     return this.deps.db.kysely.selectFrom("app.agent_turns").selectAll();
   }
 
+  #ofThread(threadId: string) {
+    // The expression both unique indexes are on.
+    return this.#rows().where((eb) =>
+      eb(eb.fn.coalesce("share_id", "agent_id"), "=", threadId),
+    );
+  }
+
   async #turn(id: string): Promise<TurnRow | undefined> {
     return (await this.#rows().where("id", "=", id).executeTakeFirst()) as
       | TurnRow
       | undefined;
   }
 
-  /** Idempotent on (agent, clientMessageId). `started` settles when the background start has; it never rejects. */
+  /** Idempotent on (thread, clientMessageId). `started` settles when the background start has; it never rejects. */
   async send(
-    agent: AgentRow,
-    input: { clientMessageId: string; message: string },
+    a: AgentAccess,
+    input: { clientMessageId: string; message: string; routineId?: string },
   ): Promise<{ turn: TurnRow; created: boolean; started: Promise<void> }> {
     const { db, log } = this.deps;
+    const thread = threadOf(a);
     let turn: TurnRow;
     try {
       turn = (await db.kysely
         .insertInto("app.agent_turns")
         .values({
-          agent_id: agent.id,
+          agent_id: a.agent.id,
+          share_id: thread.shareId,
+          routine_id: input.routineId ?? null,
           client_message_id: input.clientMessageId,
           message: input.message,
           created_at: new Date(this.deps.now()),
@@ -117,8 +132,7 @@ export class TurnRunner {
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
       // Either the resend's own row, or the one-running index refused a second turn.
-      const again = (await this.#rows()
-        .where("agent_id", "=", agent.id)
+      const again = (await this.#ofThread(thread.id)
         .where("client_message_id", "=", input.clientMessageId)
         .executeTakeFirst()) as TurnRow | undefined;
       if (again === undefined)
@@ -135,7 +149,7 @@ export class TurnRunner {
     return { turn, created: true, started };
   }
 
-  /** Under the agent's lock; safe to repeat for one turn. `send` calls it once, `pass` again while the turn has no Job and no token. A call while one is in flight for the turn joins it. */
+  /** Under the thread's lock; safe to repeat for one turn. `send` calls it once, `pass` again while the turn has no Job and no token. A call while one is in flight for the turn joins it. */
   start(turnId: string): Promise<void> {
     const inFlight = this.#starting.get(turnId);
     if (inFlight !== undefined) return inFlight;
@@ -143,7 +157,9 @@ export class TurnRunner {
       const t = await this.#turn(turnId);
       if (t?.status !== "running") return;
       // shortcut: a per-process lock (workspaces/lock.ts), so the one-pod precheck is race-free only within one replica; revisit before adding a second.
-      await withUserLock(`agent-turn:${t.agent_id}`, () => this.#start(turnId));
+      await withUserLock(`agent-turn:${t.share_id ?? t.agent_id}`, () =>
+        this.#start(turnId),
+      );
     })().finally(() => this.#starting.delete(turnId));
     this.#starting.set(turnId, run);
     return run;
@@ -157,21 +173,27 @@ export class TurnRunner {
     const t = await this.#turn(turnId);
     if (t?.status !== "running") return;
     const agent = await agentById(db, t.agent_id);
-    // A send that raced the archive.
-    if (agent === undefined || agent.archived_at !== null) {
+    const access = agent && (await accessOfTurn(this.deps, agent, t.share_id));
+    // A send that raced the archive or the end of the person's access.
+    if (
+      agent === undefined ||
+      agent.archived_at !== null ||
+      access === undefined
+    ) {
       await this.#end(t.id, { error: "stopped" }, false);
       return;
     }
+    const thread = threadOf(access);
     const refuse = async (error: keyof typeof REFUSALS) => {
       await this.#end(t.id, { error, reply: REFUSALS[error] }, false);
     };
     const mine = turnJobName(t.id);
     let minted: MintedToken | undefined;
     try {
-      // Before any key call, so an owner who lost membership never reaches the seat or budget code.
-      if ((await accessOf(db, config, agent.user_id))?.isMember !== true)
+      // Before any key call, so a person who lost membership never reaches the seat or budget code.
+      if ((await accessOf(db, config, thread.userId))?.isMember !== true)
         return await refuse("key_unavailable");
-      if (await this.#overBudget(agent)) return await refuse("over_budget");
+      if (await this.#overBudget(agent, t)) return await refuse("over_budget");
       const model = await orgDefaultModel(this.deps, this.deps.offered).catch(
         (e: unknown) => {
           if (e instanceof HttpError && e.code === "default_model_unset")
@@ -182,8 +204,8 @@ export class TurnRunner {
       if (model === null) return await refuse("default_model_unset");
       let key: string | null = null;
       try {
-        await keys.ensureKey(agent.user_id);
-        key = await keys.getActiveKeyPlaintext(agent.user_id);
+        await keys.ensureKey(thread.userId);
+        key = await keys.getActiveKeyPlaintext(thread.userId);
       } catch (e) {
         if (!(e instanceof BudgetNotConfigured || e instanceof SeatLimitError))
           throw e;
@@ -193,7 +215,7 @@ export class TurnRunner {
 
       // One pod per session: a listed Job may still have a pod on the session file, finished or not.
       const jobs = (await cluster.listTurnJobs()).filter(
-        (j) => j.metadata?.labels?.[AGENT_LABEL] === agent.id,
+        (j) => threadOfJob(j) === thread.id,
       );
       if (jobs.some((j) => j.metadata?.name === mine)) return;
       if (jobs.length > 0) {
@@ -205,7 +227,7 @@ export class TurnRunner {
       }
 
       try {
-        await cluster.createClaim(renderAgentClaim(agent.id, config));
+        await cluster.createClaim(renderAgentClaim({ agent, thread }, config));
       } catch (e) {
         if (e instanceof ClaimQuotaExceeded)
           return await refuse("storage_quota");
@@ -218,7 +240,7 @@ export class TurnRunner {
       const now = new Date(this.deps.now());
       minted = await mintWorkloadToken(
         db,
-        { kind: "automation", userId: agent.user_id, automationId: agent.id },
+        { kind: "automation", userId: thread.userId, automationId: agent.id },
         now,
       );
       const r = await db.kysely
@@ -234,6 +256,7 @@ export class TurnRunner {
       const stored = (await readMemory(db, agent.id))?.notes ?? "";
       const full = {
         agent: { id: agent.id, name: agent.name, brief: agent.brief },
+        thread: { id: thread.id },
         routines,
         turnId: t.id,
         message: t.message,
@@ -285,8 +308,10 @@ export class TurnRunner {
       });
   }
 
-  async #overBudget(agent: AgentRow): Promise<boolean> {
-    if (agent.monthly_budget_micros === null) return false;
+  /** The budget is the owner's, so it never ends anyone else's turn. */
+  async #overBudget(agent: AgentRow, t: TurnRow): Promise<boolean> {
+    if (t.share_id !== null || agent.monthly_budget_micros === null)
+      return false;
     const now = new Date(this.deps.now());
     return isOverBudget(
       agent,
@@ -294,7 +319,7 @@ export class TurnRunner {
     );
   }
 
-  /** Every turn-Job delete is Foreground: the Job stays listed until its pod is gone, and a listed Job holds back the agent's next Start. */
+  /** Every turn-Job delete is Foreground: the Job stays listed until its pod is gone, and a listed Job holds back the thread's next Start. */
   async #deleteJob(name: string): Promise<void> {
     try {
       await this.deps.automations.cluster.deleteJob(name, "Foreground");
@@ -421,7 +446,8 @@ export class TurnRunner {
     } catch (e) {
       this.deps.log(`error: agents progress ${t.id} ${errName(e)}`);
     }
-    if (fileRequests !== undefined)
+    // Another person's proposals are not filed: the owner may not see one before that person says yes.
+    if (fileRequests !== undefined && t.share_id === null)
       try {
         if (agent !== undefined) await fileRequests(agent, t, out.calls);
       } catch (e) {
@@ -432,7 +458,7 @@ export class TurnRunner {
       if (age > OVERDUE_MS)
         return this.#end(t.id, { error: "deadline_exceeded" }, true);
       // B3: only a turn still working is stopped; the turn whose spend crossed the budget keeps its finished reply.
-      if (agent !== undefined && (await this.#overBudget(agent))) {
+      if (agent !== undefined && (await this.#overBudget(agent, t))) {
         // The Job may have finished after the list and after the log was read: the next pass ends it with its full reply.
         const now = await this.deps.automations.cluster.getJob(
           job.metadata?.name ?? "",
@@ -468,19 +494,33 @@ export class TurnRunner {
     );
   }
 
-  /** Ends the agent's running turn, if any (S6): failed "stopped", the partial reply kept. Does not take Start's lock. */
+  /** Ends every running turn of the agent, in all its threads (S6): failed "stopped", the partial reply kept. Does not take Start's lock. */
   async stop(agentId: string): Promise<void> {
-    const t = await this.#rows()
-      .where("agent_id", "=", agentId)
-      .where("status", "=", "running")
-      .executeTakeFirst();
-    if (t !== undefined) await this.#end(t.id, { error: "stopped" }, true);
+    await this.#stop(
+      await this.#rows()
+        .where("agent_id", "=", agentId)
+        .where("status", "=", "running")
+        .execute(),
+    );
   }
 
-  /** The newest 50 turns, oldest first. */
-  async thread(agentId: string): Promise<TurnRow[]> {
-    const rows = (await this.#rows()
-      .where("agent_id", "=", agentId)
+  /** `stop` for one thread. */
+  async stopThread(threadId: string): Promise<void> {
+    await this.#stop(
+      await this.#ofThread(threadId).where("status", "=", "running").execute(),
+    );
+  }
+
+  async #stop(running: { id: string }[]): Promise<void> {
+    // Together, so one that throws does not keep the others running.
+    await Promise.all(
+      running.map((t) => this.#end(t.id, { error: "stopped" }, true)),
+    );
+  }
+
+  /** The thread's newest 50 turns, oldest first. */
+  async thread(threadId: string): Promise<TurnRow[]> {
+    const rows = (await this.#ofThread(threadId)
       .orderBy("created_at", "desc")
       .orderBy("id", "desc")
       .limit(50)

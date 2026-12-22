@@ -27,6 +27,15 @@ export type AgentAccess = { agent: AgentRow; userId: string } & (
   | { role: ShareRow["role"]; share: ShareRow }
 );
 
+/** One person's chat with an agent. `id` names its volume, Secret and session. */
+export type Thread = { id: string; userId: string; shareId: string | null };
+
+export const threadOf = (a: AgentAccess): Thread => ({
+  id: a.share?.id ?? a.agent.id,
+  userId: a.userId,
+  shareId: a.share?.id ?? null,
+});
+
 // Narrow, since the routes hold ServerDeps, where `automations` is optional.
 type ReadDeps = Pick<AgentDeps, "db" | "config">;
 type WriteDeps = Pick<AgentDeps, "db" | "config" | "now" | "log">;
@@ -56,6 +65,36 @@ const shareOfPerson = (
     .where("user_id", "=", userId)
     .executeTakeFirst();
 
+/** What a share gives now; undefined for a removed one, and when the owner is no longer a member. */
+async function accessOfShare(
+  deps: ReadDeps,
+  agent: AgentRow,
+  share: ShareRow | undefined,
+): Promise<AgentAccess | undefined> {
+  if (
+    share === undefined ||
+    share.removed_at !== null ||
+    !(await isMember(deps, agent.user_id))
+  )
+    return undefined;
+  return { agent, userId: share.user_id, role: share.role, share };
+}
+
+/** The access a turn runs on, as it is now; undefined once the person has lost it. */
+export async function accessOfTurn(
+  deps: ReadDeps,
+  agent: AgentRow,
+  shareId: string | null,
+): Promise<AgentAccess | undefined> {
+  if (shareId === null) return asOwner(agent);
+  const share = await deps.db.kysely
+    .selectFrom("app.agent_shares")
+    .selectAll()
+    .where("id", "=", shareId)
+    .executeTakeFirst();
+  return accessOfShare(deps, agent, share);
+}
+
 /**
  * Who `userId` is to the agent, archived or not. Every agent route calls this first.
  * 404 not_found for anyone else, for a removed share, and when the owner is no longer a member.
@@ -71,14 +110,13 @@ export async function accessTo(
   if (agent === undefined) throw notFound();
   // No membership check: requireUser has made it.
   if (agent.user_id === userId) return asOwner(agent);
-  const share = await shareOfPerson(deps.db, agentId, userId);
-  if (
-    share === undefined ||
-    share.removed_at !== null ||
-    !(await isMember(deps, agent.user_id))
-  )
-    throw notFound();
-  return { agent, userId, role: share.role, share };
+  const a = await accessOfShare(
+    deps,
+    agent,
+    await shareOfPerson(deps.db, agentId, userId),
+  );
+  if (a === undefined) throw notFound();
+  return a;
 }
 
 /** `accessTo`, and 409 personal_agent_archived for an archived agent. */

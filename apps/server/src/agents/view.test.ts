@@ -165,6 +165,8 @@ test("a_routine_summary_has_iso_times", () => {
 const turnRow = (over: Partial<TurnRow> = {}): TurnRow => ({
   id: "7a1d1c2e-1111-4222-8333-444455556666",
   agent_id: "6f9d1c2e-1111-4222-8333-444455556666",
+  share_id: null,
+  routine_id: null,
   client_message_id: "c-1",
   message: "hello",
   status: "running",

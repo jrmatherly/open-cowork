@@ -18,15 +18,17 @@ export const TURN_DEADLINE_SECONDS = 900;
 /** One env string may be 131,072 bytes with its name (MAX_ARG_STRLEN; gVisor ExecMaxElemSize). */
 export const TURN_CONFIG_MAX_BYTES = 120 * 1024;
 
-/** The agent's PVC and its Secret. */
-export const agentObjectName = (agentId: string) => `agt-${agentId}`;
+/** A thread's PVC and its Secret. */
+export const agentObjectName = (threadId: string) => `agt-${threadId}`;
 export const turnJobName = (turnId: string) => `turn-${turnId}`;
 /** OpenCode takes only ids that start with `ses`; it creates the session on first use. */
-export const sessionIdOf = (agentId: string) =>
-  `ses_${agentId.replaceAll("-", "")}`;
+export const sessionIdOf = (threadId: string) =>
+  `ses_${threadId.replaceAll("-", "")}`;
 
 export type TurnInput = {
   agent: { id: string; name: string; brief: string };
+  /** The agent's id in its owner's chat, else the share's. */
+  thread: { id: string };
   /** Not archived. */
   routines: { id: string; name: string; state: string }[];
   turnId: string;
@@ -48,10 +50,12 @@ const agentLabels = (agentId: string) => ({
   "open-cowork.dev/agent-id": agentId,
 });
 
-const metadataOf = (agentId: string, config: Config) => ({
-  name: agentObjectName(agentId),
+type Ids = { agent: { id: string }; thread: { id: string } };
+
+const metadataOf = (i: Ids, config: Config) => ({
+  name: agentObjectName(i.thread.id),
   namespace: automationsOf(config).namespace,
-  labels: agentLabels(agentId),
+  labels: agentLabels(i.agent.id),
 });
 
 /** AM12: a C0 control character costs up to 7 bytes in the config; newline and tab stay. */
@@ -96,11 +100,11 @@ A schedule is exactly one of {"kind":"daily","timezone":"America/New_York","hour
 When the person describes a job you have no routine for, propose one without asking first: choose a sensible schedule and say it in words.`;
 }
 
-export function renderAgentClaim(agentId: string, config: Config): object {
+export function renderAgentClaim(i: Ids, config: Config): object {
   return {
     apiVersion: "v1",
     kind: "PersistentVolumeClaim",
-    metadata: metadataOf(agentId, config),
+    metadata: metadataOf(i, config),
     spec: {
       storageClassName: WORKSPACE_STORAGE_CLASS,
       accessModes: ["ReadWriteOnce"],
@@ -154,7 +158,7 @@ export function renderTurnSecret(
   mcpToken: string,
   blocks: string[] = [],
 ): V1Secret {
-  return opaqueSecret(metadataOf(i.agent.id, config), {
+  return opaqueSecret(metadataOf(i, config), {
     OPENCODE_CONFIG_CONTENT: turnConfigOf(i, config, blocks),
     OCW_PROMPT: i.message,
     OCW_TITLE: i.agent.name,
@@ -163,14 +167,18 @@ export function renderTurnSecret(
   });
 }
 
-/** C1's run pod, continuing the agent's one session from the database on its own claim. */
+/** C1's run pod, continuing the thread's one session from the database on its own claim. */
 export function renderTurnJob(
-  i: Pick<TurnInput, "agent" | "turnId">,
+  i: Ids & Pick<TurnInput, "turnId">,
   config: Config,
 ): V1Job {
-  const id = i.agent.id;
+  const id = i.thread.id;
   // No owner or automation-id label, so C1's Job lists never see a turn.
-  const labels = { ...agentLabels(id), "open-cowork.dev/turn-id": i.turnId };
+  const labels = {
+    ...agentLabels(i.agent.id),
+    "open-cowork.dev/thread-id": id,
+    "open-cowork.dev/turn-id": i.turnId,
+  };
   const template = podTemplate(labels, agentObjectName(id), config);
   const pod = template.spec;
   const c = pod?.containers[0];
