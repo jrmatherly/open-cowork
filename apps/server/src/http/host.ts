@@ -1,6 +1,7 @@
 import type { Config } from "@open-cowork/core";
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../deps.js";
+import { PAGES_CSS_PATH } from "./pages-css.js";
 
 // Only the schemes' default ports: localhost:8080 and localhost:8081 stay distinct.
 const strip = (host: string) => host.toLowerCase().replace(/:(80|443)$/, "");
@@ -65,7 +66,9 @@ function allowed(c: Context, config: Config): boolean {
   if (isPublicHost(c, config)) {
     return !ADMIN_ONLY.test(path) && !CLUSTER_PATHS.has(path);
   }
-  if (isAdminHost(c, config)) return ADMIN_PATHS.test(path);
+  if (isAdminHost(c, config)) {
+    return path === PAGES_CSS_PATH || ADMIN_PATHS.test(path);
+  }
   if (CLUSTER_HOSTS.has(new URL(c.req.url).hostname.toLowerCase())) {
     return CLUSTER_PATHS.has(path);
   }

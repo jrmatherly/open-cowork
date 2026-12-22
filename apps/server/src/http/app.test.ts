@@ -8,10 +8,11 @@ import { APIError } from "better-auth/api";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { migrateAll } from "../migrate-all.js";
-import { PUBLIC } from "../testing/identity.js";
+import { ADMIN, PUBLIC } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { createApp } from "./app.js";
 import { HttpError, readBody } from "./errors.js";
+import { PAGES_CSS } from "./pages-css.js";
 import { SVG_LOGO_CSP } from "./routes/public.js";
 
 forEachServerEngine("app", (ctx) => {
@@ -183,6 +184,17 @@ forEachServerEngine("app", (ctx) => {
     expect(r.headers.get("content-security-policy")).toContain(
       "default-src 'self'",
     );
+  });
+
+  test("pages_css_is_served_on_every_host: public and admin, without workspaces", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    for (const host of [PUBLIC, ADMIN]) {
+      const r = await request(app, "GET", "/_cowork/pages.css", { host });
+      expect(r.status, host).toBe(200);
+      expect(r.headers.get("content-type")).toBe("text/css; charset=utf-8");
+      expect(r.headers.get("cache-control")).toBe("no-cache");
+      expect(await r.text()).toBe(PAGES_CSS);
+    }
   });
 
   test("Better Auth answers under /api/auth", async () => {
