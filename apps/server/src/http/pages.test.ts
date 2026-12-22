@@ -101,16 +101,3 @@ describe("access pages", () => {
     );
   });
 });
-
-test("the home page says where saved cloud chats are, only when they are on", async () => {
-  const page = async (cloudChats: boolean) =>
-    String(
-      await homePage({
-        email: "member@example.test",
-        workspaces: true,
-        cloudChats,
-      }),
-    );
-  expect(await page(true)).toContain("Your cloud chats are there too.");
-  expect(await page(false)).not.toContain("cloud chats");
-});

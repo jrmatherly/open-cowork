@@ -1859,6 +1859,27 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toEqual(stopped);
   });
 
+  test("sweep_leaves_a_turn_the_member_sent_on_the_web", async () => {
+    ws.set(U1, "ready");
+    const ours = newMessageId();
+    const r = await open({ last_message_id: ours });
+    const user = (id: string): EngineMessage => ({
+      type: "user",
+      id,
+      time: { created: clock.now() },
+      text: "hi",
+    });
+    pod().messages.set(r.id, [user(ours)]);
+    pod().active.add(r.id);
+    await svc.stop(r);
+    // The browser workspace runs on the same engine, so its messages never pass through our row.
+    pod().messages.get(r.id)?.push(user("msg_from_the_web"));
+    pod().active.add(r.id);
+    await svc.pass();
+    expect(interrupts()).toHaveLength(1);
+    expect(pod().active.has(r.id)).toBe(true);
+  });
+
   test("sweep_ignores_rows_older_than_window", async () => {
     const { r, stopped } = await stoppedThenWoken();
     clock.advance(60_001);
