@@ -1034,6 +1034,34 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(as.seen).toEqual([]);
   });
 
+  test("a_reconnect_during_a_pass_is_left_alone", async () => {
+    const as = vendor([[200, null]]);
+    const l = await leaver(
+      "linear",
+      as.fetch,
+      {},
+      {
+        // Loaded after the pass has listed its rows and before the row's transaction.
+        providers: async (id) => {
+          await saveConnection(
+            storeDeps(db),
+            U1,
+            id,
+            tokens({ accessToken: "access-2" }),
+          );
+          return providerRow(id, LOCAL);
+        },
+      },
+    );
+    await revokePending(l.deps);
+    expect(as.seen).toEqual([]);
+    expect((await row())?.status).toBe("connected");
+    expect(await tokenForUse(storeDeps(db), U1, "linear")).toMatchObject({
+      ok: true,
+      accessToken: "access-2",
+    });
+  });
+
   test("a_returning_member_starts_from_the_automation_default", async () => {
     const deps = storeDeps(db);
     await connect(deps, U1, "linear");
@@ -1072,6 +1100,49 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect((await row(U1, "notion"))?.status).toBe("revoked");
     expect(await row(U1, "linear")).toBeUndefined();
     expect(await row(U2, "linear")).toBeUndefined();
+  });
+
+  test("one_failing_row_does_not_stop_the_pass", async () => {
+    const as = fakeAs((app) => {
+      app.post("/token", (c) => c.json(PAIR[1] as object));
+      // Zoom's rotated token is refused, so the pass has to save it.
+      app.post("/revoke", async (c) =>
+        c.body(
+          null,
+          (await c.req.parseBody()).token === "access-r1" ? 503 : 200,
+        ),
+      );
+    });
+    // Marking the failed row fails too.
+    const kysely = new Proxy(db.kysely, {
+      get: (t, key) => {
+        if (key === "updateTable")
+          return () => {
+            throw new TypeError("db down");
+          };
+        const v: unknown = Reflect.get(t, key);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const l = await leaver(
+      "zoom",
+      as.fetch,
+      { accessExpiresAt: T0 },
+      { keyring: CANNOT_SEAL, db: { ...db, kysely } },
+    );
+    // More than are asked at once, so there is a second batch.
+    for (const userId of [U1, U2])
+      for (const p of ["linear", "notion", "google"] as const) {
+        await connect(storeDeps(db), userId, p);
+        await endConnection(l.deps, userId, p);
+      }
+    await revokePending(l.deps);
+    expect(l.logged()).toEqual([`error: upstream revoke zoom ${U1} Error`]);
+    const left = await db.kysely
+      .selectFrom("app.upstream_connections")
+      .select(["user_id", "provider"])
+      .execute();
+    expect(left).toEqual([{ user_id: U1, provider: "zoom" }]);
   });
 
   test("automation_opt_in_and_list_view", async () => {
