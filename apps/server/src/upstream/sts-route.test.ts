@@ -1,4 +1,4 @@
-import type { Config } from "@open-cowork/core";
+import { type Config, seal } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { COWORK_FILES_AUDIENCE } from "../direct/files-backend.js";
 import { internalApp } from "../mcp/internal-app.js";
@@ -13,9 +13,14 @@ import {
 import { MEMBER_TOOLS_AUDIENCE } from "../member-tools/mcp.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
 import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
-import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import {
+  fakeClock,
+  forEachServerEngine,
+  makeTestDeps,
+  request,
+} from "../testing/kit.js";
 import { providerRow } from "../testing/upstream.js";
-import { seedProviders } from "./providers.js";
+import { dcrSecretAad, seedProviders } from "./providers.js";
 import { saveConnection, setAutomationOptIn } from "./store.js";
 
 vi.mock("../mcp/tokens.js", async (importOriginal) => {
@@ -158,6 +163,56 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     });
     expect(body.expires_in).toBeLessThanOrEqual(300);
     expect(body.expires_in).toBeGreaterThan(0);
+  });
+
+  test("expires_in_counts_from_after_a_failed_early_refresh", async () => {
+    await grant();
+    const secret = await seal(
+      config.keyring,
+      Buffer.from("secret"),
+      dcrSecretAad("linear"),
+    );
+    await db.kysely
+      .updateTable("app.upstream_providers")
+      .set({
+        token_url: "https://as.example.test/token",
+        dcr_client_id: "linear-client",
+        dcr_client_secret_enc: secret.ciphertext,
+        dcr_client_secret_nonce: secret.nonce,
+        dcr_client_secret_key_id: secret.keyId,
+      })
+      .where("id", "=", "linear")
+      .execute();
+    const clock = fakeClock();
+    await saveConnection(store(), U1, "linear", {
+      accessToken: "still-live",
+      accessExpiresAt: new Date(clock.now() + 60_000),
+      refreshToken: "refresh-1",
+      refreshExpiresAt: null,
+      scopes: [],
+      account: { id: null, label: null },
+    });
+    const slow = internalApp(
+      makeTestDeps(
+        { db, config: withMcp(config) },
+        {
+          now: clock.now,
+          log: (l) => logs.push(l),
+          fetch: (async () => {
+            clock.advance(8_000);
+            return new Response("down", { status: 503 });
+          }) as typeof fetch,
+        },
+      ),
+    );
+    const res = await exchange(asUser(await token(U1)), undefined, slow);
+    expect(await json(res)).toMatchObject({
+      access_token: "still-live",
+      expires_in: 52,
+    });
+    expect(logs).toContain(
+      "upstream: linear refresh failed (503 server_error)",
+    );
   });
 
   test("basic_client_auth_is_url_decoded", async () => {
