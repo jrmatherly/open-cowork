@@ -54,7 +54,14 @@ test.each<[string, ReturnType<typeof layout>]>([
   ["device done", deviceDonePage()],
   ["sign in again", signInAgainPage("/home")],
   ["too many attempts", tooManyAttemptsPage()],
-  ["home", homePage({ email: "member@example.test", workspaces: true })],
+  [
+    "home",
+    homePage({
+      email: "member@example.test",
+      workspaces: true,
+      cloudChats: true,
+    }),
+  ],
   ["connected accounts", connectionsPage([connection])],
   ["no connected accounts", connectionsPage([])],
   ["connected", connectedPage("GitHub")],
@@ -93,4 +100,17 @@ describe("access pages", () => {
       "&lt;b&gt;x&lt;/b&gt;",
     );
   });
+});
+
+test("the home page says where saved cloud chats are, only when they are on", async () => {
+  const page = async (cloudChats: boolean) =>
+    String(
+      await homePage({
+        email: "member@example.test",
+        workspaces: true,
+        cloudChats,
+      }),
+    );
+  expect(await page(true)).toContain("Your cloud chats are there too.");
+  expect(await page(false)).not.toContain("cloud chats");
 });

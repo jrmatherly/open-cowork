@@ -295,15 +295,23 @@ Deleting an agent in the desktop keeps its volume, so the namespace's storage qu
 | Models and budgets | `CPA_MANAGEMENT_KEY` | |
 | Usage reset requests | Models and budgets on | A default budget or a member's override, so members have limits that can run out. It has no switch of its own. |
 | Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
-| Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Desktop app only. |
+| Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Members start chats in the desktop app and find earlier ones in their browser workspace. See [Cloud chats](#cloud-chats). |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
 | Personal agents | Automations on | The workspace storage class and the volume claim permissions in [Personal agents](#personal-agents). |
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
 
+## Cloud chats
+
+In the desktop app, a member starts a cloud chat from **New session** by choosing **Run in Cloud**. The chat runs in the member's own workspace, so it keeps working after the desktop app closes.
+
+OpenWork 0.18.82 has no list of earlier cloud chats in the desktop app. Members find them in their browser workspace, linked from the server's `/home` page. A chat appears there once its first message is delivered. Members can read it there and continue it. The browser workspace has other sessions too, including tasks an agent started there.
+
+While cloud chats are on, OpenWork 0.18.82 also lets an HTML page previewed in the desktop's file panel load other text files from the same workspace. A page from an untrusted source could read such a file and send its contents out. Tell members not to preview HTML files they do not trust. The server cannot turn this off separately.
+
 ## Cloud chat files
 
-A member can attach up to 20 files, 20 MiB in all, to a cloud chat message from the desktop app. Any proxy or web application firewall in front of the server must allow request bodies up to 29 MiB on `POST /v1/remote-sessions/send`, and must keep the `content-length` header. The server answers 413 to a larger body and 411 to a body without a length. A large send has 120 seconds to arrive, so set the proxy's request timeout no lower.
+A member can attach up to 20 files, 20 MiB in all, to a cloud chat message from the desktop app. Files attached as a folder arrive under their own names, without the folder. Any proxy or web application firewall in front of the server must allow request bodies up to 29 MiB on `POST /v1/remote-sessions/send`, and must keep the `content-length` header. The server answers 413 to a larger body and 411 to a body without a length. A large send has 120 seconds to arrive, so set the proxy's request timeout no lower.
 
 The server handles one transfer over 8 MiB, or one download, at a time. Another member's large send or download is told to try again in a moment. Give the server container at least 512 MiB of memory: one 20 MiB send has been measured at up to 390 MiB.
 
