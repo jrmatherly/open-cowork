@@ -144,12 +144,12 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
             browserUploadPermissions: ownAccount,
             // With no file_send rule every send asks, and the member can have the answer remembered.
             fileSendPermissions: ownAccount,
-            // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1542-1573, managed-desktop-policy.ts:302).
+            // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1559-1590, managed-desktop-policy.ts:298).
             opencodeV2Only: true,
             // The client has no admin exemption, so the role is resolved here.
             allowCustomProviders: p.isAdmin,
             allowLocalModels: p.isAdmin,
-            // The alpha channel ignores /v1/app-version; only this list caps it.
+            // The alpha channel ignores /v1/app-version; this list caps it at one patch past, and only while signed in.
             allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
             // publish_artifact needs the token exchange, the same condition as notify in org.ts.
             ...(config.mcp?.exchangeClientSecret !== undefined && {

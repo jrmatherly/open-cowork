@@ -92,7 +92,7 @@ const UserBody = z
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-// The client's limits (app/lib/den.ts:3292-3300).
+// The client's limits (app/lib/den.ts:3494-3502).
 const ResetBody = z.object({
   bucketId: z.string().min(1).max(64),
   reason: z.string().trim().min(1).max(2000),

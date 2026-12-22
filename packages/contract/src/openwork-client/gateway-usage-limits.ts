@@ -1,5 +1,5 @@
 // Copied from different-ai/openwork packages/types/src/den/gateway-usage-limits.ts @ cd51d80 (verbatim function bodies).
-// Re-copied at v0.18.81: GatewayUsageResetRequest, gatewayUsageResetRequestSchema.
+// Re-copied at v0.18.81: GatewayUsageResetRequest, gatewayUsageResetRequestSchema. At v0.18.82: the usage status types and schemas.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only the status response's and the reset request's schemas are copied: the file's money helpers fail our noUncheckedIndexedAccess.
@@ -64,7 +64,23 @@ export type GatewayProviderUsage = {
   state: Exclude<GatewayUsageState, "unlimited">
   buckets: GatewayUsageBucket[]
 }
+export const gatewayExternalBudgetSchema = z.object({
+  providerId: z.string().min(1),
+  providerName: z.string().min(1),
+  providerKind: z.enum(["truefoundry", "litellm"]),
+  mode: z.enum(["delegated", "untracked"]),
+  partial: z.literal(true).optional(),
+  portalUrl: z.url({ protocol: /^https?$/ }).optional(),
+})
+export type GatewayExternalBudget = z.infer<typeof gatewayExternalBudgetSchema>
+
+export function gatewayExternalBudgetLabel(budget: Pick<GatewayExternalBudget, "mode" | "providerKind" | "partial">) {
+  if (budget.mode === "untracked") return budget.partial ? "Some requests not limited by OpenWork" : "Not limited by OpenWork"
+  return budget.providerKind === "truefoundry" ? "Budgets managed in TrueFoundry" : "Provider-managed budgets"
+}
+
 export type GatewayUsageStatus = {
+  externalBudgets?: GatewayExternalBudget[]
   serverTime: string
   organizationId: string
   memberId: string
@@ -166,6 +182,7 @@ export const gatewayUsageStatusSchema: z.ZodType<GatewayUsageStatus> = z.object(
   }),
   buckets: z.array(gatewayUsageBucketSchema),
   providers: z.array(gatewayProviderUsageSchema).optional(),
+  externalBudgets: z.array(gatewayExternalBudgetSchema).optional(),
 })
 export const gatewayUsageResetRequestSchema: z.ZodType<GatewayUsageResetRequest> = z.object({
   id: z.string(),

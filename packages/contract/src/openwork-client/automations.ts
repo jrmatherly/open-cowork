@@ -1,5 +1,5 @@
 // Copied from different-ai/openwork packages/types/src/automations.ts @ v0.18.79 (verbatim function bodies).
-// Re-copied at v0.18.81: updateAutomationSchema.
+// Re-copied at v0.18.81: updateAutomationSchema. At v0.18.82: createCloudAutomationSchema.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, and the remote-session status, read, pending and answer schemas, are copied. No local stubs.
@@ -105,6 +105,14 @@ export const automationActionSchema = z.discriminatedUnion("kind", [
     input: z.unknown().optional(),
   }).strict(),
 ])
+export type AutomationAction = z.infer<typeof automationActionSchema>
+
+export const AUTOMATION_CLOUD_DEFAULT_MODEL = {
+  providerId: "openwork-cloud",
+  modelId: "default",
+  providerName: "OpenWork Cloud",
+  modelName: "Cloud default",
+} as const
 
 export const automationNeedsAttentionReasonSchema = z.object({
   code: z.enum([
@@ -258,11 +266,31 @@ export const automationRunEventSchema = z.object({
   createdAt: timestampSchema,
 }).meta({ ref: "AutomationRunEvent" })
 
+const createCloudAutomationActionSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agent"),
+    instructions: z.string().trim().min(1).max(100_000),
+    model: automationModelSchema.optional().describe(
+      "Leave out to run on the organization's cloud model. Set it only when the person names a model.",
+    ),
+  }).strict(),
+  z.object({
+    kind: z.literal("saved_script"),
+    script: automationSavedScriptReferenceSchema,
+    input: z.unknown().optional(),
+  }).strict(),
+])
+
 export const createCloudAutomationSchema = z.object({
   name: z.string().trim().min(1).max(120),
   schedule: automationScheduleSchema,
-  action: automationActionSchema,
-}).strict().transform((value) => ({ ...value, executionTarget: "cloud" as const }))
+  action: createCloudAutomationActionSchema,
+}).strict().transform((value) => {
+  const action: AutomationAction = value.action.kind === "agent"
+    ? { ...value.action, model: value.action.model ?? { providerId: AUTOMATION_CLOUD_DEFAULT_MODEL.providerId, modelId: AUTOMATION_CLOUD_DEFAULT_MODEL.modelId, variant: null } }
+    : value.action
+  return { ...value, action, executionTarget: "cloud" as const }
+})
 
 export const automationSharingSchema = z.object({
   orgWide: z.boolean(),

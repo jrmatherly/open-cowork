@@ -150,7 +150,6 @@ destination | source | mode
 packages/contract/src/openwork-client/mcp-connections.ts | apps/app/src/app/lib/den.ts | verbatim function bodies
 packages/contract/src/openwork-client/mcp-registration.ts | packages/types/src/den/mcp-registration.ts | verbatim function bodies
 packages/contract/src/openwork-client/automations.ts | packages/types/src/automations.ts | verbatim function bodies
-packages/contract/src/openwork-client/gateway-member-usage.ts | packages/types/src/den/gateway-member-usage.ts | verbatim function bodies
 packages/contract/src/openwork-client/plugin-agents.ts | apps/server/src/opencode-plugins/openwork-cloud-agents-v2.ts | verbatim function bodies
 packages/contract/src/openwork-client/google-drive-upload.ts | packages/types/src/google-drive-upload.ts | verbatim function bodies
 packages/contract/src/openwork-client/drive-files.ts | apps/server/src/extensions/drive-files.ts | verbatim function bodies
@@ -159,10 +158,22 @@ packages/contract/src/openwork-client/managed-opencode-config.ts | packages/type
 packages/contract/src/openwork-client/cloud-mcp-health.ts | apps/server/src/cloud-mcp-health.ts | verbatim function bodies
 packages/contract/src/openwork-client/managed-opencode-v2.ts | apps/server/src/managed-opencode-v2.ts | verbatim function bodies
 packages/contract/src/openwork-client/notifications.ts | packages/types/src/den/notifications.ts | verbatim function bodies
-packages/contract/src/openwork-client/cloud-chats.ts | packages/types/src/den/remote-sessions.ts | verbatim function bodies
 packages/contract/src/openwork-client/workflows.ts | packages/types/src/workflows.ts | verbatim function bodies
 packages/contract/src/openwork-client/mcp-app-html.ts | apps/app/src/components/chat/mcp-app-frame.tsx | verbatim function bodies
 packages/contract/src/openwork-client/gateway-usage-limits.ts | packages/types/src/den/gateway-usage-limits.ts | verbatim function bodies
+
+================================================================================
+OpenWork MIT client (different-ai/openwork), tag v0.18.82, commit 144f8bc4c8e115fd073e73d18ddad40b633d1c5d
+Copyright (c) 2026 Different AI. MIT License.
+Only apps/app, apps/desktop, apps/server and packages/* are used; never ee/.
+================================================================================
+
+destination | source | mode
+packages/contract/src/openwork-client/cloud-chats.ts | packages/types/src/den/remote-sessions.ts | verbatim function bodies
+packages/contract/src/openwork-client/gateway-usage-limits.ts | packages/types/src/den/gateway-usage-limits.ts | verbatim function bodies
+packages/contract/src/openwork-client/gateway-member-usage.ts | packages/types/src/den/gateway-member-usage.ts | verbatim function bodies
+packages/contract/src/openwork-client/automations.ts | packages/types/src/automations.ts | verbatim function bodies
+packages/contract/src/openwork-client/desktop-policies.ts | packages/types/src/den/desktop-policies.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

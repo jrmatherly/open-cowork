@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 // The tag the desktop in use was built from; drift.mjs PINNED is its commit.
-const REVISION = "v0.18.81";
+const REVISION = "v0.18.82";
 const APPS = ["apps/app", "apps/desktop", "apps/server"];
 const NOT_SOURCE = [
   ":!ee",
@@ -57,7 +57,7 @@ function methodAt(text, index) {
 // shortcut: a helper not listed here reads as GET; add it when a listed method looks wrong.
 const HELPERS = {
   "apps/app/src/app/lib/device-login-flow.ts#request": "POST", // :139
-  "apps/desktop/electron/automation-runner.mjs#deliver": "POST", // :1692
+  "apps/desktop/electron/automation-runner.mjs#deliver": "POST", // :1697
   "apps/server/src/extensions/cloud-uploads.ts#postDirectUpload": "POST", // :322
   "apps/server/src/extensions/cloud-uploads.ts#cloudUploadEndpoint": "POST", // :373, the caller's fetch
 };
@@ -65,14 +65,18 @@ const HELPERS = {
 // Literals whose use the scan can't see, each checked at REVISION: `file#path` -> method, or null
 // for a literal that is not a request.
 const OVERRIDES = {
+  // Comparisons and allow-list entries of organizationRequestTarget and requestOrganization, not calls.
+  "apps/app/src/app/lib/den.ts#/v1/agent-permissions": null,
+  "apps/app/src/app/lib/den.ts#/v1/billing": null,
+  "apps/app/src/app/lib/den.ts#/v1/inference-providers/usage": null,
   "apps/app/src/app/lib/den-telemetry.ts#/v1/telemetry/ingest": "POST", // a constant; :83
   "apps/server/src/extensions/cloud-uploads.ts#/v1/direct-uploads/slack/files":
     "POST", // a constant for postDirectUpload
   "packages/free-auto/src/protocol.ts#/v1/inference/free/credential": "POST", // a constant, :35; apps/server/src/free-auto/service.ts:136
   "packages/types/src/den/private-value-fills.ts#/v1/me/private-value-fills":
-    "POST", // a constant, :39; apps/server/src/managed-desktop-policy.ts:712
+    "POST", // a constant, :39; apps/server/src/managed-desktop-policy.ts:664
   "packages/types/src/den/private-value-fills.ts#/v1/me/private-value-events":
-    "POST", // a constant, :60; apps/server/src/managed-desktop-policy.ts:716
+    "POST", // a constant, :60; apps/server/src/managed-desktop-policy.ts:668
   "apps/server/src/opencode-plugins/cloud-coding-turn-release.ts#/v1/cloud-coding/gateway/release":
     "POST", // a URL built at :23, fetched at :26
   "apps/server/src/computers/den.ts#/v1/computer-sources": null, // a prefix: see PREFIXED
