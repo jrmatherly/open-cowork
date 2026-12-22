@@ -440,22 +440,46 @@ test("turn_config_loads_agent_tag_plugin", () => {
   ).toContain("tag/server.js");
 });
 
-test("turn_config_denies_blocked_tools", () => {
-  const permission = (blocks?: string[]) =>
-    JSON.parse(
-      decoded(renderTurnSecret(input(), config, "k", "t", blocks))
-        .OPENCODE_CONFIG_CONTENT as string,
-    ).permission;
-  expect(permission()).toEqual({ external_directory: "allow" });
-  // OpenCode names an MCP tool `<server>_<tool>`, with characters outside [A-Za-z0-9_-] as `_`.
-  expect(
-    permission(["block-backend:git.hub", "context7_query-docs", "x_a.b"]),
-  ).toEqual({
-    external_directory: "allow",
-    "tools_git_hub_*": "deny",
-    "tools_context7_query-docs": "deny",
-    tools_x_a_b: "deny",
-  });
+test("a_chat_reply_may_use_only_these_tools", () => {
+  // Entries, not an object: OpenCode takes the last match, so the order is the rule.
+  const permission = (thread: string, blocks?: string[]) =>
+    Object.entries(
+      JSON.parse(
+        decoded(
+          renderTurnSecret(
+            input({ thread: { id: thread } }),
+            config,
+            "k",
+            "t",
+            blocks,
+          ),
+        ).OPENCODE_CONFIG_CONTENT as string,
+      ).permission,
+    );
+  const allowed = [
+    ["*", "deny"],
+    ["agent_*", "allow"],
+    ["tools_*", "allow"],
+    ["webfetch", "allow"],
+    ["websearch", "allow"],
+    ["execute", "allow"],
+  ];
+  for (const thread of [AGENT, SHARE]) {
+    expect(permission(thread)).toEqual(allowed);
+    // OpenCode names an MCP tool `<server>_<tool>`, with characters outside [A-Za-z0-9_-] as `_`.
+    expect(
+      permission(thread, [
+        "block-backend:git.hub",
+        "context7_query-docs",
+        "x_a.b",
+      ]),
+    ).toEqual([
+      ...allowed,
+      ["tools_git_hub_*", "deny"],
+      ["tools_context7_query-docs", "deny"],
+      ["tools_x_a_b", "deny"],
+    ]);
+  }
 });
 
 test("the_secret_carries_the_message_and_title", () => {
