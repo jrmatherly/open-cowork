@@ -1859,25 +1859,38 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toEqual(stopped);
   });
 
-  test("sweep_leaves_a_turn_the_member_sent_on_the_web", async () => {
-    ws.set(U1, "ready");
-    const ours = newMessageId();
-    const r = await open({ last_message_id: ours });
-    const user = (id: string): EngineMessage => ({
-      type: "user",
-      id,
-      time: { created: clock.now() },
-      text: "hi",
-    });
-    pod().messages.set(r.id, [user(ours)]);
-    pod().active.add(r.id);
-    await svc.stop(r);
-    // The browser workspace runs on the same engine, so its messages never pass through our row.
-    pod().messages.get(r.id)?.push(user("msg_from_the_web"));
-    pod().active.add(r.id);
+  const webMsg = (id: string): EngineMessage => ({
+    type: "user",
+    id,
+    time: { created: clock.now() },
+    text: "hi",
+  });
+
+  // The browser workspace runs on the same engine, so its messages never pass through our row.
+  test("sweep_leaves_a_turn_the_member_sent_on_the_web_after_the_stop", async () => {
+    const { r } = await stoppedThenWoken();
+    clock.advance(1_000);
+    pod().messages.set(r.id, [webMsg("msg_from_the_web")]);
+    // A read stores the new message count; it must not look like a later stop.
+    clock.advance(1_000);
+    await svc.read(await row(r.id), 30);
     await svc.pass();
     expect(interrupts()).toHaveLength(1);
     expect(pod().active.has(r.id)).toBe(true);
+  });
+
+  test("sweep_interrupts_when_the_web_message_came_before_the_stop", async () => {
+    ws.set(U1, "ready");
+    const ours = newMessageId();
+    const r = await open({ last_message_id: ours });
+    pod().messages.set(r.id, [webMsg(ours), webMsg("msg_from_the_web")]);
+    clock.advance(1_000);
+    pod().active.add(r.id);
+    await svc.stop(r);
+    pod().active.add(r.id);
+    await svc.pass();
+    expect(interrupts()).toHaveLength(2);
+    expect(pod().active.has(r.id)).toBe(false);
   });
 
   test("sweep_ignores_rows_older_than_window", async () => {
