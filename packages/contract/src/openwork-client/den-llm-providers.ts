@@ -1,7 +1,7 @@
 // Copied from different-ai/openwork apps/app/src/app/lib/den.ts @ cd51d80 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Local stub for the source's own helper: isRecord (den.ts:594, from ./den-parsers).
+// Local stub for the source's own helper: isRecord (den.ts:615, from ./den-parsers).
 import { isRecord } from "./den-parsers.js";
 
 export type DenOrgLlmProviderModel = {

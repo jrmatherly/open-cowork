@@ -334,7 +334,7 @@ forEachServerEngine(
       expect(body).not.toHaveProperty("fileSendPermissions");
     });
 
-    // The client refuses every send with 403 when these ids are not its session's (managed-desktop-policy.ts:862).
+    // The client refuses every send with 403 when these ids are not its session's (managed-desktop-policy.ts:814-815).
     test("file_send_scope_matches_the_session_org", async () => {
       withSkills();
       const as = { host: PUBLIC, bearer: token };
@@ -352,7 +352,7 @@ forEachServerEngine(
       expect(fileSendPermissions.organizationId).toBe(minted.organizationId);
     });
 
-    // Once a desktop has seen sends enabled, a body it cannot parse refuses every send with 503 (managed-desktop-policy.ts:851-856).
+    // Once a desktop has seen sends enabled, a body it cannot parse refuses every send with 503 (managed-desktop-policy.ts:803-807).
     test("desktop_config_passes_the_client_schema", async () => {
       const ws = await createDesktopSession(deps, {
         userId: U1,
@@ -1543,7 +1543,7 @@ forEachServerEngine(
 
     test("resolved-plugins answers an unknown plugin with no items", async () => {
       withSkills();
-      // Any failures[id] makes the client throw and lose every plugin (den.ts:3219), and a 404
+      // Any failures[id] makes the client throw and lose every plugin (den.ts:3219-3224), and a 404
       // sends it to a per-plugin path we don't serve (den.ts:4815-4823), so a stale id is an empty success.
       const body = await json(
         get("/v1/resolved-plugins?pluginIds=org-skills,nope"),

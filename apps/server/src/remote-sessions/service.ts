@@ -756,9 +756,17 @@ export class RemoteSessions {
         const row = await this.owned(userId, id);
         if (row?.state !== "error" || !(await e.active()).has(id)) return;
         // A user message from after the stop was sent in the browser workspace; a helper's result is not one.
-        const sent = (await e.messages(id, 100)).find((m) => m?.type === "user")
-          ?.time?.created;
-        if (typeof sent === "number" && sent > row.updated_at.getTime()) return;
+        // When the messages can't be read, the member's stop wins.
+        const newest = (await e.messages(id, 100).catch(() => [])).find(
+          (m) => m?.type === "user",
+        );
+        const sent = newest?.time?.created;
+        if (
+          newest?.id !== row.last_message_id &&
+          typeof sent === "number" &&
+          sent > row.updated_at.getTime()
+        )
+          return;
         await interruptTree(e, id);
       });
     }
