@@ -153,7 +153,7 @@ export function workspaceHostRoutes(
     const get = c.req.method === "GET";
     const asset = get ? assets[c.req.path] : undefined;
     if (asset !== undefined) {
-      const type = c.req.path === PAGES_CSS_PATH ? "css" : "javascript";
+      const type = c.req.path.endsWith(".css") ? "css" : "javascript";
       return c.body(asset, 200, {
         "cache-control": "no-cache",
         "content-type": `text/${type}; charset=utf-8`,

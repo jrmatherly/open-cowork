@@ -170,7 +170,6 @@ export function connectionsRoute(deps: ServerDeps): Hono<AppEnv> {
     if (!isProviderId(id)) throw new HttpError(404, "not_found");
     await disconnect(storeDepsOf(deps), p.userId, id, {
       sub: p.userId,
-      kind: "user",
       via: "self",
     });
   };

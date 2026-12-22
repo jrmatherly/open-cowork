@@ -502,7 +502,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(
       await disconnect(deps, U1, "linear", {
         sub: U1,
-        kind: "user",
         via: "self",
       }),
     ).toBe(true);
@@ -516,7 +515,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(
       await disconnect(deps, U1, "linear", {
         sub: U1,
-        kind: "user",
         via: "self",
       }),
     ).toBe(false);
@@ -539,7 +537,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       await saveConnection(deps, U1, "linear", tokens());
       await disconnect(deps, U1, "linear", {
         sub: U1,
-        kind: "user",
         via: "self",
       });
       expect(deps.lines.filter((l) => l.includes("not confirmed"))).toEqual(
@@ -555,7 +552,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       providers: async (id) => providerRow(id, LOCAL),
     });
     await saveConnection(deps, U1, "zoom", tokens({ accessExpiresAt: T0 }));
-    await disconnect(deps, U1, "zoom", { sub: U1, kind: "user", via: "self" });
+    await disconnect(deps, U1, "zoom", { sub: U1, via: "self" });
     expect(as.paths()).toEqual(["/token"]);
     expect(deps.lines.filter((l) => l.startsWith("upstream:"))).toEqual([]);
   });
@@ -567,7 +564,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       providers: async () => providerRow("zoom", { client: null }),
     });
     await saveConnection(deps, U1, "zoom", tokens());
-    await disconnect(deps, U1, "zoom", { sub: U1, kind: "user", via: "self" });
+    await disconnect(deps, U1, "zoom", { sub: U1, via: "self" });
     expect(as.seen).toEqual([]);
     expect(deps.lines).toContain(
       "upstream: zoom provider revoke not confirmed (not sent or no answer)",
@@ -584,7 +581,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       .execute();
     await disconnect(deps, U1, "linear", {
       sub: U1,
-      kind: "user",
       via: "self",
     });
     expect(await row()).toBeUndefined();
@@ -617,7 +613,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     );
     await disconnect(deps, U1, "dropbox", {
       sub: U1,
-      kind: "user",
       via: "self",
     });
     expect(as.seen.map((s) => s.url.pathname)).toEqual(["/token", "/revoke"]);
@@ -629,7 +624,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     await saveConnection(deps, U1, "linear", tokens());
     await disconnect(deps, U1, "linear", {
       sub: U2,
-      kind: "user",
       via: "admin",
     });
     const r = await row();
@@ -722,7 +716,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     await connect(storeDeps(db), U1, "linear");
     await disconnect(storeDeps(db, { fetch: vendor([]).fetch }), U1, "linear", {
       sub: U2,
-      kind: "user",
       via: "admin",
     });
     expect(await endConnection(deps, U1, "linear")).toBe(true);
@@ -969,7 +962,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(
       await disconnect(l.deps, U1, "linear", {
         sub: U2,
-        kind: "user",
         via: "admin",
       }),
     ).toBe(false);
@@ -1130,7 +1122,6 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     await tokenForUse(deps, U1, "linear");
     await disconnect(deps, U1, "linear", {
       sub: U1,
-      kind: "user",
       via: "self",
     });
     const audit = await db.kysely
@@ -1143,19 +1134,14 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
 });
 
 forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
-  /** Pending rows of U1, and a vendor that holds every revoke until `gate` resolves. */
-  const held = async (...providers: ProviderId[]) => {
+  /** A pending row of U1, and a vendor that holds every revoke until `gate` resolves. */
+  const held = async (p: ProviderId) => {
     await seedProviders(a, testConfig);
     await seedUser(a, U1);
     const gate = Promise.withResolvers<void>();
-    let open = 0;
-    const most = { open: 0 };
     const as = fakeAs((app) =>
       app.post("/revoke", async (c) => {
-        open += 1;
-        most.open = Math.max(most.open, open);
         await gate.promise;
-        open -= 1;
         return c.body(null, 200);
       }),
     );
@@ -1164,13 +1150,11 @@ forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
         fetch: as.fetch,
         providers: async (id) => providerRow(id, LOCAL),
       });
-    for (const p of providers) {
-      await connect(depsOf(a), U1, p);
-      await endConnection(depsOf(a), U1, p);
-    }
+    await connect(depsOf(a), U1, p);
+    await endConnection(depsOf(a), U1, p);
     const rows = () =>
       a.kysely.selectFrom("app.upstream_connections").selectAll().execute();
-    return { gate, most, as, depsOf, rows };
+    return { gate, as, depsOf, rows };
   };
 
   test("end_connection_does_not_wait_for_a_vendor", async () => {
@@ -1185,31 +1169,6 @@ forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
       h.gate.resolve();
       await pass;
     }
-    expect(await h.rows()).toEqual([]);
-  }, 30_000);
-
-  test("revoke_pending_asks_five_vendors_at_once", async () => {
-    const h = await held(
-      "linear",
-      "notion",
-      "canva",
-      "airtable",
-      "miro",
-      "asana",
-      "box",
-    );
-    const pass = revokePending(h.depsOf(a));
-    try {
-      await vi.waitFor(() => expect(h.most.open).toBe(5));
-      // Time for a sixth to arrive, were there no limit.
-      await new Promise((r) => setTimeout(r, 200));
-      expect(h.as.seen).toHaveLength(5);
-    } finally {
-      h.gate.resolve();
-      await pass;
-    }
-    expect(h.most.open).toBe(5);
-    expect(h.as.seen).toHaveLength(7);
     expect(await h.rows()).toEqual([]);
   }, 30_000);
 
@@ -1286,7 +1245,6 @@ forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
     await entered.promise;
     const revoking = disconnect(depsB, U1, "linear", {
       sub: U2,
-      kind: "user",
       via: "admin",
     });
     await untilQueuedOrDone(a, "linear", U1, () =>

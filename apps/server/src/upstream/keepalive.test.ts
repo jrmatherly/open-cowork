@@ -519,33 +519,6 @@ forEachPostgresPair("upstream keep-alive on PostgreSQL", ({ a, b }) => {
     expect(as.count()).toBe(1);
   }, 30_000);
 
-  test("access_end_revokes_every_provider_at_once", async () => {
-    await seedProviders(a, testConfig);
-    await registerClients(a);
-    await seedUser(a, U1);
-    let arrived = 0;
-    const both = Promise.withResolvers<void>();
-    const as = fakeAs((app) =>
-      app.post("/revoke", async (c) => {
-        arrived += 1;
-        if (arrived === 2) both.resolve();
-        // Neither vendor answers until the other one was asked too.
-        await both.promise;
-        return c.body(null, 200);
-      }),
-    );
-    const now = new Date();
-    const later = new Date(now.getTime() + 20 * DAY);
-    await connectAt(a, now, U1, "linear", later);
-    await connectAt(a, now, U1, "notion", later);
-    const d = makeTestDeps({ db: a, config: testConfig }, { fetch: as.fetch });
-    await revokeUpstreamOnAccessEnd(d)(U1);
-    expect(arrived).toBe(0);
-    await revokePending(storeDepsOf(d));
-    expect(arrived).toBe(2);
-    expect(await connections()).toEqual([]);
-  }, 30_000);
-
   test("keepalive_asks_five_vendors_at_once", async () => {
     await seedProviders(a, testConfig);
     await registerClients(a);

@@ -248,19 +248,16 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
       groups: m.access.groups,
     } as Principal);
     const mine = await deps.db.kysely
-      .selectFrom("app.upstream_connections")
-      .select(["provider", "allow_automations", "external_account_label"])
-      .where("user_id", "=", m.access.user.id)
+      .selectFrom("app.upstream_connections as c")
+      .innerJoin("app.upstream_providers as p", "p.id", "c.provider")
+      .select([
+        "c.provider",
+        "c.allow_automations",
+        "c.external_account_label",
+        "p.revoke_url",
+      ])
+      .where("c.user_id", "=", m.access.user.id)
       .execute();
-    const keepsGrant = new Set(
-      (
-        await deps.db.kysely
-          .selectFrom("app.upstream_providers")
-          .select("id")
-          .where("revoke_url", "is", null)
-          .execute()
-      ).map((r) => r.id),
-    );
     const rows: ConnectionRow[] = [];
     for (const item of items) {
       const own = mine.find((r) => r.provider === item.id);
@@ -289,7 +286,7 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
         connectUrl:
           ticket === null ? null : `/oauth/upstream/start?t=${ticket}`,
         allowAutomations: own?.allow_automations ?? false,
-        keepsGrant: keepsGrant.has(item.id),
+        keepsGrant: own?.revoke_url === null,
       });
     }
     return c.html(connectionsPage(rows));
@@ -302,7 +299,6 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (!isProviderId(id)) throw new HttpError(404, "not_found");
     await disconnect(storeDepsOf(deps), p.userId, id, {
       sub: p.userId,
-      kind: "user",
       via: "self",
     });
     return c.redirect("/connections", 303);

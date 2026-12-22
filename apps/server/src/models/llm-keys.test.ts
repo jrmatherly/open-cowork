@@ -261,6 +261,32 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect(changed).toEqual([{ userId: U1, reason: "revoked" }]);
   });
 
+  test("rotate replaces a key it cannot open", async () => {
+    const { svc, lines } = await setup();
+    const { llmKeyId: old } = await svc.ensureKey(U1);
+    await db.kysely
+      .updateTable("app.llm_keys")
+      .set({ key_id: "k99" })
+      .execute();
+    const { llmKeyId } = await svc.rotate(U1, ADMIN);
+    expect(llmKeyId).not.toBe(old);
+    expect(await liveRows()).toMatchObject([
+      { id: llmKeyId, pushed_at: expect.any(Date) },
+    ]);
+    expect(
+      await db.kysely
+        .selectFrom("app.llm_keys")
+        .select("status")
+        .where("id", "=", old)
+        .executeTakeFirst(),
+    ).toEqual({ status: "revoked" });
+    expect(
+      lines.filter((l) =>
+        l.startsWith("warn: model key removal left CPA behind"),
+      ),
+    ).toHaveLength(1);
+  });
+
   test("a CPA failure leaves pushed_at null and the key row in place", async () => {
     const { svc, cpa } = await setup();
     cpa.fail = new UpstreamUnavailable();

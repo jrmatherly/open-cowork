@@ -5,6 +5,7 @@ import {
   open,
   seal,
   sql,
+  type Tx,
   withTx,
 } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
@@ -50,9 +51,9 @@ const REFRESH_EARLY_MS = 120_000;
 const TOUCH_EVERY_MS = 60_000;
 const DAY_MS = 86_400_000;
 /** How long a leaver's grant is kept while its vendor has not confirmed the revoke. */
-export const PENDING_DAYS = 7;
+const PENDING_DAYS = 7;
 /** Each holds a pool connection while its vendor answers. */
-export const VENDORS_AT_ONCE = 5;
+const VENDORS_AT_ONCE = 5;
 
 export function storeDepsOf(deps: ServerDeps): StoreDeps {
   return {
@@ -86,17 +87,23 @@ type ConnectionRow = {
 };
 
 async function unseal(
-  keyring: Keyring,
-  enc: Uint8Array | null,
-  nonce: Uint8Array | null,
-  keyId: string,
-  aadBuf: Buffer,
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  row: ConnectionRow,
+  which: "access" | "refresh",
 ): Promise<string | null> {
+  const enc = row[`${which}_token_enc`];
+  const nonce = row[`${which}_token_nonce`];
   if (enc === null || nonce === null) return null;
   const plain = await open(
-    keyring,
-    { ciphertext: Buffer.from(enc), nonce: Buffer.from(nonce), keyId },
-    aadBuf,
+    deps.keyring,
+    {
+      ciphertext: Buffer.from(enc),
+      nonce: Buffer.from(nonce),
+      keyId: row.key_id,
+    },
+    aad(userId, p, which),
   );
   return plain.toString("utf8");
 }
@@ -201,7 +208,7 @@ export async function saveConnection(
 
 /** Serializes save, refresh and disconnect for one user's connection to one provider. */
 async function lockConnection(
-  trx: Parameters<Parameters<typeof withTx>[1]>[0],
+  trx: Tx,
   userId: string,
   p: ProviderId,
 ): Promise<void> {
@@ -211,7 +218,7 @@ async function lockConnection(
 }
 
 async function readRow(
-  db: Db | Parameters<Parameters<typeof withTx>[1]>[0],
+  db: Db | Tx,
   userId: string,
   p: ProviderId,
 ): Promise<ConnectionRow | undefined> {
@@ -376,13 +383,7 @@ async function refreshLocked(
         return { ok: false, reason: "reconnect_required" };
       // Another caller refreshed while this one waited for the lock.
       if (!force && fresh(again, now)) return again;
-      const refreshToken = await unseal(
-        deps.keyring,
-        again.refresh_token_enc,
-        again.refresh_token_nonce,
-        again.key_id,
-        aad(userId, p, "refresh"),
-      );
+      const refreshToken = await unseal(deps, userId, p, again, "refresh");
       if (refreshToken === null)
         return { ok: false, reason: "reconnect_required" };
       const r = await refresh(provider, refreshToken, deps.fetch ?? fetch, {
@@ -484,13 +485,7 @@ async function use(
   row: ConnectionRow,
   now: Date,
 ): Promise<TokenForUse> {
-  const accessToken = await unseal(
-    deps.keyring,
-    row.access_token_enc,
-    row.access_token_nonce,
-    row.key_id,
-    aad(userId, p, "access"),
-  );
+  const accessToken = await unseal(deps, userId, p, row, "access");
   if (accessToken === null) return { ok: false, reason: "reconnect_required" };
   if (
     row.last_used_at === null ||
@@ -518,21 +513,9 @@ async function openTokens(
   row: ConnectionRow,
 ): Promise<StoredTokens | null> {
   try {
-    const access = await unseal(
-      deps.keyring,
-      row.access_token_enc,
-      row.access_token_nonce,
-      row.key_id,
-      aad(userId, p, "access"),
-    );
+    const access = await unseal(deps, userId, p, row, "access");
     if (access === null) return null;
-    const refreshToken = await unseal(
-      deps.keyring,
-      row.refresh_token_enc,
-      row.refresh_token_nonce,
-      row.key_id,
-      aad(userId, p, "refresh"),
-    );
+    const refreshToken = await unseal(deps, userId, p, row, "refresh");
     return {
       access,
       refresh: refreshToken,
@@ -562,7 +545,7 @@ export async function disconnect(
   deps: StoreDeps,
   userId: string,
   p: ProviderId,
-  actor: { sub: string; kind: "user"; via: "self" | "admin" },
+  actor: { sub: string; via: "self" | "admin" },
 ): Promise<boolean> {
   const now = deps.now?.() ?? new Date();
   const keep = actor.via === "admin";
@@ -592,7 +575,7 @@ export async function disconnect(
     }
     const line = await appendAudit(trx, {
       actorSub: actor.sub,
-      actorKind: actor.kind,
+      actorKind: "user",
       action: keep ? "upstream.revoked" : "upstream.disconnected",
       targetType: "upstream_connection",
       targetId: row.id,
@@ -627,7 +610,7 @@ const isPending = (r: ConnectionRow) =>
 
 /** A step in ending a leaver's connection; the caller logs the line once committed. */
 const auditLeaver = (
-  trx: Parameters<Parameters<typeof withTx>[1]>[0],
+  trx: Tx,
   row: ConnectionRow,
   userId: string,
   p: ProviderId,
@@ -694,27 +677,36 @@ export async function endConnection(
   return true;
 }
 
-/** Asks the vendor of every pending row to revoke it, and ends the rows that are done or older than `PENDING_DAYS`. */
+/**
+ * Asks the vendor of every pending row to revoke it, and ends the rows that are
+ * done or older than `PENDING_DAYS`. Never rejects: a failure is logged.
+ */
 export async function revokePending(deps: StoreDeps): Promise<void> {
-  const rows = await deps.db.kysely
-    .selectFrom("app.upstream_connections")
-    .select(["user_id", "provider"])
-    .where("status", "=", "revoked")
-    .where("access_token_enc", "is not", null)
-    .execute();
-  for (let i = 0; i < rows.length; i += VENDORS_AT_ONCE)
-    await Promise.all(
-      rows
-        .slice(i, i + VENDORS_AT_ONCE)
-        .map((r) =>
-          revokeOne(deps, r.user_id, r.provider as ProviderId).catch(
-            (e: unknown) =>
-              deps.log(
-                `error: upstream revoke ${r.provider} ${e instanceof Error ? e.name : "error"}`,
-              ),
+  try {
+    const rows = await deps.db.kysely
+      .selectFrom("app.upstream_connections")
+      .select(["user_id", "provider"])
+      .where("status", "=", "revoked")
+      .where("access_token_enc", "is not", null)
+      .execute();
+    for (let i = 0; i < rows.length; i += VENDORS_AT_ONCE)
+      await Promise.all(
+        rows
+          .slice(i, i + VENDORS_AT_ONCE)
+          .map((r) =>
+            revokeOne(deps, r.user_id, r.provider as ProviderId).catch(
+              (e: unknown) =>
+                deps.log(
+                  `error: upstream revoke ${r.provider} ${e instanceof Error ? e.name : "error"}`,
+                ),
+            ),
           ),
-        ),
+      );
+  } catch (e) {
+    deps.log(
+      `error: upstream revoke-pending ${e instanceof Error ? e.name : "error"}`,
     );
+  }
 }
 
 /**
