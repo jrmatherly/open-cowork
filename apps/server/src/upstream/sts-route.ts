@@ -138,7 +138,8 @@ export async function exchangeForUpstream(
   const left =
     t.expiresAt === null
       ? MAX_EXPIRES_IN
-      : Math.floor((t.expiresAt.getTime() - now.getTime()) / 1000);
+      : // Read again: a failed early refresh may have taken seconds.
+        Math.floor((t.expiresAt.getTime() - deps.now()) / 1000);
   return {
     status: 200,
     body: {
