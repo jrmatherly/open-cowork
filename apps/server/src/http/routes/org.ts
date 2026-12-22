@@ -23,12 +23,28 @@ export const ORG_FEATURES: readonly string[] = [
 
 const features = Object.fromEntries(ORG_FEATURES.map((k) => [k, true]));
 
+/** Everyone for whom `accessOf` says `isMember`, by name then id. */
+async function membersOf({ db, config }: ServerDeps) {
+  const rows = await db.kysely
+    .selectFrom("app.users as u")
+    .innerJoin("app.user_groups as g", "g.user_id", "u.id")
+    .select(["u.id", "u.name", "u.email"])
+    .where("u.status", "=", "active")
+    .where("g.group_name", "=", config.pocketId.usersGroup)
+    .orderBy("u.name")
+    .orderBy("u.id")
+    .execute();
+  return rows.map(({ id, name, email }) => ({ id, user: { name, email } }));
+}
+
 export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // The client keeps only boolean values; its agents UI opens on `personalAgents === true` (S2: only with agents).
   // The simple review card creates cloud automations; with no runner answer it tries a desktop one, which we refuse with a message.
   // At v0.18.82 `pluginAgents` only calls the desktop's local `openwork.plugin-agents/refresh`, which reads `agent://index.json`; without MCP there is nothing to read.
-  app.get("/v1/org", requireUser(deps), (c) =>
+  // The share picker reads `members`; the client's feature poll asks for `?view=settings` and gets no names.
+  // Never add `currentMember` (it shows Share on every automation, whose save we refuse) or `organization`.
+  app.get("/v1/org", requireUser(deps), async (c) =>
     c.json({
       features: {
         ...features,
@@ -42,6 +58,11 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         ...((c.var.principal as Principal).via === "desktop" &&
           deps.remoteSessions !== undefined && { cloudChats: true }),
       },
+      ...(deps.agents !== undefined &&
+        c.req.query("view") !== "settings" && {
+          members: await membersOf(deps),
+          teams: [],
+        }),
     }),
   );
   return app;

@@ -101,7 +101,7 @@ test("a_detail_carries_every_field_the_client_reads", () => {
   );
   expect(accepts.personalAgentDetail(d)).toBe(true);
   expect(d.role).toBe("owner");
-  expect(d.canShare).toBe(false);
+  expect(d.canShare).toBe(true);
   expect(d.listed).toBe(true);
   expect(d.sharedWith).toEqual([]);
   expect(d.audience.teams).toEqual([]);
@@ -135,6 +135,7 @@ test("an_archived_agent_reads_archived", () => {
   );
   expect(accepts.personalAgentDetail(d)).toBe(true);
   expect(d.agent.state).toBe("archived");
+  expect(d.canShare).toBe(false);
   expect(d.agent.archivedAt).toBe(T.toISOString());
 });
 

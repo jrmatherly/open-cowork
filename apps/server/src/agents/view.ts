@@ -206,7 +206,7 @@ export function agentDetailOf(
     openRequestCount,
     audience: { organization: false, autoAddOrganization: false, teams: [] },
     listed: true,
-    canShare: false,
+    canShare: view.role !== "collaborator" && a.archived_at === null,
   } as const;
 }
 
