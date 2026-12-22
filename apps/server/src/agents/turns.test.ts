@@ -1372,6 +1372,13 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect([...s.cluster.secrets.keys()].sort()).toEqual(names);
     expect(s.secretOf(s.agent.id, "OCW_PROMPT")).toBe("from U1");
     expect(s.secretOf(shareId, "OCW_PROMPT")).toBe("from U2");
+    const promptOf = (id: string): string =>
+      JSON.parse(s.secretOf(id, "OPENCODE_CONFIG_CONTENT")).agent.personal
+        .prompt;
+    expect(promptOf(shareId)).toContain(
+      `belongs to "${U1}". In this private chat you work for "${U2}"`,
+    );
+    expect(promptOf(s.agent.id)).toContain("works for one person");
     const jobs = () => [...s.cluster.jobs.keys()].sort();
     const both = [`turn-${a.turn.id}`, `turn-${b.turn.id}`].sort();
     expect(jobs()).toEqual(both);

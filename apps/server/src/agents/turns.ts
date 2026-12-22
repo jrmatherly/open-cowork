@@ -19,7 +19,7 @@ import { startPassLoop } from "../pass-loop.js";
 import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { readMemory } from "./memory.js";
-import { type AgentDeps, agentById } from "./service.js";
+import { type AgentDeps, agentById, personOf } from "./service.js";
 import { type AgentAccess, accessOfTurn, threadOf } from "./shares.js";
 import { agentMonthSpend, isOverBudget } from "./spend.js";
 import { agentBlockScopes } from "./tool-scopes.js";
@@ -257,6 +257,13 @@ export class TurnRunner {
       const full = {
         agent: { id: agent.id, name: agent.name, brief: agent.brief },
         thread: { id: thread.id },
+        person:
+          thread.shareId === null
+            ? null
+            : {
+                name: (await personOf(db, thread.userId)).name,
+                ownerName: (await personOf(db, agent.user_id)).name,
+              },
         routines,
         turnId: t.id,
         message: t.message,
