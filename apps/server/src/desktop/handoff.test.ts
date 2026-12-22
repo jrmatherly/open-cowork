@@ -115,8 +115,12 @@ forEachServerEngine(
         expect(page).toContain(
           '<a href="/workspace">Open your browser workspace</a>',
         );
+        expect(page).not.toContain("cloud chats");
+        deps.remoteSessions = {} as NonNullable<typeof deps.remoteSessions>;
+        expect(await homeOf()).toContain("Your cloud chats are there too.");
       } finally {
         deps.workspaces = undefined;
+        deps.remoteSessions = undefined;
       }
     });
 

@@ -45,7 +45,7 @@ const desktopOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-/** The desktop's Cloud chats list, create and composer (D60). */
+/** The desktop's Cloud chats list, create and composer (D60). v0.18.82 no longer reads the list; v0.18.81 does. */
 export function cloudChatRoutes(
   deps: ServerDeps,
   opts: { fileTransferMs?: number } = {},

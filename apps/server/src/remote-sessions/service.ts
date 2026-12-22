@@ -753,8 +753,14 @@ export class RemoteSessions {
     for (const { id } of rows) {
       await tryWithUserLock(rowLock(id), async () => {
         // A send may have reopened the row since the query; its turn is not ours to stop.
-        if ((await this.owned(userId, id))?.state !== "error") return;
-        if ((await e.active()).has(id)) await interruptTree(e, id);
+        const row = await this.owned(userId, id);
+        if (row?.state !== "error" || !(await e.active()).has(id)) return;
+        // A newer user message was sent in the browser workspace; a helper's result is not a user message.
+        const newest = (await e.messages(id, 100)).find(
+          (m) => m?.type === "user",
+        );
+        if (newest !== undefined && newest.id !== row.last_message_id) return;
+        await interruptTree(e, id);
       });
     }
   }
