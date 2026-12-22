@@ -549,20 +549,19 @@ const providerForRevoke = (deps: StoreDeps, p: ProviderId) =>
 
 /**
  * Under the refresh's advisory lock, so it waits for an in-flight refresh and
- * sees the tokens that refresh wrote: `self` and a `system` purge delete the
- * row; `admin` keeps it as `revoked` with both token pairs cleared. Then
- * revokes those tokens at the provider (best effort). False when there was none.
+ * sees the tokens that refresh wrote: `self` deletes the row; `admin` keeps it
+ * as `revoked` with both token pairs cleared. Then revokes those tokens at the
+ * provider (best effort). False when there was none. A leaver's connection ends
+ * through `endConnection` instead.
  */
 export async function disconnect(
   deps: StoreDeps,
   userId: string,
   p: ProviderId,
-  actor:
-    | { sub: string; kind: "user"; via: "self" | "admin" }
-    | { kind: "system" },
+  actor: { sub: string; kind: "user"; via: "self" | "admin" },
 ): Promise<boolean> {
   const now = deps.now?.() ?? new Date();
-  const keep = actor.kind === "user" && actor.via === "admin";
+  const keep = actor.via === "admin";
   const out = await withTx(deps.db, async (trx) => {
     await lockConnection(trx, userId, p);
     const row = await readRow(trx, userId, p);
@@ -588,7 +587,7 @@ export async function disconnect(
         .execute();
     }
     const line = await appendAudit(trx, {
-      actorSub: actor.kind === "user" ? actor.sub : null,
+      actorSub: actor.sub,
       actorKind: actor.kind,
       action: keep ? "upstream.revoked" : "upstream.disconnected",
       targetType: "upstream_connection",

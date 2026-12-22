@@ -54,10 +54,12 @@ import {
 } from "./remote-sessions/service.js";
 import { startSkillCatalog } from "./skills/load.js";
 import {
+  revokePendingOrLog,
   revokeUpstreamOnAccessEnd,
   startKeepAlive,
 } from "./upstream/keepalive.js";
 import { seedProviders } from "./upstream/providers.js";
+import { storeDepsOf } from "./upstream/store.js";
 import { pruneUsageEvents } from "./usage/ingest.js";
 import { startPriceSync } from "./usage/prices.js";
 import { startUsageSubscriber } from "./usage/subscriber.js";
@@ -260,9 +262,10 @@ export function buildDeps(
       deps.accessRevoked.push(stopTurnsOnAccessEnd(db, turns, log));
     }
   }
-  // new code: P4's upstream connections go with the user's access. Last, because it waits on the vendors.
+  // new code: P4's upstream connections go with the user's access. Last, because it can wait for a refresh under way; `revokeVendors` asks the vendors afterwards.
   if (config.mcp !== undefined) {
     deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
+    deps.revokeVendors = () => revokePendingOrLog(storeDepsOf(deps));
   }
   return deps;
 }
