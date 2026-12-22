@@ -792,6 +792,69 @@ forEachServerEngine(
       await asked(await patch(s, id, { brief: "Brief 11" }));
     });
 
+    test("asking_for_the_same_change_again_answers_the_same_request", async () => {
+      const { s, id } = await managed();
+      const same = {
+        toolPolicy: { connections: { gh: "ask" }, tools: { c7: { a: "ask" } } },
+      };
+      const first = await asked(await patch(s, id, same));
+      for (let i = 0; i < 2; i++)
+        expect((await asked(await patch(s, id, same))).id).toBe(first.id);
+      expect(await s.requests(id)).toHaveLength(1);
+      for (let i = 0; i < 9; i++)
+        await asked(await patch(s, id, { brief: `Brief ${i}` }));
+      expect((await patch(s, id, { brief: "Other" })).status).toBe(409);
+      expect((await asked(await patch(s, id, same))).id).toBe(first.id);
+      expect(await s.requests(id)).toHaveLength(10);
+      // An answered one is no longer waiting, so asking again is a new request.
+      await s.decide(id, first.id, "deny");
+      expect((await asked(await patch(s, id, same))).id).not.toBe(first.id);
+    });
+
+    test("a_change_still_waiting_for_the_managers_own_yes_does_not_hide_theirs", async () => {
+      const { s, id } = await managed();
+      const line = toolLine("call_1", "agent_set_brief", { brief: "Triage." });
+      const [unconfirmed] = await s.turn(id, [line], U2, u2);
+      const r = await asked(await patch(s, id, { brief: "Triage." }));
+      expect(r.id).not.toBe(unconfirmed?.id);
+      expect((await s.requests(id)).map((x) => x.id)).toEqual([r.id]);
+    });
+
+    test("a_managers_stale_policy_does_not_undo_a_newer_block", async () => {
+      const { s, id } = await managed();
+      const own = (toolPolicy: unknown) => patch(s, id, { toolPolicy }, u1);
+      await own({ tools: { c7: { find: "allow", docs: "allow" } } });
+      const stale = { find: "allow", docs: "allow" };
+      const now = {
+        connections: { gh: "block" },
+        tools: { c7: { ...stale, a: "block" } },
+      };
+      await own(now);
+      // The manager's screen still shows the policy from before both blocks.
+      const unchanged = await patch(s, id, {
+        toolPolicy: { connections: {}, tools: { c7: stale } },
+      });
+      expect(unchanged.status).toBe(200);
+      expect(await s.requests(id)).toEqual([]);
+      const r = await asked(
+        await patch(s, id, {
+          toolPolicy: {
+            connections: {},
+            tools: { c7: { ...stale, b: "block" } },
+          },
+        }),
+      );
+      expect((await s.decide(id, r.id, "approve")).status).toBe(200);
+      const both = { ...now, tools: { c7: { ...now.tools.c7, b: "block" } } };
+      expect((await s.detail(id)).revision.toolPolicy).toEqual(both);
+      // Leaving out an allow is a real change.
+      const { docs: _, ...kept } = both.tools.c7;
+      const removal = { ...both, tools: { c7: kept } };
+      const r2 = await asked(await patch(s, id, { toolPolicy: removal }));
+      expect((await s.decide(id, r2.id, "approve")).status).toBe(200);
+      expect((await s.detail(id)).revision.toolPolicy).toEqual(removal);
+    });
+
     test("two_tool_changes_from_a_manager_both_apply", async () => {
       const { s, id } = await managed();
       const docs = { connections: {}, tools: { c7: { docs: "block" } } };

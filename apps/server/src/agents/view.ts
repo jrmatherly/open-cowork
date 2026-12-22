@@ -63,7 +63,10 @@ const changed = (
   const to = new Map(Object.entries(next));
   return Object.fromEntries(
     [...new Set([...from.keys(), ...to.keys()])]
-      .filter((k) => from.get(k) !== to.get(k))
+      .filter(
+        (k) =>
+          from.get(k) !== to.get(k) && (to.has(k) || from.get(k) !== "block"),
+      )
       .map((k) => [k, to.get(k) ?? null]),
   );
 };
@@ -90,6 +93,7 @@ const perConnection = <A, B, R extends object>(
   );
 };
 
+/** A block that `next` leaves out is no change: the desktop never removes one, so its copy is old. */
 export const toolPolicyChange = (
   current: ToolPolicy,
   next: ToolPolicy,
