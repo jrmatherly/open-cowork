@@ -828,6 +828,18 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(l.logged()).toEqual([]);
   });
 
+  test("revoke_pending_treats_a_token_google_no_longer_knows_as_done", async () => {
+    const as = vendor([[400, { error: "invalid_token" }]]);
+    const l = await leaver("google", as.fetch);
+    await revokePending(l.deps);
+    expect(as.paths()).toEqual(["/revoke"]);
+    expect(await row(U1, "google")).toBeUndefined();
+    expect(await l.audited("upstream.disconnected")).toMatchObject({
+      result: "ok",
+    });
+    expect(l.logged()).toEqual([]);
+  });
+
   test("slack_expired_token_is_not_a_confirmed_revoke", async () => {
     const as = vendor(
       [
