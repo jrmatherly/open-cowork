@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ClientSchedule } from "../automations/member-schedule.js";
 import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
@@ -9,6 +10,48 @@ export type ToolPolicy = {
   connections: Record<string, string>;
   tools: Record<string, Record<string, string>>;
 };
+
+const Access = z.enum(["allow", "ask", "block"]);
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const Key = z.string().trim().min(1).max(160);
+/** The client's shape (personal-agents.ts), written by hand. */
+export const ToolPolicyInput = z
+  .strictObject({
+    connections: z.record(Key, Access).optional(),
+    tools: z
+      .record(
+        Key,
+        z.record(
+          z
+            .string()
+            .min(1)
+            .max(128)
+            .refine(
+              (n) => !LONE_SURROGATE.test(n),
+              "Expected well-formed text",
+            ),
+          Access,
+        ),
+      )
+      .optional(),
+  })
+  .refine(
+    (p) => {
+      const tools = Object.values(p.tools ?? {});
+      const blocked = [
+        ...Object.values(p.connections ?? {}),
+        ...tools.flatMap((t) => Object.values(t)),
+      ].filter((a) => a !== "allow").length; // B5: ask acts as block.
+      return (
+        Object.keys(p.connections ?? {}).length <= 100 &&
+        tools.length <= 100 &&
+        tools.every((t) => Object.keys(t).length <= 200) &&
+        blocked <= 200
+      );
+    },
+    { message: "A tool policy names or blocks too many connections or tools." },
+  );
 
 /** Only what the person changed; null = back to the default. */
 export type ToolPolicyChange = {

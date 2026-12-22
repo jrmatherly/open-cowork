@@ -25,7 +25,7 @@ import {
   liveAccess,
   requireRole,
 } from "./shares.js";
-import { iso, storable, toolPolicyChange } from "./view.js";
+import { iso, storable, ToolPolicyInput, toolPolicyChange } from "./view.js";
 
 /** S2: agents need automations; 503 after the session check, with no cluster call. */
 export const agentsOn =
@@ -37,46 +37,6 @@ export const agentsOn =
   };
 
 // The client's shapes (personal-agents.ts), written by hand.
-const Access = z.enum(["allow", "ask", "block"]);
-const LONE_SURROGATE =
-  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-const Key = z.string().trim().min(1).max(160);
-export const ToolPolicy = z
-  .strictObject({
-    connections: z.record(Key, Access).optional(),
-    tools: z
-      .record(
-        Key,
-        z.record(
-          z
-            .string()
-            .min(1)
-            .max(128)
-            .refine(
-              (n) => !LONE_SURROGATE.test(n),
-              "Expected well-formed text",
-            ),
-          Access,
-        ),
-      )
-      .optional(),
-  })
-  .refine(
-    (p) => {
-      const tools = Object.values(p.tools ?? {});
-      const blocked = [
-        ...Object.values(p.connections ?? {}),
-        ...tools.flatMap((t) => Object.values(t)),
-      ].filter((a) => a !== "allow").length; // B5: ask acts as block.
-      return (
-        Object.keys(p.connections ?? {}).length <= 100 &&
-        tools.length <= 100 &&
-        tools.every((t) => Object.keys(t).length <= 200) &&
-        blocked <= 200
-      );
-    },
-    { message: "A tool policy names or blocks too many connections or tools." },
-  );
 const Name = z.string().trim().min(1).max(120).refine(storable);
 const BRIEF_MAX = 20_000;
 const Brief = z.string().trim().min(1).max(BRIEF_MAX).refine(storable);
@@ -85,7 +45,7 @@ const Target = z.enum(["desktop", "cloud"]);
 const Create = z.strictObject({
   name: Name,
   brief: Brief,
-  toolPolicy: ToolPolicy.optional(),
+  toolPolicy: ToolPolicyInput.optional(),
   // The proposal card sends these; only `never` is kept, in the brief.
   never: z
     .array(
@@ -106,7 +66,7 @@ const Patch = z
   .strictObject({
     name: Name.optional(),
     brief: Brief.optional(),
-    toolPolicy: ToolPolicy.optional(),
+    toolPolicy: ToolPolicyInput.optional(),
     defaultExecutionTarget: Target.optional(),
     monthlyBudgetMicros: Budget.optional(),
   })

@@ -9,7 +9,6 @@ import { HttpError } from "../http/errors.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { appendNote, MEMORY_NOTE_MAX, oneLine } from "./memory.js";
 import { AGENT_TOOLS } from "./plugin.js";
-import { ToolPolicy } from "./routes.js";
 import { createRoutine, updateRoutine } from "./routine-routes.js";
 import { type AgentDeps, peopleOf } from "./service.js";
 import {
@@ -27,6 +26,7 @@ import {
   type RequestRow,
   requestOf,
   storable,
+  ToolPolicyInput,
   type TurnRow,
   withToolPolicyChange,
 } from "./view.js";
@@ -352,7 +352,7 @@ async function apply(
       ...(toolPolicy !== undefined && {
         toolPolicy: (current) => {
           const next = withToolPolicyChange(current, toolPolicy);
-          if (!ToolPolicy.safeParse(next).success) throw outdated();
+          if (!ToolPolicyInput.safeParse(next).success) throw outdated();
           return next;
         },
       }),
