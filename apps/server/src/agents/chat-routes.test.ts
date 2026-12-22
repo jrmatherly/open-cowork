@@ -7,6 +7,7 @@ import {
   PUBLIC,
   seedUser,
   U1,
+  U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 
@@ -17,9 +18,12 @@ const text = (t: string) => JSON.stringify({ type: "text", part: { text: t } });
 
 forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
   let u1: string;
+  let u2: string;
   beforeAll(async () => {
     await seedUser(db, U1);
+    await seedUser(db, U2);
     u1 = await createDesktopSessionRow(db, U1);
+    u2 = await createDesktopSessionRow(db, U2);
   });
   beforeEach(async () => {
     await db.kysely.deleteFrom("app.org_config_versions").execute();
@@ -31,21 +35,29 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
     const { deps, cluster } = testAgents({ db, config, now: clock.now });
     await publishModel(deps, "ocw-llms/m1");
     const app = createApp(deps);
-    const call = (method: string, path: string, body?: unknown) =>
-      request(app, method, path, { host: PUBLIC, bearer: u1, body });
+    const call = (method: string, path: string, body?: unknown, bearer = u1) =>
+      request(app, method, path, { host: PUBLIC, bearer, body });
     const agent = await json(
       await call("POST", "/v1/personal-agents", { name: "A", brief: "B" }),
     );
     const base = `/v1/personal-agents/${agent.agent.id}`;
     // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
     const turns = deps.agents!.turns;
-    const send = (clientMessageId: string, message = "hello") =>
-      call("POST", `${base}/standing-chat`, { clientMessageId, message });
+    const send = (clientMessageId: string, message = "hello", bearer = u1) =>
+      call(
+        "POST",
+        `${base}/standing-chat`,
+        { clientMessageId, message },
+        bearer,
+      );
+    const shareWithU2 = () =>
+      call("PUT", `${base}/shares/${U2}`, { role: "collaborator" });
     /** Waits for the background start of the agent's running turn to settle. */
     const settled = (turnId: string) =>
       // Joins the start the route set off, so it has finished when this resolves.
       turns.start(turnId);
-    const thread = () => call("GET", `${base}/standing-chat`);
+    const thread = (bearer = u1) =>
+      call("GET", `${base}/standing-chat`, undefined, bearer);
     const turnRows = () =>
       db.kysely.selectFrom("app.agent_turns").selectAll().execute();
     return {
@@ -55,6 +67,7 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       base,
       turns,
       send,
+      shareWithU2,
       settled,
       thread,
       turnRows,
@@ -205,5 +218,51 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
     expect(typeof body.message).toBe("string");
     expect((await s.thread()).status).toBe(200);
     expect(await s.turnRows()).toEqual([]);
+  });
+
+  test("each_person_reads_only_their_own_chat", async () => {
+    const s = await setup();
+    await s.shareWithU2();
+    for (const [bearer, message] of [
+      [u1, "from U1"],
+      [u2, "from U2"],
+    ] as const) {
+      const r = await s.send("c-1", message, bearer);
+      expect(r.status).toBe(201);
+      const { turn } = await json(r);
+      expect(turn.message).toBe(message);
+      await s.settled(turn.id);
+      expect((await json(await s.send("c-1", "again", bearer))).turn.id).toBe(
+        turn.id,
+      );
+    }
+    for (const [bearer, message] of [
+      [u1, "from U1"],
+      [u2, "from U2"],
+    ] as const) {
+      const body = await json(await s.thread(bearer));
+      expect(accepts.personalAgentStandingChat(body)).toBe(true);
+      expect(body.turns.map((t: { message: string }) => t.message)).toEqual([
+        message,
+      ]);
+    }
+    await s.call("DELETE", `${s.base}/shares/${U2}`);
+    expect((await s.thread(u2)).status).toBe(404);
+  });
+
+  test("stop_ends_only_the_callers_turn", async () => {
+    const s = await setup();
+    await s.shareWithU2();
+    const a = (await json(await s.send("a"))).turn.id;
+    const b = (await json(await s.send("b", "hi", u2))).turn.id;
+    await Promise.all([s.settled(a), s.settled(b)]);
+    const errors = async () =>
+      Object.fromEntries((await s.turnRows()).map((t) => [t.id, t.error]));
+    const stop = (bearer: string) =>
+      s.call("POST", `${s.base}/standing-chat/stop`, undefined, bearer);
+    expect((await stop(u2)).status).toBe(200);
+    expect(await errors()).toEqual({ [a]: null, [b]: "stopped" });
+    expect((await stop(u1)).status).toBe(200);
+    expect(await errors()).toEqual({ [a]: "stopped", [b]: "stopped" });
   });
 });

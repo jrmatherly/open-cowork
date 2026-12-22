@@ -96,7 +96,7 @@ forEachServerEngine(
         ).agent.id as string;
       /** One finished turn whose output holds `lines`, read by one pass; returns the agent's requests. */
       const turn = async (agentId: string, lines: string[]) => {
-        const { agent: a } = await accessTo(deps, agentId, U1);
+        const a = await accessTo(deps, agentId, U1);
         const { turn: t, started } = await agents.turns.send(a, {
           clientMessageId: randomUUID(),
           message: "make a routine",

@@ -228,7 +228,8 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       ["GET", `${base}/memory`, undefined, 200, 200],
       ["PUT", `${base}/chat`, { workspaceId: "w", sessionId: "s" }, 200, 200],
       ["GET", `${base}/shares`, undefined, 200, 403],
-      ["GET", `${base}/standing-chat`, undefined, 403, 403],
+      ["GET", `${base}/standing-chat`, undefined, 200, 200],
+      ["POST", `${base}/standing-chat/stop`, undefined, 200, 200],
       ["GET", `${base}/requests`, undefined, 403, 403],
       ["GET", `${base}/runs`, undefined, 403, 403],
       ["GET", `${base}/runs/run-1`, undefined, 403, 403],
@@ -245,14 +246,6 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       ["PUT", `${base}/shares/${U4}`, { role: "manager" }, 403, 403],
       ["PUT", `${base}/shares/${U3}`, { role: "manager" }, 403, 403],
       ["DELETE", `${base}/shares/${U2}`, undefined, 403, 403],
-      [
-        "POST",
-        `${base}/standing-chat`,
-        { clientMessageId: "c-1", message: "hi" },
-        403,
-        403,
-      ],
-      ["POST", `${base}/standing-chat/stop`, undefined, 403, 403],
       [
         "POST",
         `${base}/requests/${randomUUID()}/decision`,
@@ -295,6 +288,16 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       3,
     );
     expect((await s.list(U1))[0].agent.name).toBe("Renamed");
+    const message = { clientMessageId: "c-1", message: "hi" };
+    const chat: typeof read = [
+      ["POST", `${base}/standing-chat`, message, 201, 201],
+    ];
+    await run(U2, chat, 3);
+    await run(U3, chat, 4);
+    const turns = (await everything()).turns;
+    expect(turns).toHaveLength(2);
+    // Joins the starts the sends set off, so none outlives the test.
+    for (const t of turns) await s.deps.agents?.turns.start(t.id);
   });
 
   test("anyone_can_duplicate_without_the_budget", async () => {
