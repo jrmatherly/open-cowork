@@ -428,12 +428,12 @@ forEachServerEngine(
 
       await db.kysely
         .updateTable("app.upstream_connections")
-        .set({ status: "revoked" })
+        .set({ status: "reconnect_required" })
         .where("provider", "=", "microsoft")
         .execute();
-      const revoked = await item("Microsoft 365");
-      expect(revoked).toContain("Needs reconnecting");
-      expect(revoked).not.toContain(keeps("Microsoft 365"));
+      const broken = await item("Microsoft 365");
+      expect(broken).toContain("Needs reconnecting");
+      expect(broken).toContain(keeps("Microsoft 365"));
     });
 
     test("connections_without_session_redirects_to_sign_in", async () => {
