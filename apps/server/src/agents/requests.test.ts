@@ -5,6 +5,7 @@ import { ACCEPTED_SCHEDULES, testAgents } from "../testing/agents.js";
 import { seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { changeOf, fileRequests, listRequests } from "./requests.js";
+import { asOwner } from "./shares.js";
 import type { TurnRow } from "./view.js";
 
 // The input measured on OpenCode 2.5.1 (turn-output.test.ts, PROPOSE).
@@ -308,7 +309,7 @@ forEachServerEngine("filing change requests", ({ db, config, clock }) => {
         ...Array.from({ length: 60 }, (_, i) => row(i + 1, "denied")),
       ])
       .execute();
-    const list = await listRequests({ db }, s.agent.id);
+    const list = await listRequests({ db }, asOwner(s.agent));
     expect(list).toHaveLength(50);
     expect(list[0]).toMatchObject({ call_id: "c0", status: "pending" });
     expect(list[1]?.call_id).toBe("c12");

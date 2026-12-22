@@ -1,3 +1,4 @@
+import type { Db } from "@open-cowork/core";
 import { z } from "zod";
 import { auditedWrite } from "../admin/audit-write.js";
 import { cronOf, scheduleOf } from "../automations/member-schedule.js";
@@ -5,22 +6,37 @@ import { MAX_PROMPT_CHARS, Title, validZone } from "../automations/schema.js";
 import type { Actor } from "../automations/service.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
+import { withUserLock } from "../workspaces/lock.js";
 import { appendNote, MEMORY_NOTE_MAX, oneLine } from "./memory.js";
 import { AGENT_TOOLS } from "./plugin.js";
-import { createRoutine } from "./routine-routes.js";
-import type { AgentDeps } from "./service.js";
+import { ToolPolicy } from "./routes.js";
+import { createRoutine, updateRoutine } from "./routine-routes.js";
+import { type AgentDeps, peopleOf } from "./service.js";
+import {
+  type AgentAccess,
+  accessOfTurn,
+  liveAccess,
+  requireRole,
+} from "./shares.js";
 import type { ToolCall } from "./turn-output.js";
 import {
   type AgentRow,
   type Change,
+  deciderOf,
+  type PersonalAgentRequestView,
   type RequestRow,
+  requestOf,
   storable,
   type TurnRow,
+  withToolPolicyChange,
 } from "./view.js";
 
 /** S8. */
 const MAX_PER_TURN = 5;
+/** What the agent asked in the owner's own chat. */
 const MAX_PENDING = 20;
+/** What one person asked, themselves or through their chat. */
+const MAX_PENDING_PER_PERSON = 10;
 const MAX_SUMMARY = 500;
 
 // D41: the plugin's schemas are loose on purpose; these are the ones that count.
@@ -46,6 +62,8 @@ const Remember = z.strictObject({
 const notFound = () => new HttpError(404, "not_found");
 const stale = (message: string) =>
   new HttpError(409, "personal_agent_change_stale", message);
+const outdated = () =>
+  stale("This agent or routine changed since this was asked.");
 
 /** A completed tool call as a change, or the reason it is dropped. Pure. */
 export function changeOf(
@@ -102,6 +120,66 @@ export function changeOf(
 // shortcut: grows by one key per dropped call for the life of the process; bound it if that ever shows in memory.
 const loggedDrops = new Set<string>();
 
+/** Pending requests of one person, or of the owner's own chat for null. */
+async function pendingOf(
+  db: Db,
+  agentId: string,
+  requestedBy: string | null,
+): Promise<number> {
+  const { n } = await db.kysely
+    .selectFrom("app.agent_requests")
+    .select((eb) => eb.fn.countAll<string>().as("n"))
+    .where("agent_id", "=", agentId)
+    .where("requested_by", "is not distinct from", requestedBy)
+    .where("status", "=", "pending")
+    .executeTakeFirstOrThrow();
+  return Number(n);
+}
+
+/** Files what a person asked for, for the owner to decide: 409 personal_agent_change_limit over their limit. */
+export function fileChange(
+  deps: Pick<AgentDeps, "db" | "config" | "now" | "log">,
+  a: AgentAccess,
+  summary: string,
+  change: Change,
+): Promise<RequestRow> {
+  const { agent, userId } = a;
+  return withUserLock(`agent:${agent.id}`, async () => {
+    requireRole(await liveAccess(deps, agent.id, userId), "manager");
+    if ((await pendingOf(deps.db, agent.id, userId)) >= MAX_PENDING_PER_PERSON)
+      throw new HttpError(
+        409,
+        "personal_agent_change_limit",
+        "You have too many changes waiting for an answer.",
+      );
+    return (await deps.db.kysely
+      .insertInto("app.agent_requests")
+      .values({
+        agent_id: agent.id,
+        turn_id: null,
+        call_id: null,
+        requested_by: userId,
+        summary,
+        change: JSON.stringify(change),
+        created_at: new Date(deps.now()),
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow()) as unknown as RequestRow;
+  });
+}
+
+/** `fileChange`, answered as the client's PersonalAgentPendingChange. */
+export async function askOwner(
+  deps: Pick<AgentDeps, "db" | "config" | "now" | "log">,
+  a: AgentAccess,
+  summary: string,
+  change: Change,
+) {
+  const row = await fileChange(deps, a, summary, change);
+  const [request] = await requestViews(deps.db, a, [row]);
+  return { request };
+}
+
 const isProposal = (c: ToolCall) =>
   (AGENT_TOOLS as readonly string[]).includes(c.tool);
 
@@ -116,6 +194,11 @@ export async function fileRequests(
   const proposals = calls.filter(isProposal);
   if (proposals.length === 0) return;
   const { db } = deps;
+  const asker = await accessOfTurn(deps, agent, turn.share_id);
+  // Nobody is left to say yes first.
+  if (asker === undefined) return;
+  const requestedBy = asker.role === "owner" ? null : asker.userId;
+  const limit = requestedBy === null ? MAX_PENDING : MAX_PENDING_PER_PERSON;
   const [rows, filed, pending] = await Promise.all([
     deps.automations.service.listOwned(agent.user_id),
     db.kysely
@@ -123,19 +206,14 @@ export async function fileRequests(
       .select("call_id")
       .where("turn_id", "=", turn.id)
       .execute(),
-    db.kysely
-      .selectFrom("app.agent_requests")
-      .select((eb) => eb.fn.countAll<string>().as("n"))
-      .where("agent_id", "=", agent.id)
-      .where("status", "=", "pending")
-      .executeTakeFirstOrThrow(),
+    pendingOf(db, agent.id, requestedBy),
   ]);
   const routines = rows
     .filter((r) => r.agent_id === agent.id && r.archived_at === null)
     .map((r) => ({ id: r.id, name: r.title ?? r.name }));
   const seen = new Set(filed.map((f) => f.call_id));
   let inTurn = seen.size;
-  let open = Number(pending.n);
+  let open = pending;
   // Never the input: it is the model's text.
   const dropped = (call: ToolCall, reason: string) => {
     const key = `${turn.id}:${call.id}`;
@@ -154,7 +232,7 @@ export async function fileRequests(
       dropped(call, "turn_limit");
       continue;
     }
-    if (open >= MAX_PENDING) {
+    if (open >= limit) {
       dropped(call, "pending_limit");
       continue;
     }
@@ -164,6 +242,8 @@ export async function fileRequests(
         agent_id: agent.id,
         turn_id: turn.id,
         call_id: call.id,
+        requested_by: requestedBy,
+        awaiting_requester: requestedBy !== null,
         summary: c.summary,
         change: JSON.stringify(c.change),
         created_at: new Date(deps.now()),
@@ -179,13 +259,36 @@ export async function fileRequests(
 const requestRows = (deps: Pick<AgentDeps, "db">) =>
   deps.db.kysely.selectFrom("app.agent_requests").selectAll();
 
-/** Every pending request (S8 bounds them to 20) and the newest decided ones, 50 in all, oldest first. */
+/** Rows as the caller sees them. */
+export async function requestViews(
+  db: Db,
+  a: AgentAccess,
+  rows: RequestRow[],
+): Promise<PersonalAgentRequestView[]> {
+  const people = await peopleOf(
+    db,
+    rows
+      .flatMap((r) => [r.requested_by, r.decided_by])
+      .filter((id) => id !== null),
+  );
+  return rows.map((r) => requestOf(r, a.agent, people, a.userId));
+}
+
+/**
+ * What the caller may see: the owner every confirmed request, anyone else their own.
+ * The newest pending ones, then the newest decided ones, 50 in all, oldest first.
+ */
 export async function listRequests(
   deps: Pick<AgentDeps, "db">,
-  agentId: string,
+  a: AgentAccess,
 ): Promise<RequestRow[]> {
   const rows = await requestRows(deps)
-    .where("agent_id", "=", agentId)
+    .where("agent_id", "=", a.agent.id)
+    .where((eb) =>
+      a.role === "owner"
+        ? eb("awaiting_requester", "=", false)
+        : eb("requested_by", "=", a.userId),
+    )
     .orderBy((eb) => eb("status", "=", "pending"), "desc")
     .orderBy("created_at", "desc")
     .orderBy("id", "desc")
@@ -210,19 +313,17 @@ async function apply(
     return;
   }
   if ("routineId" in change) {
-    // biome-ignore lint/style/noNonNullAssertion: agentsOn has checked it.
-    const { service } = deps.automations!;
-    const r = await service
-      .owned(change.routineId, agent.user_id)
-      .catch((e: unknown) => {
-        if (e instanceof HttpError && e.status === 404) return undefined;
+    const { routineId, ...edit } = change;
+    await updateRoutine(deps, agent, routineId, edit, actor).catch(
+      (e: unknown) => {
+        if (
+          e instanceof HttpError &&
+          (e.status === 404 || e.code === "automation_archived")
+        )
+          throw outdated();
         throw e;
-      });
-    if (r === undefined || r.agent_id !== agent.id || r.archived_at !== null)
-      throw stale("This agent or routine changed since this was asked.");
-    await service.update(r.id, { enabled: false }, actor, {
-      refuseArchived: true,
-    });
+      },
+    );
     return;
   }
   if ("memoryNote" in change) {
@@ -242,14 +343,31 @@ async function apply(
     });
     return;
   }
+  const { brief, toolPolicy } = change;
   // biome-ignore lint/style/noNonNullAssertion: agentsOn has checked it.
-  await deps.agents!.service.update(agent, { brief: change.brief }, actor);
+  await deps.agents!.service.update(
+    agent,
+    {
+      ...(brief !== undefined && { brief }),
+      ...(toolPolicy !== undefined && {
+        toolPolicy: (current) => {
+          const next = withToolPolicyChange(current, toolPolicy);
+          if (!ToolPolicy.safeParse(next).success) throw outdated();
+          return next;
+        },
+      }),
+    },
+    actor,
+  );
 }
 
-/** D41: the owner's answer. Approve claims the row first, so two clicks apply once. */
+/**
+ * D41: an answer. A request still with its person is theirs to pass on or refuse; after that only
+ * the owner's yes applies it. Every answer claims the row first, so two clicks count once.
+ */
 export async function decideRequest(
   deps: ServerDeps,
-  agent: AgentRow,
+  a: AgentAccess,
   requestId: string,
   decision: "approve" | "deny",
   actor: Actor,
@@ -257,28 +375,31 @@ export async function decideRequest(
   // PostgreSQL answers a non-UUID in a uuid comparison with 22P02, which would be a 500.
   if (!z.uuid().safeParse(requestId).success) throw notFound();
   const { db } = deps;
-  const claimed = (await db.kysely
-    .updateTable("app.agent_requests")
-    .set({
-      status: decision === "approve" ? "approved" : "denied",
-      decided_by: actor.userId,
-      decided_at: new Date(deps.now()),
-    })
+  const { agent } = a;
+  const row = (await requestRows(deps)
     .where("id", "=", requestId)
     .where("agent_id", "=", agent.id)
+    .executeTakeFirst()) as unknown as RequestRow | undefined;
+  if (row === undefined || deciderOf(row, agent) !== a.userId) throw notFound();
+  const passOn = row.awaiting_requester && decision === "approve";
+  const claimed = (await db.kysely
+    .updateTable("app.agent_requests")
+    .set(
+      passOn
+        ? { awaiting_requester: false }
+        : {
+            status: decision === "approve" ? "approved" : "denied",
+            decided_by: actor.userId,
+            decided_at: new Date(deps.now()),
+          },
+    )
+    .where("id", "=", requestId)
     .where("status", "=", "pending")
+    .where("awaiting_requester", "=", row.awaiting_requester)
     .returningAll()
     .executeTakeFirst()) as unknown as RequestRow | undefined;
-  if (claimed === undefined) {
-    const known = await requestRows(deps)
-      .where("id", "=", requestId)
-      .where("agent_id", "=", agent.id)
-      .executeTakeFirst();
-    throw known === undefined
-      ? notFound()
-      : stale("This request was already answered.");
-  }
-  if (decision === "approve")
+  if (claimed === undefined) throw stale("This request was already answered.");
+  if (decision === "approve" && !passOn)
     try {
       // shortcut: a crash between the claim and the apply leaves the request approved and unapplied; the owner asks the agent again.
       await apply(deps, agent, claimed.change, actor);

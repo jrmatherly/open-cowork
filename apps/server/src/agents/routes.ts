@@ -16,6 +16,7 @@ import {
   readMemory,
   writeMemory,
 } from "./memory.js";
+import { askOwner } from "./requests.js";
 import { personOf } from "./service.js";
 import {
   type AgentAccess,
@@ -24,7 +25,7 @@ import {
   liveAccess,
   requireRole,
 } from "./shares.js";
-import { iso, storable } from "./view.js";
+import { iso, storable, toolPolicyChange } from "./view.js";
 
 /** S2: agents need automations; 503 after the session check, with no cluster call. */
 export const agentsOn =
@@ -40,7 +41,7 @@ const Access = z.enum(["allow", "ask", "block"]);
 const LONE_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const Key = z.string().trim().min(1).max(160);
-const ToolPolicy = z
+export const ToolPolicy = z
   .strictObject({
     connections: z.record(Key, Access).optional(),
     tools: z
@@ -199,8 +200,41 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     requireRole(a, "owner", "manager");
     const { defaultExecutionTarget, ...patch } = await readBody(c, Patch);
     cloudOnly(defaultExecutionTarget);
-    // A manager may only rename.
-    if (Object.keys(patch).some((k) => k !== "name")) requireRole(a, "owner");
+    if (patch.monthlyBudgetMicros !== undefined) requireRole(a, "owner");
+    const { name, brief, toolPolicy } = patch;
+    if (a.role === "manager" && (brief ?? toolPolicy) !== undefined) {
+      if (name !== undefined)
+        throw new HttpError(
+          400,
+          "invalid_request",
+          "Rename the agent on its own.",
+        );
+      const tools = toolPolicyChange(a.agent.tool_policy, {
+        connections: {},
+        tools: {},
+        ...(toolPolicy ?? a.agent.tool_policy),
+      });
+      const newBrief = brief !== undefined && brief !== a.agent.brief;
+      const newTools = Object.values(tools).some(
+        (t) => Object.keys(t).length > 0,
+      );
+      if (!newBrief && !newTools) return c.json(await svc().detail(a));
+      return c.json(
+        await askOwner(
+          deps,
+          a,
+          [
+            ...(newBrief ? ["Change what this agent does."] : []),
+            ...(newTools ? ["Change the tool settings."] : []),
+          ].join(" "),
+          {
+            ...(newBrief && { brief }),
+            ...(newTools && { toolPolicy: tools }),
+          },
+        ),
+        202,
+      );
+    }
     // Only defaultExecutionTarget: nothing to store, so no write and no audit row.
     if (Object.keys(patch).length === 0) return c.json(await svc().detail(a));
     const agent = await svc().update(a.agent, patch, actor(c));

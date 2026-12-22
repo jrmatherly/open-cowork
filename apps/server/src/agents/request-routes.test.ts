@@ -15,6 +15,7 @@ import {
   seedUser,
   U1,
   U2,
+  U3,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { accessTo } from "./shares.js";
@@ -52,11 +53,12 @@ forEachServerEngine(
   ({ db, config, clock }) => {
     let u1: string;
     let u2: string;
+    let u3: string;
     beforeAll(async () => {
-      await seedUser(db, U1);
-      await seedUser(db, U2);
+      for (const u of [U1, U2, U3]) await seedUser(db, u);
       u1 = await createDesktopSessionRow(db, U1);
       u2 = await createDesktopSessionRow(db, U2);
+      u3 = await createDesktopSessionRow(db, U3);
     });
     beforeEach(async () => {
       await db.kysely.deleteFrom("app.org_config_versions").execute();
@@ -94,9 +96,14 @@ forEachServerEngine(
             ),
           )
         ).agent.id as string;
-      /** One finished turn whose output holds `lines`, read by one pass; returns the agent's requests. */
-      const turn = async (agentId: string, lines: string[]) => {
-        const a = await accessTo(deps, agentId, U1);
+      /** One finished turn whose output holds `lines`, read by one pass; returns the requests its person sees. */
+      const turn = async (
+        agentId: string,
+        lines: string[],
+        who = U1,
+        bearer = u1,
+      ) => {
+        const a = await accessTo(deps, agentId, who);
         const { turn: t, started } = await agents.turns.send(a, {
           clientMessageId: randomUUID(),
           message: "make a routine",
@@ -109,7 +116,7 @@ forEachServerEngine(
         job.status = { conditions: [{ type: "Complete", status: "True" }] };
         await agents.turns.pass();
         cluster.reap(name);
-        return requests(agentId);
+        return requests(agentId, bearer);
       };
       const requests = async (agentId: string, bearer = u1) => {
         const r = await call(
@@ -127,6 +134,10 @@ forEachServerEngine(
           decidedAt: string | null;
           createdAt: string;
           change: Record<string, unknown>;
+          canDecide: string[];
+          requestedBy: { memberId: string; name: string };
+          requestedByCaller: boolean;
+          decidedBy: { memberId: string; name: string } | null;
         }[];
       };
       const propose = async (agentId: string, input: unknown = MORNING) => {
@@ -150,10 +161,20 @@ forEachServerEngine(
         );
       const routines = async () =>
         db.kysely.selectFrom("app.automations").selectAll().execute();
-      const detail = async (agentId: string) =>
-        (await json(await call("GET", "/v1/personal-agents"))).items.find(
-          (d: { agent: { id: string } }) => d.agent.id === agentId,
-        );
+      const detail = async (agentId: string, bearer = u1) =>
+        (
+          await json(
+            await call("GET", "/v1/personal-agents", undefined, bearer),
+          )
+        ).items.find((d: { agent: { id: string } }) => d.agent.id === agentId);
+      const share = async (agentId: string, who: string, role: string) =>
+        expect(
+          (
+            await call("PUT", `/v1/personal-agents/${agentId}/shares/${who}`, {
+              role,
+            })
+          ).status,
+        ).toBe(200);
       return {
         deps,
         cluster,
@@ -166,6 +187,7 @@ forEachServerEngine(
         decide,
         routines,
         detail,
+        share,
       };
     }
 
@@ -573,6 +595,445 @@ forEachServerEngine(
       expect(r.status).toBe(409);
       expect((await json(r)).error).toBe("personal_agent_archived");
       expect(await s.requests(id)).toHaveLength(1);
+    });
+
+    type S = Awaited<ReturnType<typeof setup>>;
+    /** U1's agent with U2 as a manager. */
+    const managed = async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "manager");
+      return { s, id };
+    };
+    /** A change sent by someone other than the owner; returns the request it became. */
+    const asked = async (r: Response) => {
+      expect(r.status).toBe(202);
+      const body = await json(r);
+      expect(accepts.personalAgentPendingChange(body)).toBe(true);
+      return body.request;
+    };
+    const patch = (s: S, id: string, body: unknown, bearer = u2) =>
+      s.call("PATCH", `/v1/personal-agents/${id}`, body, bearer);
+    const rememberLine = (note: string, callId = "call_1") =>
+      toolLine(callId, "agent_remember", { note });
+
+    test("a_managers_patch_waits_for_the_owner", async () => {
+      const { s, id } = await managed();
+      const audits = await auditCount(db);
+      const r = await asked(await patch(s, id, { brief: "Triage bugs." }));
+      expect(r).toMatchObject({
+        status: "pending",
+        summary: "Change what this agent does.",
+        requestedBy: { memberId: U2 },
+        requestedByCaller: true,
+        canDecide: [],
+      });
+      expect(await auditCount(db)).toBe(audits);
+      expect((await s.detail(id)).revision.brief).toBe("Sort my inbox.");
+      expect((await s.requests(id))[0]).toMatchObject({
+        requestedBy: { memberId: U2 },
+        requestedByCaller: false,
+        canDecide: ["approve", "deny"],
+      });
+      const own = await s.decide(id, r.id, "approve", u2);
+      expect(own.status).toBe(404);
+      expect((await s.decide(id, r.id, "approve")).status).toBe(200);
+      expect((await s.detail(id)).revision.brief).toBe("Triage bugs.");
+      expect((await s.requests(id, u2))[0]).toMatchObject({
+        status: "approved",
+        decidedBy: { memberId: U1 },
+      });
+      const audit = await db.kysely
+        .selectFrom("app.audit_log")
+        .select("actor_sub")
+        .where("action", "=", "personal_agent.update")
+        .where("target_id", "=", id)
+        .execute();
+      expect(audit).toEqual([{ actor_sub: U1 }]);
+    });
+
+    test("a_patch_that_changes_nothing_files_nothing", async () => {
+      const { s, id } = await managed();
+      const { revision } = await s.detail(id);
+      const r = await patch(s, id, {
+        brief: revision.brief,
+        toolPolicy: { connections: {}, tools: { c7: {} } },
+      });
+      expect(r.status).toBe(200);
+      expect(accepts.personalAgentDetail(await json(r))).toBe(true);
+      expect(await s.requests(id)).toEqual([]);
+    });
+
+    test("a_managers_rename_applies_and_a_mixed_patch_is_refused", async () => {
+      const { s, id } = await managed();
+      const mixed = await patch(s, id, { name: "New", brief: "b" });
+      expect(mixed.status).toBe(400);
+      expect(await json(mixed)).toEqual({
+        error: "invalid_request",
+        message: "Rename the agent on its own.",
+      });
+      expect((await s.detail(id)).agent.name).toBe("Agent");
+      expect((await patch(s, id, { name: "New" })).status).toBe(200);
+      expect((await s.detail(id)).agent.name).toBe("New");
+      expect(await s.requests(id)).toEqual([]);
+    });
+
+    test("a_proposal_from_a_collaborators_chat_asks_them_first", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "collaborator");
+      await s.share(id, U3, "manager");
+      const theirs = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+      expect(await s.requests(id)).toEqual([]);
+      expect(await s.requests(id, u3)).toEqual([]);
+      expect((await s.detail(id)).openRequestCount).toBe(0);
+      expect(theirs).toHaveLength(1);
+      expect(theirs[0]).toMatchObject({
+        canDecide: ["approve", "deny"],
+        requestedBy: { memberId: U2, name: "Agent" },
+        requestedByCaller: true,
+      });
+      const rid = theirs[0]?.id as string;
+      const yes = await s.decide(id, rid, "approve", u2);
+      expect(yes.status).toBe(200);
+      const body = await json(yes);
+      expect(accepts.personalAgentRequest(body)).toBe(true);
+      expect(body).toMatchObject({
+        status: "pending",
+        canDecide: [],
+        decidedBy: null,
+      });
+      expect(await memory(s, id)).toMatchObject({ notes: "" });
+      expect((await s.requests(id))[0]).toMatchObject({
+        id: rid,
+        requestedBy: { memberId: U2, name: U2 },
+        canDecide: ["approve", "deny"],
+      });
+      expect((await s.decide(id, rid, "approve", u2)).status).toBe(404);
+      expect((await s.decide(id, rid, "approve", u3)).status).toBe(404);
+      expect((await s.decide(id, rid, "approve")).status).toBe(200);
+      expect(await memory(s, id)).toMatchObject({ notes: NOTE });
+    });
+
+    test("a_refused_proposal_never_reaches_the_owner", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "collaborator");
+      const [r] = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+      const no = await s.decide(id, r?.id as string, "deny", u2);
+      expect(no.status).toBe(200);
+      expect(await json(no)).toMatchObject({
+        status: "denied",
+        decidedBy: { memberId: U2 },
+        canDecide: [],
+      });
+      expect(await s.requests(id)).toEqual([]);
+      expect((await s.detail(id)).openRequestCount).toBe(0);
+      const again = await s.decide(id, r?.id as string, "approve", u2);
+      expect(again.status).toBe(409);
+      expect((await json(again)).error).toBe("personal_agent_change_stale");
+      expect((await s.decide(id, r?.id as string, "approve")).status).toBe(404);
+    });
+
+    test("two_first_answers_at_once_count_once", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "collaborator");
+      const [r] = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+      const answers = await Promise.all([
+        s.decide(id, r?.id as string, "approve", u2),
+        s.decide(id, r?.id as string, "deny", u2),
+      ]);
+      expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
+      const row = await db.kysely
+        .selectFrom("app.agent_requests")
+        .select(["status", "awaiting_requester"])
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual(
+        answers[0]?.status === 200
+          ? { status: "pending", awaiting_requester: false }
+          : { status: "denied", awaiting_requester: true },
+      );
+    });
+
+    test("the_owner_cannot_decide_a_request_still_with_the_person", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "collaborator");
+      const [r] = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+      for (const decision of ["approve", "deny"]) {
+        const no = await s.decide(id, r?.id as string, decision);
+        expect(no.status).toBe(404);
+        expect(await json(no)).toEqual({ error: "not_found" });
+      }
+      expect((await s.requests(id, u2))[0]).toMatchObject({
+        status: "pending",
+        canDecide: ["approve", "deny"],
+      });
+    });
+
+    test("a_person_has_ten_pending_and_does_not_use_up_anyone_elses", async () => {
+      const { s, id } = await managed();
+      await s.share(id, U3, "manager");
+      for (let i = 0; i < 10; i++)
+        await asked(await patch(s, id, { brief: `Brief ${i}` }));
+      const full = await patch(s, id, { brief: "Brief 11" });
+      expect(full.status).toBe(409);
+      expect(await json(full)).toEqual({
+        error: "personal_agent_change_limit",
+        message: "You have too many changes waiting for an answer.",
+      });
+      expect(await s.turn(id, [rememberLine(NOTE)], U2, u2)).toHaveLength(10);
+      await asked(await patch(s, id, { brief: "From U3" }, u3));
+      expect(await s.turn(id, [rememberLine(NOTE)])).toHaveLength(12);
+      // An answered change makes room again.
+      const [first] = await s.requests(id, u2);
+      await s.decide(id, first?.id as string, "deny");
+      await asked(await patch(s, id, { brief: "Brief 11" }));
+    });
+
+    test("two_tool_changes_from_a_manager_both_apply", async () => {
+      const { s, id } = await managed();
+      const docs = { connections: {}, tools: { c7: { docs: "block" } } };
+      const find = { connections: {}, tools: { c7: { find: "block" } } };
+      // Each is built from the current policy, which a 202 leaves as it was.
+      const a = await asked(await patch(s, id, { toolPolicy: docs }));
+      const b = await asked(await patch(s, id, { toolPolicy: find }));
+      expect(a.summary).toBe("Change the tool settings.");
+      expect(b.change).toEqual({ toolPolicy: find });
+      for (const r of [a, b])
+        expect((await s.decide(id, r.id, "approve")).status).toBe(200);
+      expect((await s.detail(id)).revision.toolPolicy).toEqual({
+        connections: {},
+        tools: { c7: { docs: "block", find: "block" } },
+      });
+    });
+
+    test("a_tool_change_does_not_undo_a_later_block", async () => {
+      const { s, id } = await managed();
+      const r = await asked(
+        await patch(s, id, {
+          toolPolicy: { connections: {}, tools: { c7: { docs: "block" } } },
+        }),
+      );
+      await patch(s, id, { toolPolicy: { connections: { gh: "block" } } }, u1);
+      const both = {
+        connections: { gh: "block" },
+        tools: { c7: { docs: "block" } },
+      };
+      expect((await s.requests(id))[0]?.change).toEqual({ toolPolicy: both });
+      expect((await s.decide(id, r.id, "approve")).status).toBe(200);
+      expect((await s.detail(id)).revision.toolPolicy).toEqual(both);
+    });
+
+    test("a_tool_change_that_no_longer_fits_is_stale_and_stays_pending", async () => {
+      const { s, id } = await managed();
+      const blocks = (prefix: string, n: number) =>
+        Object.fromEntries(
+          Array.from({ length: n }, (_, i) => [`${prefix}${i}`, "block"]),
+        );
+      const r = await asked(
+        await patch(s, id, { toolPolicy: { tools: { a: blocks("a", 101) } } }),
+      );
+      await patch(
+        s,
+        id,
+        { toolPolicy: { tools: { b: blocks("b", 100) } } },
+        u1,
+      );
+      const no = await s.decide(id, r.id, "approve");
+      expect(no.status).toBe(409);
+      expect((await json(no)).error).toBe("personal_agent_change_stale");
+      const row = await db.kysely
+        .selectFrom("app.agent_requests")
+        .select("status")
+        .executeTakeFirstOrThrow();
+      expect(row.status).toBe("pending");
+      expect((await s.detail(id)).revision.toolPolicy.tools.a).toBeUndefined();
+    });
+
+    test("every_change_kind_applies", async () => {
+      const { s, id } = await managed();
+      const base = `/v1/personal-agents/${id}`;
+      const routine = await routineId(s, id);
+      const evening = { ...MORNING.schedule, hour: 18 };
+      const policy = { connections: { gh: "block" }, tools: {} };
+      const cases: [string, () => Promise<{ id: string }>, unknown][] = [
+        [
+          "newRoutine",
+          async () =>
+            asked(
+              await s.call(
+                "POST",
+                `${base}/routines`,
+                { ...MORNING, name: "Second" },
+                u2,
+              ),
+            ),
+          {
+            summary: 'Add the routine "Second".',
+            change: { newRoutine: { ...MORNING, name: "Second" } },
+          },
+        ],
+        [
+          "routineId",
+          async () =>
+            asked(
+              await s.call(
+                "PATCH",
+                `${base}/routines/${routine}`,
+                // The name is the stored one, so it is no part of the change.
+                {
+                  name: MORNING.name,
+                  instructions: "Only bugs.",
+                  schedule: evening,
+                  active: false,
+                },
+                u2,
+              ),
+            ),
+          {
+            summary: 'Change the routine "Morning digest".',
+            change: {
+              routineId: routine,
+              instructions: "Only bugs.",
+              schedule: evening,
+              active: false,
+            },
+          },
+        ],
+        [
+          "brief and toolPolicy",
+          async () =>
+            asked(await patch(s, id, { brief: "New.", toolPolicy: policy })),
+          { change: { brief: "New.", toolPolicy: policy } },
+        ],
+        [
+          "memoryNote",
+          async () => {
+            const items = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+            // biome-ignore lint/style/noNonNullAssertion: the only one they may answer.
+            const r = items.find((x) => x.canDecide.length > 0)!;
+            expect((await s.decide(id, r.id, "approve", u2)).status).toBe(200);
+            return r;
+          },
+          { change: { memoryNote: NOTE } },
+        ],
+      ];
+      for (const [kind, file, expected] of cases) {
+        const r = await file();
+        expect([kind, r]).toMatchObject([kind, expected]);
+        const ok = await s.decide(id, r.id, "approve");
+        expect([kind, ok.status]).toEqual([kind, 200]);
+        expect(accepts.personalAgentRequest(await json(ok))).toBe(true);
+      }
+      const rows = await s.routines();
+      expect(rows.find((r) => r.title === "Second")).toMatchObject({
+        user_id: U1,
+        created_by: U1,
+        prompt: MORNING.instructions,
+      });
+      expect(rows.find((r) => r.id === routine)).toMatchObject({
+        title: "Morning digest",
+        prompt: "Only bugs.",
+        cron: "0 18 * * *",
+        enabled: false,
+      });
+      const d = await s.detail(id);
+      expect(d.revision).toMatchObject({ brief: "New.", toolPolicy: policy });
+      expect(await memory(s, id)).toMatchObject({ notes: NOTE });
+    });
+
+    test("a_routine_change_that_could_not_apply_is_refused_when_it_is_asked", async () => {
+      const { s, id } = await managed();
+      const routine = await routineId(s, id);
+      const before = await s.requests(id);
+      const base = `/v1/personal-agents/${id}/routines`;
+      const zone = { ...MORNING.schedule, timezone: "Mars/Olympus" };
+      const model = { providerId: "ocw-llms", modelId: "m1" };
+      for (const bad of [
+        { schedule: zone },
+        { schedule: { kind: "cron" } },
+        { instructions: "  " },
+        { instructions: "x".repeat(16_001) },
+        { instructions: "a\u0000b" },
+        { name: "a\ud800b" },
+      ]) {
+        const add = await s.call("POST", base, { ...MORNING, ...bad }, u2);
+        const edit = await s.call("PATCH", `${base}/${routine}`, bad, u2);
+        for (const r of [add, edit]) {
+          expect([bad, r.status]).toEqual([bad, 400]);
+          expect((await json(r)).error).toBe("invalid_request");
+        }
+      }
+      const picked = await s.call("POST", base, { ...MORNING, model }, u2);
+      expect(picked.status).toBe(400);
+      const run = await s.call("POST", `/v1/personal-agents/${id}/run`, {});
+      expect(run.status).toBe(202);
+      const same = await s.call("PATCH", `${base}/${routine}`, MORNING, u2);
+      expect(same.status).toBe(200);
+      const body = await json(same);
+      expect(accepts.automationDetail(body)).toBe(true);
+      // Nor does the answer show the run the owner started.
+      expect(body.latestRun).toBeNull();
+      expect(await s.requests(id)).toEqual(before);
+    });
+
+    test("a_request_about_another_agents_routine_is_404", async () => {
+      const { s, id } = await managed();
+      const other = await s.agent();
+      const theirs = await routineId(s, other);
+      await db.kysely
+        .updateTable("app.agent_requests")
+        .set({ status: "denied" })
+        .execute();
+      const rename = (rid: string) =>
+        s.call(
+          "PATCH",
+          `/v1/personal-agents/${id}/routines/${rid}`,
+          { name: "Mine" },
+          u2,
+        );
+      for (const rid of [theirs, randomUUID(), "x"])
+        expect([rid, (await rename(rid)).status]).toEqual([rid, 404]);
+      const own = await s.service.create(
+        { ...plain(U1), agentId: id },
+        { userId: U1 },
+      );
+      await s.service.archive(own.id, { userId: U1 });
+      expect((await rename(own.id)).status).toBe(404);
+      expect(await s.requests(id)).toEqual([]);
+    });
+
+    test("the_count_is_only_what_the_caller_can_answer", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "collaborator");
+      await s.share(id, U3, "manager");
+      const counts = async () =>
+        Promise.all(
+          [u1, u2, u3].map(
+            async (b) => (await s.detail(id, b)).openRequestCount,
+          ),
+        );
+      const [r] = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+      expect(await counts()).toEqual([0, 1, 0]);
+      await s.decide(id, r?.id as string, "approve", u2);
+      expect(await counts()).toEqual([1, 0, 0]);
+      await asked(await patch(s, id, { brief: "New." }, u3));
+      expect(await counts()).toEqual([2, 0, 0]);
+    });
+
+    test("a_removed_persons_unanswered_proposal_stays_hidden", async () => {
+      const s = await setup();
+      const id = await s.agent();
+      await s.share(id, U2, "collaborator");
+      const [r] = await s.turn(id, [rememberLine(NOTE)], U2, u2);
+      await s.call("DELETE", `/v1/personal-agents/${id}/shares/${U2}`);
+      expect((await s.decide(id, r?.id as string, "approve", u2)).status).toBe(
+        404,
+      );
+      expect(await s.requests(id)).toEqual([]);
     });
   },
 );

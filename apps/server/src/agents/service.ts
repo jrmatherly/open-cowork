@@ -14,6 +14,7 @@ import {
   isMember,
   listShares,
   liveAccess,
+  type Role,
   runIsShared,
 } from "./shares.js";
 import { agentMonthSpend } from "./spend.js";
@@ -65,7 +66,8 @@ const rowOf = (r: Raw): AgentRow => ({
 export type AgentPatch = {
   name?: string;
   brief?: string;
-  toolPolicy?: Partial<ToolPolicy>;
+  /** A function gets the policy as it is under the agent's lock. */
+  toolPolicy?: Partial<ToolPolicy> | ((current: ToolPolicy) => ToolPolicy);
   monthlyBudgetMicros?: number | null;
 };
 
@@ -85,14 +87,28 @@ const agentRows = (db: Db) =>
       "updated_at",
     ]);
 
-/** A user as the client shows a person. */
-export async function personOf(db: Db, userId: string): Promise<Person> {
-  const u = await db.kysely
+/** Users as the client shows a person, by id. */
+export async function peopleOf(
+  db: Db,
+  userIds: string[],
+): Promise<Map<string, Person>> {
+  // `in ()` is a syntax error.
+  if (userIds.length === 0) return new Map();
+  const rows = await db.kysely
     .selectFrom("app.users")
-    .select(["name", "email"])
-    .where("id", "=", userId)
-    .executeTakeFirstOrThrow();
-  return { memberId: userId, name: u.name ?? u.email };
+    .select(["id", "name", "email"])
+    .where("id", "in", userIds)
+    .execute();
+  return new Map(
+    rows.map((u) => [u.id, { memberId: u.id, name: u.name ?? u.email }]),
+  );
+}
+
+/** `peopleOf` for one user who exists. */
+export async function personOf(db: Db, userId: string): Promise<Person> {
+  const person = (await peopleOf(db, [userId])).get(userId);
+  if (person === undefined) throw new Error("no such user");
+  return person;
 }
 
 /** Any owner's agent by id, with no check of who asks. */
@@ -180,7 +196,9 @@ export class AgentService {
   }
 
   async #details(views: AgentAccess[]): Promise<AgentDetail[]> {
-    if (views.length === 0) return [];
+    // One caller's views, so any of them names the caller.
+    const caller = views[0]?.userId;
+    if (caller === undefined) return [];
     const { db } = this.deps;
     const ownerIds = [...new Set(views.map((v) => v.agent.user_id))];
     const now = this.deps.now();
@@ -190,14 +208,24 @@ export class AgentService {
       ).then((o) => new Map(o)),
       db.kysely
         .selectFrom("app.agent_requests")
-        .select(["agent_id", (eb) => eb.fn.countAll<string>().as("n")])
+        .select([
+          "agent_id",
+          "awaiting_requester",
+          (eb) => eb.fn.countAll<string>().as("n"),
+        ])
         .where(
           "agent_id",
           "in",
           views.map((v) => v.agent.id),
         )
         .where("status", "=", "pending")
-        .groupBy("agent_id")
+        .where((eb) =>
+          eb.or([
+            eb("awaiting_requester", "=", false),
+            eb("requested_by", "=", caller),
+          ]),
+        )
+        .groupBy(["agent_id", "awaiting_requester"])
         .execute(),
       // The owner's spend and budget are private to them.
       Promise.all(
@@ -213,7 +241,15 @@ export class AgentService {
         ),
       ),
     ]);
-    const counts = new Map(pending.map((p) => [p.agent_id, Number(p.n)]));
+    // Only what the caller may answer: the owner confirmed requests, anyone else their own unconfirmed ones.
+    const openRequests = (agentId: string, role: Role) =>
+      Number(
+        pending.find(
+          (p) =>
+            p.agent_id === agentId &&
+            p.awaiting_requester === (role !== "owner"),
+        )?.n ?? 0,
+      );
     return views.map(({ agent, role, share }, i) => {
       // biome-ignore lint/style/noNonNullAssertion: one entry per owner.
       const owner = owners.get(agent.user_id)!;
@@ -233,8 +269,7 @@ export class AgentService {
         role === "owner" ? agent : { ...agent, monthly_budget_micros: null },
         owner.person,
         routines,
-        // Only the owner may decide a request.
-        role === "owner" ? (counts.get(agent.id) ?? 0) : 0,
+        openRequests(agent.id, role),
         // biome-ignore lint/style/noNonNullAssertion: one spend per agent.
         spends[i]!,
         // biome-ignore lint/style/noNonNullAssertion: one list per agent.
@@ -348,7 +383,11 @@ export class AgentService {
   update(agent: AgentRow, patch: AgentPatch, actor: Actor): Promise<AgentRow> {
     const { id, user_id } = agent;
     return withUserLock(`agent:${id}`, async () => {
-      await liveAccess(this.deps, id, user_id);
+      const { agent: current } = await liveAccess(this.deps, id, user_id);
+      const policy =
+        typeof patch.toolPolicy === "function"
+          ? patch.toolPolicy(current.tool_policy)
+          : patch.toolPolicy;
       const now = new Date(this.deps.now());
       await auditedWrite(
         this.deps,
@@ -367,9 +406,7 @@ export class AgentService {
             .set({
               ...(patch.name !== undefined && { name: patch.name }),
               ...(patch.brief !== undefined && { brief: patch.brief }),
-              ...(patch.toolPolicy !== undefined && {
-                tool_policy: policyOf(patch.toolPolicy),
-              }),
+              ...(policy !== undefined && { tool_policy: policyOf(policy) }),
               ...(patch.monthlyBudgetMicros !== undefined && {
                 monthly_budget_micros: patch.monthlyBudgetMicros,
               }),

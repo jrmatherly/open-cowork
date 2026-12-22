@@ -10,7 +10,9 @@ import {
   requestOf,
   routineSummaryOf,
   type TurnRow,
+  toolPolicyChange,
   turnOf,
+  withToolPolicyChange,
 } from "./view.js";
 
 const T = new Date("2026-12-15T09:00:00.000Z");
@@ -229,11 +231,17 @@ test("turn_times_end_in_z_and_parse", () => {
   expect(accepts.personalAgentStandingChat({ turns: [offset] })).toBe(false);
 });
 
+const people = new Map(
+  [owner, { memberId: "u2", name: "Bo" }].map((p) => [p.memberId, p]),
+);
+
 const request = (over: Partial<RequestRow> = {}): RequestRow => ({
   id: "7a1d1c2e-1111-4222-8333-444455556666",
   agent_id: row().id,
   turn_id: "8b1d1c2e-1111-4222-8333-444455556666",
   call_id: "call_1",
+  requested_by: null,
+  awaiting_requester: false,
   summary: 'Add the routine "Morning digest".',
   change: {
     newRoutine: {
@@ -255,7 +263,7 @@ const request = (over: Partial<RequestRow> = {}): RequestRow => ({
 });
 
 test("a_pending_request_can_be_approved_or_denied", () => {
-  const r = requestOf(request(), row(), owner);
+  const r = requestOf(request(), row(), people, "u1");
   expect(accepts.personalAgentRequest(r)).toBe(true);
   expect(r).toMatchObject({
     kind: "change",
@@ -280,10 +288,60 @@ test("a_decided_request_cannot_be_decided", () => {
   const r = requestOf(
     request({ status: "denied", decided_by: "u1", decided_at: at }),
     row(),
-    owner,
+    people,
+    "u1",
   );
   expect(accepts.personalAgentRequest(r)).toBe(true);
   expect(r.canDecide).toEqual([]);
   expect(r.decidedBy).toEqual(owner);
   expect(r.decidedAt).toBe(at.toISOString());
+});
+
+test("a_request_names_the_agent_until_its_person_says_yes", () => {
+  const from = (awaiting_requester: boolean, viewer: string) =>
+    requestOf(
+      request({ requested_by: "u2", awaiting_requester }),
+      row(),
+      people,
+      viewer,
+    );
+  const yes = ["approve", "deny"];
+  expect(from(true, "u2")).toMatchObject({
+    requestedBy: { memberId: "u2", name: "Inbox helper" },
+    requestedByCaller: true,
+    canDecide: yes,
+  });
+  expect(from(true, "u1").canDecide).toEqual([]);
+  expect(from(false, "u1")).toMatchObject({
+    requestedBy: { memberId: "u2", name: "Bo" },
+    requestedByCaller: false,
+    canDecide: yes,
+  });
+  expect(from(false, "u2").canDecide).toEqual([]);
+});
+
+test("a_tool_policy_change_holds_only_what_changed_and_merges_back", () => {
+  const current = {
+    connections: { a: "ask", b: "block" },
+    tools: { a: { read: "allow", send: "block" }, b: { x: "block" } },
+  };
+  const next = {
+    connections: { a: "ask", c: "block" },
+    // Names that Object.prototype also has.
+    tools: {
+      a: { read: "allow", toString: "block" },
+      constructor: { y: "ask" },
+    },
+  } as unknown as typeof current;
+  const change = toolPolicyChange(current, next);
+  expect(change).toEqual({
+    connections: { b: null, c: "block" },
+    tools: {
+      a: { send: null, toString: "block" },
+      b: { x: null },
+      constructor: { y: "ask" },
+    },
+  });
+  expect(withToolPolicyChange(current, change)).toEqual(next);
+  expect(toolPolicyChange(next, next)).toEqual({ connections: {}, tools: {} });
 });
