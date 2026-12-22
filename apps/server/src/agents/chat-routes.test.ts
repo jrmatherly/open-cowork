@@ -223,23 +223,22 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
   test("each_person_reads_only_their_own_chat", async () => {
     const s = await setup();
     await s.shareWithU2();
-    for (const [bearer, message] of [
+    const both = [
       [u1, "from U1"],
       [u2, "from U2"],
-    ] as const) {
+    ] as const;
+    for (const [bearer, message] of both) {
       const r = await s.send("c-1", message, bearer);
       expect(r.status).toBe(201);
       const { turn } = await json(r);
       expect(turn.message).toBe(message);
       await s.settled(turn.id);
-      expect((await json(await s.send("c-1", "again", bearer))).turn.id).toBe(
-        turn.id,
-      );
     }
-    for (const [bearer, message] of [
-      [u1, "from U1"],
-      [u2, "from U2"],
-    ] as const) {
+    // Only now, with both turns stored, could a resend find the other person's.
+    for (const [bearer, message] of both) {
+      const again = await s.send("c-1", "again", bearer);
+      expect(again.status).toBe(200);
+      expect((await json(again)).turn.message).toBe(message);
       const body = await json(await s.thread(bearer));
       expect(accepts.personalAgentStandingChat(body)).toBe(true);
       expect(body.turns.map((t: { message: string }) => t.message)).toEqual([

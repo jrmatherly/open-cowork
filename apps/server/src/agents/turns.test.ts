@@ -1389,29 +1389,6 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.cluster.ops.filter((x) => x.startsWith("deleteJob"))).toEqual([]);
   });
 
-  test("the_same_message_id_from_two_people_is_two_turns", async () => {
-    const s = await setup();
-    const { access, shareId } = await s.shareWithU2();
-    const a = await s.send("c-1", "from U1");
-    const b = await s.send("c-1", "from U2", access);
-    await Promise.all([a.started, b.started]);
-    expect([a.created, b.created]).toEqual([true, true]);
-    for (const [who, own] of [
-      [s.owner, a.turn],
-      [access, b.turn],
-    ] as const) {
-      const again = await s.send("c-1", "resent", who);
-      expect(again).toMatchObject({
-        created: false,
-        turn: { id: own.id, message: own.message },
-      });
-    }
-    const thread = async (id: string) =>
-      (await s.turns.thread(id)).map((t) => t.message);
-    expect(await thread(s.agent.id)).toEqual(["from U1"]);
-    expect(await thread(shareId)).toEqual(["from U2"]);
-  });
-
   test("a_collaborators_turn_uses_their_token_key_and_no_agent_budget", async () => {
     await db.kysely.deleteFrom("app.mcp_backends").execute();
     await db.kysely
