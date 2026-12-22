@@ -13,7 +13,7 @@ export const AGENT_TOOLS = [
  * first guess reaches the server, which validates it, instead of failing the tool call.
  */
 export const AGENT_PLUGIN_JS = `// Open CoWork's personal-agent tools for OpenCode 2.x, rendered by the org server.
-const sent = async () => ({ output: "Sent to the owner to approve." });
+const sent = async () => ({ output: "Sent for approval." });
 const options = { namespace: "agent", codemode: false };
 
 export default {
@@ -24,7 +24,7 @@ export default {
         name: "propose_routine",
         options,
         description:
-          "Ask the person to approve a new routine that runs on a schedule in the cloud. Its instructions are the whole task and must be complete on their own.",
+          "Ask for approval of a new routine that runs on a schedule in the cloud. Its instructions are the whole task and must be complete on their own.",
         input: {
           type: "object",
           required: ["name", "instructions", "schedule"],
@@ -40,7 +40,7 @@ export default {
       t.add({
         name: "pause_routine",
         options,
-        description: "Ask the person to approve pausing one of your routines.",
+        description: "Ask for approval to pause one of your routines.",
         input: {
           type: "object",
           required: ["routineId"],
@@ -52,7 +52,7 @@ export default {
       t.add({
         name: "set_brief",
         options,
-        description: "Ask the person to approve a new description of your job.",
+        description: "Ask for approval of a new description of your job.",
         input: {
           type: "object",
           required: ["brief"],
@@ -65,7 +65,7 @@ export default {
         name: "remember",
         options,
         description:
-          "Ask the person to approve one short fact or preference to add to your memory notes.",
+          "Ask for approval to add one short fact or preference to your memory notes.",
         input: {
           type: "object",
           required: ["note"],
