@@ -2,12 +2,16 @@ import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
+import { accessOf } from "../../identity/access.js";
 import { testAgents } from "../../testing/agents.js";
 import {
   createDesktopSessionRow,
   PUBLIC,
   seedUser,
   U1,
+  U2,
+  U3,
+  U4,
 } from "../../testing/identity.js";
 import { forEachServerEngine, request } from "../../testing/kit.js";
 import { runLogin } from "../../testing/mock-idp.js";
@@ -15,6 +19,9 @@ import { fakeKube } from "../../testing/workspaces.js";
 import { slugFor } from "../../workspaces/render.js";
 import { createWorkspaceService } from "../../workspaces/service.js";
 import { createApp } from "../app.js";
+
+// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+const json = async (r: Response): Promise<any> => r.json();
 
 forEachServerEngine(
   "v1 org",
@@ -74,6 +81,89 @@ forEachServerEngine(
         expect(accepts.orgFeatures(body)).toBe(true);
         expect(body.features).not.toHaveProperty("conversationMentions");
         expect(body.features).not.toHaveProperty("toolPermissions");
+      }
+    });
+
+    const directoryOf = async (path = "/v1/org", bearer = token) => {
+      const on = createApp(testAgents({ db, config, now: clock.now }).deps);
+      const r = await request(on, "GET", path, { host: PUBLIC, bearer });
+      return { status: r.status, body: await json(r) };
+    };
+    const rename = (id: string, name: string | null) =>
+      db.kysely
+        .updateTable("app.users")
+        .set({ name })
+        .where("id", "=", id)
+        .execute();
+
+    test("org_lists_current_members_only", async () => {
+      await rename(U1, "Zoe");
+      await seedUser(db, U2, { groups: ["cowork_users", "cowork_admins"] });
+      await rename(U2, "Ada");
+      await seedUser(db, U3);
+      await rename(U3, null);
+      await seedUser(db, U4);
+      await rename(U4, "Ada");
+      await seedUser(db, "suspended", { status: "disabled" });
+      await seedUser(db, "removed", { status: "removed" });
+      await seedUser(db, "outsider", { groups: ["other"] });
+      await seedUser(db, "groupless", { groups: [] });
+      const { status, body } = await directoryOf();
+      expect(status).toBe(200);
+      expect(accepts.orgDirectory(body)).toBe(true);
+      expect(accepts.orgFeatures(body)).toBe(true);
+      const ada = [U2, U4].sort();
+      // Exact, so a new field on a member fails here.
+      expect(body.members).toEqual([
+        ...ada.map((id) => ({
+          id,
+          user: { name: "Ada", email: `${id}@x.test` },
+        })),
+        { id: U1, user: { name: "Zoe", email: `${U1}@x.test` } },
+        { id: U3, user: { name: null, email: `${U3}@x.test` } },
+      ]);
+      expect(body.teams).toEqual([]);
+      const listed = body.members.map((m: { id: string }) => m.id);
+      const everyone = await db.kysely
+        .selectFrom("app.users")
+        .select("id")
+        .execute();
+      expect(everyone).toHaveLength(8);
+      for (const { id } of everyone)
+        expect((await accessOf(db, config, id))?.isMember).toBe(
+          listed.includes(id),
+        );
+    });
+
+    test("org_never_sends_current_member_or_owner", async () => {
+      const { body } = await directoryOf();
+      expect(Object.keys(body).sort()).toEqual([
+        "features",
+        "members",
+        "teams",
+      ]);
+    });
+
+    test("the_settings_view_and_a_server_without_agents_list_nobody", async () => {
+      const settings = await directoryOf("/v1/org?view=settings");
+      expect(settings.status).toBe(200);
+      expect(Object.keys(settings.body)).toEqual(["features"]);
+      expect(settings.body.features.personalAgents).toBe(true);
+      const r = await request(app, "GET", "/v1/org", {
+        host: PUBLIC,
+        bearer: token,
+      });
+      expect(Object.keys(await json(r))).toEqual(["features"]);
+    });
+
+    test("someone_who_is_not_a_member_cannot_read_the_list", async () => {
+      await seedUser(db, U2, { groups: ["other"] });
+      await seedUser(db, U3, { status: "disabled" });
+      for (const id of [U2, U3]) {
+        const bearer = await createDesktopSessionRow(db, id);
+        const { status, body } = await directoryOf("/v1/org", bearer);
+        expect(status).toBe(401);
+        expect(body).not.toHaveProperty("members");
       }
     });
 
