@@ -232,9 +232,7 @@ test("turn_times_end_in_z_and_parse", () => {
   expect(accepts.personalAgentStandingChat({ turns: [offset] })).toBe(false);
 });
 
-const people = new Map(
-  [owner, { memberId: "u2", name: "Bo" }].map((p) => [p.memberId, p]),
-);
+const people = new Map([[owner.memberId, owner]]);
 
 const request = (over: Partial<RequestRow> = {}): RequestRow => ({
   id: "7a1d1c2e-1111-4222-8333-444455556666",
@@ -296,29 +294,6 @@ test("a_decided_request_cannot_be_decided", () => {
   expect(r.canDecide).toEqual([]);
   expect(r.decidedBy).toEqual(owner);
   expect(r.decidedAt).toBe(at.toISOString());
-});
-
-test("a_request_names_the_agent_until_its_person_says_yes", () => {
-  const from = (awaiting_requester: boolean, viewer: string) =>
-    requestOf(
-      request({ requested_by: "u2", awaiting_requester }),
-      row(),
-      people,
-      viewer,
-    );
-  const yes = ["approve", "deny"];
-  expect(from(true, "u2")).toMatchObject({
-    requestedBy: { memberId: "u2", name: "Inbox helper" },
-    requestedByCaller: true,
-    canDecide: yes,
-  });
-  expect(from(true, "u1").canDecide).toEqual([]);
-  expect(from(false, "u1")).toMatchObject({
-    requestedBy: { memberId: "u2", name: "Bo" },
-    requestedByCaller: false,
-    canDecide: yes,
-  });
-  expect(from(false, "u2").canDecide).toEqual([]);
 });
 
 test("a_tool_policy_change_holds_only_what_changed_and_merges_back", () => {

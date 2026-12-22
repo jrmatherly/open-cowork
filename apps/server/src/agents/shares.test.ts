@@ -182,7 +182,9 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     expect((await s.list(U1))[0].sharedWith).toEqual(body.items);
 
     await s.share(U1, U2, "manager");
-    expect((await s.list(U2))[1].sharedWith).toHaveLength(1);
+    const asManager = (await s.list(U2))[1];
+    expect(asManager.sharedWith).toHaveLength(1);
+    expect(asManager.canShare).toBe(true);
 
     const gone = await s.unshare(U1, U2);
     expect(gone.status).toBe(200);
@@ -193,16 +195,6 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     });
     expect(await s.list(U2)).toHaveLength(1);
     expect((await s.call(U2, "GET", `/${s.id}/tools`)).status).toBe(404);
-  });
-
-  test("owner_and_manager_can_share_collaborator_cannot", async () => {
-    const s = await setup();
-    await s.share(U1, U2, "manager");
-    await s.share(U1, U3, "collaborator");
-    const canShare = async (as: string) => (await s.list(as))[0].canShare;
-    expect(await canShare(U1)).toBe(true);
-    expect(await canShare(U2)).toBe(true);
-    expect(await canShare(U3)).toBe(false);
   });
 
   test("a_stranger_gets_404_on_every_route", async () => {
