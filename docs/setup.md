@@ -135,7 +135,7 @@ When a member's access ends, the server works in two steps, so that a slow vendo
 
 A grant still waiting 7 days after the member left is asked for one last time. Then the server deletes its copy, the audit log records `upstream.revoke_abandoned` with the member and the provider, and the log has `error: upstream <provider> revoke abandoned after 7 days; remove the grant at the vendor`. Remove that grant in the vendor's own admin console.
 
-GitHub, Slack, Zoom and Dropbox accept a revoke only with a working access token, so the server refreshes an expired one first. If that refresh gets no answer and the vendor later rejects the stored token, the server holds nothing it can revoke with. The connection then ends at once as `upstream.revoke_abandoned`, and the log line says `its token was lost`.
+GitHub, Slack, Zoom and Dropbox accept a revoke only with a working access token, so the server refreshes an expired one first. If that refresh gets no answer, or the pass fails before it has saved the new tokens, and a later pass finds the stored refresh token dead, the server holds nothing it can revoke with. The connection then ends at once as `upstream.revoke_abandoned`, and the log line says `its token was lost`.
 
 While vendors answer, one pass holds up to 5 database connections, and passes can overlap. Keep `DATABASE_POOL_MAX` well above 5; the default is 20.
 

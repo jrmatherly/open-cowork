@@ -241,7 +241,7 @@ const REVOKES_WITH_ACCESS: readonly ProviderId[] = [
 export type RevokeResult = {
   /** The revoke's own HTTP status; null when it was not sent or got no answer. */
   status: number | null;
-  /** The provider accepted the revoke, or said the token was already revoked. */
+  /** A 2xx answer, for Slack `ok: true` or `token_revoked`, or Google's 400 `invalid_token`. */
   confirmed: boolean;
   /** The pair a refresh before the revoke returned; the stored one may no longer work. */
   rotated: TokenSet | null;

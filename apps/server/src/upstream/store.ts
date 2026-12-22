@@ -663,7 +663,7 @@ export async function endConnection(
       .updateTable("app.upstream_connections")
       .set({
         status: "revoked",
-        // A reconnect keeps this, and a returning member starts over.
+        // A reconnect onto this row keeps the column, so reset it to the provider default now.
         allow_automations: provider.allow_automations_default,
         updated_at: now,
         version: row.version + 1,
