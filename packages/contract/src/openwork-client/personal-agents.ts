@@ -1,4 +1,5 @@
 // Copied from different-ai/openwork packages/types/src/den/personal-agents.ts @ v0.18.79 (verbatim function bodies).
+// Copied at v0.18.82: personalAgentShareListSchema, setPersonalAgentShareSchema, personalAgentPendingChangeSchema.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only the schemas of the agent answers the server sends, and the bodies it reads, are copied. Local stubs:
@@ -84,6 +85,15 @@ export const personalAgentShareSchema = personalAgentPersonSchema.extend({
   role: personalAgentShareRoleSchema,
   createdAt: timestampSchema,
 }).meta({ ref: "PersonalAgentShare" })
+
+export const personalAgentShareListSchema = z.object({
+  owner: personalAgentPersonSchema,
+  items: z.array(personalAgentShareSchema),
+}).meta({ ref: "PersonalAgentShareList" })
+
+export const setPersonalAgentShareSchema = z.object({
+  role: personalAgentShareRoleSchema,
+}).strict().meta({ ref: "SetPersonalAgentShare" })
 
 export const personalAgentSchema = z.object({
   id: idSchema,
@@ -416,6 +426,10 @@ export const personalAgentToolCatalogSchema = z.object({
   connections: z.array(personalAgentConnectionToolsSchema),
   skills: z.array(personalAgentSkillSchema).default([]),
 }).meta({ ref: "PersonalAgentToolCatalog" })
+
+export const personalAgentPendingChangeSchema = z.object({
+  request: personalAgentRequestSchema,
+}).meta({ ref: "PersonalAgentPendingChange" })
 
 export const personalAgentMemorySchema = z.object({
   notes: z.string().max(PERSONAL_AGENT_MEMORY_MAX_LENGTH),

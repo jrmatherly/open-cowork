@@ -72,6 +72,7 @@ export {
   personalAgentChangeSchema,
   runPersonalAgentNowSchema,
   sendPersonalAgentChatMessageSchema,
+  setPersonalAgentShareSchema,
   updatePersonalAgentRoutineSchema,
   updatePersonalAgentSchema,
 } from "./openwork-client/personal-agents.js";

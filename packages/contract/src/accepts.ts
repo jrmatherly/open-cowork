@@ -25,6 +25,7 @@ import {
   parseProviderConnection,
   parseProviderList,
 } from "./openwork-client/cloud-provider-sync.js";
+import { parseDenLibraryOrgDirectory } from "./openwork-client/den-library.js";
 import { getDenOrgLlmProviders } from "./openwork-client/den-llm-providers.js";
 import {
   DEN_SESSION_TERMINATION_CODES,
@@ -82,10 +83,12 @@ import {
   personalAgentDetailSchema,
   personalAgentListSchema,
   personalAgentMemorySchema,
+  personalAgentPendingChangeSchema,
   personalAgentRequestListSchema,
   personalAgentRequestSchema,
   personalAgentRunListSchema,
   personalAgentRunResponseSchema,
+  personalAgentShareListSchema,
   personalAgentStandingChatSchema,
   personalAgentToolCatalogSchema,
 } from "./openwork-client/personal-agents.js";
@@ -374,6 +377,13 @@ export const accepts = {
   personalAgentRequestList: parses(personalAgentRequestListSchema),
   personalAgentRunResponse: parses(personalAgentRunResponseSchema),
   personalAgentRunList: parses(personalAgentRunListSchema),
+  personalAgentShareList: parses(personalAgentShareListSchema),
+  personalAgentPendingChange: parses(personalAgentPendingChangeSchema),
+  // Stricter than the client, which shows a member's id when the name and email are missing.
+  orgDirectory: (body: unknown): boolean => {
+    const { members } = parseDenLibraryOrgDirectory(body);
+    return members.length > 0 && members.every((m) => m.name !== m.id);
+  },
   remoteSessionStatusResult: parses(remoteSessionStatusResultSchema),
   remoteSessionReadResult: parses(remoteSessionReadResultSchema),
   remoteSessionPending: parses(remoteSessionPendingSchema),

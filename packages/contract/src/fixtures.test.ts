@@ -681,6 +681,45 @@ test("personal agent answers the client accepts", () => {
   ).toBe(true);
 });
 
+test("a_share_list_with_an_owner_and_two_roles_is_accepted", () => {
+  const manager = {
+    memberId: "mem_2",
+    name: "Grace",
+    role: "manager",
+    createdAt: ISO,
+  };
+  const collaborator = { ...manager, memberId: "mem_3", role: "collaborator" };
+  const list = {
+    owner: { memberId: "mem_1", name: "Ada" },
+    items: [manager, collaborator],
+  };
+  expect(accepts.personalAgentShareList(list)).toBe(true);
+  expect(
+    accepts.personalAgentShareList({
+      ...list,
+      items: [manager, { ...collaborator, role: "viewer" }],
+    }),
+  ).toBe(false);
+});
+
+test("a_pending_change_needs_its_request", () => {
+  expect(accepts.personalAgentPendingChange({ request: changeRequest })).toBe(
+    true,
+  );
+  expect(accepts.personalAgentPendingChange({})).toBe(false);
+});
+
+test("the_org_directory_reads_our_members", () => {
+  expect(
+    accepts.orgDirectory({
+      members: [{ id: "u1", user: { name: "Ada", email: "a@example.test" } }],
+      teams: [],
+    }),
+  ).toBe(true);
+  expect(accepts.orgDirectory({ members: [{ id: "u1" }] })).toBe(false);
+  expect(accepts.orgDirectory({ members: [], teams: [] })).toBe(false);
+});
+
 test("personal agent answers the client refuses", () => {
   expect(accepts.personalAgentDetail(withoutKey(agentDetail, "routines"))).toBe(
     false,
