@@ -23,7 +23,7 @@ type Adapter = {
 const DAY_MS = 86_400_000;
 
 /** The provider refused the grant itself: the user must connect again. Anything else is transient. */
-export const DEAD = new Set([
+const DEAD = new Set([
   "invalid_grant",
   // GitHub answers HTTP 200 with this.
   "bad_refresh_token",
