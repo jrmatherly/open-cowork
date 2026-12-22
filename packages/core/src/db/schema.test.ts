@@ -50,6 +50,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
     expect(await tablesIn(db, "app")).toEqual([
       "agent_memory",
       "agent_requests",
+      "agent_shares",
       "agent_turns",
       "artifacts",
       "audit_log",

@@ -389,10 +389,24 @@ export type PersonalAgentsTable = {
   updated_at: DefaultedTimestamp;
 };
 
+/** One row per person and agent, kept after a removal with `removed_at` set. Its id is the person's thread id. */
+export type AgentSharesTable = {
+  id: Generated<string>;
+  agent_id: string;
+  user_id: string;
+  role: "manager" | "collaborator";
+  created_at: CreatedAt;
+  removed_at: NullableTimestamp;
+};
+
 /** Inserted `running`; moves once to `succeeded` or `failed` with `finished_at` set. */
 export type AgentTurnsTable = {
   id: Generated<string>;
   agent_id: string;
+  /** Null in the owner's own thread. */
+  share_id: string | null;
+  /** Set for a Run now. */
+  routine_id: string | null;
   client_message_id: string;
   message: string;
   status: Generated<"running" | "succeeded" | "failed">;
@@ -408,8 +422,13 @@ export type AgentTurnsTable = {
 export type AgentRequestsTable = {
   id: Generated<string>;
   agent_id: string;
-  turn_id: string;
-  call_id: string;
+  /** Null when a person asked instead of the agent; `requested_by` is then set. */
+  turn_id: string | null;
+  call_id: string | null;
+  /** Null when the agent asked in the owner's own chat. */
+  requested_by: string | null;
+  /** True until the person whose chat it came from says yes; the owner never sees such a row. */
+  awaiting_requester: Generated<boolean>;
   summary: string;
   change: Json;
   status: Generated<"pending" | "approved" | "denied">;
@@ -587,6 +606,7 @@ export type Database = {
   "app.workspaces": WorkspacesTable;
   "app.automations": AutomationsTable;
   "app.personal_agents": PersonalAgentsTable;
+  "app.agent_shares": AgentSharesTable;
   "app.agent_turns": AgentTurnsTable;
   "app.agent_requests": AgentRequestsTable;
   "app.agent_memory": AgentMemoryTable;

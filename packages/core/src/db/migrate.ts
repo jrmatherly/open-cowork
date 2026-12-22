@@ -25,6 +25,7 @@ import * as memberRequests from "./migrations/0021_member_requests.js";
 import * as agentMemory from "./migrations/0022_agent_memory.js";
 import * as notifications from "./migrations/0023_notifications.js";
 import * as artifacts from "./migrations/0024_artifacts.js";
+import * as agentShares from "./migrations/0025_agent_shares.js";
 import * as cloudChatRuns from "./migrations/0027_cloud_chat_runs.js";
 import type { Database } from "./schema.js";
 
@@ -74,6 +75,8 @@ export const migrations: readonly Migration[] = [
   ["0023_notifications", notifications.up],
   // new code: Wave 2 saved artifacts.
   ["0024_artifacts", artifacts.up],
+  // new code: agent sharing.
+  ["0025_agent_shares", agentShares.up],
   // new code: Wave 2 cloud chat files and runs (D62).
   ["0027_cloud_chat_runs", cloudChatRuns.up],
 ];
