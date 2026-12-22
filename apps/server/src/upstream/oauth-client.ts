@@ -3,9 +3,10 @@ import { ADAPTERS, isParseError, type TokenSet } from "./adapters.js";
 import type { ProviderId, ProviderRow } from "./providers.js";
 
 export type { TokenSet };
+/** `status` is null when no answer came or nothing was sent. */
 export type RefreshResult =
   | { ok: true; tokens: TokenSet }
-  | { ok: false; dead: boolean; error: string };
+  | { ok: false; dead: boolean; error: string; status: number | null };
 
 type Opts = { now?: Date; timeoutMs?: number };
 
@@ -154,6 +155,8 @@ export async function refresh(
   fetchImpl: typeof fetch = fetch,
   opts: Opts = {},
 ): Promise<RefreshResult> {
+  if (p.client === null)
+    return { ok: false, dead: false, error: "no_client", status: null };
   const now = opts.now ?? new Date();
   let res: { status: number; body: unknown };
   try {
@@ -172,13 +175,14 @@ export async function refresh(
       ok: false,
       dead: false,
       error: timeout ? "timeout" : "network_error",
+      status: null,
     };
   }
   const parsed = ADAPTERS[p.id].parseToken(res.status, res.body, {
     provider: p,
     now,
   });
-  if (isParseError(parsed)) return { ok: false, ...parsed };
+  if (isParseError(parsed)) return { ok: false, ...parsed, status: res.status };
   if (parsed.refreshToken !== null) return { ok: true, tokens: parsed };
   return {
     ok: true,

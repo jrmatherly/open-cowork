@@ -120,3 +120,26 @@ test("a_body_without_access_token_is_an_error_not_a_token", () => {
     ADAPTERS.linear.parseToken(200, { token_type: "Bearer" }, ctx("linear")),
   ).toEqual({ error: "invalid_response", dead: false });
 });
+
+test.each([
+  ["zoom", 401, { reason: "Invalid Token!", error: "invalid_request" }, true],
+  ["zoom", 400, { error: "invalid_request" }, false],
+  ["zoom", 400, { error: "invalid_grant" }, true],
+  [
+    "atlassian",
+    403,
+    {
+      error: "unauthorized_client",
+      error_description: "refresh_token is invalid",
+    },
+    true,
+  ],
+  ["atlassian", 401, { error: "access_denied" }, false],
+  ["linear", 401, { error: "invalid_request" }, false],
+  ["linear", 403, { error: "unauthorized_client" }, false],
+] as const)("vendor_dead_grant_codes: %s %i %j", (id, status, body, dead) => {
+  expect(ADAPTERS[id].parseToken(status, body, ctx(id))).toEqual({
+    error: body.error,
+    dead,
+  });
+});
