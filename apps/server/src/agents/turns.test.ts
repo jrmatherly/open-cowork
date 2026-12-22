@@ -1575,34 +1575,4 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     }
     expect(await s.liveTokens()).toEqual([]);
   });
-
-  test("a_collaborators_turn_files_no_request", async () => {
-    const s = await setup();
-    const { access } = await s.shareWithU2();
-    const remember = JSON.stringify({
-      type: "tool_use",
-      part: {
-        id: "call_1",
-        tool: "agent_remember",
-        state: { status: "completed", input: { note: "N" }, output: "Sent." },
-      },
-    });
-    const requests = () =>
-      db.kysely
-        .selectFrom("app.agent_requests")
-        .select("turn_id")
-        .where("agent_id", "=", s.agent.id)
-        .execute();
-    const b = await s.send("b", "hi", access);
-    await b.started;
-    s.cluster.logs.set(`turn-${b.turn.id}`, remember);
-    conditionOn(s.cluster.jobs.get(`turn-${b.turn.id}`), "Complete");
-    expect(await s.turns.pass()).toBe(1);
-    expect(await requests()).toEqual([]);
-    const a = await s.send("a");
-    await a.started;
-    s.cluster.logs.set(`turn-${a.turn.id}`, remember);
-    await s.turns.pass();
-    expect(await requests()).toEqual([{ turn_id: a.turn.id }]);
-  });
 });

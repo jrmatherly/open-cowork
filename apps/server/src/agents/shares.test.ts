@@ -103,6 +103,10 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       .selectFrom("app.agent_memory")
       .selectAll()
       .execute(),
+    requests: await db.kysely
+      .selectFrom("app.agent_requests")
+      .selectAll()
+      .execute(),
     audits: await auditCount(db),
   });
 
@@ -230,19 +234,16 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       ["GET", `${base}/shares`, undefined, 200, 403],
       ["GET", `${base}/standing-chat`, undefined, 200, 200],
       ["POST", `${base}/standing-chat/stop`, undefined, 200, 200],
-      ["GET", `${base}/requests`, undefined, 403, 403],
+      ["GET", `${base}/requests`, undefined, 200, 200],
       ["GET", `${base}/runs`, undefined, 403, 403],
       ["GET", `${base}/runs/run-1`, undefined, 403, 403],
     ];
     const write: typeof read = [
-      ["PATCH", base, { brief: "Mine now." }, 403, 403],
-      ["PATCH", base, { name: "Mine", brief: "Mine now." }, 403, 403],
-      ["PATCH", base, { toolPolicy: { connections: {} } }, 403, 403],
+      ["PATCH", base, { name: "Mine", brief: "Mine now." }, 400, 403],
+      ["PATCH", base, { brief: "b", monthlyBudgetMicros: 1 }, 403, 403],
       ["PATCH", base, { monthlyBudgetMicros: 1 }, 403, 403],
       ["PATCH", base, { monthlyBudgetMicros: null }, 403, 403],
       ["DELETE", base, undefined, 403, 403],
-      ["POST", `${base}/routines`, ROUTINE, 403, 403],
-      ["PATCH", `${base}/routines/${rid}`, { active: false }, 403, 403],
       ["PUT", `${base}/shares/${U4}`, { role: "manager" }, 403, 403],
       ["PUT", `${base}/shares/${U3}`, { role: "manager" }, 403, 403],
       ["DELETE", `${base}/shares/${U2}`, undefined, 403, 403],
@@ -250,11 +251,21 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
         "POST",
         `${base}/requests/${randomUUID()}/decision`,
         { decision: "approve" },
-        403,
-        403,
+        404,
+        404,
       ],
       ["POST", `${base}/run`, {}, 403, 403],
-      // From here on the manager's call goes through.
+      // From here on the manager's call writes: a request, then the change itself.
+      ["PATCH", base, { brief: "Mine now." }, 202, 403],
+      [
+        "PATCH",
+        base,
+        { toolPolicy: { connections: { c: "block" } } },
+        202,
+        403,
+      ],
+      ["POST", `${base}/routines`, ROUTINE, 202, 403],
+      ["PATCH", `${base}/routines/${rid}`, { active: false }, 202, 403],
       ["PATCH", base, { name: "Renamed" }, 200, 403],
       ["PATCH", base, { defaultExecutionTarget: "cloud" }, 200, 403],
       ["PUT", `${base}/memory`, { notes: "x", expectedVersion: 0 }, 200, 403],
@@ -278,16 +289,23 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     await run(U2, read, 3);
     await run(
       U2,
-      write.filter((w) => w[3] === 403),
+      write.filter((w) => w[3] >= 400),
       3,
     );
     expect(await everything()).toEqual(before);
     await run(
       U2,
-      write.filter((w) => w[3] !== 403),
+      write.filter((w) => w[3] < 400),
       3,
     );
-    expect((await s.list(U1))[0].agent.name).toBe("Renamed");
+    const [own] = await s.list(U1);
+    expect(own).toMatchObject({
+      agent: { name: "Renamed" },
+      revision: { brief: "Sort my inbox." },
+      openRequestCount: 4,
+    });
+    expect(own.routines).toHaveLength(1);
+    expect(own.routines[0].state).toBe("active");
     const message = { clientMessageId: "c-1", message: "hi" };
     const chat: typeof read = [
       ["POST", `${base}/standing-chat`, message, 201, 201],
@@ -588,23 +606,5 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     await s.call(U1, "PATCH", `/${s.id}`, { monthlyBudgetMicros: 7 });
     expect((await s.list(U1))[0].revision.digest).not.toBe(own.revision.digest);
     expect((await s.list(U2))[0].revision.digest).toBe(theirs.revision.digest);
-  });
-
-  test("open_requests_count_only_for_who_may_decide", async () => {
-    const s = await setup();
-    await s.share(U1, U2, "manager");
-    await db.kysely
-      .insertInto("app.agent_requests")
-      .values({
-        agent_id: s.id,
-        turn_id: null,
-        call_id: null,
-        requested_by: U1,
-        summary: "s",
-        change: JSON.stringify({ brief: "x" }),
-      })
-      .execute();
-    expect((await s.list(U1))[0].openRequestCount).toBe(1);
-    expect((await s.list(U2))[0].openRequestCount).toBe(0);
   });
 });

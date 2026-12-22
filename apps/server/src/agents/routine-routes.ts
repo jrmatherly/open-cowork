@@ -13,9 +13,10 @@ import {
   scheduleFields,
   underLimit,
 } from "../automations/member-routes.js";
+import { scheduleOf } from "../automations/member-schedule.js";
 import { type Detail, detailOf, runOf } from "../automations/member-view.js";
 import {
-  type AutomationInput,
+  AutomationInput,
   issuesMessage,
   Title,
 } from "../automations/schema.js";
@@ -25,9 +26,21 @@ import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
 import { withUserLock } from "../workspaces/lock.js";
+import { askOwner } from "./requests.js";
 import { agentsOn } from "./routes.js";
-import { accessTo, liveAccess, requireRole } from "./shares.js";
-import { type AgentRow, agentRevisionId } from "./view.js";
+import {
+  accessTo,
+  liveAccess,
+  requireRole,
+  runIsShared,
+  type ShareRow,
+} from "./shares.js";
+import {
+  type AgentRow,
+  agentRevisionId,
+  type Change,
+  storable,
+} from "./view.js";
 
 const ROUTINE_DEADLINE_SECONDS = 900;
 /** D43: agent turns and automation runs share the namespace's three run slots. */
@@ -35,22 +48,24 @@ const RUN_SLOTS = 3;
 
 // The client's routine shapes (personal-agents.ts), parsed here with C1's limits.
 const Create = z.strictObject({
-  name: Title,
-  instructions: z.string(),
+  name: Title.refine(storable),
+  instructions: z.string().refine(storable),
   schedule: z.unknown(),
   model: Model.optional(),
   executionTarget: z.literal("cloud").optional(),
 });
 const Patch = z
   .strictObject({
-    name: Title.optional(),
-    instructions: z.string().optional(),
+    name: Title.refine(storable).optional(),
+    instructions: z.string().refine(storable).optional(),
     schedule: z.unknown().optional(),
     active: z.boolean().optional(),
   })
   .refine((b) => Object.keys(b).length > 0, {
     message: "At least one field is required",
   });
+type RoutineEdit = z.infer<typeof Patch>;
+const When = AutomationInput.pick({ schedule: true, timeZone: true });
 const Run = z.strictObject({ routineId: z.string().optional() });
 const Limit = z.coerce.number().int().min(1).max(100).default(10);
 
@@ -60,16 +75,20 @@ const notFound = () => new HttpError(404, "not_found");
 // biome-ignore lint/style/noNonNullAssertion: every caller sits behind agentsOn, which needs automations (S2).
 const automations = (deps: ServerDeps) => deps.automations!;
 
-/** The routine as C1's detail, re-read after a write. */
+/** The routine as C1's detail, re-read after a write, with only the runs `share` lets its person see. */
 async function routineDetail(
   deps: ServerDeps,
   id: string,
   userId: string,
+  share: ShareRow | null = null,
 ): Promise<Detail> {
   const { service, cluster } = automations(deps);
   const a = await service.owned(id, userId);
+  const jobs = (await cluster.listJobs(a.id)).filter(
+    (j) => share === null || runIsShared(share, j),
+  );
   // biome-ignore lint/style/noNonNullAssertion: owned() returns only rows detailOf can show.
-  return detailOf(a, await cluster.listJobs(a.id), deps.now())!;
+  return detailOf(a, jobs, deps.now())!;
 }
 
 /** One routine for an agent, through C1's service, limits and D42. Task 8's approval calls it too. */
@@ -108,6 +127,61 @@ export async function createRoutine(
   return routineDetail(deps, created.id, userId);
 }
 
+/** The agent's own routine, or 404. */
+async function routineOf(deps: ServerDeps, agent: AgentRow, rid: string) {
+  const a = await automations(deps).service.owned(rid, agent.user_id);
+  if (a.agent_id !== agent.id) throw notFound();
+  return a;
+}
+type Routine = Awaited<ReturnType<typeof routineOf>>;
+
+/** Changes one routine of the agent; 404 for any other, 409 automation_archived for an archived one. */
+export async function updateRoutine(
+  deps: ServerDeps,
+  agent: AgentRow,
+  rid: string,
+  body: RoutineEdit,
+  actor: Actor,
+): Promise<void> {
+  const a = await routineOf(deps, agent, rid);
+  const patch: Partial<AutomationInput> = {};
+  if (body.name !== undefined) patch.title = body.name;
+  if (body.instructions !== undefined)
+    patch.prompt = instructionsOf(body.instructions);
+  if (body.schedule !== undefined)
+    Object.assign(patch, scheduleChange(a, body.schedule));
+  if (body.active !== undefined) patch.enabled = body.active;
+  await automations(deps).service.update(a.id, patch, actor, {
+    refuseArchived: true,
+  });
+}
+
+/** A schedule as the client reads it back, or the 400 that saving it would give. */
+function askedSchedule(schedule: unknown) {
+  const s = When.safeParse(scheduleFields(schedule));
+  if (!s.success) throw refuse(issuesMessage(s.error));
+  // biome-ignore lint/style/noNonNullAssertion: scheduleOf reads every cron scheduleFields writes.
+  return scheduleOf(s.data.schedule, s.data.timeZone)!;
+}
+
+/** What the edit would change, checked as saving it would be; null when that is nothing. */
+function routineChange(a: Routine, body: RoutineEdit): Change | null {
+  const { name, instructions, schedule, active } = body;
+  const change = {
+    ...(name !== undefined && name !== (a.title ?? a.name) && { name }),
+    ...(instructions !== undefined &&
+      instructionsOf(instructions) !== a.prompt && { instructions }),
+    ...(schedule !== undefined &&
+      Object.keys(scheduleChange(a, schedule)).length > 0 && {
+        schedule: askedSchedule(schedule),
+      }),
+    ...(active !== undefined && active !== a.enabled && { active }),
+  };
+  return Object.keys(change).length === 0
+    ? null
+    : { routineId: a.id, ...change };
+}
+
 /** An agent's routines, run now, and its runs (D37: only for the agent's owner, and the routine is that agent's). */
 export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -118,39 +192,54 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
     userId: caller(c),
     ip: clientIp(c, deps.config),
   });
-  /** The agent's own routine, or 404. */
-  const routineOf = async (agent: AgentRow, rid: string) => {
-    const a = await automations(deps).service.owned(rid, agent.user_id);
-    if (a.agent_id !== agent.id) throw notFound();
-    return a;
-  };
   const BASE = "/v1/personal-agents/:id";
 
   app.post(`${BASE}/routines`, ...guard, async (c) => {
     const access = await liveAccess(deps, c.req.param("id"), caller(c));
-    requireRole(access, "owner");
+    requireRole(access, "owner", "manager");
     const { agent } = access;
     const body = await readBody(c, Create);
+    if (access.role === "manager") {
+      // The request has no field for it, so the owner would approve a model they never saw.
+      if (body.model !== undefined)
+        throw refuse("Only this agent's owner can choose a routine's model.");
+      const newRoutine = {
+        name: body.name,
+        instructions: instructionsOf(body.instructions),
+        schedule: askedSchedule(body.schedule),
+      };
+      return c.json(
+        await askOwner(deps, access, `Add the routine "${body.name}".`, {
+          newRoutine,
+        }),
+        202,
+      );
+    }
     return c.json(await createRoutine(deps, agent, body, actor(c)), 201);
   });
 
   app.patch(`${BASE}/routines/:rid`, ...guard, async (c) => {
     const access = await liveAccess(deps, c.req.param("id"), caller(c));
-    requireRole(access, "owner");
+    requireRole(access, "owner", "manager");
     const { agent } = access;
-    const a = await routineOf(agent, c.req.param("rid"));
+    const rid = c.req.param("rid");
     const body = await readBody(c, Patch);
-    const patch: Partial<AutomationInput> = {};
-    if (body.name !== undefined) patch.title = body.name;
-    if (body.instructions !== undefined)
-      patch.prompt = instructionsOf(body.instructions);
-    if (body.schedule !== undefined)
-      Object.assign(patch, scheduleChange(a, body.schedule));
-    if (body.active !== undefined) patch.enabled = body.active;
-    await automations(deps).service.update(a.id, patch, actor(c), {
-      refuseArchived: true,
-    });
-    return c.json(await routineDetail(deps, a.id, agent.user_id));
+    if (access.role === "manager") {
+      const a = await routineOf(deps, agent, rid);
+      if (a.archived_at !== null) throw notFound();
+      const change = routineChange(a, body);
+      if (change !== null)
+        return c.json(
+          await askOwner(
+            deps,
+            access,
+            `Change the routine "${a.title ?? a.name}".`,
+            change,
+          ),
+          202,
+        );
+    } else await updateRoutine(deps, agent, rid, body, actor(c));
+    return c.json(await routineDetail(deps, rid, agent.user_id, access.share));
   });
 
   app.post(`${BASE}/run`, ...guard, async (c) => {
@@ -162,9 +251,9 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
     const body = Run.safeParse(raw ?? {});
     if (!body.success) throw refuse(issuesMessage(body.error));
     const { service, cluster } = automations(deps);
-    let a: Awaited<ReturnType<typeof routineOf>>;
+    let a: Routine;
     if (body.data.routineId !== undefined)
-      a = await routineOf(agent, body.data.routineId);
+      a = await routineOf(deps, agent, body.data.routineId);
     else {
       const mine = (await service.listOwned(agent.user_id)).filter(
         (r) => r.agent_id === agent.id && r.archived_at === null,

@@ -10,6 +10,64 @@ export type ToolPolicy = {
   tools: Record<string, Record<string, string>>;
 };
 
+/** Only what the person changed; null = back to the default. */
+export type ToolPolicyChange = {
+  connections: Record<string, string | null>;
+  tools: Record<string, Record<string, string | null>>;
+};
+
+// Entries and Maps throughout: a connection or tool may be named like a property of Object.
+const changed = (
+  current: Record<string, string> = {},
+  next: Record<string, string> = {},
+): Record<string, string | null> => {
+  const from = new Map(Object.entries(current));
+  const to = new Map(Object.entries(next));
+  return Object.fromEntries(
+    [...new Set([...from.keys(), ...to.keys()])]
+      .filter((k) => from.get(k) !== to.get(k))
+      .map((k) => [k, to.get(k) ?? null]),
+  );
+};
+const merged = (
+  current: Record<string, string> = {},
+  change: Record<string, string | null> = {},
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries({ ...current, ...change }).flatMap(([k, v]) =>
+      v === null ? [] : [[k, v]],
+    ),
+  );
+/** `fn` over each connection's tools on both sides; a connection left with none is dropped. */
+const perConnection = <A, B, R extends object>(
+  a: Record<string, A>,
+  b: Record<string, B>,
+  fn: (a: A | undefined, b: B | undefined) => R,
+): Record<string, R> => {
+  const [x, y] = [new Map(Object.entries(a)), new Map(Object.entries(b))];
+  return Object.fromEntries(
+    [...new Set([...x.keys(), ...y.keys()])]
+      .map((c) => [c, fn(x.get(c), y.get(c))] as const)
+      .filter(([, tools]) => Object.keys(tools).length > 0),
+  );
+};
+
+export const toolPolicyChange = (
+  current: ToolPolicy,
+  next: ToolPolicy,
+): ToolPolicyChange => ({
+  connections: changed(current.connections, next.connections),
+  tools: perConnection(current.tools, next.tools, changed),
+});
+
+export const withToolPolicyChange = (
+  current: ToolPolicy,
+  change: ToolPolicyChange,
+): ToolPolicy => ({
+  connections: merged(current.connections, change.connections),
+  tools: perConnection(current.tools, change.tools, merged),
+});
+
 export type AgentRow = {
   id: string;
   org_id: string;
@@ -193,15 +251,26 @@ export type Change =
         schedule: ClientSchedule;
       };
     }
-  | { routineId: string; active: false }
-  | { brief: string }
+  | {
+      routineId: string;
+      name?: string;
+      instructions?: string;
+      schedule?: ClientSchedule;
+      active?: boolean;
+    }
+  | { brief?: string; toolPolicy?: ToolPolicyChange }
   | { memoryNote: string };
 
 export type RequestRow = {
   id: string;
   agent_id: string;
-  turn_id: string;
-  call_id: string;
+  /** Both null when a person asked instead of the agent. */
+  turn_id: string | null;
+  call_id: string | null;
+  /** Null when the agent asked in the owner's own chat. */
+  requested_by: string | null;
+  /** True until the person whose chat it came from says yes; the owner never sees such a row. */
+  awaiting_requester: boolean;
   summary: string;
   change: Change;
   status: "pending" | "approved" | "denied";
@@ -210,26 +279,56 @@ export type RequestRow = {
   created_at: Date;
 };
 
-/** The client's PersonalAgentRequest (PA:550-570), sent whole. S7: the agent asks, under the owner's id. */
-export function requestOf(r: RequestRow, agent: AgentRow, owner: Person) {
-  const pending = r.status === "pending";
+/** Whose answer the request needs next, or needed last. */
+export const deciderOf = (r: RequestRow, agent: AgentRow) =>
+  r.awaiting_requester ? r.requested_by : agent.user_id;
+
+export type PersonalAgentRequestView = ReturnType<typeof requestOf>;
+
+/** The client's PersonalAgentRequest (PA:550-570), sent whole. `people` holds everyone the row names. */
+export function requestOf(
+  r: RequestRow,
+  agent: AgentRow,
+  people: Map<string, Person>,
+  viewerId: string,
+) {
+  const { change } = r;
+  const canDecide =
+    r.status === "pending" && deciderOf(r, agent) === viewerId
+      ? (["approve", "deny"] as const)
+      : [];
+  // S7: until a person has said yes it is the agent asking, under the id of whose chat it is.
+  const requestedBy: Person | undefined =
+    r.requested_by === null || r.awaiting_requester
+      ? { memberId: r.requested_by ?? agent.user_id, name: agent.name }
+      : people.get(r.requested_by);
   return {
     id: r.id,
     agentId: r.agent_id,
     kind: "change",
     status: r.status,
-    requestedBy: { memberId: owner.memberId, name: agent.name },
-    requestedByCaller: false,
+    requestedBy,
+    requestedByCaller: r.requested_by === viewerId,
     runId: null,
     connectionId: null,
     connectionName: null,
     toolName: null,
     toolTitle: null,
     summary: r.summary,
-    change: r.change,
-    decidedBy: r.decided_by === null ? null : owner,
+    // The card compares it with the current policy, so it must hold the whole policy.
+    change:
+      "toolPolicy" in change && change.toolPolicy !== undefined
+        ? {
+            ...change,
+            toolPolicy: withToolPolicyChange(
+              agent.tool_policy,
+              change.toolPolicy,
+            ),
+          }
+        : change,
+    decidedBy: r.decided_by === null ? null : people.get(r.decided_by),
     decidedAt: r.decided_at === null ? null : iso(r.decided_at),
     createdAt: iso(r.created_at),
-    canDecide: pending ? ["approve", "deny"] : [],
+    canDecide,
   } as const;
 }

@@ -453,8 +453,7 @@ export class TurnRunner {
     } catch (e) {
       this.deps.log(`error: agents progress ${t.id} ${errName(e)}`);
     }
-    // Another person's proposals are not filed: the owner may not see one before that person says yes.
-    if (fileRequests !== undefined && t.share_id === null)
+    if (fileRequests !== undefined)
       try {
         if (agent !== undefined) await fileRequests(agent, t, out.calls);
       } catch (e) {
