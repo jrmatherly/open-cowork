@@ -84,6 +84,10 @@ const PAIR: Answer = [
   },
 ];
 
+const DEAD_GRANT: Answer = [400, { error: "invalid_grant" }];
+/** Opens what is stored and cannot seal, so the transaction that saves a rotated pair fails. */
+const CANNOT_SEAL = { ...testConfig.keyring, current: "k9" };
+
 /** A vendor that gives each endpoint's answers in turn, then repeats the last. */
 function vendor(revoke: Answer[], token: Answer[] = []) {
   const as = fakeAs((app) => {
@@ -876,6 +880,33 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(await l.audited("upstream.disconnected")).toBeUndefined();
     expect(l.logged()).toEqual([
       `upstream: zoom ${NOT_SENT}`,
+      "error: upstream zoom revoke abandoned, its token was lost; remove the grant at the vendor",
+    ]);
+  });
+
+  test("a_failed_transaction_is_not_a_clean_disconnect", async () => {
+    const as = vendor([[503, null]], [PAIR, DEAD_GRANT]);
+    const l = await leaver(
+      "zoom",
+      as.fetch,
+      { accessExpiresAt: T0 },
+      { keyring: CANNOT_SEAL },
+    );
+    l.at(1);
+    await revokePending(l.deps);
+    expect(as.paths()).toEqual(["/token", "/revoke"]);
+    expect(await row(U1, "zoom")).toEqual({
+      ...l.marked,
+      last_error: "refresh_unanswered",
+    });
+    await revokePending(l.deps);
+    expect(await row(U1, "zoom")).toBeUndefined();
+    expect(await l.audited("upstream.revoke_abandoned")).toMatchObject({
+      result: "error",
+    });
+    expect(await l.audited("upstream.disconnected")).toBeUndefined();
+    expect(l.logged()).toEqual([
+      "error: upstream revoke zoom Error",
       "error: upstream zoom revoke abandoned, its token was lost; remove the grant at the vendor",
     ]);
   });

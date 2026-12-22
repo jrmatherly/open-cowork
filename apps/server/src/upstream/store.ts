@@ -601,7 +601,7 @@ export async function disconnect(
   return true;
 }
 
-/** `last_error` of a pending row whose refresh got no answer: the vendor may hold a rotated pair we never saw. */
+/** `last_error` of a pending row whose refresh got no answer, or whose pass failed: the vendor may hold a rotated pair we never saved. */
 const REFRESH_UNANSWERED = "refresh_unanswered";
 
 /** A leaver's row that still holds the tokens its vendor has not confirmed as revoked. */
@@ -691,21 +691,41 @@ export async function revokePending(deps: StoreDeps): Promise<void> {
       .execute();
     for (let i = 0; i < rows.length; i += VENDORS_AT_ONCE)
       await Promise.all(
-        rows
-          .slice(i, i + VENDORS_AT_ONCE)
-          .map((r) =>
-            revokeOne(deps, r.user_id, r.provider as ProviderId).catch(
-              (e: unknown) =>
-                deps.log(
-                  `error: upstream revoke ${r.provider} ${e instanceof Error ? e.name : "error"}`,
-                ),
-            ),
+        rows.slice(i, i + VENDORS_AT_ONCE).map((r) =>
+          revokeOne(deps, r.user_id, r.provider as ProviderId).catch(
+            async (e: unknown) => {
+              deps.log(
+                `error: upstream revoke ${r.provider} ${e instanceof Error ? e.name : "error"}`,
+              );
+              await markUnanswered(deps, r.user_id, r.provider);
+            },
           ),
+        ),
       );
   } catch (e) {
     deps.log(
       `error: upstream revoke-pending ${e instanceof Error ? e.name : "error"}`,
     );
+  }
+}
+
+/** The failed transaction may have lost a pair its refresh rotated. Best effort: the failure itself is already logged. */
+async function markUnanswered(
+  deps: StoreDeps,
+  userId: string,
+  provider: string,
+): Promise<void> {
+  try {
+    await deps.db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ last_error: REFRESH_UNANSWERED })
+      .where("user_id", "=", userId)
+      .where("provider", "=", provider)
+      .where("status", "=", "revoked")
+      .where("access_token_enc", "is not", null)
+      .execute();
+  } catch {
+    // The other rows still have to be asked about.
   }
 }
 
