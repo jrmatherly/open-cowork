@@ -15,7 +15,7 @@ import {
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import { withUserLock } from "../workspaces/lock.js";
-import { createRoutine } from "./routine-routes.js";
+import { createRoutine } from "./routines.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();

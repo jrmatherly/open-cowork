@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { V1Job } from "@kubernetes/client-node";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { agentById } from "../agents/service.js";
+import { agentById } from "../agents/agent-row.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";

@@ -5,7 +5,8 @@ import { type Actor, runView } from "../automations/service.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
 import { withUserLock } from "../workspaces/lock.js";
-import { type AgentDeps, agentById, UUID } from "./service.js";
+import { agentById } from "./agent-row.js";
+import type { AgentDeps } from "./service.js";
 import type { AgentRow } from "./view.js";
 
 const MAX_SHARES = 50;
@@ -104,8 +105,6 @@ export async function accessTo(
   agentId: string,
   userId: string,
 ): Promise<AgentAccess> {
-  // PostgreSQL answers a non-UUID in a uuid comparison with 22P02, which would be a 500.
-  if (!UUID.test(agentId)) throw notFound();
   const agent = await agentById(deps.db, agentId);
   if (agent === undefined) throw notFound();
   // No membership check: requireUser has made it.
