@@ -121,6 +121,8 @@ export type ConnectionRow = {
   label: string | null;
   connectUrl: string | null;
   allowAutomations: boolean;
+  /** The vendor has no revoke endpoint, so disconnecting only deletes our copy. */
+  keepsGrant: boolean;
 };
 
 const statusText: Record<ConnectionRow["status"], string> = {
@@ -140,6 +142,7 @@ ${
     : html`<form method="post" action="/connections/${r.id}/disconnect">
 <button type="submit">Disconnect</button>
 </form>
+${r.keepsGrant && (r.status === "connected" || r.status === "new_permissions") ? html`<p>Disconnecting removes our copy. ${r.name} keeps the access you granted until you remove it in your account there.</p>` : ""}
 <form method="post" action="/connections/${r.id}/automations">
 <input type="hidden" name="allow" value="${r.allowAutomations ? "off" : "on"}">
 <p>Automations ${r.allowAutomations ? "may" : "may not"} use this account.</p>

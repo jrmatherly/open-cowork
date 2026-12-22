@@ -252,6 +252,15 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
       .select(["provider", "allow_automations", "external_account_label"])
       .where("user_id", "=", m.access.user.id)
       .execute();
+    const keepsGrant = new Set(
+      (
+        await deps.db.kysely
+          .selectFrom("app.upstream_providers")
+          .select("id")
+          .where("revoke_url", "is", null)
+          .execute()
+      ).map((r) => r.id),
+    );
     const rows: ConnectionRow[] = [];
     for (const item of items) {
       const own = mine.find((r) => r.provider === item.id);
@@ -280,6 +289,7 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
         connectUrl:
           ticket === null ? null : `/oauth/upstream/start?t=${ticket}`,
         allowAutomations: own?.allow_automations ?? false,
+        keepsGrant: keepsGrant.has(item.id),
       });
     }
     return c.html(connectionsPage(rows));

@@ -302,7 +302,7 @@ test.each([
       displayUrl: "https://mcp.hubspot.com",
       authorizeUrl: "https://mcp.hubspot.com/oauth/authorize/user",
       tokenUrl: "https://mcp.hubspot.com/oauth/v3/token",
-      revokeUrl: null,
+      revokeUrl: "https://api.hubapi.com/oauth/2026-09/token/revoke",
       issuer: "https://mcp.hubspot.com",
       tokenAuthMethod: "client_secret_post",
       scopes: [],

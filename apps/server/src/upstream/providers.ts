@@ -378,7 +378,8 @@ export const PROVIDER_CATALOGUE: Record<ProviderId, ProviderSeed> = {
     vmcpBackends: ["hubspot"],
     authorizeUrl: "https://mcp.hubspot.com/oauth/authorize/user",
     tokenUrl: "https://mcp.hubspot.com/oauth/v3/token",
-    revokeUrl: null,
+    // Documented for HubSpot's own API; not yet confirmed for MCP tokens.
+    revokeUrl: "https://api.hubapi.com/oauth/2026-09/token/revoke",
     issuer: "https://mcp.hubspot.com",
     scopes: [],
     extraAuthParams: {},
