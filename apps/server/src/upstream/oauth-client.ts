@@ -1,5 +1,5 @@
 import * as oauth from "oauth4webapi";
-import { ADAPTERS, DEAD, isParseError, type TokenSet } from "./adapters.js";
+import { ADAPTERS, isParseError, type TokenSet } from "./adapters.js";
 import type { ProviderId, ProviderRow } from "./providers.js";
 
 export type { TokenSet };
@@ -245,7 +245,7 @@ const REVOKES_WITH_ACCESS: readonly ProviderId[] = [
 export type RevokeResult = {
   /** The revoke's own HTTP status; null when it was not sent or got no answer. */
   status: number | null;
-  /** The provider accepted the revoke, or said the token was already dead. */
+  /** The provider accepted the revoke, or said the token was already revoked. */
   confirmed: boolean;
   /** The pair a refresh before the revoke returned; the stored one may no longer work. */
   rotated: TokenSet | null;
@@ -260,10 +260,10 @@ export const NOT_SENT: RevokeResult = {
   refreshFailed: null,
 };
 
-/** Slack answers a refused revoke with HTTP 200 and ok:false; a dead token needs no revoke. */
+/** Slack answers a refused revoke with HTTP 200 and ok:false. `token_expired` is not done: the refresh token may still be live. */
 function slackRevoked(body: unknown): boolean {
   const { ok, error } = (body ?? {}) as { ok?: unknown; error?: unknown };
-  return ok === true || (typeof error === "string" && DEAD.has(error));
+  return ok === true || error === "token_revoked";
 }
 
 /** Best effort: never throws. GitHub revokes the whole grant with the app's credentials. */
@@ -287,8 +287,8 @@ export async function revokeAtProvider(
     const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
     let res: Response;
     if (p.id === "github") {
-      // DELETE .../grant removes every token of the user's authorization, so a reconnect finished during this
-      // post-commit revoke dies too and heals at next use as reconnect_required; kept because offboarding needs it.
+      // DELETE .../grant removes every token of the user's authorization, so a reconnect finished while
+      // this call runs dies too and heals at next use as reconnect_required; kept because offboarding needs it.
       const basic = Buffer.from(`${p.client.id}:${p.client.secret}`).toString(
         "base64",
       );

@@ -784,6 +784,33 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(l.logged()).toEqual([]);
   });
 
+  test("slack_expired_token_is_not_a_confirmed_revoke", async () => {
+    const as = vendor(
+      [
+        [200, { ok: false, error: "token_expired" }],
+        [200, { ok: true }],
+      ],
+      [PAIR],
+    );
+    // Live by our clock, which the vendor's is ahead of.
+    const l = await leaver("slack", as.fetch, {
+      accessExpiresAt: new Date(Date.now() + 3_600_000),
+    });
+    await revokePending(l.deps);
+    expect(await row(U1, "slack")).toEqual(l.marked);
+    expect(as.paths()).toEqual(["/revoke"]);
+
+    await db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ access_expires_at: T0 })
+      .execute();
+    await revokePending(l.deps);
+    expect(as.paths()).toEqual(["/revoke", "/token", "/revoke"]);
+    expect(as.seen[2]?.headers.get("authorization")).toBe("Bearer access-r1");
+    expect(await row(U1, "slack")).toBeUndefined();
+    expect(await l.audited("upstream.disconnected")).toBeDefined();
+  });
+
   test("a_lost_rotation_is_not_a_clean_disconnect", async () => {
     const as = vendor([], [PAIR, [400, { error: "invalid_grant" }]]);
     let calls = 0;

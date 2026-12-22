@@ -594,6 +594,7 @@ test("a_refused_revoke_still_reports_the_rotated_pair", async () => {
 test("slack_dead_token_counts_as_revoked", async () => {
   for (const [error, confirmed] of [
     ["token_revoked", true],
+    ["token_expired", false],
     ["fatal_error", false],
   ] as const) {
     const as = fakeAs((app) =>
