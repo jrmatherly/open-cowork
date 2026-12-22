@@ -906,7 +906,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     });
     expect(await l.audited("upstream.disconnected")).toBeUndefined();
     expect(l.logged()).toEqual([
-      "error: upstream revoke zoom Error",
+      `error: upstream revoke zoom ${U1} Error`,
       "error: upstream zoom revoke abandoned, its token was lost; remove the grant at the vendor",
     ]);
   });

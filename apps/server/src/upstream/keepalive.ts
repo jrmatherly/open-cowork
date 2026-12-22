@@ -51,7 +51,7 @@ async function purge(
     return true;
   } catch (e) {
     deps.log(
-      `error: upstream access-end ${row.provider} ${e instanceof Error ? e.name : "error"}`,
+      `error: upstream access-end ${row.provider} ${row.user_id} ${e instanceof Error ? e.name : "error"}`,
     );
     return false;
   }
@@ -153,7 +153,7 @@ export async function runKeepAlive(
     } catch (e) {
       // One connection that cannot be opened must not cost the other refreshes or the night's revokes.
       deps.log(
-        `error: upstream keep-alive ${row.provider} ${e instanceof Error ? e.name : "error"}`,
+        `error: upstream keep-alive ${row.provider} ${row.user_id} ${e instanceof Error ? e.name : "error"}`,
       );
     }
   }
@@ -170,29 +170,32 @@ export async function runKeepAlive(
 
 /**
  * One keep-alive under the session lock on a held connection, then the pending
- * vendor revokes; null when another replica holds the lock.
+ * vendor revokes, also when the pass fails; null when another replica holds the lock.
  */
 export async function keepAliveOnce(
   deps: ServerDeps,
   now: Date,
 ): Promise<KeepAliveResult | null> {
-  const result = await deps.db.kysely.connection().execute(async (conn) => {
-    const got = await sql<{
-      ok: boolean;
-    }>`select pg_try_advisory_lock(${KEEPALIVE_LOCK}) as ok`.execute(conn);
-    if (got.rows[0]?.ok !== true) return null;
-    try {
-      // Under PGlite the held connection is the only one, so the pass runs on it.
-      const held: Db = { ...deps.db, kysely: conn };
-      return await runKeepAlive({ ...deps, db: held }, now);
-    } finally {
-      await sql`select pg_advisory_unlock(${KEEPALIVE_LOCK})`.execute(conn);
-    }
-  });
-  // On the pool: the held connection would ask one vendor at a time.
-  if (result !== null)
-    await revokePending({ ...storeDepsOf(deps), now: () => now });
-  return result;
+  let locked = false;
+  try {
+    return await deps.db.kysely.connection().execute(async (conn) => {
+      const got = await sql<{
+        ok: boolean;
+      }>`select pg_try_advisory_lock(${KEEPALIVE_LOCK}) as ok`.execute(conn);
+      if (got.rows[0]?.ok !== true) return null;
+      locked = true;
+      try {
+        // Under PGlite the held connection is the only one, so the pass runs on it.
+        const held: Db = { ...deps.db, kysely: conn };
+        return await runKeepAlive({ ...deps, db: held }, now);
+      } finally {
+        await sql`select pg_advisory_unlock(${KEEPALIVE_LOCK})`.execute(conn);
+      }
+    });
+  } finally {
+    // On the pool: the held connection would ask one vendor at a time.
+    if (locked) await revokePending({ ...storeDepsOf(deps), now: () => now });
+  }
 }
 
 /** Runs daily at `hourUtc`. Returns the stopper. */

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "@open-cowork/core";
+import { type Db, sql } from "@open-cowork/core";
 import {
   forEachPostgresPair,
   insert,
@@ -22,6 +22,7 @@ import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { fakeAs, providerRow, untilQueuedOrDone } from "../testing/upstream.js";
 import { createStartTicket } from "./connections-route.js";
 import {
+  KEEPALIVE_LOCK,
   keepAliveOnce,
   revokeUpstreamOnAccessEnd,
   runKeepAlive,
@@ -115,6 +116,17 @@ function throwsOnce(text: string) {
     lines.push(l);
   };
   return { lines, log };
+}
+
+/** Hides the first table a pass purges, so the pass fails; answers how to bring it back. */
+async function breakThePass(db: Db) {
+  await sql`alter table app.mcp_tokens rename to mcp_tokens_hidden`.execute(
+    db.kysely,
+  );
+  return () =>
+    sql`alter table app.mcp_tokens_hidden rename to mcp_tokens`.execute(
+      db.kysely,
+    );
 }
 
 /** Linear and Notion as DCR rows with a client, so loadProvider can refresh them. */
@@ -293,7 +305,12 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     const r = await runKeepAlive({ ...deps(as.fetch), log }, now);
     expect(r).toMatchObject({ purged: 1, refreshed: 1 });
     expect(lines.filter((l) => l.startsWith("error:"))).toEqual([
-      "error: upstream access-end linear TypeError",
+      // The rows come in no fixed order.
+      expect.stringMatching(
+        new RegExp(
+          `^error: upstream access-end linear (${U1}|${U2}) TypeError$`,
+        ),
+      ),
     ]);
     expect((await conn(U1, "linear"))?.status).toBe("revoked");
     expect((await conn(U2, "linear"))?.status).toBe("revoked");
@@ -318,7 +335,7 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     expect(as.revokes()).toEqual(["r0"]);
     expect(await conn(U3, "linear")).toBeUndefined();
     expect(lines.filter((l) => l.startsWith("error:"))).toEqual([
-      "error: upstream keep-alive linear DecryptError",
+      `error: upstream keep-alive linear ${U1} DecryptError`,
     ]);
   });
 
@@ -342,6 +359,21 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     };
     expect(await keepAliveOnce(d, now)).toMatchObject({ purged: 0 });
     expect(lines).toEqual(["error: upstream revoke-pending TypeError"]);
+  });
+
+  test("keepalive_asks_the_vendors_even_after_a_failed_pass", async () => {
+    const as = tokenEndpoint();
+    const d = deps(as.fetch);
+    await connect(U1, "linear", later);
+    await revokeUpstreamOnAccessEnd(d)(U1);
+    const mend = await breakThePass(db);
+    try {
+      await expect(keepAliveOnce(d, now)).rejects.toThrow(/mcp_tokens/);
+    } finally {
+      await mend();
+    }
+    expect(as.revokes()).toEqual(["r0"]);
+    expect(await conn(U1, "linear")).toBeUndefined();
   });
 
   test("keepalive_purges_dead_tokens_without_upstream", async () => {
@@ -472,7 +504,9 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     await revokeUpstreamOnAccessEnd({ ...deps(as.fetch), log })(U1);
     expect(lines.filter((l) => l.startsWith("error:"))).toEqual([
       expect.stringMatching(
-        /^error: upstream access-end (linear|notion) TypeError$/,
+        new RegExp(
+          `^error: upstream access-end (linear|notion) ${U1} TypeError$`,
+        ),
       ),
     ]);
     expect((await conn(U1, "linear"))?.status).toBe("revoked");
@@ -517,6 +551,23 @@ forEachPostgresPair("upstream keep-alive on PostgreSQL", ({ a, b }) => {
     ]);
     expect([x, y].filter((r) => r === null)).toHaveLength(1);
     expect(as.count()).toBe(1);
+  }, 30_000);
+
+  test("keepalive_asks_no_vendor_while_another_replica_holds_the_lock", async () => {
+    await seedProviders(a, testConfig);
+    await registerClients(a);
+    await seedUser(a, U1);
+    const as = tokenEndpoint();
+    const now = new Date();
+    const d = makeTestDeps({ db: a, config: testConfig }, { fetch: as.fetch });
+    await connectAt(a, now, U1, "linear", new Date(now.getTime() + 20 * DAY));
+    await revokeUpstreamOnAccessEnd(d)(U1);
+    await b.kysely.connection().execute(async (other) => {
+      await sql`select pg_advisory_lock(${KEEPALIVE_LOCK})`.execute(other);
+      expect(await keepAliveOnce(d, now)).toBeNull();
+    });
+    expect(as.seen).toEqual([]);
+    expect(await connections()).toHaveLength(1);
   }, 30_000);
 
   test("keepalive_asks_five_vendors_at_once", async () => {
