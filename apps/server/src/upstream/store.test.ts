@@ -1,15 +1,17 @@
 import { type Db, DecryptError, open } from "@open-cowork/core";
 import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { lastAuditOf, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { fakeAs, providerRow, untilQueuedOrDone } from "../testing/upstream.js";
 import type { TokenSet } from "./adapters.js";
-import { seedProviders } from "./providers.js";
+import { type ProviderId, seedProviders } from "./providers.js";
 import {
   disconnect,
+  endConnection,
   listConnectionsForUser,
   refreshConnection,
+  revokePending,
   type StoreDeps,
   saveConnection,
   setAutomationOptIn,
@@ -62,6 +64,57 @@ function storeDeps(
     lines,
     ...over,
   };
+}
+
+const LOCAL = {
+  tokenUrl: "https://as.example.test/token",
+  revokeUrl: "https://as.example.test/revoke",
+};
+const NOT_SENT = "provider revoke not confirmed (not sent or no answer)";
+
+type Answer = readonly [status: number, body: unknown];
+const PAIR: Answer = [
+  200,
+  {
+    access_token: "access-r1",
+    token_type: "bearer",
+    // Well past the real clock, which the revoke compares with.
+    expires_in: 3600,
+    refresh_token: "refresh-r1",
+  },
+];
+
+/** A vendor that gives each endpoint's answers in turn, then repeats the last. */
+function vendor(revoke: Answer[], token: Answer[] = []) {
+  const as = fakeAs((app) => {
+    for (const [path, answers] of [
+      ["/revoke", revoke],
+      ["/token", token],
+    ] as const)
+      app.post(path, () => {
+        const [status, body] = (answers.length > 1
+          ? answers.shift()
+          : answers[0]) ?? [500, null];
+        return Response.json(body, { status });
+      });
+  });
+  return { ...as, paths: () => as.seen.map((s) => s.url.pathname) };
+}
+
+/** Stores a connection of `userId` whose provider row has `revokeUrl`. */
+async function connect(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  o: Partial<TokenSet> = {},
+  revokeUrl: string | null = LOCAL.revokeUrl,
+) {
+  await saveConnection(deps, userId, p, tokens(o));
+  await deps.db.kysely
+    .updateTable("app.upstream_providers")
+    .set({ revoke_url: revokeUrl })
+    .where("id", "=", p)
+    .execute();
 }
 
 forEachServerEngine("upstream connection store", ({ db, config }) => {
@@ -457,6 +510,18 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     },
   );
 
+  test("disconnect_logs_only_an_unconfirmed_revoke: dead refresh", async () => {
+    const as = vendor([], [[400, { error: "invalid_grant" }]]);
+    const deps = storeDeps(db, {
+      fetch: as.fetch,
+      providers: async (id) => providerRow(id, LOCAL),
+    });
+    await saveConnection(deps, U1, "zoom", tokens({ accessExpiresAt: T0 }));
+    await disconnect(deps, U1, "zoom", { sub: U1, kind: "user", via: "self" });
+    expect(as.paths()).toEqual(["/token"]);
+    expect(deps.lines.filter((l) => l.startsWith("upstream:"))).toEqual([]);
+  });
+
   test("disconnect_logs_a_revoke_it_never_sent", async () => {
     const as = fakeAs(() => {});
     const deps = storeDeps(db, {
@@ -534,6 +599,339 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       ok: false,
       reason: "reconnect_required",
     });
+  });
+
+  /** A leaver's row, marked at T0, and deps whose clock `at` moves. */
+  const leaver = async (
+    p: ProviderId,
+    fetch: typeof globalThis.fetch,
+    o: Partial<TokenSet> = {},
+    over: Partial<StoreDeps> = {},
+  ) => {
+    let now = T0;
+    const deps = storeDeps(db, {
+      fetch,
+      providers: async (id) => providerRow(id, LOCAL),
+      now: () => now,
+      ...over,
+    });
+    await connect(storeDeps(db), U1, p, o);
+    expect(await endConnection(deps, U1, p)).toBe(true);
+    const marked = await row(U1, p);
+    if (marked === undefined) throw new Error("not marked");
+    deps.lines.length = 0;
+    const audited = async (action: string) => {
+      const a = await lastAuditOf(db, action);
+      return a?.targetId === marked.id ? a : undefined;
+    };
+    /** The log without the audit lines, which are JSON. */
+    const logged = () => deps.lines.filter((l) => !l.startsWith("{"));
+    const at = (days: number) => {
+      now = new Date(T0.getTime() + days * DAY);
+    };
+    return { deps, marked, audited, logged, at };
+  };
+  const GIVEN_UP = (p: ProviderId) =>
+    `error: upstream ${p} revoke abandoned after 7 days; remove the grant at the vendor`;
+
+  test("end_connection_marks_then_deletes", async () => {
+    const as = vendor([]);
+    const later = new Date(T0.getTime() + DAY);
+    const deps = storeDeps(db, { fetch: as.fetch, now: () => later });
+    const audited = async (action: string, id: string | undefined) => {
+      const a = await lastAuditOf(db, action);
+      expect(a).toMatchObject({
+        actorKind: "system",
+        actorSub: null,
+        targetType: "upstream_connection",
+        targetId: id,
+        after: { userId: U1, provider: "linear" },
+        result: "ok",
+      });
+    };
+
+    await connect(storeDeps(db), U1, "linear");
+    const before = await row();
+    expect(await endConnection(deps, U1, "linear")).toBe(true);
+    const marked = await row();
+    expect(marked).toEqual({
+      ...before,
+      status: "revoked",
+      updated_at: later,
+      version: 2,
+    });
+    expect(marked?.access_token_enc).not.toBeNull();
+    await audited("upstream.revoke_pending", before?.id);
+    expect(deps.lines).toHaveLength(1);
+    expect(await tokenForUse(deps, U1, "linear")).toEqual({
+      ok: false,
+      reason: "reconnect_required",
+    });
+
+    // Already pending.
+    expect(await endConnection(deps, U1, "linear")).toBe(false);
+    expect(await row()).toEqual(marked);
+
+    // No tokens: an admin revoked it.
+    await disconnect(storeDeps(db, { fetch: vendor([]).fetch }), U1, "linear", {
+      sub: U2,
+      kind: "user",
+      via: "admin",
+    });
+    expect(await endConnection(deps, U1, "linear")).toBe(true);
+    expect(await row()).toBeUndefined();
+    await audited("upstream.disconnected", before?.id);
+
+    // Tokens, but the vendor has no revoke address.
+    await connect(storeDeps(db), U1, "linear", {}, null);
+    const second = await row();
+    expect(await endConnection(deps, U1, "linear")).toBe(true);
+    expect(await row()).toBeUndefined();
+    await audited("upstream.disconnected", second?.id);
+
+    expect(await endConnection(deps, U1, "linear")).toBe(false);
+    expect(as.seen).toEqual([]);
+  });
+
+  test("end_connection_needs_no_client_secret", async () => {
+    const deps = storeDeps(db, {
+      providers: () => Promise.reject(new DecryptError()),
+    });
+    await connect(storeDeps(db), U1, "linear");
+    expect(await endConnection(deps, U1, "linear")).toBe(true);
+    expect((await row())?.status).toBe("revoked");
+    await connect(storeDeps(db), U1, "linear", {}, null);
+    expect(await endConnection(deps, U1, "linear")).toBe(true);
+    expect(await row()).toBeUndefined();
+  });
+
+  test("revoke_pending_deletes_only_after_the_vendor_confirms", async () => {
+    const as = vendor([
+      [503, null],
+      [200, null],
+    ]);
+    const l = await leaver("linear", as.fetch);
+    l.at(1);
+    await revokePending(l.deps);
+    expect(await row()).toEqual(l.marked);
+    expect(l.logged()).toEqual([
+      "upstream: linear provider revoke not confirmed (503)",
+    ]);
+    await revokePending(l.deps);
+    expect(await row()).toBeUndefined();
+    expect(as.seen.map((s) => s.form.get("token"))).toEqual([
+      "refresh-1",
+      "refresh-1",
+    ]);
+    expect(await l.audited("upstream.disconnected")).toMatchObject({
+      actorKind: "system",
+      result: "ok",
+    });
+    expect(l.logged()).toHaveLength(1);
+    // Nothing is left to ask about.
+    await revokePending(l.deps);
+    expect(as.seen).toHaveLength(2);
+  });
+
+  test("revoke_pending_saves_a_rotated_token", async () => {
+    const as = vendor(
+      [
+        [503, null],
+        [200, null],
+      ],
+      [PAIR],
+    );
+    const l = await leaver("dropbox", as.fetch, { accessExpiresAt: T0 });
+    await db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ last_error: "refresh_unanswered" })
+      .execute();
+    l.at(1);
+    await revokePending(l.deps);
+    const kept = await row(U1, "dropbox");
+    if (kept === undefined) throw new Error("no row");
+    expect(kept).toMatchObject({
+      status: "revoked",
+      last_error: null,
+      updated_at: l.marked.updated_at,
+    });
+    const opened = (which: "access" | "refresh") =>
+      open(
+        testConfig.keyring,
+        {
+          ciphertext: Buffer.from(kept[`${which}_token_enc`] ?? []),
+          nonce: Buffer.from(kept[`${which}_token_nonce`] ?? []),
+          keyId: kept.key_id,
+        },
+        Buffer.from(`upstream:${U1}:dropbox:${which}`),
+      ).then(String);
+    expect(await opened("access")).toBe("access-r1");
+    expect(await opened("refresh")).toBe("refresh-r1");
+
+    await revokePending(l.deps);
+    expect(as.paths()).toEqual(["/token", "/revoke", "/revoke"]);
+    expect(as.seen[2]?.headers.get("authorization")).toBe("Bearer access-r1");
+    expect(await row(U1, "dropbox")).toBeUndefined();
+  });
+
+  test("revoke_pending_treats_a_dead_grant_as_done", async () => {
+    const as = vendor([], [[400, { error: "invalid_grant" }]]);
+    const l = await leaver("zoom", as.fetch, { accessExpiresAt: T0 });
+    await revokePending(l.deps);
+    expect(as.paths()).toEqual(["/token"]);
+    expect(await row(U1, "zoom")).toBeUndefined();
+    expect(await l.audited("upstream.disconnected")).toBeDefined();
+    expect(l.logged()).toEqual([]);
+  });
+
+  test("a_lost_rotation_is_not_a_clean_disconnect", async () => {
+    const as = vendor([], [PAIR, [400, { error: "invalid_grant" }]]);
+    let calls = 0;
+    const losesTheFirst = (async (url: string, init?: RequestInit) => {
+      const res = await as.fetch(url, init);
+      calls += 1;
+      if (calls === 1) throw new TypeError("fetch failed");
+      return res;
+    }) as typeof fetch;
+    const l = await leaver("zoom", losesTheFirst, { accessExpiresAt: T0 });
+    l.at(1);
+    await revokePending(l.deps);
+    expect(await row(U1, "zoom")).toEqual({
+      ...l.marked,
+      last_error: "refresh_unanswered",
+    });
+    await revokePending(l.deps);
+    expect(await row(U1, "zoom")).toBeUndefined();
+    expect(await l.audited("upstream.revoke_abandoned")).toMatchObject({
+      actorKind: "system",
+      result: "error",
+    });
+    expect(await l.audited("upstream.disconnected")).toBeUndefined();
+    expect(l.logged()).toEqual([
+      `upstream: zoom ${NOT_SENT}`,
+      "error: upstream zoom revoke abandoned, its token was lost; remove the grant at the vendor",
+    ]);
+  });
+
+  test("revoke_pending_gives_up_after_seven_days", async () => {
+    const as = vendor([[503, null]]);
+    const l = await leaver("linear", as.fetch);
+    l.at(6);
+    await revokePending(l.deps);
+    expect(await row()).toEqual(l.marked);
+    l.at(8);
+    l.deps.lines.length = 0;
+    await revokePending(l.deps);
+    expect(as.seen).toHaveLength(2);
+    expect(await row()).toBeUndefined();
+    expect(await l.audited("upstream.revoke_abandoned")).toMatchObject({
+      result: "error",
+      after: { userId: U1, provider: "linear" },
+    });
+    expect(l.logged()).toEqual([GIVEN_UP("linear")]);
+  });
+
+  test("revoke_pending_confirmed_late_is_a_clean_disconnect", async () => {
+    const l = await leaver("linear", vendor([[200, null]]).fetch);
+    l.at(8);
+    await revokePending(l.deps);
+    expect(await row()).toBeUndefined();
+    expect(await l.audited("upstream.disconnected")).toBeDefined();
+    expect(l.logged()).toEqual([]);
+  });
+
+  test.each([
+    [
+      "client is null",
+      {
+        providers: async () => providerRow("zoom", { ...LOCAL, client: null }),
+      },
+      [],
+    ],
+    [
+      "provider fails to load",
+      { providers: () => Promise.reject(new DecryptError()) },
+      ["upstream: zoom provider revoke skipped (DecryptError)"],
+    ],
+  ])(
+    "revoke_pending_keeps_a_row_without_a_client: %s",
+    async (_name, over, why) => {
+      const as = vendor([]);
+      const l = await leaver("zoom", as.fetch, { accessExpiresAt: T0 }, over);
+      l.at(6);
+      await revokePending(l.deps);
+      expect(await row(U1, "zoom")).toEqual(l.marked);
+      expect(l.logged()).toEqual([...why, `upstream: zoom ${NOT_SENT}`]);
+      l.at(8);
+      l.deps.lines.length = 0;
+      await revokePending(l.deps);
+      expect(await row(U1, "zoom")).toBeUndefined();
+      expect(await l.audited("upstream.revoke_abandoned")).toBeDefined();
+      expect(l.logged()).toEqual([...why, GIVEN_UP("zoom")]);
+      expect(as.seen).toEqual([]);
+    },
+  );
+
+  test("revoke_pending_keeps_tokens_it_cannot_open", async () => {
+    const as = vendor([]);
+    const l = await leaver("linear", as.fetch);
+    await db.kysely
+      .updateTable("app.upstream_connections")
+      .set({ key_id: "k99" })
+      .execute();
+    await revokePending(l.deps);
+    expect(await row()).toEqual({ ...l.marked, key_id: "k99" });
+    expect(l.logged()).toEqual([
+      expect.stringMatching(/^upstream: linear provider revoke skipped \(/),
+      `upstream: linear ${NOT_SENT}`,
+    ]);
+    expect(as.seen).toEqual([]);
+  });
+
+  test("a_reconnect_replaces_a_pending_row", async () => {
+    const as = vendor([[200, null]]);
+    const l = await leaver("linear", as.fetch);
+    await saveConnection(
+      l.deps,
+      U1,
+      "linear",
+      tokens({ accessToken: "access-2" }),
+    );
+    await revokePending(l.deps);
+    expect((await row())?.status).toBe("connected");
+    expect(await tokenForUse(l.deps, U1, "linear")).toMatchObject({
+      ok: true,
+      accessToken: "access-2",
+    });
+    expect(as.seen).toEqual([]);
+  });
+
+  test("one_bad_row_does_not_stop_the_pass", async () => {
+    const l = await leaver(
+      "linear",
+      vendor([[200, null]]).fetch,
+      {},
+      {
+        providers: async (id) => {
+          if (id === "notion") throw new DecryptError();
+          return providerRow(id, LOCAL);
+        },
+      },
+    );
+    for (const [userId, p] of [
+      [U1, "notion"],
+      [U2, "linear"],
+    ] as const) {
+      await connect(storeDeps(db), userId, p);
+      await endConnection(l.deps, userId, p);
+    }
+    await revokePending(l.deps);
+    expect(l.logged()).toContain(
+      "upstream: notion provider revoke skipped (DecryptError)",
+    );
+    expect((await row(U1, "notion"))?.status).toBe("revoked");
+    expect(await row(U1, "linear")).toBeUndefined();
+    expect(await row(U2, "linear")).toBeUndefined();
   });
 
   test("automation_opt_in_and_list_view", async () => {
@@ -640,6 +1038,98 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
 });
 
 forEachPostgresPair("upstream store on PostgreSQL", ({ a, b }) => {
+  /** Pending rows of U1, and a vendor that holds every revoke until `gate` resolves. */
+  const held = async (...providers: ProviderId[]) => {
+    await seedProviders(a, testConfig);
+    await seedUser(a, U1);
+    const gate = Promise.withResolvers<void>();
+    let open = 0;
+    const most = { open: 0 };
+    const as = fakeAs((app) =>
+      app.post("/revoke", async (c) => {
+        open += 1;
+        most.open = Math.max(most.open, open);
+        await gate.promise;
+        open -= 1;
+        return c.body(null, 200);
+      }),
+    );
+    const depsOf = (db: Db) =>
+      storeDeps(db, {
+        fetch: as.fetch,
+        providers: async (id) => providerRow(id, LOCAL),
+      });
+    for (const p of providers) {
+      await connect(depsOf(a), U1, p);
+      await endConnection(depsOf(a), U1, p);
+    }
+    const rows = () =>
+      a.kysely.selectFrom("app.upstream_connections").selectAll().execute();
+    return { gate, most, as, depsOf, rows };
+  };
+
+  test("end_connection_does_not_wait_for_a_vendor", async () => {
+    const h = await held("linear");
+    const pass = revokePending(h.depsOf(a));
+    try {
+      await vi.waitFor(() => expect(h.as.seen).toHaveLength(1));
+      const ended = endConnection(h.depsOf(b), U1, "linear");
+      const slow = new Promise((r) => setTimeout(r, 3_000, "waited"));
+      expect(await Promise.race([ended, slow])).toBe(false);
+    } finally {
+      h.gate.resolve();
+      await pass;
+    }
+    expect(await h.rows()).toEqual([]);
+  }, 30_000);
+
+  test("revoke_pending_asks_five_vendors_at_once", async () => {
+    const h = await held(
+      "linear",
+      "notion",
+      "canva",
+      "airtable",
+      "miro",
+      "asana",
+      "box",
+    );
+    const pass = revokePending(h.depsOf(a));
+    try {
+      await vi.waitFor(() => expect(h.most.open).toBe(5));
+      // Time for a sixth to arrive, were there no limit.
+      await new Promise((r) => setTimeout(r, 200));
+      expect(h.as.seen).toHaveLength(5);
+    } finally {
+      h.gate.resolve();
+      await pass;
+    }
+    expect(h.most.open).toBe(5);
+    expect(h.as.seen).toHaveLength(7);
+    expect(await h.rows()).toEqual([]);
+  }, 30_000);
+
+  test("two_passes_revoke_once", async () => {
+    const h = await held("linear");
+    let done = false;
+    const passes = Promise.all([
+      revokePending(h.depsOf(a)),
+      revokePending(h.depsOf(b)),
+    ]).then(() => {
+      done = true;
+    });
+    // One pass asks the vendor while the other queues on the row's lock.
+    await untilQueuedOrDone(
+      a,
+      "linear",
+      U1,
+      () => done || h.as.seen.length > 1,
+    );
+    h.gate.resolve();
+    await passes;
+    expect(h.as.seen).toHaveLength(1);
+    expect(await h.rows()).toEqual([]);
+  }, 30_000);
+
   test("parallel_exchanges_refresh_once", async () => {
     await seedProviders(a, testConfig);
     await seedUser(a, U1);

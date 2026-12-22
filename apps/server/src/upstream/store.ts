@@ -9,7 +9,12 @@ import {
 } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import type { TokenSet } from "./adapters.js";
-import { refresh, revokeAtProvider } from "./oauth-client.js";
+import {
+  NOT_SENT,
+  refresh,
+  revokeAtProvider,
+  type StoredTokens,
+} from "./oauth-client.js";
 import {
   type ConnectionStatus,
   loadProvider,
@@ -44,6 +49,10 @@ export type TokenForUse =
 const REFRESH_EARLY_MS = 120_000;
 const TOUCH_EVERY_MS = 60_000;
 const DAY_MS = 86_400_000;
+/** How long a leaver's grant is kept while its vendor has not confirmed the revoke. */
+export const PENDING_DAYS = 7;
+/** Each holds a pool connection while its vendor answers. */
+export const VENDORS_AT_ONCE = 5;
 
 export function storeDepsOf(deps: ServerDeps): StoreDeps {
   return {
@@ -71,6 +80,8 @@ type ConnectionRow = {
   key_id: string;
   connected_at: Date;
   last_used_at: Date | null;
+  last_error: string | null;
+  updated_at: Date;
   version: number;
 };
 
@@ -219,6 +230,8 @@ async function readRow(
       "key_id",
       "connected_at",
       "last_used_at",
+      "last_error",
+      "updated_at",
       "version",
     ])
     .where("user_id", "=", userId)
@@ -246,7 +259,8 @@ async function markReconnect(
 }
 
 /**
- * The user's live provider token, refreshed first when it ends within 120 s.
+ * The user's live provider token, refreshed first when it ends within 120 s;
+ * if that refresh fails for a passing reason, the live token is used until it expires.
  * The refresh runs under a per-user, per-provider transaction lock, so two
  * callers never redeem one rotating refresh token twice. Callers in this
  * process share only a refresh already under way; nothing is cached after it,
@@ -487,6 +501,52 @@ async function use(
   return { ok: true, accessToken, expiresAt: row.access_expires_at };
 }
 
+const skippedLine = (p: ProviderId, e: unknown) =>
+  `upstream: ${p} provider revoke skipped (${e instanceof Error ? e.name : "error"})`;
+const notConfirmedLine = (p: ProviderId, status: number | null) =>
+  `upstream: ${p} provider revoke not confirmed (${status ?? "not sent or no answer"})`;
+
+/** The row's tokens for a revoke; null when it has none, or, with a log line, when they cannot be opened. */
+async function openTokens(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+  row: ConnectionRow,
+): Promise<StoredTokens | null> {
+  try {
+    const access = await unseal(
+      deps.keyring,
+      row.access_token_enc,
+      row.access_token_nonce,
+      row.key_id,
+      aad(userId, p, "access"),
+    );
+    if (access === null) return null;
+    const refreshToken = await unseal(
+      deps.keyring,
+      row.refresh_token_enc,
+      row.refresh_token_nonce,
+      row.key_id,
+      aad(userId, p, "refresh"),
+    );
+    return {
+      access,
+      refresh: refreshToken,
+      accessExpiresAt: row.access_expires_at,
+    };
+  } catch (e) {
+    deps.log(skippedLine(p, e));
+    return null;
+  }
+}
+
+/** Null, with a log line, when the provider cannot be loaded. */
+const providerForRevoke = (deps: StoreDeps, p: ProviderId) =>
+  deps.providers(p).catch((e: unknown) => {
+    deps.log(skippedLine(p, e));
+    return null;
+  });
+
 /**
  * Under the refresh's advisory lock, so it waits for an in-flight refresh and
  * sees the tokens that refresh wrote: `self` and a `system` purge delete the
@@ -540,48 +600,182 @@ export async function disconnect(
   });
   if (out === null) return false;
   deps.log(out.line);
-  const { row } = out;
-  const skipped = (e: unknown) =>
-    deps.log(
-      `upstream: ${p} provider revoke skipped (${e instanceof Error ? e.name : "error"})`,
-    );
-  const access = await unseal(
-    deps.keyring,
-    row.access_token_enc,
-    row.access_token_nonce,
-    row.key_id,
-    aad(userId, p, "access"),
-  ).catch((e: unknown) => {
-    skipped(e);
-    return null;
-  });
-  const refreshToken = await unseal(
-    deps.keyring,
-    row.refresh_token_enc,
-    row.refresh_token_nonce,
-    row.key_id,
-    aad(userId, p, "refresh"),
-  ).catch(() => null);
+  const stored = await openTokens(deps, userId, p, out.row);
   // Already committed: a provider that fails to load only skips the best-effort revoke.
-  const provider =
-    access === null
-      ? null
-      : await deps.providers(p).catch((e: unknown) => {
-          skipped(e);
-          return null;
-        });
-  if (access !== null && provider !== null) {
-    const { status, confirmed } = await revokeAtProvider(
-      provider,
-      { access, refresh: refreshToken, accessExpiresAt: row.access_expires_at },
-      deps.fetch ?? fetch,
-    );
-    if (!confirmed && provider.revokeUrl !== null)
-      deps.log(
-        `upstream: ${p} provider revoke not confirmed (${status ?? "not sent or no answer"})`,
-      );
+  const provider = stored === null ? null : await providerForRevoke(deps, p);
+  if (stored !== null && provider !== null) {
+    const r = await revokeAtProvider(provider, stored, deps.fetch ?? fetch);
+    if (
+      !r.confirmed &&
+      r.refreshFailed !== "dead" &&
+      provider.revokeUrl !== null
+    )
+      deps.log(notConfirmedLine(p, r.status));
   }
   return true;
+}
+
+/** `last_error` of a pending row whose refresh got no answer: the vendor may hold a rotated pair we never saw. */
+const REFRESH_UNANSWERED = "refresh_unanswered";
+
+/** A leaver's row that still holds the tokens its vendor has not confirmed as revoked. */
+const isPending = (r: ConnectionRow) =>
+  r.status === "revoked" && r.access_token_enc !== null;
+
+/** A step in ending a leaver's connection; the caller logs the line once committed. */
+const auditLeaver = (
+  trx: Parameters<Parameters<typeof withTx>[1]>[0],
+  row: ConnectionRow,
+  userId: string,
+  p: ProviderId,
+  action:
+    | "upstream.revoke_pending"
+    | "upstream.disconnected"
+    | "upstream.revoke_abandoned",
+): Promise<string> =>
+  appendAudit(trx, {
+    actorSub: null,
+    actorKind: "system",
+    action,
+    targetType: "upstream_connection",
+    targetId: row.id,
+    after: { userId, provider: p },
+    result: action === "upstream.revoke_abandoned" ? "error" : "ok",
+  });
+
+/**
+ * Ends a leaver's connection here, without asking the vendor: a row the vendor
+ * can revoke stays as `revoked` with its tokens for `revokePending`; any other
+ * is deleted. False when there was nothing to change.
+ */
+export async function endConnection(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+): Promise<boolean> {
+  const now = deps.now?.() ?? new Date();
+  // Before the lock, which `revokePending` holds while a vendor answers.
+  const seen = await readRow(deps.db, userId, p);
+  if (seen === undefined || isPending(seen)) return false;
+  const line = await withTx(deps.db, async (trx) => {
+    await lockConnection(trx, userId, p);
+    const row = await readRow(trx, userId, p);
+    if (row === undefined || isPending(row)) return null;
+    const { revoke_url } = await trx
+      .selectFrom("app.upstream_providers")
+      .select("revoke_url")
+      .where("id", "=", p)
+      .executeTakeFirstOrThrow();
+    if (row.access_token_enc === null || revoke_url === null) {
+      await trx
+        .deleteFrom("app.upstream_connections")
+        .where("id", "=", row.id)
+        .execute();
+      return auditLeaver(trx, row, userId, p, "upstream.disconnected");
+    }
+    await trx
+      .updateTable("app.upstream_connections")
+      .set({ status: "revoked", updated_at: now, version: row.version + 1 })
+      .where("id", "=", row.id)
+      .execute();
+    return auditLeaver(trx, row, userId, p, "upstream.revoke_pending");
+  });
+  if (line === null) return false;
+  deps.log(line);
+  return true;
+}
+
+/** Asks the vendor of every pending row to revoke it, and ends the rows that are done or older than `PENDING_DAYS`. */
+export async function revokePending(deps: StoreDeps): Promise<void> {
+  const rows = await deps.db.kysely
+    .selectFrom("app.upstream_connections")
+    .select(["user_id", "provider"])
+    .where("status", "=", "revoked")
+    .where("access_token_enc", "is not", null)
+    .execute();
+  for (let i = 0; i < rows.length; i += VENDORS_AT_ONCE)
+    await Promise.all(
+      rows
+        .slice(i, i + VENDORS_AT_ONCE)
+        .map((r) =>
+          revokeOne(deps, r.user_id, r.provider as ProviderId).catch(
+            (e: unknown) =>
+              deps.log(
+                `error: upstream revoke ${r.provider} ${e instanceof Error ? e.name : "error"}`,
+              ),
+          ),
+        ),
+    );
+}
+
+/**
+ * One pending row, under its lock across the vendor call, so two passes never
+ * redeem one rotating refresh token twice. `updated_at` stays: it dates the mark.
+ */
+async function revokeOne(
+  deps: StoreDeps,
+  userId: string,
+  p: ProviderId,
+): Promise<void> {
+  const now = deps.now?.() ?? new Date();
+  // Before the transaction, which may hold the only connection.
+  const provider = await providerForRevoke(deps, p);
+  const lines = await withTx(deps.db, async (trx): Promise<string[]> => {
+    await lockConnection(trx, userId, p);
+    const row = await readRow(trx, userId, p);
+    if (row === undefined || !isPending(row)) return [];
+    const stored =
+      provider === null ? null : await openTokens(deps, userId, p, row);
+    const r =
+      provider === null || stored === null
+        ? NOT_SENT
+        : await revokeAtProvider(provider, stored, deps.fetch ?? fetch);
+
+    const dead = r.refreshFailed === "dead";
+    const lost = dead && row.last_error === REFRESH_UNANSWERED;
+    const done = r.confirmed || (dead && !lost);
+    const old =
+      now.getTime() - row.updated_at.getTime() > PENDING_DAYS * DAY_MS;
+    if (done || lost || old) {
+      await trx
+        .deleteFrom("app.upstream_connections")
+        .where("id", "=", row.id)
+        .execute();
+      if (done)
+        return [
+          await auditLeaver(trx, row, userId, p, "upstream.disconnected"),
+        ];
+      const why = lost ? ", its token was lost" : ` after ${PENDING_DAYS} days`;
+      return [
+        await auditLeaver(trx, row, userId, p, "upstream.revoke_abandoned"),
+        `error: upstream ${p} revoke abandoned${why}; remove the grant at the vendor`,
+      ];
+    }
+    if (r.rotated !== null)
+      await trx
+        .updateTable("app.upstream_connections")
+        .set({
+          ...(await sealPair(
+            deps.keyring,
+            userId,
+            p,
+            r.rotated.accessToken,
+            r.rotated.refreshToken,
+          )),
+          access_expires_at: r.rotated.accessExpiresAt,
+          last_error: null,
+        })
+        .where("id", "=", row.id)
+        .execute();
+    else if (r.refreshFailed === "unanswered")
+      await trx
+        .updateTable("app.upstream_connections")
+        .set({ last_error: REFRESH_UNANSWERED })
+        .where("id", "=", row.id)
+        .execute();
+    return [notConfirmedLine(p, r.status)];
+  });
+  for (const line of lines) deps.log(line);
 }
 
 export async function setAutomationOptIn(

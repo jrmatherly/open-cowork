@@ -1,5 +1,5 @@
 import * as oauth from "oauth4webapi";
-import { ADAPTERS, isParseError, type TokenSet } from "./adapters.js";
+import { ADAPTERS, DEAD, isParseError, type TokenSet } from "./adapters.js";
 import type { ProviderId, ProviderRow } from "./providers.js";
 
 export type { TokenSet };
@@ -197,26 +197,41 @@ export async function refresh(
   };
 }
 
-type StoredTokens = {
+export type StoredTokens = {
   access: string;
   refresh: string | null;
   accessExpiresAt: Date | null;
 };
 
-/** The stored access token, refreshed first when it has expired. Null: the refresh failed, so there is nothing live to send. */
+/** The stored access token, refreshed first when it has expired. A null `token`: the refresh failed, so there is nothing live to send. */
 async function liveAccess(
   p: ProviderRow,
   tokens: StoredTokens,
   fetchImpl: typeof fetch,
-): Promise<string | null> {
+): Promise<
+  { token: string | null } & Pick<RevokeResult, "rotated" | "refreshFailed">
+> {
   if (
     tokens.accessExpiresAt === null ||
     tokens.accessExpiresAt.getTime() > Date.now() ||
     tokens.refresh === null
   )
-    return tokens.access;
+    return { token: tokens.access, rotated: null, refreshFailed: null };
   const r = await refresh(p, tokens.refresh, fetchImpl);
-  return r.ok ? r.tokens.accessToken : null;
+  if (r.ok)
+    return {
+      token: r.tokens.accessToken,
+      rotated: r.tokens,
+      refreshFailed: null,
+    };
+  // The caller has checked that there is a client, so a null status means the request got no answer.
+  const unanswered =
+    r.status === null || r.status >= 500 || r.error === "invalid_response";
+  return {
+    token: null,
+    rotated: null,
+    refreshFailed: r.dead ? "dead" : unanswered ? "unanswered" : null,
+  };
 }
 
 /** Their revoke endpoints need a live access token; the rest take the refresh token when there is one (RFC 7009). */
@@ -227,8 +242,29 @@ const REVOKES_WITH_ACCESS: readonly ProviderId[] = [
   "zoom",
 ];
 
-/** `status` is the revoke's own HTTP status, null when it was not sent or got no answer; `confirmed` when the provider accepted it. */
-export type RevokeResult = { status: number | null; confirmed: boolean };
+export type RevokeResult = {
+  /** The revoke's own HTTP status; null when it was not sent or got no answer. */
+  status: number | null;
+  /** The provider accepted the revoke, or said the token was already dead. */
+  confirmed: boolean;
+  /** The pair a refresh before the revoke returned; the stored one may no longer work. */
+  rotated: TokenSet | null;
+  /** That refresh failed: the grant is `dead`, or its answer was lost and the provider may have rotated the pair. */
+  refreshFailed: "dead" | "unanswered" | null;
+};
+
+export const NOT_SENT: RevokeResult = {
+  status: null,
+  confirmed: false,
+  rotated: null,
+  refreshFailed: null,
+};
+
+/** Slack answers a refused revoke with HTTP 200 and ok:false; a dead token needs no revoke. */
+function slackRevoked(body: unknown): boolean {
+  const { ok, error } = (body ?? {}) as { ok?: unknown; error?: unknown };
+  return ok === true || (typeof error === "string" && DEAD.has(error));
+}
 
 /** Best effort: never throws. GitHub revokes the whole grant with the app's credentials. */
 export async function revokeAtProvider(
@@ -236,14 +272,17 @@ export async function revokeAtProvider(
   tokens: StoredTokens,
   fetchImpl: typeof fetch = fetch,
 ): Promise<RevokeResult> {
-  let status: number | null = null;
+  const result = { ...NOT_SENT };
   try {
-    if (p.revokeUrl === null || p.client === null)
-      return { status, confirmed: false };
-    const token = REVOKES_WITH_ACCESS.includes(p.id)
-      ? await liveAccess(p, tokens, fetchImpl)
-      : (tokens.refresh ?? tokens.access);
-    if (token === null) return { status, confirmed: false };
+    if (p.revokeUrl === null || p.client === null) return result;
+    let token: string | null = tokens.refresh ?? tokens.access;
+    if (REVOKES_WITH_ACCESS.includes(p.id)) {
+      const live = await liveAccess(p, tokens, fetchImpl);
+      token = live.token;
+      result.rotated = live.rotated;
+      result.refreshFailed = live.refreshFailed;
+    }
+    if (token === null) return result;
     // Started after the refresh, which has its own limit: a slow one must not use up the revoke's time.
     const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
     let res: Response;
@@ -281,15 +320,11 @@ export async function revokeAtProvider(
         { [oauth.customFetch]: fetchImpl, signal },
       );
     }
-    status = res.status;
-    // Slack answers a refused revoke with HTTP 200 and ok:false.
-    const confirmed =
-      res.ok &&
-      (p.id !== "slack" ||
-        ((await res.json()) as { ok?: unknown } | null)?.ok === true);
-    return { status, confirmed };
+    result.status = res.status;
+    result.confirmed =
+      res.ok && (p.id !== "slack" || slackRevoked(await res.json()));
   } catch {
-    // Best effort: the row is removed either way.
-    return { status, confirmed: false };
+    // Best effort: `confirmed` stays false.
   }
+  return result;
 }
