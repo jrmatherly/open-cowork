@@ -110,8 +110,8 @@ async function failed(
 
 /**
  * Brings users, groups and memberships in line with Pocket ID, then ends the
- * access of everyone who stopped being a member. A failed or implausible
- * listing changes nothing.
+ * access of everyone who stopped being a member, and only then asks the vendors
+ * to revoke. A failed or implausible listing changes nothing.
  */
 export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
   const { db, config } = deps;
@@ -345,6 +345,8 @@ export async function syncDirectory(deps: ServerDeps): Promise<SyncResult> {
       deps.log(`error: identity.access_ended ${e.id} ${name}`);
     }
   }
+  // Not awaited: a hung vendor must not hold the sync. The rows are durable, and the nightly pass retries.
+  if (all.length > 0) void deps.revokeVendors?.();
   return { ok: true, users: synced, ended: all.map((e) => e.id) };
 }
 

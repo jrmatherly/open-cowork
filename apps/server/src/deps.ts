@@ -30,6 +30,9 @@ export type ServerDeps = {
   // new code: P2's revocation handlers.
   /** Run in order after `endAccess` commits; one failing does not stop the next. */
   accessRevoked: Array<(userId: string) => Promise<void>>;
+  // new code: set only when `config.mcp` is.
+  /** Asks the vendors to revoke every ended connection that still waits for it. Never rejects. */
+  revokeVendors?: () => Promise<void>;
   // new code: P2's Pocket ID admin API, for the directory sync.
   pocketId: PocketIdAdmin;
   // new code: P4's ToolHive client, set only when `config.mcp` is; without it the policy routes answer 503.

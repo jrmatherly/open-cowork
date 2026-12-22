@@ -1,5 +1,8 @@
 import { listAudit } from "@open-cowork/core";
+import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
 import { afterEach, expect, test, vi } from "vitest";
+import { buildDeps } from "../main.js";
+import { migrateAll } from "../migrate-all.js";
 import { setDefaultBudget } from "../models/plans.js";
 import {
   createDesktopSessionRow,
@@ -23,8 +26,11 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { withModels } from "../testing/models.js";
+import { fakeAs } from "../testing/upstream.js";
+import { seedProviders } from "../upstream/providers.js";
+import { saveConnection, storeDepsOf } from "../upstream/store.js";
 import { accessOf } from "./access.js";
-import { recordLogin } from "./login.js";
+import { ensureOrg, recordLogin } from "./login.js";
 import { createPocketIdAdmin, PocketIdError } from "./pocket-id.js";
 import { startDirectorySync, syncDirectory, syncNow } from "./sync.js";
 
@@ -448,4 +454,75 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
       });
     });
   });
+});
+
+forEachPostgresPair("sync on PostgreSQL", ({ a }) => {
+  test("sync ends every leaver before it asks a vendor", async () => {
+    const config = {
+      ...testConfig,
+      mcp: {
+        introspection: { clientId: "vmcp-tools", clientSecret: "s" },
+        namespace: "mcp",
+        policyName: "mcp-policy",
+        vmcpName: "tools",
+        internalPort: 8081,
+      },
+      upstream: { google: { clientId: "google", clientSecret: "s" } },
+    };
+    await migrateAll(a, config);
+    await ensureOrg(a, config.org);
+    await seedProviders(a, config);
+    for (const u of [U1, U2, U3]) await seedUser(a, u);
+
+    const ended: string[] = [];
+    let endedWhenAsked: string[] | undefined;
+    const gate = Promise.withResolvers<void>();
+    const as = fakeAs((app) =>
+      app.post("/revoke", async (c) => {
+        endedWhenAsked ??= [...ended];
+        await gate.promise;
+        return c.body(null, 200);
+      }),
+    );
+    const d = buildDeps(config, a, () => {}, undefined);
+    d.fetch = as.fetch;
+    d.pocketId = fakePocket([pocketUser(U3, { groups: ["cowork_users"] })]);
+    // After the wired handlers, so it records a leaver once they have all run.
+    d.accessRevoked.push(async (id) => {
+      ended.push(id);
+    });
+    for (const u of [U1, U2])
+      await saveConnection(storeDepsOf(d), u, "google", {
+        accessToken: "a0",
+        accessExpiresAt: null,
+        refreshToken: "r0",
+        refreshExpiresAt: null,
+        scopes: [],
+        account: { id: null, label: null },
+      });
+    const statuses = async () =>
+      (
+        await a.kysely
+          .selectFrom("app.upstream_connections")
+          .select("status")
+          .execute()
+      ).map((r) => r.status);
+
+    try {
+      const slow = new Promise((r) => setTimeout(r, 5_000, "waited"));
+      expect(await Promise.race([syncDirectory(d), slow])).toMatchObject({
+        ok: true,
+        ended: [U1, U2],
+      });
+      expect(ended).toEqual([U1, U2]);
+      await vi.waitFor(() => expect(as.seen).toHaveLength(2));
+      expect(endedWhenAsked).toEqual([U1, U2]);
+      expect(await syncNow(d)).toMatchObject({ ok: true });
+      expect(await statuses()).toEqual(["revoked", "revoked"]);
+    } finally {
+      gate.resolve();
+    }
+    // The pass ends before the test closes its pool.
+    await vi.waitFor(async () => expect(await statuses()).toEqual([]));
+  }, 30_000);
 });

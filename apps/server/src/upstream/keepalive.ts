@@ -7,8 +7,9 @@ import type { ServerDeps } from "../deps.js";
 import { purgeDeadMcpTokens } from "../mcp/tokens.js";
 import { isProviderId } from "./providers.js";
 import {
-  disconnect,
+  endConnection,
   refreshConnection,
+  revokePending,
   type StoreDeps,
   storeDepsOf,
 } from "./store.js";
@@ -31,28 +32,49 @@ export type KeepAliveResult = {
   artifactOwnersRetired: number;
 };
 
-/** Under the connection lock, as a system disconnect; a row of an unknown provider is just deleted. */
+/**
+ * `endConnection` for one row; a row of an unknown provider is just deleted.
+ * A failure is logged and answers false, so it cannot stop the other rows.
+ */
 async function purge(
   deps: StoreDeps,
   row: { user_id: string; provider: string },
-): Promise<void> {
-  if (isProviderId(row.provider)) {
-    await disconnect(deps, row.user_id, row.provider, { kind: "system" });
-    return;
+): Promise<boolean> {
+  try {
+    if (isProviderId(row.provider))
+      return await endConnection(deps, row.user_id, row.provider);
+    await deps.db.kysely
+      .deleteFrom("app.upstream_connections")
+      .where("user_id", "=", row.user_id)
+      .where("provider", "=", row.provider)
+      .execute();
+    return true;
+  } catch (e) {
+    deps.log(
+      `error: upstream access-end ${row.provider} ${e instanceof Error ? e.name : "error"}`,
+    );
+    return false;
   }
-  await deps.db.kysely
-    .deleteFrom("app.upstream_connections")
-    .where("user_id", "=", row.user_id)
-    .where("provider", "=", row.provider)
-    .execute();
+}
+
+/** `revokePending`, with a failure logged instead of thrown. */
+export async function revokePendingOrLog(deps: StoreDeps): Promise<void> {
+  try {
+    await revokePending(deps);
+  } catch (e) {
+    deps.log(
+      `error: upstream revoke-pending ${e instanceof Error ? e.name : "error"}`,
+    );
+  }
 }
 
 /**
  * The nightly pass: purge week-old dead MCP tokens and month-old retired artifacts; refresh connections whose
  * sliding refresh window ends within 7 days (a fixed-cap provider cannot be
- * extended, so it is skipped); purge the connections of users who are no longer
- * active members (a backstop for `revokeUpstreamOnAccessEnd`); retire the live
- * artifacts of non-members (a backstop for `retireMemberArtifacts`).
+ * extended, so it is skipped); end the connections of users who are no longer
+ * active members (a backstop for `revokeUpstreamOnAccessEnd`), without asking a
+ * vendor to revoke; retire the live artifacts of non-members (a backstop for
+ * `retireMemberArtifacts`).
  */
 export async function runKeepAlive(
   deps: ServerDeps,
@@ -101,7 +123,8 @@ export async function runKeepAlive(
       ]),
     )
     .execute();
-  for (const row of gone) await purge(store, row);
+  let purged = 0;
+  for (const row of gone) if (await purge(store, row)) purged += 1;
 
   const due = await deps.db.kysely
     .selectFrom("app.upstream_connections as c")
@@ -141,7 +164,7 @@ export async function runKeepAlive(
   return {
     refreshed,
     dead,
-    purged: gone.length,
+    purged,
     tokensPurged,
     statesPurged,
     artifactsPurged,
@@ -149,12 +172,15 @@ export async function runKeepAlive(
   };
 }
 
-/** One keep-alive under the session lock on a held connection; null when another replica holds it. */
+/**
+ * One keep-alive under the session lock on a held connection, then the pending
+ * vendor revokes; null when another replica holds the lock.
+ */
 export async function keepAliveOnce(
   deps: ServerDeps,
   now: Date,
 ): Promise<KeepAliveResult | null> {
-  return deps.db.kysely.connection().execute(async (conn) => {
+  const result = await deps.db.kysely.connection().execute(async (conn) => {
     const got = await sql<{
       ok: boolean;
     }>`select pg_try_advisory_lock(${KEEPALIVE_LOCK}) as ok`.execute(conn);
@@ -167,6 +193,10 @@ export async function keepAliveOnce(
       await sql`select pg_advisory_unlock(${KEEPALIVE_LOCK})`.execute(conn);
     }
   });
+  // On the pool: the held connection would ask one vendor at a time.
+  if (result !== null)
+    await revokePendingOrLog({ ...storeDepsOf(deps), now: () => now });
+  return result;
 }
 
 /** Runs daily at `hourUtc`. Returns the stopper. */
@@ -202,9 +232,9 @@ export function startKeepAlive(
 }
 
 /**
- * For `deps.accessRevoked`: on access end, revoke at each provider (best effort)
- * and delete the user's connections. The STS already refuses such a user, so
- * this is hygiene. A named function, because `endAccess` logs failures by name.
+ * For `deps.accessRevoked`: on access end, end each of the user's connections
+ * here. It asks no vendor: `deps.revokeVendors` and the nightly pass do. A named
+ * function, because `endAccess` logs failures by name.
  */
 export function revokeUpstreamOnAccessEnd(
   deps: ServerDeps,
@@ -216,15 +246,7 @@ export function revokeUpstreamOnAccessEnd(
       .select(["user_id", "provider"])
       .where("user_id", "=", userId)
       .execute();
-    // At once: a hung vendor takes up to 20 s, and endAccess waits for them all.
-    await Promise.all(
-      rows.map((row) =>
-        purge(store, row).catch((e: unknown) =>
-          deps.log(
-            `error: upstream access-end ${row.provider} ${e instanceof Error ? e.name : "error"}`,
-          ),
-        ),
-      ),
-    );
+    // At once: a refresh under way holds its row's lock until its vendor answers.
+    await Promise.all(rows.map((row) => purge(store, row)));
   };
 }

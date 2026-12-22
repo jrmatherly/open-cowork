@@ -503,7 +503,11 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
         providers: async () => providerRow("linear", { revokeUrl }),
       });
       await saveConnection(deps, U1, "linear", tokens());
-      await disconnect(deps, U1, "linear", { kind: "system" });
+      await disconnect(deps, U1, "linear", {
+        sub: U1,
+        kind: "user",
+        via: "self",
+      });
       expect(deps.lines.filter((l) => l.includes("not confirmed"))).toEqual(
         logged ? ["upstream: linear provider revoke not confirmed (503)"] : [],
       );
@@ -529,7 +533,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       providers: async () => providerRow("zoom", { client: null }),
     });
     await saveConnection(deps, U1, "zoom", tokens());
-    await disconnect(deps, U1, "zoom", { kind: "system" });
+    await disconnect(deps, U1, "zoom", { sub: U1, kind: "user", via: "self" });
     expect(as.seen).toEqual([]);
     expect(deps.lines).toContain(
       "upstream: zoom provider revoke not confirmed (not sent or no answer)",
@@ -544,7 +548,11 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       .updateTable("app.upstream_connections")
       .set({ key_id: "k99" })
       .execute();
-    await disconnect(deps, U1, "linear", { kind: "system" });
+    await disconnect(deps, U1, "linear", {
+      sub: U1,
+      kind: "user",
+      via: "self",
+    });
     expect(await row()).toBeUndefined();
     expect(as.seen).toEqual([]);
     expect(
@@ -573,7 +581,11 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       "dropbox",
       tokens({ accessExpiresAt: new Date(0) }),
     );
-    await disconnect(deps, U1, "dropbox", { kind: "system" });
+    await disconnect(deps, U1, "dropbox", {
+      sub: U1,
+      kind: "user",
+      via: "self",
+    });
     expect(as.seen.map((s) => s.url.pathname)).toEqual(["/token", "/revoke"]);
     expect(as.seen[1]?.headers.get("authorization")).toBe("Bearer fresh");
   });
