@@ -129,9 +129,9 @@ type CatalogueDeps = Pick<
 >;
 
 /**
- * `GET /v1/personal-agents/:id/tools`: what the owner's automations reach,
+ * `GET /v1/personal-agents/:id/tools`: what the caller's automations reach,
  * listed by vMCP for a token that lives a minute and is revoked after the one
- * list, cached a minute per owner. The policy is read on every call, so a
+ * list, cached a minute per caller. The policy is read on every call, so a
  * saved change shows at once. When vMCP can't be read it answers the last
  * list it had, or none.
  */
@@ -169,14 +169,13 @@ export function agentToolCatalogue(deps: CatalogueDeps) {
     return read;
   }
 
-  return async (agent: {
-    id: string;
-    user_id: string;
-    tool_policy: unknown;
-  }) => {
+  return async (
+    agent: { id: string; tool_policy: unknown },
+    userId: string,
+  ) => {
     const backends = [...(await grantableBackends(deps.db))];
     const [tools, blocks] = await Promise.all([
-      reach(agent.user_id),
+      reach(userId),
       agentBlockScopes(deps.db, `automation:${agent.id}`, backends),
     ]);
     return toolCatalogue(tools, backends, agent.tool_policy, blocks);

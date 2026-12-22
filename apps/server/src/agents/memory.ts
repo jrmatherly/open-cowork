@@ -3,7 +3,8 @@ import { auditedWrite } from "../admin/audit-write.js";
 import type { Actor } from "../automations/service.js";
 import { HttpError } from "../http/errors.js";
 import type { AgentDeps } from "./service.js";
-import { type AgentRow, iso, type Person } from "./view.js";
+import type { AgentAccess } from "./shares.js";
+import { iso, type Person } from "./view.js";
 
 /** The client's caps (AM2), in JS string length. */
 export const MEMORY_MAX = 20_000;
@@ -137,18 +138,18 @@ export async function appendNote(
   }
 }
 
-/** The client's PersonalAgentMemory (AM4). */
+/** The client's PersonalAgentMemory (AM4); `updatedBy` is null when the agent wrote the notes. */
 export function memoryOf(
   row: MemoryRow | undefined,
-  agent: AgentRow,
-  owner: Person,
+  a: AgentAccess,
+  updatedBy: Person | null,
 ) {
   return {
     notes: row?.notes ?? "",
     version: row?.version ?? 0,
     updatedAt: row === undefined ? null : iso(row.updated_at),
-    updatedBy: row?.updated_by ? owner : null,
-    canEdit: agent.archived_at === null,
+    updatedBy,
+    canEdit: a.role !== "collaborator" && a.agent.archived_at === null,
     routines: [],
   };
 }

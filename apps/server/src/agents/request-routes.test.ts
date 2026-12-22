@@ -17,6 +17,7 @@ import {
   U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
+import { accessTo } from "./shares.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -95,7 +96,7 @@ forEachServerEngine(
         ).agent.id as string;
       /** One finished turn whose output holds `lines`, read by one pass; returns the agent's requests. */
       const turn = async (agentId: string, lines: string[]) => {
-        const a = await agents.service.owned(agentId, U1);
+        const { agent: a } = await accessTo(deps, agentId, U1);
         const { turn: t, started } = await agents.turns.send(a, {
           clientMessageId: randomUUID(),
           message: "make a routine",

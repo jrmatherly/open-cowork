@@ -52,6 +52,7 @@ const routineDetail = (withRun: boolean): Detail =>
       : null,
   }) as unknown as Detail;
 
+const OWNER = { role: "owner" as const, sharedWith: [] };
 const NO_SPEND = { monthMicros: 0, unpricedTokens: 0 };
 
 test("detail_spend_reports_owner_budget_and_over", () => {
@@ -62,6 +63,7 @@ test("detail_spend_reports_owner_budget_and_over", () => {
     [],
     0,
     spend,
+    OWNER,
   );
   expect(accepts.personalAgentDetail(over)).toBe(true);
   expect(over.spend).toEqual({
@@ -78,9 +80,10 @@ test("detail_spend_reports_owner_budget_and_over", () => {
     [],
     0,
     spend,
+    OWNER,
   );
   expect(under.spend.overBudget).toBe(false);
-  const none = agentDetailOf(row(), owner, [], 0, spend);
+  const none = agentDetailOf(row(), owner, [], 0, spend, OWNER);
   expect(none.spend.budgetMicros).toBeNull();
   expect(none.spend.overBudget).toBe(false);
 });
@@ -92,6 +95,7 @@ test("a_detail_carries_every_field_the_client_reads", () => {
     [],
     0,
     NO_SPEND,
+    OWNER,
   );
   expect(accepts.personalAgentDetail(d)).toBe(true);
   expect(d.role).toBe("owner");
@@ -108,7 +112,7 @@ test("a_detail_carries_every_field_the_client_reads", () => {
   expect(d.revision.version).toBe(1);
   expect(d.agent.currentRevisionId).toBe(d.revision.id);
   expect(
-    agentDetailOf(row(), owner, [], 0, NO_SPEND).revision.toolPolicy,
+    agentDetailOf(row(), owner, [], 0, NO_SPEND, OWNER).revision.toolPolicy,
   ).toEqual({
     connections: {},
     tools: {},
@@ -119,7 +123,14 @@ test("a_detail_carries_every_field_the_client_reads", () => {
 });
 
 test("an_archived_agent_reads_archived", () => {
-  const d = agentDetailOf(row({ archived_at: T }), owner, [], 0, NO_SPEND);
+  const d = agentDetailOf(
+    row({ archived_at: T }),
+    owner,
+    [],
+    0,
+    NO_SPEND,
+    OWNER,
+  );
   expect(accepts.personalAgentDetail(d)).toBe(true);
   expect(d.agent.state).toBe("archived");
   expect(d.agent.archivedAt).toBe(T.toISOString());
@@ -146,7 +157,7 @@ test("a_routine_summary_has_iso_times", () => {
   expect(s.latestRun?.createdAt).toMatch(/^\d{4}-.*Z$/);
   expect(s.latestRun?.status).toBe("failed");
   expect(routineSummaryOf(routineDetail(false)).latestRun).toBeNull();
-  const d = agentDetailOf(row(), owner, [s], 0, NO_SPEND);
+  const d = agentDetailOf(row(), owner, [s], 0, NO_SPEND, OWNER);
   expect(accepts.personalAgentDetail(d)).toBe(true);
   expect(d.routineCount).toBe(1);
 });

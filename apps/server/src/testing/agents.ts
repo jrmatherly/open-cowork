@@ -83,6 +83,33 @@ export function publishModel(
   });
 }
 
+/** Every agent path the desktop calls and we serve; the first `:p` is the agent's id. */
+export const AGENT_PATHS = [
+  "GET /v1/personal-agents",
+  "POST /v1/personal-agents",
+  "PATCH /v1/personal-agents/:p",
+  "DELETE /v1/personal-agents/:p",
+  "PUT /v1/personal-agents/:p/chat",
+  "GET /v1/personal-agents/:p/shares",
+  "PUT /v1/personal-agents/:p/shares/:p",
+  "DELETE /v1/personal-agents/:p/shares/:p",
+  "GET /v1/personal-agents/:p/tools",
+  "GET /v1/personal-agents/:p/memory",
+  "PUT /v1/personal-agents/:p/memory",
+  "POST /v1/personal-agents/:p/memory/notes",
+  "POST /v1/personal-agents/:p/duplicate",
+  "GET /v1/personal-agents/:p/standing-chat",
+  "POST /v1/personal-agents/:p/standing-chat",
+  "POST /v1/personal-agents/:p/standing-chat/stop",
+  "POST /v1/personal-agents/:p/routines",
+  "PATCH /v1/personal-agents/:p/routines/:p",
+  "POST /v1/personal-agents/:p/run",
+  "GET /v1/personal-agents/:p/runs",
+  "GET /v1/personal-agents/:p/runs/:p",
+  "GET /v1/personal-agents/:p/requests",
+  "POST /v1/personal-agents/:p/requests/:p/decision",
+];
+
 /** Every schedule an agent's proposal is filed with; each must also approve (Task 8). */
 export const ACCEPTED_SCHEDULES = [
   { kind: "daily", timezone: "America/Chicago", hour: 9, minute: 0 },

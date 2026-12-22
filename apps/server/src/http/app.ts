@@ -10,6 +10,7 @@ import { agentChatRoutes } from "../agents/chat-routes.js";
 import { agentRequestRoutes } from "../agents/request-routes.js";
 import { agentRoutes } from "../agents/routes.js";
 import { agentRoutineRoutes } from "../agents/routine-routes.js";
+import { agentShareRoutes } from "../agents/share-routes.js";
 import { artifactRoutes } from "../artifacts/routes.js";
 import { automationMemberRoutes } from "../automations/member-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -219,6 +220,7 @@ export function createApp(
   app.route("/", automationMemberRoutes(deps));
   // new code: C2's personal agents.
   app.route("/", agentRoutes(deps));
+  app.route("/", agentShareRoutes(deps));
   app.route("/", agentChatRoutes(deps));
   app.route("/", agentRoutineRoutes(deps));
   app.route("/", agentRequestRoutes(deps));

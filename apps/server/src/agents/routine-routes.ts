@@ -26,6 +26,7 @@ import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { agentsOn } from "./routes.js";
+import { accessTo, liveAccess, requireRole } from "./shares.js";
 import { type AgentRow, agentRevisionId } from "./view.js";
 
 const ROUTINE_DEADLINE_SECONDS = 900;
@@ -101,20 +102,17 @@ export async function createRoutine(
   };
   // Under the agent's lock, as archive is: a routine created after archive's sweep would outlive its agent.
   const created = await withUserLock(`agent:${agent.id}`, async () => {
-    // biome-ignore lint/style/noNonNullAssertion: agentsOn has checked it.
-    await deps.agents!.service.live(agent.id, userId);
+    await liveAccess(deps, agent.id, userId);
     return underLimit(deps, userId, "create", () => service.create(v, actor));
   });
   return routineDetail(deps, created.id, userId);
 }
 
-/** An agent's routines, run now, and its runs (D37: the agent is the caller's, the routine is that agent's). */
+/** An agent's routines, run now, and its runs (D37: only for the agent's owner, and the routine is that agent's). */
 export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
   const guard = [requireUser(deps), agentsOn(deps)] as const;
-  // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
-  const agents = () => deps.agents!.service;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
   const actor = (c: Context<AppEnv>): Actor => ({
     userId: caller(c),
@@ -129,13 +127,17 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   const BASE = "/v1/personal-agents/:id";
 
   app.post(`${BASE}/routines`, ...guard, async (c) => {
-    const agent = await agents().live(c.req.param("id"), caller(c));
+    const access = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(access, "owner");
+    const { agent } = access;
     const body = await readBody(c, Create);
     return c.json(await createRoutine(deps, agent, body, actor(c)), 201);
   });
 
   app.patch(`${BASE}/routines/:rid`, ...guard, async (c) => {
-    const agent = await agents().live(c.req.param("id"), caller(c));
+    const access = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(access, "owner");
+    const { agent } = access;
     const a = await routineOf(agent, c.req.param("rid"));
     const body = await readBody(c, Patch);
     const patch: Partial<AutomationInput> = {};
@@ -152,7 +154,9 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   app.post(`${BASE}/run`, ...guard, async (c) => {
-    const agent = await agents().live(c.req.param("id"), caller(c));
+    const access = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(access, "owner");
+    const { agent } = access;
     // The body is optional (runPersonalAgentNowSchema).
     const raw = await c.req.json().catch(() => ({}));
     const body = Run.safeParse(raw ?? {});
@@ -193,7 +197,9 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   app.get(`${BASE}/runs`, ...guard, async (c) => {
-    const agent = await agents().owned(c.req.param("id"), caller(c));
+    const access = await accessTo(deps, c.req.param("id"), caller(c));
+    requireRole(access, "owner");
+    const { agent } = access;
     const limit = Limit.safeParse(c.req.query("limit"));
     if (!limit.success) throw refuse("limit must be 1 to 100.");
     const { service, cluster } = automations(deps);
@@ -218,7 +224,9 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   app.get(`${BASE}/runs/:runId`, ...guard, async (c) => {
-    const agent = await agents().owned(c.req.param("id"), caller(c));
+    const access = await accessTo(deps, c.req.param("id"), caller(c));
+    requireRole(access, "owner");
+    const { agent } = access;
     const { a, job, jobs } = await ownedRun(
       deps,
       agent.user_id,

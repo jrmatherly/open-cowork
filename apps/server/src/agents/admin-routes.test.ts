@@ -65,7 +65,7 @@ forEachServerEngine(
           actor,
         );
         return archived
-          ? agents().archive(agent.id, actor, async () => {})
+          ? agents().archive(agent, actor, async () => {})
           : agent;
       };
       return { deps, cluster, call, make };
@@ -152,7 +152,7 @@ forEachServerEngine(
         .execute();
       // biome-ignore lint/style/noNonNullAssertion: set by testAgents.
       await s.deps.agents!.service.archive(
-        live.id,
+        live,
         { userId: U2, ip: "127.0.0.1" },
         async () => {},
       );

@@ -7,6 +7,15 @@ import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { withUserLock } from "../workspaces/lock.js";
+import {
+  type AgentAccess,
+  accessTo,
+  asOwner,
+  isMember,
+  listShares,
+  liveAccess,
+  runIsShared,
+} from "./shares.js";
 import { agentMonthSpend } from "./spend.js";
 import { agentObjectName } from "./turn-render.js";
 import {
@@ -16,6 +25,7 @@ import {
   iso,
   type Person,
   routineSummaryOf,
+  shareOf,
   type ToolPolicy,
 } from "./view.js";
 
@@ -75,8 +85,8 @@ const agentRows = (db: Db) =>
       "updated_at",
     ]);
 
-/** The owner as the client shows a person. */
-export async function ownerOf(db: Db, userId: string): Promise<Person> {
+/** A user as the client shows a person. */
+export async function personOf(db: Db, userId: string): Promise<Person> {
   const u = await db.kysely
     .selectFrom("app.users")
     .select(["name", "email"])
@@ -85,7 +95,7 @@ export async function ownerOf(db: Db, userId: string): Promise<Person> {
   return { memberId: userId, name: u.name ?? u.email };
 }
 
-/** Any owner's agent by id; for the turn runner, which acts with no caller. */
+/** Any owner's agent by id, with no check of who asks. */
 export async function agentById(
   db: Db,
   id: string,
@@ -101,52 +111,50 @@ export class AgentService {
     return agentRows(this.deps.db);
   }
 
-  /** D37: the caller's own agent, archived or not, or 404 not_found. Every agent route calls this first. */
-  async owned(id: string, userId: string): Promise<AgentRow> {
-    if (!UUID.test(id)) throw notFound();
-    const r = await this.#rows()
-      .where("id", "=", id)
-      .where("user_id", "=", userId)
-      .executeTakeFirst();
-    if (r === undefined) throw notFound();
-    return rowOf(r);
-  }
-
-  /** `owned`, and 409 personal_agent_archived for an archived one. */
-  async live(id: string, userId: string): Promise<AgentRow> {
-    const a = await this.owned(id, userId);
-    if (a.archived_at !== null)
-      throw new HttpError(
-        409,
-        "personal_agent_archived",
-        "This agent was deleted.",
-      );
-    return a;
-  }
-
-  /** Live agents only, by created_at then id, each with its routines and pending-request count. One Job list call. */
+  /** Live agents only: the caller's own, then those shared with them, each by created_at then id. One Job list call per owner. */
   async list(userId: string): Promise<AgentDetail[]> {
+    const shares = new Map(
+      (
+        await this.deps.db.kysely
+          .selectFrom("app.agent_shares")
+          .selectAll()
+          .where("user_id", "=", userId)
+          .where("removed_at", "is", null)
+          .execute()
+      ).map((s) => [s.agent_id, s]),
+    );
     const rows = await this.#rows()
-      .where("user_id", "=", userId)
+      .where((eb) =>
+        eb.or([
+          eb("user_id", "=", userId),
+          ...(shares.size > 0 ? [eb("id", "in", [...shares.keys()])] : []),
+        ]),
+      )
       .where("archived_at", "is", null)
       .orderBy("created_at")
       .orderBy("id")
       .execute();
-    return this.#details(userId, rows.map(rowOf));
+    const own: AgentAccess[] = [];
+    const shared: AgentAccess[] = [];
+    for (const agent of rows.map(rowOf)) {
+      const share = shares.get(agent.id);
+      if (agent.user_id === userId) own.push(asOwner(agent));
+      // An agent whose owner lost access is hidden, as in accessTo.
+      else if (share && (await isMember(this.deps, agent.user_id)))
+        shared.push({ agent, userId, role: share.role, share });
+    }
+    return this.#details([...own, ...shared]);
   }
 
-  async detail(a: AgentRow): Promise<AgentDetail> {
+  async detail(a: AgentAccess): Promise<AgentDetail> {
     // biome-ignore lint/style/noNonNullAssertion: one row in, one detail out.
-    return (await this.#details(a.user_id, [a]))[0]!;
+    return (await this.#details([a]))[0]!;
   }
 
-  async #details(userId: string, agents: AgentRow[]): Promise<AgentDetail[]> {
-    if (agents.length === 0) return [];
+  /** An owner's routines, their Jobs by routine, and the owner as a person. */
+  async #ofOwner(userId: string) {
     const { service, cluster } = this.deps.automations;
-    const ids = agents.map((a) => a.id);
-    const now = this.deps.now();
-    // Together is safe: the Job list is by the caller's own label and kept only under the caller's row ids.
-    const [automations, jobs, owner, pending, spends] = await Promise.all([
+    const [automations, jobs, person] = await Promise.all([
       service.listOwned(userId),
       // A cluster failure costs only the routines' latest runs, never the answer.
       cluster.listOwnerJobs(userId).catch((e: unknown) => {
@@ -155,34 +163,71 @@ export class AgentService {
         );
         return [];
       }),
-      ownerOf(this.deps.db, userId),
-      this.deps.db.kysely
+      personOf(this.deps.db, userId),
+    ]);
+    return { automations, byJob: jobsByAutomation(jobs), person };
+  }
+
+  async #details(views: AgentAccess[]): Promise<AgentDetail[]> {
+    if (views.length === 0) return [];
+    const { db } = this.deps;
+    const ownerIds = [...new Set(views.map((v) => v.agent.user_id))];
+    const now = this.deps.now();
+    const [owners, pending, spends, people] = await Promise.all([
+      Promise.all(
+        ownerIds.map(async (id) => [id, await this.#ofOwner(id)] as const),
+      ).then((o) => new Map(o)),
+      db.kysely
         .selectFrom("app.agent_requests")
         .select(["agent_id", (eb) => eb.fn.countAll<string>().as("n")])
-        .where("agent_id", "in", ids)
+        .where(
+          "agent_id",
+          "in",
+          views.map((v) => v.agent.id),
+        )
         .where("status", "=", "pending")
         .groupBy("agent_id")
         .execute(),
+      // The owner's spend and budget are private to them.
       Promise.all(
-        ids.map((id) => agentMonthSpend(this.deps.db, id, new Date(now))),
+        views.map((v) =>
+          v.role === "owner"
+            ? agentMonthSpend(db, v.agent.id, new Date(now))
+            : { monthMicros: 0, unpricedTokens: 0 },
+        ),
+      ),
+      Promise.all(
+        views.map((v) =>
+          v.role === "collaborator" ? [] : listShares(db, v.agent.id),
+        ),
       ),
     ]);
-    const byJob = jobsByAutomation(jobs);
     const counts = new Map(pending.map((p) => [p.agent_id, Number(p.n)]));
-    return agents.map((a, i) => {
-      const routines = automations
-        .filter((r) => r.agent_id === a.id)
+    return views.map(({ agent, role, share }, i) => {
+      // biome-ignore lint/style/noNonNullAssertion: one entry per owner.
+      const owner = owners.get(agent.user_id)!;
+      const routines = owner.automations
+        .filter((r) => r.agent_id === agent.id)
         .flatMap((r) => {
-          const d = detailOf(r, byJob.get(r.id) ?? [], now);
+          const jobs = owner.byJob.get(r.id) ?? [];
+          const d = detailOf(
+            r,
+            share === null ? jobs : jobs.filter((j) => runIsShared(share, j)),
+            now,
+          );
           return d === null ? [] : [routineSummaryOf(d)];
         });
       return agentDetailOf(
-        a,
-        owner,
+        // The revision digest covers the budget, so it must not see it either.
+        role === "owner" ? agent : { ...agent, monthly_budget_micros: null },
+        owner.person,
         routines,
-        counts.get(a.id) ?? 0,
+        // Only the owner may decide a request.
+        role === "owner" ? (counts.get(agent.id) ?? 0) : 0,
         // biome-ignore lint/style/noNonNullAssertion: one spend per agent.
         spends[i]!,
+        // biome-ignore lint/style/noNonNullAssertion: one list per agent.
+        { role, sharedWith: people[i]!.map(shareOf) },
       );
     });
   }
@@ -288,10 +333,11 @@ export class AgentService {
     });
   }
 
-  /** Re-checks liveness under the agent's lock, so a PATCH racing a DELETE gets 409 (S11). */
-  update(id: string, patch: AgentPatch, actor: Actor): Promise<AgentRow> {
+  /** `agent` is one the caller may change. Re-checks liveness under its lock, so a PATCH racing a DELETE gets 409 (S11). */
+  update(agent: AgentRow, patch: AgentPatch, actor: Actor): Promise<AgentRow> {
+    const { id, user_id } = agent;
     return withUserLock(`agent:${id}`, async () => {
-      await this.live(id, actor.userId);
+      await liveAccess(this.deps, id, user_id);
       const now = new Date(this.deps.now());
       await auditedWrite(
         this.deps,
@@ -319,21 +365,21 @@ export class AgentService {
               updated_at: now,
             })
             .where("id", "=", id)
-            .where("user_id", "=", actor.userId)
             .execute(),
       );
-      return this.owned(id, actor.userId);
+      return (await accessTo(this.deps, id, user_id)).agent;
     });
   }
 
   /** S11: archives the agent, stops its turn and archives its routines; the PVC stays. A repeat writes nothing but finishes a sweep an earlier call left undone. */
   archive(
-    id: string,
+    agent: AgentRow,
     actor: Actor,
     stopTurn: (agentId: string) => Promise<void>,
   ): Promise<AgentRow> {
+    const { id, user_id } = agent;
     return withUserLock(`agent:${id}`, async () => {
-      const a = await this.owned(id, actor.userId);
+      const { agent: a } = await accessTo(this.deps, id, user_id);
       const now = new Date(this.deps.now());
       if (a.archived_at === null)
         await auditedWrite(
@@ -356,7 +402,7 @@ export class AgentService {
         );
       await stopTurn(id);
       const { service } = this.deps.automations;
-      for (const r of await service.listOwned(actor.userId))
+      for (const r of await service.listOwned(user_id))
         if (r.agent_id === id && r.archived_at === null)
           // One failure does not undo the archive; a repeat DELETE retries the sweep.
           await service
@@ -366,7 +412,7 @@ export class AgentService {
                 `error: agent ${id} routine archive ${r.id} ${e instanceof Error ? e.name : "error"}`,
               ),
             );
-      return this.owned(id, actor.userId);
+      return (await accessTo(this.deps, id, user_id)).agent;
     });
   }
 
