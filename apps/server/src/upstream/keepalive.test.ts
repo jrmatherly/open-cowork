@@ -299,6 +299,29 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     expect((await conn(U2, "linear"))?.status).toBe("revoked");
   });
 
+  test("keepalive_survives_one_connection_it_cannot_open", async () => {
+    const as = tokenEndpoint();
+    const lines: string[] = [];
+    const d = { ...deps(as.fetch), log: (l: string) => lines.push(l) };
+    const soon = new Date(now.getTime() + 2 * DAY);
+    await seedUser(db, U3, { status: "disabled" });
+    await connect(U1, "linear", soon, { key_id: "k99" });
+    await connect(U2, "linear", soon);
+    await connect(U3, "linear", later);
+    await revokeUpstreamOnAccessEnd(d)(U3);
+    expect(await keepAliveOnce(d, now)).toMatchObject({
+      refreshed: 1,
+      dead: 0,
+    });
+    expect((await conn(U1, "linear"))?.status).toBe("connected");
+    expect((await conn(U2, "linear"))?.last_refreshed_at).toEqual(now);
+    expect(as.revokes()).toEqual(["r0"]);
+    expect(await conn(U3, "linear")).toBeUndefined();
+    expect(lines.filter((l) => l.startsWith("error:"))).toEqual([
+      "error: upstream keep-alive linear DecryptError",
+    ]);
+  });
+
   test("keepalive_keeps_its_result_when_the_revokes_fail", async () => {
     const lines: string[] = [];
     // The pass runs on the held connection; only `revokePending` selects on the pool.

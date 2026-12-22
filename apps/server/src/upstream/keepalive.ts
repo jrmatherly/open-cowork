@@ -140,24 +140,31 @@ export async function runKeepAlive(
   let dead = 0;
   for (const row of due) {
     if (!isProviderId(row.provider)) continue;
-    const outcome = await refreshConnection(store, row.user_id, row.provider);
-    if (outcome === "refreshed") refreshed += 1;
-    if (outcome !== "dead") continue;
-    dead += 1;
-    // Automations cannot reconnect for their owner; this row is what the portal shows them.
-    if (row.allow_automations) {
+    try {
+      const outcome = await refreshConnection(store, row.user_id, row.provider);
+      if (outcome === "refreshed") refreshed += 1;
+      if (outcome !== "dead") continue;
+      dead += 1;
+      // Automations cannot reconnect for their owner; this row is what the portal shows them.
+      if (row.allow_automations) {
+        deps.log(
+          await withTx(deps.db, (t) =>
+            appendAudit(t, {
+              actorSub: null,
+              actorKind: "system",
+              action: "upstream.reconnect_required",
+              targetType: "user",
+              targetId: row.user_id,
+              after: { provider: row.provider },
+              result: "error",
+            }),
+          ),
+        );
+      }
+    } catch (e) {
+      // One connection that cannot be opened must not cost the other refreshes or the night's revokes.
       deps.log(
-        await withTx(deps.db, (t) =>
-          appendAudit(t, {
-            actorSub: null,
-            actorKind: "system",
-            action: "upstream.reconnect_required",
-            targetType: "user",
-            targetId: row.user_id,
-            after: { provider: row.provider },
-            result: "error",
-          }),
-        ),
+        `error: upstream keep-alive ${row.provider} ${e instanceof Error ? e.name : "error"}`,
       );
     }
   }
