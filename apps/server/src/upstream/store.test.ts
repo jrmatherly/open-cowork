@@ -719,6 +719,7 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(await row()).toEqual(marked);
 
     // No tokens: an admin revoked it.
+    await connect(storeDeps(db), U1, "linear");
     await disconnect(storeDeps(db, { fetch: vendor([]).fetch }), U1, "linear", {
       sub: U2,
       kind: "user",
@@ -959,6 +960,25 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
       `upstream: linear ${NOT_SENT}`,
     ]);
     expect(as.seen).toEqual([]);
+  });
+
+  test("an_admin_revoke_leaves_a_pending_row_alone", async () => {
+    const as = vendor([[200, null]]);
+    const l = await leaver("linear", as.fetch);
+    l.at(1);
+    expect(
+      await disconnect(l.deps, U1, "linear", {
+        sub: U2,
+        kind: "user",
+        via: "admin",
+      }),
+    ).toBe(false);
+    expect(as.seen).toEqual([]);
+    expect(await row()).toEqual(l.marked);
+    expect(await l.audited("upstream.revoked")).toBeUndefined();
+    await revokePending(l.deps);
+    expect(as.paths()).toEqual(["/revoke"]);
+    expect(await row()).toBeUndefined();
   });
 
   test("a_reconnect_replaces_a_pending_row", async () => {
