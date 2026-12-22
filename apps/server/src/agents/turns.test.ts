@@ -1558,6 +1558,57 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.cluster.ops).toEqual([]);
   });
 
+  test("a_run_now_turn_sends_the_routines_instructions", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
+    const { service } = s.deps.automations!;
+    const routine = (agentId: string) =>
+      service.create(
+        {
+          name: `digest-${randomUUID().slice(0, 8)}`,
+          schedule: "0 9 * * *",
+          timeZone: "UTC",
+          prompt: "Read my mail.",
+          model: "m1",
+          enabled: true,
+          activeDeadlineSeconds: 900,
+          ownerUserId: U1,
+          agentId,
+        },
+        { userId: U1 },
+      );
+    const run = async (routineId: string) => {
+      const message = 'Run "digest" now.';
+      const { turn, started } = await s.turns.send(access, {
+        clientMessageId: `run-${randomUUID()}`,
+        message,
+        routineId,
+      });
+      await started;
+      const row = await s.row(turn.id);
+      expect(row.message).toBe(message);
+      return row;
+    };
+    const live = await routine(s.agent.id);
+    const { id, status } = await run(live.id);
+    expect(status).toBe("running");
+    expect(s.secretOf(shareId, "OCW_PROMPT")).toBe("Read my mail.");
+    await s.turns.stopThread(shareId);
+    s.cluster.reap(`turn-${id}`);
+
+    const created = s.createdJobs();
+    await service.archive(live.id, { userId: U1 });
+    const other = await routine((await s.newAgent("Other")).id);
+    for (const gone of [live.id, other.id, randomUUID()])
+      expect(await run(gone)).toMatchObject({
+        status: "failed",
+        error: "start_failed",
+        token_id: null,
+      });
+    expect(s.createdJobs()).toEqual(created);
+  });
+
   test("archive_stops_every_thread", async () => {
     const s = await setup();
     const { access } = await s.shareWithU2();
