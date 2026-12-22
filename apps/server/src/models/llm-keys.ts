@@ -406,7 +406,6 @@ export class LlmKeyService {
       throw new HttpError(403, "forbidden");
     const old = await liveRow(this.db, userId);
     if (old === undefined) throw new HttpError(404, "no_model_key");
-    const oldKey = await openKey(old, userId, this.options.keyring);
     const now = new Date(this.options.now());
     const { key, sha256 } = generateModelKey();
     const sealed = await sealKey(key, userId, this.options.keyring);
@@ -449,7 +448,7 @@ export class LlmKeyService {
     try {
       await this.finishPush(fresh, "rotated");
     } finally {
-      await this.removeFromCpa(oldKey, old.caller_scope);
+      await this.removeFromCpa(old, userId);
     }
     return { llmKeyId: fresh };
   }
@@ -476,24 +475,17 @@ export class LlmKeyService {
       });
     });
     this.options.log(line);
-    // Opened only now: a key that cannot be opened must still end.
-    await this.removeFromCpa(
-      openKey(row, userId, this.options.keyring),
-      row.caller_scope,
-    );
+    await this.removeFromCpa(row, userId);
     this.emit({ userId, reason: "revoked" });
   }
 
-  /** For a revoked row; the reconciler removes a key left in CPA on its next pass. */
-  private async removeFromCpa(
-    opening: string | Promise<string>,
-    scope: string | null,
-  ): Promise<void> {
+  /** For a revoked row, also one whose key cannot be opened; the reconciler removes a key left in CPA on its next pass. */
+  private async removeFromCpa(row: LlmKeyRow, userId: string): Promise<void> {
     try {
-      const key = await opening;
+      const key = await openKey(row, userId, this.options.keyring);
       await this.options.cpa.removeKeys([key]);
       // An unbound key has no plan limits, so it stays bound while it is still in CPA.
-      await this.options.billing.unbind(scope ?? callerScope(key));
+      await this.options.billing.unbind(row.caller_scope ?? callerScope(key));
     } catch (e) {
       this.options.log(
         `warn: model key removal left CPA behind (${e instanceof Error ? e.name : "error"})`,

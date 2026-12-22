@@ -242,7 +242,6 @@ forEachServerEngine("direct policy", ({ db, config }) => {
     await connect();
     await disconnect(storeDepsOf(depsAt()), U1, "google", {
       sub: U2,
-      kind: "user",
       via: "admin",
     });
     await expect(

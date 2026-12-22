@@ -353,7 +353,6 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
     expect((await chunk(pdf, "0-1023")).status).toBe(206);
     await disconnect(storeDepsOf(deps), U1, "google", {
       sub: U2,
-      kind: "user",
       via: "admin",
     });
     expect(await refusal(await chunk(pdf, "1024-2047"))).toMatchObject({

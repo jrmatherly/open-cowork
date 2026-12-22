@@ -57,17 +57,6 @@ async function purge(
   }
 }
 
-/** `revokePending`, with a failure logged instead of thrown. */
-export async function revokePendingOrLog(deps: StoreDeps): Promise<void> {
-  try {
-    await revokePending(deps);
-  } catch (e) {
-    deps.log(
-      `error: upstream revoke-pending ${e instanceof Error ? e.name : "error"}`,
-    );
-  }
-}
-
 /**
  * The nightly pass: purge week-old dead MCP tokens and month-old retired artifacts; refresh connections whose
  * sliding refresh window ends within 7 days (a fixed-cap provider cannot be
@@ -202,7 +191,7 @@ export async function keepAliveOnce(
   });
   // On the pool: the held connection would ask one vendor at a time.
   if (result !== null)
-    await revokePendingOrLog({ ...storeDepsOf(deps), now: () => now });
+    await revokePending({ ...storeDepsOf(deps), now: () => now });
   return result;
 }
 

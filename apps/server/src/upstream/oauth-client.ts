@@ -209,27 +209,23 @@ async function liveAccess(
   tokens: StoredTokens,
   fetchImpl: typeof fetch,
 ): Promise<
-  { token: string | null } & Pick<RevokeResult, "rotated" | "refreshFailed">
+  { token: string | null } & Partial<
+    Pick<RevokeResult, "rotated" | "refreshFailed">
+  >
 > {
   if (
     tokens.accessExpiresAt === null ||
     tokens.accessExpiresAt.getTime() > Date.now() ||
     tokens.refresh === null
   )
-    return { token: tokens.access, rotated: null, refreshFailed: null };
+    return { token: tokens.access };
   const r = await refresh(p, tokens.refresh, fetchImpl);
-  if (r.ok)
-    return {
-      token: r.tokens.accessToken,
-      rotated: r.tokens,
-      refreshFailed: null,
-    };
+  if (r.ok) return { token: r.tokens.accessToken, rotated: r.tokens };
   // The caller has checked that there is a client, so a null status means the request got no answer.
   const unanswered =
     r.status === null || r.status >= 500 || r.error === "invalid_response";
   return {
     token: null,
-    rotated: null,
     refreshFailed: r.dead ? "dead" : unanswered ? "unanswered" : null,
   };
 }
@@ -277,10 +273,13 @@ export async function revokeAtProvider(
     if (p.revokeUrl === null || p.client === null) return result;
     let token: string | null = tokens.refresh ?? tokens.access;
     if (REVOKES_WITH_ACCESS.includes(p.id)) {
-      const live = await liveAccess(p, tokens, fetchImpl);
-      token = live.token;
-      result.rotated = live.rotated;
-      result.refreshFailed = live.refreshFailed;
+      const { token: live, ...refreshed } = await liveAccess(
+        p,
+        tokens,
+        fetchImpl,
+      );
+      token = live;
+      Object.assign(result, refreshed);
     }
     if (token === null) return result;
     // Started after the refresh, which has its own limit: a slow one must not use up the revoke's time.

@@ -131,7 +131,6 @@ export async function revokeUpstreamConnection(
   }
   await disconnect(deps, row.user_id, row.provider, {
     sub: actorSub,
-    kind: "user",
     via: "admin",
   });
 }
