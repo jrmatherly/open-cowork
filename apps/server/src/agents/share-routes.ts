@@ -49,6 +49,8 @@ export function agentShareRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.put(`${BASE}/:memberId`, ...guard, async (c) => {
     const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    // Before the body, so a caller who may not share gets 403 whatever they send.
+    requireRole(a, "owner", "manager");
     const { role } = await readBody(c, SetShare);
     await setShare(deps, a, memberOf(c.req.param("memberId")), role, actor(c));
     return c.json(await answer(a));
