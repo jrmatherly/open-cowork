@@ -58,7 +58,14 @@ export function agentShareRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.delete(`${BASE}/:memberId`, ...guard, async (c) => {
     const a = await liveAccess(deps, c.req.param("id"), caller(c));
-    await removeShare(deps, a, memberOf(c.req.param("memberId")), actor(c));
+    await removeShare(
+      deps,
+      a,
+      memberOf(c.req.param("memberId")),
+      actor(c),
+      // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
+      (id) => deps.agents!.turns.endThread(id),
+    );
     return c.json(await answer(a));
   });
 

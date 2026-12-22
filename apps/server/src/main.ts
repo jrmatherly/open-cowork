@@ -258,7 +258,7 @@ export function buildDeps(
       deps.agents = { service: new AgentService(agentDeps), turns };
       deps.startAgents = () => startAgentLoop(turns, log);
       // After suspendOnAccessEnd; the model key and tokens are revoked before either runs.
-      deps.accessRevoked.push(stopTurnsOnAccessEnd(db, turns, log));
+      deps.accessRevoked.push(stopTurnsOnAccessEnd(db, turns, now, log));
     }
   }
   // new code: P4's upstream connections go with the user's access. Last, because it can wait for a refresh under way; `revokeVendors` asks the vendors afterwards.

@@ -213,22 +213,80 @@ forEachServerEngine(
       ).toBeLessThan(s.cluster.ops.indexOf(`deleteClaim agt-${a.id}`));
     });
 
+    /** Shares the agent with a live and a removed person, and stores all three threads' objects. */
+    async function withThreads(s: ReturnType<typeof setup>, agentId: string) {
+      const shares = await db.kysely
+        .insertInto("app.agent_shares")
+        .values([
+          { agent_id: agentId, user_id: U1, role: "manager" },
+          {
+            agent_id: agentId,
+            user_id: U4,
+            role: "collaborator",
+            removed_at: new Date(clock.now()),
+          },
+        ])
+        .returning("id")
+        .execute();
+      const ids = [agentId, ...shares.map((r) => r.id)];
+      for (const id of ids) {
+        s.cluster.secrets.set(`agt-${id}`, {});
+        s.cluster.claims.set(`agt-${id}`, {});
+      }
+      return ids;
+    }
+
     test("purge_waits_for_a_turn_start_in_flight", async () => {
+      for (const thread of [0, 1]) {
+        const s = setup();
+        const a = await s.make(U2, "b1", true);
+        const id = (await withThreads(s, a.id))[thread];
+        let release = () => {};
+        const held = new Promise<void>((ok) => {
+          release = ok;
+        });
+        // Stands in for a start that read the agent while it was live.
+        const start = withUserLock(`agent-turn:${id}`, () => held);
+        const purge = s.call("DELETE", `${BASE}/${a.id}`);
+        await new Promise((ok) => setTimeout(ok, 50));
+        expect(s.cluster.ops).not.toContain(`deleteSecret agt-${id}`);
+        expect(s.cluster.ops).not.toContain(`deleteClaim agt-${id}`);
+        release();
+        await start;
+        expect((await purge).status).toBe(204);
+        expect(s.cluster.ops).toContain(`deleteClaim agt-${id}`);
+      }
+    });
+
+    test("purge_deletes_every_claim_and_secret_of_every_thread", async () => {
       const s = setup();
       const a = await s.make(U2, "b1", true);
-      let release = () => {};
-      const held = new Promise<void>((ok) => {
-        release = ok;
-      });
-      // Stands in for a start that read the agent while it was live.
-      const start = withUserLock(`agent-turn:${a.id}`, () => held);
-      const purge = s.call("DELETE", `${BASE}/${a.id}`);
-      await new Promise((ok) => setTimeout(ok, 50));
-      expect(s.cluster.ops).not.toContain(`deleteClaim agt-${a.id}`);
-      release();
-      await start;
-      expect((await purge).status).toBe(204);
-      expect(s.cluster.ops).toContain(`deleteClaim agt-${a.id}`);
+      const other = await s.make(U2, "b2", true);
+      await withThreads(s, a.id);
+      const kept = (await withThreads(s, other.id)).map((id) => `agt-${id}`);
+      expect((await s.call("DELETE", `${BASE}/${a.id}`)).status).toBe(204);
+      expect([...s.cluster.secrets.keys()]).toEqual(kept);
+      expect([...s.cluster.claims.keys()]).toEqual(kept);
+      expect(await count("app.agent_shares", a.id)).toBe(0);
+    });
+
+    test("a_purge_that_fails_on_the_second_claim_can_be_repeated", async () => {
+      const s = setup();
+      const a = await s.make(U2, "b1", true);
+      await withThreads(s, a.id);
+      const real = s.cluster.deleteClaim.bind(s.cluster);
+      let calls = 0;
+      s.cluster.deleteClaim = async (name: string) => {
+        if (++calls === 2) throw new Error("boom");
+        return real(name);
+      };
+      expect((await s.call("DELETE", `${BASE}/${a.id}`)).status).toBe(500);
+      expect(s.cluster.claims.size).toBe(2);
+      expect(await count("app.agent_shares", a.id)).toBe(2);
+      expect((await s.call("DELETE", `${BASE}/${a.id}`)).status).toBe(204);
+      expect(s.cluster.claims.size).toBe(0);
+      expect(s.cluster.secrets.size).toBe(0);
+      expect(await count("app.personal_agents", a.id)).toBe(0);
     });
 
     test("a_live_agent_is_not_purged", async () => {

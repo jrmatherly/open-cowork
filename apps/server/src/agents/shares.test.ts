@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { V1Job } from "@kubernetes/client-node";
 import { accepts } from "@open-cowork/contract";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { objectName } from "../automations/render.js";
 import { createApp } from "../http/app.js";
 import { HttpError } from "../http/errors.js";
@@ -443,6 +443,126 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     expect((await s.unshare(U1, U2)).status).toBe(200);
     expect((await s.unshare(U1, U1)).status).toBe(200);
     expect(await auditCount(db)).toBe(removed);
+  });
+
+  /** U2's chat with the agent: their share's id, a send, and what is left of a turn. */
+  async function chatOfU2(s: Awaited<ReturnType<typeof setup>>) {
+    await s.share(U1, U2, "collaborator");
+    const share = (await shareRows())[0];
+    if (share === undefined) throw new Error("no share");
+    const send = async (clientMessageId: string) => {
+      const r = await s.call(U2, "POST", `/${s.id}/standing-chat`, {
+        clientMessageId,
+        message: "hi",
+      });
+      expect(r.status).toBe(201);
+      return (await json(r)).turn.id as string;
+    };
+    const turn = (id: string) =>
+      db.kysely
+        .selectFrom("app.agent_turns")
+        .selectAll()
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+    const start = (id: string) => s.deps.agents?.turns.start(id);
+    const liveTokens = () =>
+      db.kysely
+        .selectFrom("app.mcp_tokens")
+        .select("id")
+        .where("subject_ref", "=", s.id)
+        .where("revoked_at", "is", null)
+        .execute();
+    return { name: `agt-${share.id}`, send, turn, start, liveTokens };
+  }
+
+  test("removing_a_person_stops_their_turn_revokes_its_token_and_deletes_their_secret", async () => {
+    const s = await setup();
+    const chat = await chatOfU2(s);
+    const id = await chat.send("c-1");
+    await chat.start(id);
+    const own = await json(
+      await s.call(U1, "POST", `/${s.id}/standing-chat`, {
+        clientMessageId: "c-1",
+        message: "mine",
+      }),
+    );
+    await chat.start(own.turn.id);
+    expect(s.cluster.secrets.has(chat.name)).toBe(true);
+    expect(await chat.liveTokens()).toHaveLength(2);
+
+    expect((await s.unshare(U1, U2)).status).toBe(200);
+    expect(await chat.turn(id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+    });
+    expect(
+      s.cluster.jobs.get(`turn-${id}`)?.metadata?.deletionTimestamp,
+    ).toBeDefined();
+    expect(s.cluster.secrets.has(chat.name)).toBe(false);
+    expect(s.cluster.claims.has(chat.name)).toBe(true);
+    expect((await s.call(U2, "GET", `/${s.id}/standing-chat`)).status).toBe(
+      404,
+    );
+    // The owner's own chat goes on.
+    const { status, token_id } = await chat.turn(own.turn.id);
+    expect(status).toBe("running");
+    expect(await chat.liveTokens()).toEqual([{ id: token_id }]);
+    expect(s.cluster.secrets.has(`agt-${s.id}`)).toBe(true);
+  });
+
+  test("a_removal_during_a_start_leaves_no_secret", async () => {
+    const s = await setup();
+    // A start held at the claim ends before its Secret; one held at the Secret writes it after the stop.
+    for (const step of ["createClaim", "applySecret"] as const) {
+      const chat = await chatOfU2(s);
+      let release = () => {};
+      const held = new Promise<void>((ok) => {
+        release = ok;
+      });
+      const real = s.cluster[step].bind(s.cluster) as (
+        o: object,
+      ) => Promise<void>;
+      const spy = vi
+        .spyOn(s.cluster, step)
+        .mockImplementation(async (o: object) => {
+          await held;
+          return real(o);
+        });
+      const id = await chat.send(step);
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+      const removed = s.unshare(U1, U2);
+      await vi.waitFor(async () =>
+        expect((await chat.turn(id)).error).toBe("stopped"),
+      );
+      release();
+      expect((await removed).status).toBe(200);
+      spy.mockRestore();
+      expect([step, s.cluster.secrets.has(chat.name)]).toEqual([step, false]);
+      expect(await chat.liveTokens()).toEqual([]);
+      const job = s.cluster.jobs.get(`turn-${id}`);
+      expect(job === undefined || job.metadata?.deletionTimestamp).toBeTruthy();
+      s.cluster.reap(`turn-${id}`);
+    }
+  });
+
+  test("a_removal_that_could_not_delete_the_secret_is_finished_by_a_repeat", async () => {
+    const s = await setup();
+    const chat = await chatOfU2(s);
+    await chat.start(await chat.send("c-1"));
+    vi.spyOn(s.cluster, "deleteSecret").mockRejectedValueOnce(
+      new Error("api down"),
+    );
+    const failed = await s.unshare(U1, U2);
+    expect(failed.status).toBe(500);
+    expect(await json(failed)).toEqual({ error: "internal_error" });
+    expect((await shareRows())[0]?.removed_at).toBeInstanceOf(Date);
+    expect(s.cluster.secrets.has(chat.name)).toBe(true);
+    const audits = await auditCount(db);
+    const again = await s.unshare(U1, U2);
+    expect(again.status).toBe(200);
+    expect((await json(again)).items).toEqual([]);
+    expect(s.cluster.secrets.has(chat.name)).toBe(false);
+    expect(await auditCount(db)).toBe(audits);
   });
 
   test("the_agent_hides_when_its_owner_is_not_a_member", async () => {
