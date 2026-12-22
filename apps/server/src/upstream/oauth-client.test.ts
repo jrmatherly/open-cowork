@@ -311,12 +311,22 @@ test("invalid_grant_400_is_dead_and_5xx_is_transient", async () => {
     ok: false,
     dead: true,
     error: "invalid_grant",
+    status: 400,
   });
   const down = fakeAs((app) => app.post("/token", (c) => c.text("oops", 503)));
   expect(await refresh(p, "r", down.fetch)).toMatchObject({
     ok: false,
     dead: false,
+    status: 503,
   });
+});
+
+test("refresh_without_a_client_sends_nothing", async () => {
+  const as = fakeAs(() => {});
+  expect(
+    await refresh(providerRow("linear", { client: null }), "r", as.fetch),
+  ).toEqual({ ok: false, dead: false, error: "no_client", status: null });
+  expect(as.seen).toEqual([]);
 });
 
 test("refresh_times_out_after_10_s_as_transient", async () => {
@@ -327,7 +337,12 @@ test("refresh_times_out_after_10_s_as_transient", async () => {
       ),
     )) as typeof fetch;
   const r = await refresh(providerRow("linear"), "r", hang, { timeoutMs: 20 });
-  expect(r).toEqual({ ok: false, dead: false, error: "timeout" });
+  expect(r).toEqual({
+    ok: false,
+    dead: false,
+    error: "timeout",
+    status: null,
+  });
 });
 
 test("linear_refresh_sets_refresh_expires_25_days_from_now", async () => {

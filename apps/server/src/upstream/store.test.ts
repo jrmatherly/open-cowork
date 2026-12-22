@@ -237,6 +237,105 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect((await row())?.status).toBe("connected");
   });
 
+  const answers = (status: number, body: unknown) => () =>
+    Promise.resolve(Response.json(body, { status }));
+
+  test.each([
+    [
+      "503",
+      () => Promise.resolve(new Response("down", { status: 503 })),
+      {},
+      "upstream: linear refresh failed (503 server_error)",
+    ],
+    [
+      "network error",
+      () => Promise.reject(new TypeError("fetch failed")),
+      {},
+      "upstream: linear refresh failed (network_error)",
+    ],
+    [
+      "no client",
+      () => Promise.reject(new Error("must not be called")),
+      { client: null },
+      "error: upstream linear refresh refused (no_client); check its client id and secret",
+    ],
+    [
+      "invalid_client",
+      answers(401, { error: "invalid_client" }),
+      {},
+      "error: upstream linear refresh refused (401 invalid_client); check its client id and secret",
+    ],
+    [
+      "unfiltered vendor text",
+      answers(400, { error: "Bad Token abc123" }),
+      {},
+      "upstream: linear refresh failed (400 vendor_error)",
+    ],
+  ])("transient_refresh_is_logged: %s", async (_name, answer, over, line) => {
+    const deps = storeDeps(db, {
+      fetch: answer as typeof fetch,
+      providers: async () => providerRow("linear", over),
+    });
+    await saveConnection(
+      deps,
+      U1,
+      "linear",
+      tokens({ accessExpiresAt: new Date(T0.getTime() - 1000) }),
+    );
+    expect(await tokenForUse(deps, U1, "linear")).toEqual({
+      ok: false,
+      reason: "transient",
+    });
+    expect(deps.lines).toEqual([line]);
+    expect((await row())?.status).toBe("connected");
+  });
+
+  test("a_failed_early_refresh_uses_the_live_token", async () => {
+    let now = T0;
+    let slowMs = 0;
+    const deps = storeDeps(db, {
+      fetch: (async () => {
+        now = new Date(now.getTime() + slowMs);
+        return new Response("down", { status: 503 });
+      }) as typeof fetch,
+      now: () => now,
+    });
+    const accessExpiresAt = new Date(T0.getTime() + 60_000);
+    await saveConnection(deps, U1, "linear", tokens({ accessExpiresAt }));
+    expect(await tokenForUse(deps, U1, "linear")).toEqual({
+      ok: true,
+      accessToken: "access-1",
+      expiresAt: accessExpiresAt,
+    });
+    // The token ends while the vendor is answering.
+    now = new Date(accessExpiresAt.getTime() - 5_000);
+    slowMs = 5_000;
+    expect(await tokenForUse(deps, U1, "linear")).toEqual({
+      ok: false,
+      reason: "transient",
+    });
+    expect(await tokenForUse(deps, U1, "linear")).toEqual({
+      ok: false,
+      reason: "transient",
+    });
+  });
+
+  test("a_dead_refresh_does_not_fall_back", async () => {
+    const deps = storeDeps(db, {
+      fetch: answers(400, { error: "invalid_grant" }) as typeof fetch,
+    });
+    await saveConnection(
+      deps,
+      U1,
+      "linear",
+      tokens({ accessExpiresAt: new Date(T0.getTime() + 60_000) }),
+    );
+    expect(await tokenForUse(deps, U1, "linear")).toEqual({
+      ok: false,
+      reason: "reconnect_required",
+    });
+  });
+
   test("refresh_keeps_refresh_expires_at_connected_plus_refresh_max_days", async () => {
     const as = counter();
     const notion = providerRow("notion");

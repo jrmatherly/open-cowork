@@ -284,6 +284,12 @@ export async function tokenForUse(
     refreshLocked(deps, userId, p, provider, now, false),
   );
   if ("version" in out) return use(deps, userId, p, out, now);
+  if (!out.ok && out.reason === "transient") {
+    // Read again: the vendor may have taken seconds to answer.
+    const after = deps.now?.() ?? new Date();
+    if (row.access_expires_at !== null && row.access_expires_at > after)
+      return use(deps, userId, p, row, after);
+  }
   return out;
 }
 
@@ -303,6 +309,30 @@ function singleFlight(
   const started = run().finally(() => inflight.delete(key));
   inflight.set(key, started);
   return started;
+}
+
+/** Codes that say the vendor refused our client or request, so an operator has to act. */
+const REFUSED = new Set([
+  "no_client",
+  "invalid_client",
+  "unauthorized_client",
+  "invalid_request",
+  "access_denied",
+]);
+
+function refreshFailedLine(
+  p: ProviderId,
+  status: number | null,
+  error: string,
+): string {
+  // The vendor chose this text, so only a plain code is logged.
+  const code = /^(?:[a-z_]{1,40}|http_\d{3})$/.test(error)
+    ? error
+    : "vendor_error";
+  const why = status === null ? code : `${status} ${code}`;
+  return REFUSED.has(code)
+    ? `error: upstream ${p} refresh refused (${why}); check its client id and secret`
+    : `upstream: ${p} refresh failed (${why})`;
 }
 
 /**
@@ -340,7 +370,10 @@ async function refreshLocked(
       const r = await refresh(provider, refreshToken, deps.fetch ?? fetch, {
         now,
       });
-      if (!r.ok && !r.dead) return { ok: false, reason: "transient" };
+      if (!r.ok && !r.dead) {
+        line = refreshFailedLine(p, r.status, r.error);
+        return { ok: false, reason: "transient" };
+      }
       if (!r.ok) {
         const marked = await trx
           .updateTable("app.upstream_connections")

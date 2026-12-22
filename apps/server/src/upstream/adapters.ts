@@ -33,6 +33,14 @@ const DEAD = new Set([
   "token_expired",
 ]);
 
+// Seen from the live vendors, not documented; RFC 6749 gives these codes other meanings, so never in DEAD.
+const DEAD_BY_PROVIDER: Partial<
+  Record<ProviderId, { status: number; error: string }>
+> = {
+  zoom: { status: 401, error: "invalid_request" },
+  atlassian: { status: 403, error: "unauthorized_client" },
+};
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null =>
@@ -73,7 +81,13 @@ function standard(
   account?: (claims: Record<string, unknown>) => TokenSet["account"],
 ): TokenSet | ParseError {
   if (isRecord(body) && typeof body.error === "string") {
-    return { error: body.error, dead: DEAD.has(body.error) };
+    const own = DEAD_BY_PROVIDER[ctx.provider.id];
+    return {
+      error: body.error,
+      dead:
+        DEAD.has(body.error) ||
+        (own?.status === status && own.error === body.error),
+    };
   }
   if (status >= 500) return { error: "server_error", dead: false };
   if (status >= 400) return { error: `http_${status}`, dead: false };
