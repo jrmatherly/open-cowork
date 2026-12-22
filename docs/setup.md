@@ -27,6 +27,8 @@ The server reaches Kubernetes (ToolHive policies, workspaces, automations) only 
 
 Both URLs, and `POCKET_ID_ISSUER`, must be `https`, except on `localhost`.
 
+The server's own pages (sign-in, device approval, connected accounts and the workspace wait page) share one stylesheet, served at `/_cowork/pages.css` on the public host, the admin host and every workspace host. It needs no session, because signed-out visitors see these pages too. A proxy or firewall in front of the server must let that path through. The pages follow the browser's light or dark setting.
+
 ## Pocket ID
 
 Create one OIDC client for the server, with these callback URLs:
@@ -107,7 +109,8 @@ Turning on a GitHub, Google, Microsoft, Slack, Canva, HubSpot, Asana, Box, Zoom 
 
 Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack`, `canva`, `hubspot`, `asana`, `box`, `zoom` or `dropbox`.
 
-- **HubSpot** has no revoke endpoint. When a member disconnects, an admin revokes the connection, or the member's access ends, the server deletes its copy of the tokens. The grant stays at HubSpot until the member removes it there.
+- **HubSpot:** its revoke is not confirmed yet. Leave HubSpot disabled until its live check (below) passes. Until then, the server could record a revoke that HubSpot did not carry out.
+- **Microsoft:** disconnecting deletes the server's copy of the tokens. The grant stays until the member removes it in their Microsoft account.
 - **Asana:** under Manage distribution, choose "Specific workspaces" and add your workspace, or choose "Any workspace". Members of a workspace that is not covered cannot connect.
 - **Box** needs a Box enterprise, and its admin creates the credentials.
 - **Zoom:** an unpublished app works only for members of the Zoom account that owns it. Each member needs a Zoom Workplace Pro license or higher, with Meeting summary or Smart Recording on.
@@ -115,11 +118,41 @@ Users connect their own accounts, and vMCP uses those connections through the to
 
 Atlassian, Notion, Linear, Airtable, Miro and monday.com need no variables. An admin registers the server as a client with them from the admin portal (dynamic client registration), then enables them.
 
-- **Airtable and Miro** have no revoke endpoint. When a member disconnects, an admin revokes the connection, or the member's access ends, the server deletes its copy of the tokens. The grant stays at the vendor until the member removes it there.
+- **Airtable** has no revoke endpoint, and neither has **Miro**'s MCP server. When a member disconnects, an admin revokes the connection, or the member's access ends, the server deletes its copy of the tokens. The grant stays at the vendor until the member removes it there.
 - **monday.com:** an admin of each monday.com account must approve the connector before its members can connect.
 - **Miro Enterprise:** a Miro admin must turn MCP on first.
 
-To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. For a provider that registers dynamically, add `--register` instead of setting variables. The script then registers a throwaway client with the vendor and keeps it only in memory. That client registration stays at the vendor after the check. The script does not work for Microsoft, which has no MCP server of its own. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, and revokes the access it was given, where the vendor has a revoke endpoint. If the vendor issued a refresh token, it also refreshes the token once and lists the tools again before the revoke. After a confirmed revoke, it tries the newest refresh token once more and reports the vendor's error, which should be marked `dead`. Otherwise the check fails. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` reads `PUBLIC_URL` from the environment and uses the redirect above, and you paste the address the browser ends on into the script. Asana needs `--paste`, because it accepts only https redirects. A vendor app you created must list the redirect you use. The link carries the client id. `--dry-run` prints the link with a placeholder client id and stops, so it needs no client variables. It never calls the vendor, so it cannot be combined with `--register`. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code. The check also fails when the vendor lists no tools. If it cannot confirm that the access was revoked, it says so, and you remove the app in the vendor's account settings. That is always the case for HubSpot, Airtable and Miro, which have no revoke endpoint.
+To check a provider's app against the live vendor, build the server and run `node apps/server/scripts/upstream-live-check.mjs <provider>` with that provider's client id and secret in the environment. For a provider that registers dynamically, add `--register` instead of setting variables. The script then registers a throwaway client with the vendor and keeps it only in memory. That client registration stays at the vendor after the check. The script does not work for Microsoft, which has no MCP server of its own. The script prints a sign-in link. After you sign in, it exchanges the code, lists the MCP tools, and revokes the access it was given, where the vendor has a revoke endpoint. If the vendor issued a refresh token, it also refreshes the token once and lists the tools again before the revoke. After a confirmed revoke, it tries the newest refresh token once more and reports the vendor's error, which should be marked `dead`. Otherwise the check fails. By default the vendor sends the browser back to `http://127.0.0.1:8765/oauth/upstream/callback/<provider>`, and `--port` changes the port. For a vendor that refuses that address, `--paste` reads `PUBLIC_URL` from the environment and uses the redirect above, and you paste the address the browser ends on into the script. Asana needs `--paste`, because it accepts only https redirects. A vendor app you created must list the redirect you use. The link carries the client id. `--dry-run` prints the link with a placeholder client id and stops, so it needs no client variables. It never calls the vendor, so it cannot be combined with `--register`. The script prints no secrets, codes or tokens, and a failure shows only the step and an error code. The check also fails when the vendor lists no tools. If it cannot confirm that the access was revoked, it says so, and you remove the app in the vendor's account settings. That is always the case for Airtable and Miro.
+
+#### Disconnecting and leaving
+
+When a member disconnects, or an admin revokes a connection, the server removes its copy of the tokens first and then asks the vendor once to revoke the grant. If the vendor does not confirm, the log has `upstream: <provider> provider revoke not confirmed (<HTTP status>)`, and the grant may still exist at the vendor. For a vendor with no revoke endpoint, the member's `/connections` page says under the Disconnect button that the vendor keeps the access.
+
+When a member's access ends, the server works in two steps, so that a slow vendor cannot keep anyone signed in.
+
+1. It ends each of the leaver's connections on the server at once, without calling a vendor. A connection whose vendor has a revoke endpoint keeps its sealed tokens for step 2, and the audit log records `upstream.revoke_pending`. Any other connection is deleted and recorded as `upstream.disconnected`; that grant stays at the vendor until someone removes it there.
+2. Once the directory sync has ended every leaver, it asks the vendors to revoke the waiting grants, in the background. The nightly pass (03:00 UTC) asks again for every grant still waiting. When a vendor confirms, or says the grant is already dead, the server deletes its copy and records `upstream.disconnected`.
+
+A grant still waiting 7 days after the member left is asked for one last time. Then the server deletes its copy, the audit log records `upstream.revoke_abandoned` with the member and the provider, and the log has `error: upstream <provider> revoke abandoned after 7 days; remove the grant at the vendor`. Remove that grant in the vendor's own admin console.
+
+GitHub, Slack, Zoom and Dropbox accept a revoke only with a working access token, so the server refreshes an expired one first. If that refresh gets no answer and the vendor later rejects the stored token, the server holds nothing it can revoke with. The connection then ends at once as `upstream.revoke_abandoned`, and the log line says `its token was lost`.
+
+While vendors answer, one pass holds up to 5 database connections, and passes can overlap. Keep `DATABASE_POOL_MAX` well above 5; the default is 20.
+
+A leaver who becomes a member again connects their accounts again. Each new connection starts from the provider's default for automations.
+
+Each directory sync also ends again any non-member who still holds a live desktop session, MCP token or model key. So a step that failed is finished by the next sync, and each time is recorded as `identity.access_ended`.
+
+#### Refresh errors
+
+The server refreshes a member's token when it is used within 120 seconds of its expiry. A refresh that fails without ending the grant writes one of two log lines. Each carries the provider, the HTTP status when an answer came, and a plain error code, never the vendor's response text.
+
+- `upstream: <provider> refresh failed (<status> <code>)`: a passing failure, such as `timeout`, `network_error` or a vendor server error. The connection stays connected. The server uses the current token until it expires and tries the refresh again at the next use.
+- `error: upstream <provider> refresh refused (<status> <code>); check its client id and secret`: the vendor refused the server's client or its request. The codes are `invalid_client`, `unauthorized_client`, `invalid_request`, `access_denied`, GitHub's `incorrect_client_credentials`, Slack's `invalid_client_id` and `bad_client_secret`, and `no_client` when the server has no client for that provider. Check the provider's client id and secret. For a provider that registers dynamically, that client is the one an admin registered from the portal. Members' connections stay connected, but their tools fail once the current tokens expire.
+
+When the vendor says the grant itself has ended (`invalid_grant`, for example), neither line is written. The connection shows "Needs reconnecting" on the member's `/connections` page, and the audit log records `upstream.refresh_failed` with the provider and the code.
+
+If one connection fails in the nightly pass, the server logs `error: upstream keep-alive <provider> <error name>` and goes on with the others.
 
 #### File transfers
 
