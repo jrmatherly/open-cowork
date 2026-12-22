@@ -301,3 +301,19 @@ test.skipIf(!BIN)(
   },
   120_000,
 );
+
+test.skipIf(!BIN)(
+  "a_reference_in_the_agents_text_never_reads_the_pods_keys",
+  async () => {
+    const ref = "{env:TOKEN}{env:COWORK_MCP_TOKEN}{file:/etc/shells}";
+    await runTurn("hello", {
+      agent: { ...input("hello").agent, name: ref, brief: ref },
+      memory: ref,
+      memoryChars: ref.length,
+    });
+    const system = seen.at(-1)?.system ?? "";
+    expect(system).toContain("(env:TOKEN}(env:COWORK_MCP_TOKEN}(file:/etc/");
+    expect(system).not.toMatch(/stub|\/bin\/sh/);
+  },
+  120_000,
+);

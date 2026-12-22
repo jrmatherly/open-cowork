@@ -59,6 +59,10 @@ const plain = (s: string) =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching them is the point.
   s.replace(/[\u0000-\u0008\u000b-\u001f]/g, " ");
 
+/** OpenCode expands `{env:…}` and `{file:…}` anywhere in its config, and the pod holds the model key and the MCP token. */
+const withoutReferences = (s: string) =>
+  s.replace(/\{(?=\s*(?:env|file)\s*:)/gi, "(");
+
 function notesLine(i: Pick<TurnInput, "memory" | "memoryChars">) {
   const notes = JSON.stringify(plain(i.memory));
   if (i.memory === "" && i.memoryChars > 0)
@@ -108,7 +112,12 @@ export function renderAgentClaim(agentId: string, config: Config): object {
 const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
   renderOpencodeConfig({ model: i.model }, config, {
     plugins: [{ package: `${OPENCODE_CONFIG_DIR}/agent` }],
-    agent: { personal: { mode: "primary", prompt: systemPromptOf(i) } },
+    agent: {
+      personal: {
+        mode: "primary",
+        prompt: withoutReferences(systemPromptOf(i)),
+      },
+    },
     agentId: i.agent.id,
     blocks,
   });
