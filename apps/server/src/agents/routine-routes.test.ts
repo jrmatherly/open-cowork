@@ -101,6 +101,11 @@ forEachServerEngine(
         expect(r.status).toBe(201);
         return (await json(r)).automation.id as string;
       };
+      /** Shares U1's agent with U2. */
+      const share = async (agentId: string, role: string) => {
+        const path = `/v1/personal-agents/${agentId}/shares/${U2}`;
+        expect((await call("PUT", path, { role })).status).toBe(200);
+      };
       const row = (id: string) =>
         db.kysely
           .selectFrom("app.automations")
@@ -112,7 +117,17 @@ forEachServerEngine(
           .length;
       // biome-ignore lint/style/noNonNullAssertion: testAgents sets it.
       const service = deps.automations!.service;
-      return { deps, cluster, call, agent, routine, row, rowCount, service };
+      return {
+        deps,
+        cluster,
+        call,
+        agent,
+        routine,
+        share,
+        row,
+        rowCount,
+        service,
+      };
     }
     type S = Awaited<ReturnType<typeof setup>>;
 
@@ -288,6 +303,40 @@ forEachServerEngine(
       expect((await json(long)).message).toBe(
         "Instructions can be at most 16,000 characters.",
       );
+    });
+
+    test("a_manager_is_not_told_why_the_owners_routine_needs_attention", async () => {
+      const s = await setup();
+      const a = await s.agent();
+      const id = await s.routine(a);
+      await s.share(a, "manager");
+      const unchanged = async (bearer: string) => {
+        const r = await s.call(
+          "PATCH",
+          `/v1/personal-agents/${a}/routines/${id}`,
+          { name: "Check bugs" },
+          bearer,
+        );
+        expect(r.status).toBe(200);
+        const body = await json(r);
+        expect(accepts.automationDetail(body)).toBe(true);
+        return body.automation;
+      };
+      for (const status of [
+        "suspended_over_budget",
+        "suspended_no_key",
+      ] as const) {
+        await db.kysely
+          .updateTable("app.automations")
+          .set({ status })
+          .where("id", "=", id)
+          .execute();
+        expect(await unchanged(u2)).toMatchObject({
+          state: "needs_attention",
+          needsAttentionReason: null,
+        });
+      }
+      expect((await unchanged(u1)).needsAttentionReason).not.toBeNull();
     });
 
     test("run_now_answers_run_routine_and_revision", async () => {

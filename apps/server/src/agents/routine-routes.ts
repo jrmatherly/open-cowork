@@ -75,7 +75,7 @@ const notFound = () => new HttpError(404, "not_found");
 // biome-ignore lint/style/noNonNullAssertion: every caller sits behind agentsOn, which needs automations (S2).
 const automations = (deps: ServerDeps) => deps.automations!;
 
-/** The routine as C1's detail, re-read after a write, with only the runs `share` lets its person see. */
+/** The routine as C1's detail, re-read after a write, with only what `share` lets its person see. */
 async function routineDetail(
   deps: ServerDeps,
   id: string,
@@ -88,7 +88,10 @@ async function routineDetail(
     (j) => share === null || runIsShared(share, j),
   );
   // biome-ignore lint/style/noNonNullAssertion: owned() returns only rows detailOf can show.
-  return detailOf(a, jobs, deps.now())!;
+  const d = detailOf(a, jobs, deps.now())!;
+  // It can name the owner's budget or model key.
+  if (share !== null) d.automation.needsAttentionReason = null;
+  return d;
 }
 
 /** One routine for an agent, through C1's service, limits and D42. Task 8's approval calls it too. */
@@ -182,7 +185,7 @@ function routineChange(a: Routine, body: RoutineEdit): Change | null {
     : { routineId: a.id, ...change };
 }
 
-/** An agent's routines, run now, and its runs (D37: only for the agent's owner, and the routine is that agent's). */
+/** An agent's routines, run now, and its runs. Each route checks the caller's role and serves only that agent's routines. */
 export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
