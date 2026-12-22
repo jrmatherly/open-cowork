@@ -529,23 +529,33 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.ofAgent()).toEqual([]);
   });
 
-  test("an_archive_during_start_leaves_no_job", async () => {
+  test("an_archive_during_start_leaves_no_job_and_no_secret", async () => {
     const s = await setup();
+    let archived: Promise<unknown> | undefined;
     s.cluster.beforeCreateJob = async () => {
       s.cluster.beforeCreateJob = undefined;
-      await s.deps.agents?.service.archive(s.agent, { userId: U1 }, (id) =>
-        s.turns.stop(id),
+      // Not awaited: it waits for this start before it deletes the Secret.
+      archived = s.deps.agents?.service.archive(s.agent, { userId: U1 }, (id) =>
+        s.turns.endAgent(id),
+      );
+      await vi.waitFor(async () =>
+        expect((await s.liveTokens()).length).toBe(0),
       );
     };
     const { turn, started } = await s.send();
     await started;
+    await archived;
+    expect(s.cluster.secrets.size).toBe(0);
     expect(await s.row(turn.id)).toMatchObject({
       status: "failed",
       error: "stopped",
     });
-    expect(s.cluster.ops.slice(-2)).toEqual([
+    expect(
+      s.cluster.ops.slice(s.cluster.ops.indexOf(`createJob turn-${turn.id}`)),
+    ).toEqual([
       `createJob turn-${turn.id}`,
       `deleteJob turn-${turn.id} Foreground`,
+      `deleteSecret agt-${s.agent.id}`,
     ]);
     expect(await s.liveTokens()).toHaveLength(0);
     s.cluster.reap(`turn-${turn.id}`);
@@ -1193,16 +1203,16 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     });
   });
 
-  test("access_end_stops_every_agent_when_one_stop_throws", async () => {
+  test("access_end_ends_every_agent_when_one_throws", async () => {
     const s = await setup();
     const other = await s.newAgent("Other");
     const a = await s.send("a");
     const b = await s.send("b", "hi", asOwner(other));
     await Promise.all([a.started, b.started]);
-    const stop = s.turns.stop.bind(s.turns);
-    vi.spyOn(s.turns, "stop").mockImplementation(async (id) => {
+    const endAgent = s.turns.endAgent.bind(s.turns);
+    vi.spyOn(s.turns, "endAgent").mockImplementation(async (id) => {
       if (id === s.agent.id) throw new Error("api down");
-      return stop(id);
+      return endAgent(id);
     });
     const lines: string[] = [];
     await stopTurnsOnAccessEnd(db, s.turns, clock.now, (l) => lines.push(l))(
@@ -1596,7 +1606,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const b = await s.send("b", "hi", access);
     await Promise.all([a.started, b.started]);
     await s.deps.agents?.service.archive(s.agent, { userId: U1 }, (id) =>
-      s.turns.stop(id),
+      s.turns.endAgent(id),
     );
     for (const t of [a.turn, b.turn]) {
       expect((await s.row(t.id)).error).toBe("stopped");
@@ -1662,7 +1672,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       { userId: U2 },
     );
     const removedAtStop: unknown[] = [];
-    vi.spyOn(s.turns, "stop").mockImplementation(async () => {
+    vi.spyOn(s.turns, "endAgent").mockImplementation(async () => {
       const share = await db.kysely
         .selectFrom("app.agent_shares")
         .select("removed_at")
@@ -1674,17 +1684,67 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(removedAtStop).toEqual([new Date(clock.now())]);
   });
 
-  test("an_owner_leaving_stops_every_thread", async () => {
+  test("an_owner_leaving_deletes_every_threads_secret", async () => {
     const s = await setup();
-    const { access } = await s.shareWithU2();
+    const { access, shareId } = await s.shareWithU2();
+    const threads = [`agt-${s.agent.id}`, `agt-${shareId}`];
+    const sendBoth = async (id: string) => {
+      const a = await s.send(id);
+      const b = await s.send(id, "hi", access);
+      await Promise.all([a.started, b.started]);
+      return [a.turn.id, b.turn.id];
+    };
+    const first = await sendBoth("before");
+    expect([...s.cluster.secrets.keys()].sort()).toEqual([...threads].sort());
+    const row = { user_id: U1, group_name: "cowork_users" };
+    await db.kysely
+      .deleteFrom("app.user_groups")
+      .where("user_id", "=", U1)
+      .execute();
+    try {
+      await stopTurnsOnAccessEnd(db, s.turns, clock.now, () => {})(U1);
+    } finally {
+      await db.kysely.insertInto("app.user_groups").values(row).execute();
+    }
+    for (const id of first) {
+      expect((await s.row(id)).error).toBe("stopped");
+      s.cluster.reap(`turn-${id}`);
+    }
+    expect(await s.liveTokens()).toEqual([]);
+    expect(s.cluster.secrets.size).toBe(0);
+    // The agent returns with its owner, still shared, and every chat goes on.
+    expect([...s.cluster.claims.keys()].sort()).toEqual([...threads].sort());
+    expect((await accessTo(s.deps, s.agent.id, U2)).role).toBe("collaborator");
+    for (const id of await sendBoth("after")) {
+      expect((await s.row(id)).status).toBe("running");
+      expect(s.cluster.jobs.has(`turn-${id}`)).toBe(true);
+    }
+    expect([...s.cluster.secrets.keys()].sort()).toEqual([...threads].sort());
+  });
+
+  test("a_pass_ends_the_turn_of_a_person_whose_removal_was_cut_short", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
     const a = await s.send("a");
     const b = await s.send("b", "hi", access);
     await Promise.all([a.started, b.started]);
-    await stopTurnsOnAccessEnd(db, s.turns, clock.now, () => {})(U1);
-    for (const t of [a.turn, b.turn])
-      expect((await s.row(t.id)).error).toBe("stopped");
-    expect(await s.liveTokens()).toEqual([]);
-    // The agent returns with its owner, still shared.
-    expect((await accessTo(s.deps, s.agent.id, U2)).role).toBe("collaborator");
+    // A crash after this write leaves the rest of the removal undone.
+    await db.kysely
+      .updateTable("app.agent_shares")
+      .set({ removed_at: new Date(clock.now()) })
+      .where("id", "=", shareId)
+      .execute();
+    expect(await s.turns.pass()).toBe(1);
+    expect(await s.row(b.turn.id)).toMatchObject({
+      status: "failed",
+      error: "stopped",
+    });
+    expect(
+      s.cluster.jobs.get(`turn-${b.turn.id}`)?.metadata?.deletionTimestamp,
+    ).toBeDefined();
+    expect([...s.cluster.secrets.keys()]).toEqual([`agt-${s.agent.id}`]);
+    const { status, token_id } = await s.row(a.turn.id);
+    expect(status).toBe("running");
+    expect((await s.liveTokens()).map((t) => t.id)).toEqual([token_id]);
   });
 });

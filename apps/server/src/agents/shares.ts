@@ -37,6 +37,16 @@ export const threadOf = (a: AgentAccess): Thread => ({
   shareId: a.share?.id ?? null,
 });
 
+/** Every thread of the agent: the owner's, then one per person, removed ones too. */
+export async function threadIds(db: Db, agentId: string): Promise<string[]> {
+  const shares = await db.kysely
+    .selectFrom("app.agent_shares")
+    .select("id")
+    .where("agent_id", "=", agentId)
+    .execute();
+  return [agentId, ...shares.map((s) => s.id)];
+}
+
 /** The agent as the caller may see it: the budget is the owner's, and so is a revision id, whose digest covers it. */
 export const agentFor = ({ agent, role }: AgentAccess): AgentRow =>
   role === "owner" ? agent : { ...agent, monthly_budget_micros: null };
