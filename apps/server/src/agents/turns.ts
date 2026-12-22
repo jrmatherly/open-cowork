@@ -6,7 +6,6 @@ import { ClaimQuotaExceeded } from "../automations/k8s.js";
 import { detailOf } from "../automations/member-view.js";
 import { runView } from "../automations/service.js";
 import { HttpError } from "../http/errors.js";
-import { accessOf } from "../identity/access.js";
 import { grantableBackends } from "../mcp/policy/versions.js";
 import {
   type MintedToken,
@@ -20,8 +19,13 @@ import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { agentById } from "./agent-row.js";
 import { readMemory } from "./memory.js";
-import { type AgentDeps, personOf } from "./service.js";
-import { type AgentAccess, accessOfTurn, threadOf } from "./shares.js";
+import { type AgentDeps, liveRoutines, personOf } from "./service.js";
+import {
+  type AgentAccess,
+  accessOfTurn,
+  isMember,
+  threadOf,
+} from "./shares.js";
 import { agentMonthSpend, isOverBudget } from "./spend.js";
 import { agentBlockScopes } from "./tool-scopes.js";
 import {
@@ -44,7 +48,7 @@ import type { AgentRow, TurnRow } from "./view.js";
 export type TurnDeps = AgentDeps & {
   keys: Pick<LlmKeyService, "ensureKey" | "getActiveKeyPlaintext">;
   offered: () => Promise<string[]>;
-  /** Task 8 files the completed calls as change requests. */
+  /** Files the completed calls as change requests. */
   fileRequests?: (
     agent: AgentRow,
     turn: TurnRow,
@@ -193,7 +197,7 @@ export class TurnRunner {
     let minted: MintedToken | undefined;
     try {
       // Before any key call, so a person who lost membership never reaches the seat or budget code.
-      if ((await accessOf(db, config, thread.userId))?.isMember !== true)
+      if (!(await isMember(this.deps, thread.userId)))
         return await refuse("key_unavailable");
       if (await this.#overBudget(agent, t)) return await refuse("over_budget");
       const model = await orgDefaultModel(this.deps, this.deps.offered).catch(
@@ -228,7 +232,7 @@ export class TurnRunner {
         return;
       }
 
-      const live = await this.#liveRoutines(agent);
+      const live = await liveRoutines(this.deps.automations.service, agent);
       const routine = live.find((r) => r.id === t.routine_id);
       if (t.routine_id !== null && routine === undefined) {
         await this.#end(t.id, { error: "start_failed" }, false);
@@ -314,12 +318,6 @@ export class TurnRunner {
       // Even when a Stop ended the turn first: a Job created before the throw may have a pod on the session.
       await this.#deleteJob(mine);
     }
-  }
-
-  async #liveRoutines(agent: AgentRow) {
-    return (
-      await this.deps.automations.service.listOwned(agent.user_id)
-    ).filter((r) => r.agent_id === agent.id && r.archived_at === null);
   }
 
   /** The budget is the owner's, so it never ends anyone else's turn. */

@@ -12,8 +12,6 @@ export type ToolPolicy = {
 };
 
 const Access = z.enum(["allow", "ask", "block"]);
-const LONE_SURROGATE =
-  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const Key = z.string().trim().min(1).max(160);
 /** The client's shape (personal-agents.ts), written by hand. */
 export const ToolPolicyInput = z
@@ -27,10 +25,7 @@ export const ToolPolicyInput = z
             .string()
             .min(1)
             .max(128)
-            .refine(
-              (n) => !LONE_SURROGATE.test(n),
-              "Expected well-formed text",
-            ),
+            .refine((n) => n.isWellFormed(), "Expected well-formed text"),
           Access,
         ),
       )

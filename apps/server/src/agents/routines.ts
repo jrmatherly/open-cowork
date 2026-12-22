@@ -45,8 +45,8 @@ export async function routineDetail(
 ): Promise<Detail> {
   const { service, cluster } = automations(deps);
   const a = await service.owned(id, userId);
-  const jobs = (await cluster.listJobs(a.id)).filter(
-    (j) => share === null || runIsShared(share, j),
+  const jobs = (await cluster.listJobs(a.id)).filter((j) =>
+    runIsShared(share, j),
   );
   // biome-ignore lint/style/noNonNullAssertion: owned() returns only rows detailOf can show.
   const d = detailOf(a, jobs, deps.now())!;
@@ -55,7 +55,7 @@ export async function routineDetail(
   return d;
 }
 
-/** One routine for an agent, through C1's service, limits and D42. Task 8's approval calls it too. */
+/** One routine for an agent, through C1's service, limits and D42. An approved request calls it too. */
 export async function createRoutine(
   deps: ServerDeps,
   agent: AgentRow,

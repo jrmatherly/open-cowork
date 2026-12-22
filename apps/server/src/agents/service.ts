@@ -11,6 +11,7 @@ import { AGENT_COLUMNS, agentById, rowOf } from "./agent-row.js";
 import {
   type AgentAccess,
   accessTo,
+  agentFor,
   asOwner,
   isMember,
   listShares,
@@ -79,6 +80,15 @@ export async function personOf(db: Db, userId: string): Promise<Person> {
   if (person === undefined) throw new Error("no such user");
   return person;
 }
+
+/** The agent's routines that are not archived. */
+export const liveRoutines = async (
+  service: AgentDeps["automations"]["service"],
+  agent: AgentRow,
+) =>
+  (await service.listOwned(agent.user_id)).filter(
+    (r) => r.agent_id === agent.id && r.archived_at === null,
+  );
 
 export class AgentService {
   constructor(private readonly deps: AgentDeps) {}
@@ -212,7 +222,8 @@ export class AgentService {
             p.awaiting_requester === (role !== "owner"),
         )?.n ?? 0,
       );
-    return views.map(({ agent, role, share }, i) => {
+    return views.map((v, i) => {
+      const { agent, role, share } = v;
       // biome-ignore lint/style/noNonNullAssertion: one entry per owner.
       const owner = owners.get(agent.user_id)!;
       const routines = owner.automations
@@ -221,14 +232,13 @@ export class AgentService {
           const jobs = owner.byJob.get(r.id) ?? [];
           const d = detailOf(
             r,
-            share === null ? jobs : jobs.filter((j) => runIsShared(share, j)),
+            jobs.filter((j) => runIsShared(share, j)),
             now,
           );
           return d === null ? [] : [routineSummaryOf(d)];
         });
       return agentDetailOf(
-        // The revision digest covers the budget, so it must not see it either.
-        role === "owner" ? agent : { ...agent, monthly_budget_micros: null },
+        agentFor(v),
         owner.person,
         routines,
         openRequests(agent.id, role),
@@ -401,16 +411,15 @@ export class AgentService {
         );
       await stopTurn(id);
       const { service } = this.deps.automations;
-      for (const r of await service.listOwned(user_id))
-        if (r.agent_id === id && r.archived_at === null)
-          // One failure does not undo the archive; a repeat DELETE retries the sweep.
-          await service
-            .archive(r.id, actor)
-            .catch((e: unknown) =>
-              this.deps.log(
-                `error: agent ${id} routine archive ${r.id} ${e instanceof Error ? e.name : "error"}`,
-              ),
-            );
+      // One failure does not undo the archive; a repeat DELETE retries the sweep.
+      for (const r of await liveRoutines(service, a))
+        await service
+          .archive(r.id, actor)
+          .catch((e: unknown) =>
+            this.deps.log(
+              `error: agent ${id} routine archive ${r.id} ${e instanceof Error ? e.name : "error"}`,
+            ),
+          );
       return (await accessTo(this.deps, id, user_id)).agent;
     });
   }

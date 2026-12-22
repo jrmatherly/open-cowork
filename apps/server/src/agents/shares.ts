@@ -37,6 +37,10 @@ export const threadOf = (a: AgentAccess): Thread => ({
   shareId: a.share?.id ?? null,
 });
 
+/** The agent as the caller may see it: the budget is the owner's, and so is a revision id, whose digest covers it. */
+export const agentFor = ({ agent, role }: AgentAccess): AgentRow =>
+  role === "owner" ? agent : { ...agent, monthly_budget_micros: null };
+
 // Narrow, since the routes hold ServerDeps, where `automations` is optional.
 type ReadDeps = Pick<AgentDeps, "db" | "config">;
 type WriteDeps = Pick<AgentDeps, "db" | "config" | "now" | "log">;
@@ -146,11 +150,12 @@ export function requireRole(a: AgentAccess, ...roles: Role[]): void {
   );
 }
 
-/** Whether someone the agent is shared with may see the run: a scheduled one, since their access began. */
-export const runIsShared = (share: ShareRow, job: V1Job): boolean =>
-  runView(job).trigger === "schedule" &&
-  new Date(job.metadata?.creationTimestamp ?? 0).getTime() >=
-    share.created_at.getTime();
+/** Whether the caller may see the run: the owner (no share) every one, anyone else a scheduled one since their access began. */
+export const runIsShared = (share: ShareRow | null, job: V1Job): boolean =>
+  share === null ||
+  (runView(job).trigger === "schedule" &&
+    new Date(job.metadata?.creationTimestamp ?? 0).getTime() >=
+      share.created_at.getTime());
 
 /** The live shares, by created_at then id. */
 export async function listShares(

@@ -34,7 +34,14 @@ import {
   routineOf,
   updateRoutine,
 } from "./routines.js";
-import { accessTo, liveAccess, requireRole, runIsShared } from "./shares.js";
+import { liveRoutines } from "./service.js";
+import {
+  accessTo,
+  agentFor,
+  liveAccess,
+  requireRole,
+  runIsShared,
+} from "./shares.js";
 import { agentRevisionId, type Change, storable } from "./view.js";
 
 /** D43: agent turns and automation runs share the namespace's three run slots. */
@@ -175,9 +182,7 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (body.data.routineId !== undefined)
       a = await routineOf(deps, agent, body.data.routineId);
     else {
-      const mine = (await service.listOwned(agent.user_id)).filter(
-        (r) => r.agent_id === agent.id && r.archived_at === null,
-      );
+      const mine = await liveRoutines(service, agent);
       if (mine.length === 0) throw refuse("This agent has no routine to run.");
       if (mine.length > 1) throw refuse("Say which routine to run.");
       // biome-ignore lint/style/noNonNullAssertion: exactly one.
@@ -218,10 +223,7 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
         run,
         routine: await routineDetail(deps, a.id, agent.user_id, share),
         agentRevision: {
-          // The digest covers the owner's budget, so nobody else's id may.
-          id: agentRevisionId(
-            share === null ? agent : { ...agent, monthly_budget_micros: null },
-          ),
+          id: agentRevisionId(agentFor(access)),
           version: 1,
         },
       },
@@ -247,9 +249,7 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
         const r = routines.get(
           j.metadata?.labels?.["open-cowork.dev/automation-id"] ?? "",
         );
-        return r === undefined || (share !== null && !runIsShared(share, j))
-          ? []
-          : [runOf(r, j)];
+        return r === undefined || !runIsShared(share, j) ? [] : [runOf(r, j)];
       })
       .sort((x, y) => y.createdAt - x.createdAt)
       .slice(0, limit.data);
