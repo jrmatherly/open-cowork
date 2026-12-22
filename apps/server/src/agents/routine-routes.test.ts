@@ -4,7 +4,7 @@ import {
   accepts,
   createPersonalAgentRoutineSchema,
 } from "@open-cowork/contract";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { objectName } from "../automations/render.js";
 import type { AutomationInput } from "../automations/schema.js";
 import { createApp } from "../http/app.js";
@@ -147,6 +147,9 @@ forEachServerEngine(
         ],
       };
     };
+
+    const turnRows = () =>
+      db.kysely.selectFrom("app.agent_turns").selectAll().execute();
 
     test("create_a_routine_from_the_proposal_cards_body", async () => {
       const s = await setup();
@@ -376,6 +379,135 @@ forEachServerEngine(
       );
     });
 
+    test("run_now_by_a_collaborator_uses_their_own_thread", async () => {
+      const s = await setup();
+      const a = await s.agent();
+      const path = `/v1/personal-agents/${a}`;
+      await s.call("PATCH", path, { monthlyBudgetMicros: 5 });
+      const id = await s.routine(a);
+      await s.share(a, "collaborator");
+      // The owner's budget pauses the schedule, never someone else's run.
+      await db.kysely
+        .updateTable("app.automations")
+        .set({ status: "suspended_over_budget", model: "m2" })
+        .where("id", "=", id)
+        .execute();
+      s.cluster.ops = [];
+      const r = await s.call("POST", `${path}/run`, {}, u2);
+      expect(r.status).toBe(202);
+      const body = await json(r);
+      expect(accepts.personalAgentRunResponse(body)).toBe(true);
+      const [turn, ...more] = await turnRows();
+      expect(more).toEqual([]);
+      const at = clock.now();
+      expect(body.run).toMatchObject({
+        id: turn?.id,
+        automationId: id,
+        trigger: "manual",
+        status: "running",
+        modelId: "m1",
+        attemptCount: 0,
+        createdAt: at,
+        updatedAt: at,
+        startedAt: null,
+        finishedAt: null,
+      });
+      expect(body.routine).toMatchObject({
+        automation: {
+          id,
+          state: "needs_attention",
+          needsAttentionReason: null,
+        },
+        latestRun: null,
+      });
+      const theirs = await json(
+        await s.call("GET", "/v1/personal-agents", undefined, u2),
+      );
+      expect(body.agentRevision.id).toBe(theirs.items[0].revision.id);
+
+      const share = await db.kysely
+        .selectFrom("app.agent_shares")
+        .select("id")
+        .executeTakeFirstOrThrow();
+      expect(turn).toMatchObject({ share_id: share.id, routine_id: id });
+      await s.deps.agents?.turns.start(turn?.id ?? "");
+      expect(s.cluster.ops).toEqual([
+        `createClaim agt-${share.id}`,
+        `applySecret agt-${share.id}`,
+        `createJob turn-${turn?.id}`,
+      ]);
+      expect(
+        Buffer.from(
+          s.cluster.secrets.get(`agt-${share.id}`)?.data?.OCW_PROMPT ?? "",
+          "base64",
+        ).toString(),
+      ).toBe("Summarise new bugs.");
+      const token = await db.kysely
+        .selectFrom("app.mcp_tokens as t")
+        .innerJoin("app.agent_turns as r", "r.token_id", "t.id")
+        .select("t.user_id")
+        .execute();
+      expect(token).toEqual([{ user_id: U2 }]);
+
+      const chat = async (bearer: string) =>
+        json(await s.call("GET", `${path}/standing-chat`, undefined, bearer));
+      const mine = await chat(u2);
+      expect(mine.turns.map((t: { message: string }) => t.message)).toEqual([
+        'Run "Check bugs" now.',
+      ]);
+      expect(JSON.stringify(mine)).not.toContain("Summarise new bugs.");
+      expect((await chat(u1)).turns).toEqual([]);
+      for (const bearer of [u1, u2])
+        expect(
+          await json(await s.call("GET", `${path}/runs`, undefined, bearer)),
+        ).toEqual({ items: [] });
+
+      const busy = await s.call("POST", `${path}/run`, {}, u2);
+      expect(busy.status).toBe(409);
+      expect((await json(busy)).error).toBe("personal_agent_chat_busy");
+    });
+
+    test("a_collaborators_refused_run_leaves_no_turn", async () => {
+      const s = await setup();
+      const a = await s.agent();
+      const b = await s.agent();
+      const id = await s.routine(a);
+      const other = await s.routine(b);
+      await s.share(a, "collaborator");
+      const run = async (routineId: string) => {
+        const path = `/v1/personal-agents/${a}/run`;
+        const r = await s.call("POST", path, { routineId }, u2);
+        return [r.status, (await json(r)).error];
+      };
+      expect(await run(other)).toEqual([404, "not_found"]);
+      const jobs = [];
+      for (let i = 0; i < 3; i++)
+        jobs.push(await scheduled(s, other, clock.now()));
+      expect(await run(id)).toEqual([409, "personal_agent_run_queue_full"]);
+      for (const j of jobs) succeed(j);
+      await db.kysely.deleteFrom("app.org_config_versions").execute();
+      expect(await run(id)).toEqual([409, "default_model_unset"]);
+      await s.service.archive(id, { userId: U1 });
+      expect(await run(id)).toEqual([404, "not_found"]);
+      expect(await turnRows()).toEqual([]);
+    });
+
+    test("run_now_by_the_owner_is_unchanged", async () => {
+      const s = await setup();
+      const a = await s.agent();
+      const id = await s.routine(a);
+      await s.share(a, "collaborator");
+      const r = await s.call("POST", `/v1/personal-agents/${a}/run`, {});
+      expect(r.status).toBe(202);
+      const { run, routine } = await json(r);
+      const cronJob = objectName(await s.row(id));
+      expect(
+        s.cluster.jobs.get(run.id)?.metadata?.ownerReferences?.[0]?.name,
+      ).toBe(cronJob);
+      expect(routine.latestRun.id).toBe(run.id);
+      expect(await turnRows()).toEqual([]);
+    });
+
     test("run_now_with_the_slots_full_is_409_run_queue_full", async () => {
       const s = await setup();
       const a = await s.agent();
@@ -440,6 +572,91 @@ forEachServerEngine(
       expect(
         (await s.call("GET", `/v1/personal-agents/${a}/runs?limit=0`)).status,
       ).toBe(400);
+    });
+
+    /** U1's shared agent with four runs: before the share, after it, by hand, and still going. */
+    const fourRuns = async () => {
+      const s = await setup();
+      const a = await s.agent();
+      const id = await s.routine(a);
+      const start = clock.now();
+      const before = await scheduled(s, id, start);
+      succeed(before);
+      clock.advance(1000);
+      await s.share(a, "collaborator");
+      const after = await scheduled(s, id, clock.now());
+      succeed(after);
+      const { run } = await json(
+        await s.call("POST", `/v1/personal-agents/${a}/run`, {}),
+      );
+      const manual = s.cluster.jobs.get(run.id) as V1Job;
+      // biome-ignore lint/style/noNonNullAssertion: the server names its Jobs.
+      manual.metadata!.creationTimestamp = new Date(start + 2000);
+      succeed(manual);
+      const going = await scheduled(s, id, start + 3000);
+      const names = [before, after, manual, going].map(
+        (j) => j.metadata?.name ?? "",
+      );
+      for (const n of names) s.cluster.logs.set(n, `log of ${n}`);
+      const runs = async (query = "") => {
+        const path = `/v1/personal-agents/${a}/runs${query}`;
+        const body = await json(await s.call("GET", path, undefined, u2));
+        expect(accepts.personalAgentRunList(body)).toBe(true);
+        return body.items.map((i: { id: string; resultSummary: unknown }) => [
+          i.id,
+          i.resultSummary,
+        ]);
+      };
+      return { s, a, id, start, names, runs };
+    };
+
+    test("a_collaborator_reads_scheduled_results_from_their_first_day", async () => {
+      const { s, a, id, start, names, runs } = await fourRuns();
+      const [, after = "", , going] = names;
+      expect(await runs()).toEqual([
+        [going, null],
+        [after, `log of ${after}`],
+      ]);
+      expect(await runs("?limit=1")).toEqual([[going, null]]);
+
+      const failed = await scheduled(s, id, start + 4000);
+      failed.status = { conditions: [{ type: "Failed", status: "True" }] };
+      const name = failed.metadata?.name ?? "";
+      s.cluster.logs.set(name, "stack trace");
+      expect((await runs())[0]).toEqual([name, null]);
+      const own = await json(
+        await s.call("GET", `/v1/personal-agents/${a}/runs`),
+      );
+      expect(own.items).toHaveLength(5);
+      for (const i of own.items) expect(i.resultSummary).toBeNull();
+    });
+
+    test("a_finished_log_is_read_once", async () => {
+      const { s, names, runs } = await fourRuns();
+      const [, after = ""] = names;
+      const text = "x".repeat(20_001);
+      s.cluster.logs.set(after, "");
+      const read = vi.spyOn(s.cluster, "readLog");
+      // Neither an empty read nor a failed one is kept.
+      expect((await runs())[1]).toEqual([after, null]);
+      read.mockRejectedValueOnce(new Error("gone"));
+      expect((await runs())[1]).toEqual([after, null]);
+      s.cluster.logs.set(after, text);
+      read.mockClear();
+      for (let i = 0; i < 2; i++)
+        expect((await runs())[1]).toEqual([after, text.slice(1)]);
+      expect(read.mock.calls.map(([n]) => n)).toEqual([after]);
+    });
+
+    test("a_run_cannot_be_opened_by_id", async () => {
+      const { s, a, names } = await fourRuns();
+      for (const n of names) {
+        const path = `/v1/personal-agents/${a}/runs/${n}`;
+        const r = await s.call("GET", path, undefined, u2);
+        expect([n, r.status]).toEqual([n, 404]);
+        expect(await r.text()).toBe('{"error":"not_found"}');
+        expect((await s.call("GET", path)).status).toBe(200);
+      }
     });
 
     test("the_receipt_is_c1s", async () => {

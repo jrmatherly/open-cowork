@@ -235,8 +235,8 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       ["GET", `${base}/standing-chat`, undefined, 200, 200],
       ["POST", `${base}/standing-chat/stop`, undefined, 200, 200],
       ["GET", `${base}/requests`, undefined, 200, 200],
-      ["GET", `${base}/runs`, undefined, 403, 403],
-      ["GET", `${base}/runs/run-1`, undefined, 403, 403],
+      ["GET", `${base}/runs`, undefined, 200, 200],
+      ["GET", `${base}/runs/run-1`, undefined, 404, 404],
     ];
     const write: typeof read = [
       ["PATCH", base, { name: "Mine", brief: "Mine now." }, 400, 403],
@@ -254,7 +254,6 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
         404,
         404,
       ],
-      ["POST", `${base}/run`, {}, 403, 403],
       // From here on the manager's call writes: a request, then the change itself.
       ["PATCH", base, { brief: "Mine now." }, 202, 403],
       [
@@ -312,10 +311,19 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     ];
     await run(U2, chat, 3);
     await run(U3, chat, 4);
-    const turns = (await everything()).turns;
-    expect(turns).toHaveLength(2);
     // Joins the starts the sends set off, so none outlives the test.
-    for (const t of turns) await s.deps.agents?.turns.start(t.id);
+    const started = async (count: number) => {
+      const { turns } = await everything();
+      expect(turns).toHaveLength(count);
+      for (const t of turns) await s.deps.agents?.turns.start(t.id);
+    };
+    await started(2);
+    for (const as of [U2, U3])
+      await s.call(as, "POST", `${base}/standing-chat/stop`);
+    const now: typeof read = [["POST", `${base}/run`, {}, 202, 202]];
+    await run(U2, now, 3);
+    await run(U3, now, 4);
+    await started(4);
   });
 
   test("anyone_can_duplicate_without_the_budget", async () => {

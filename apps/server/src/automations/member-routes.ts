@@ -32,7 +32,7 @@ const on = (deps: ServerDeps): Automations => deps.automations!;
 const MIN_RUNTIME_MS = 60_000;
 const MAX_RUNTIME_MS = 7_200_000;
 const CREATE_DEADLINE_SECONDS = 900;
-const RESULT_SUMMARY_CHARS = 20_000;
+export const RESULT_SUMMARY_CHARS = 20_000;
 
 // The client's model and action shapes (automations.ts), written by hand.
 export const Model = z.object({

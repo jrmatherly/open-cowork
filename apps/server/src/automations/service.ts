@@ -69,7 +69,7 @@ export type RunView = {
   status: "running" | "succeeded" | "failed" | "deadline_exceeded";
 };
 
-const LOG_BYTES = 65_536;
+export const LOG_BYTES = 65_536;
 export const TOKEN_MARGIN_MS = 24 * 3600_000;
 const MANUAL = "cronjob.kubernetes.io/instantiate";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

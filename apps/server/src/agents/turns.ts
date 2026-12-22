@@ -226,6 +226,13 @@ export class TurnRunner {
         return;
       }
 
+      const live = await this.#liveRoutines(agent);
+      const routine = live.find((r) => r.id === t.routine_id);
+      if (t.routine_id !== null && routine === undefined) {
+        await this.#end(t.id, { error: "start_failed" }, false);
+        return;
+      }
+
       try {
         await cluster.createClaim(renderAgentClaim({ agent, thread }, config));
       } catch (e) {
@@ -233,7 +240,6 @@ export class TurnRunner {
           return await refuse("storage_quota");
         throw e;
       }
-      const routines = await this.#routines(agent);
       const blocks = await agentBlockScopes(db, `automation:${agent.id}`, [
         ...(await grantableBackends(db)),
       ]);
@@ -264,9 +270,14 @@ export class TurnRunner {
                 name: (await personOf(db, thread.userId)).name,
                 ownerName: (await personOf(db, agent.user_id)).name,
               },
-        routines,
+        routines: live.flatMap((r) => {
+          const d = detailOf(r, [], now.getTime());
+          return d === null
+            ? []
+            : [{ id: r.id, name: r.name, state: d.automation.state }];
+        }),
         turnId: t.id,
-        message: t.message,
+        message: routine?.prompt ?? t.message,
         model,
         memory: stored,
         memoryChars: stored.length,
@@ -303,16 +314,10 @@ export class TurnRunner {
     }
   }
 
-  async #routines(agent: AgentRow) {
-    const now = this.deps.now();
-    return (await this.deps.automations.service.listOwned(agent.user_id))
-      .filter((r) => r.agent_id === agent.id && r.archived_at === null)
-      .flatMap((r) => {
-        const d = detailOf(r, [], now);
-        return d === null
-          ? []
-          : [{ id: r.id, name: r.name, state: d.automation.state }];
-      });
+  async #liveRoutines(agent: AgentRow) {
+    return (
+      await this.deps.automations.service.listOwned(agent.user_id)
+    ).filter((r) => r.agent_id === agent.id && r.archived_at === null);
   }
 
   /** The budget is the owner's, so it never ends anyone else's turn. */
