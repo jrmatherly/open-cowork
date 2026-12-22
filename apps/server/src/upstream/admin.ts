@@ -115,7 +115,7 @@ export async function listUpstreamConnections(
   }));
 }
 
-/** Admin revoke: the row stays as `revoked`, both token pairs cleared. */
+/** Admin revoke: the row stays as `revoked`, both token pairs cleared. A leaver's pending row is left to `revokePending`. */
 export async function revokeUpstreamConnection(
   deps: StoreDeps,
   id: string,
