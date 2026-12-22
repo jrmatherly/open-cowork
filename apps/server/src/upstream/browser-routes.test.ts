@@ -13,6 +13,7 @@ import {
   redirectUriFor,
   seedProviders,
 } from "./providers.js";
+import { saveConnection, storeDepsOf } from "./store.js";
 
 const TEN_MIN = 600_000;
 
@@ -363,6 +364,76 @@ forEachServerEngine(
       expect(after).toMatch(
         /<a href="\/oauth\/upstream\/start\?t=[^"]+">Reconnect<\/a>/,
       );
+    });
+
+    test("connections_page_says_which_vendors_keep_the_grant", async () => {
+      await db.kysely
+        .updateTable("app.upstream_providers")
+        .set({ enabled: true })
+        .where("id", "=", "microsoft")
+        .execute();
+      await db.kysely
+        .insertInto("app.mcp_grants")
+        .values({
+          subject_type: "group",
+          subject: "cowork_users",
+          backend: "ms365",
+          effect: "permit",
+          actions: ["call"],
+          created_by: "admin",
+        })
+        .execute();
+      const item = async (name: string) => {
+        const page = await (
+          await request(app, "GET", "/connections", { cookie: alice })
+        ).text();
+        return (
+          page.split("<li>").find((li) => li.includes(`<h2>${name}</h2>`)) ?? ""
+        );
+      };
+      const keeps = (name: string) =>
+        `Disconnecting removes our copy. ${name} keeps the access you granted until you remove it in your account there.`;
+      const before = await item("Microsoft 365");
+      expect(before).toContain("Not connected");
+      expect(before).not.toContain(keeps("Microsoft 365"));
+
+      for (const p of ["microsoft", "slack"] as const)
+        await saveConnection(
+          storeDepsOf(deps),
+          U1,
+          p,
+          {
+            accessToken: "a",
+            accessExpiresAt: null,
+            refreshToken: null,
+            refreshExpiresAt: null,
+            scopes: [],
+            account: { id: null, label: null },
+          },
+          PROVIDER_CATALOGUE[p].scopes,
+        );
+      expect(await item("Microsoft 365")).toContain(keeps("Microsoft 365"));
+      const slack = await item("Slack");
+      expect(slack).toContain("<p>Connected</p>");
+      expect(slack).not.toContain("Disconnecting removes our copy");
+
+      await db.kysely
+        .updateTable("app.upstream_providers")
+        .set({ scopes_override: ["openid", "Mail.Read.Shared"] })
+        .where("id", "=", "microsoft")
+        .execute();
+      const widened = await item("Microsoft 365");
+      expect(widened).toContain("Connected; reconnect for new permissions");
+      expect(widened).toContain(keeps("Microsoft 365"));
+
+      await db.kysely
+        .updateTable("app.upstream_connections")
+        .set({ status: "revoked" })
+        .where("provider", "=", "microsoft")
+        .execute();
+      const revoked = await item("Microsoft 365");
+      expect(revoked).toContain("Needs reconnecting");
+      expect(revoked).not.toContain(keeps("Microsoft 365"));
     });
 
     test("connections_without_session_redirects_to_sign_in", async () => {
