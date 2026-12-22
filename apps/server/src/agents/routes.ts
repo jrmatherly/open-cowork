@@ -206,7 +206,7 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await accessTo(deps, c.req.param("id"), caller(c));
     requireRole(a, "owner");
     const agent = await svc().archive(a.agent, actor(c), (id) =>
-      agents().turns.stop(id),
+      agents().turns.endAgent(id),
     );
     return c.json(await svc().detail({ ...a, agent }));
   });

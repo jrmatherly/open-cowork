@@ -24,6 +24,7 @@ import {
   type AgentAccess,
   accessOfTurn,
   isMember,
+  threadIds,
   threadOf,
 } from "./shares.js";
 import { agentMonthSpend, isOverBudget } from "./spend.js";
@@ -415,6 +416,15 @@ export class TurnRunner {
   async #read(t: TurnRow, job: V1Job | undefined): Promise<boolean> {
     const { db, fileRequests } = this.deps;
     const agent = await agentById(db, t.agent_id);
+    // A removal cut short left the turn running; the owner's own thread always has access.
+    if (
+      t.share_id !== null &&
+      agent !== undefined &&
+      (await accessOfTurn(this.deps, agent, t.share_id)) === undefined
+    ) {
+      await this.endThread(t.share_id);
+      return true;
+    }
     const age = this.deps.now() - new Date(t.created_at).getTime();
     if (job === undefined) {
       if (age > GRACE_MS)
@@ -522,7 +532,7 @@ export class TurnRunner {
     );
   }
 
-  /** For a person who lost access: `stopThread`, then deletes the Secret, which holds their model key. The claim stays. Safe to repeat. */
+  /** For a thread whose person lost access or whose agent ended: `stopThread`, then deletes the Secret, which holds their model key. The claim stays. Safe to repeat. */
   async endThread(threadId: string): Promise<void> {
     try {
       await this.stopThread(threadId);
@@ -532,6 +542,15 @@ export class TurnRunner {
         this.deps.automations.cluster.deleteSecret(agentObjectName(threadId)),
       );
     }
+  }
+
+  /** `endThread` for every thread of the agent. One that fails does not skip the rest; then it throws, and a repeat finishes it. */
+  async endAgent(agentId: string): Promise<void> {
+    const ended = await Promise.allSettled(
+      (await threadIds(this.deps.db, agentId)).map((id) => this.endThread(id)),
+    );
+    const failed = ended.find((r) => r.status === "rejected");
+    if (failed !== undefined) throw failed.reason;
   }
 
   async #stop(running: { id: string }[]): Promise<void> {
@@ -554,7 +573,7 @@ export class TurnRunner {
 
 /**
  * The `accessRevoked` handler: the member's model key and tokens are already revoked. Ends their
- * shares of other people's agents, every thread's turn of the agents they own, and their threads there.
+ * shares of other people's agents, every thread of the agents they own, and their threads there.
  */
 export function stopTurnsOnAccessEnd(
   db: Db,
@@ -585,7 +604,7 @@ export function stopTurnsOnAccessEnd(
       .select("id")
       .where("user_id", "=", userId)
       .execute();
-    await each(agents, (id) => turns.stop(id));
+    await each(agents, (id) => turns.endAgent(id));
     await each(shares, (id) => turns.endThread(id));
   };
 }

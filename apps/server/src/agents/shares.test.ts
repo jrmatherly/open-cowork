@@ -567,6 +567,62 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     expect(await auditCount(db)).toBe(audits);
   });
 
+  test("deleting_an_agent_deletes_every_threads_secret", async () => {
+    const s = await setup();
+    const chat = await chatOfU2(s);
+    await chat.start(await chat.send("c-1"));
+    const own = await json(
+      await s.call(U1, "POST", `/${s.id}/standing-chat`, {
+        clientMessageId: "c-1",
+        message: "mine",
+      }),
+    );
+    await chat.start(own.turn.id);
+    // What a removal that failed left behind.
+    await s.share(U1, U3, "collaborator");
+    await s.unshare(U1, U3);
+    const removed = (await shareRows()).find((r) => r.user_id === U3);
+    const left = `agt-${removed?.id}`;
+    s.cluster.secrets.set(left, {});
+    const owners = `agt-${s.id}`;
+    expect(s.cluster.secrets.size).toBe(3);
+
+    const routine = await json(
+      await s.call(U1, "POST", `/${s.id}/routines`, {
+        name: "Digest",
+        instructions: "Summarise.",
+        schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+      }),
+    );
+    // One that fails keeps neither the other Secrets nor the routines.
+    const real = s.cluster.deleteSecret.bind(s.cluster);
+    const spy = vi
+      .spyOn(s.cluster, "deleteSecret")
+      .mockImplementation(async (name) => {
+        if (name === owners) throw new Error("api down");
+        return real(name);
+      });
+    expect((await s.call(U1, "DELETE", `/${s.id}`)).status).toBe(500);
+    expect(
+      [...s.cluster.secrets.keys()].filter((n) => n.startsWith("agt-")),
+    ).toEqual([owners]);
+    const { archived_at } = await db.kysely
+      .selectFrom("app.automations")
+      .select("archived_at")
+      .where("id", "=", routine.automation.id)
+      .executeTakeFirstOrThrow();
+    expect(archived_at).not.toBeNull();
+    expect(await chat.liveTokens()).toEqual([]);
+    spy.mockRestore();
+    const again = await s.call(U1, "DELETE", `/${s.id}`);
+    expect(again.status).toBe(200);
+    expect((await json(again)).agent.state).toBe("archived");
+    expect(s.cluster.secrets.has(owners)).toBe(false);
+    expect([...s.cluster.claims.keys()].sort()).toEqual(
+      [owners, chat.name].sort(),
+    );
+  });
+
   test("the_agent_hides_when_its_owner_is_not_a_member", async () => {
     const s = await setup();
     await s.share(U1, U2, "collaborator");

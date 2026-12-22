@@ -18,6 +18,7 @@ import {
   liveAccess,
   type Role,
   runIsShared,
+  threadIds,
 } from "./shares.js";
 import { agentMonthSpend } from "./spend.js";
 import { agentObjectName } from "./turn-render.js";
@@ -380,11 +381,11 @@ export class AgentService {
     });
   }
 
-  /** S11: archives the agent, stops its turn and archives its routines; the PVC stays. A repeat writes nothing but finishes a sweep an earlier call left undone. */
+  /** S11: archives the agent, ends its threads and archives its routines; the volumes stay. A repeat writes nothing but finishes what an earlier call left undone. */
   archive(
     agent: AgentRow,
     actor: Actor,
-    stopTurn: (agentId: string) => Promise<void>,
+    endAgent: (agentId: string) => Promise<void>,
   ): Promise<AgentRow> {
     const { id, user_id } = agent;
     return withUserLock(`agent:${id}`, async () => {
@@ -409,17 +410,20 @@ export class AgentService {
               .where("id", "=", id)
               .execute(),
         );
-      await stopTurn(id);
-      const { service } = this.deps.automations;
-      // One failure does not undo the archive; a repeat DELETE retries the sweep.
-      for (const r of await liveRoutines(service, a))
-        await service
-          .archive(r.id, actor)
-          .catch((e: unknown) =>
-            this.deps.log(
-              `error: agent ${id} routine archive ${r.id} ${e instanceof Error ? e.name : "error"}`,
-            ),
-          );
+      try {
+        await endAgent(id);
+      } finally {
+        const { service } = this.deps.automations;
+        // One failure does not undo the archive; a repeat DELETE retries the sweep.
+        for (const r of await liveRoutines(service, a))
+          await service
+            .archive(r.id, actor)
+            .catch((e: unknown) =>
+              this.deps.log(
+                `error: agent ${id} routine archive ${r.id} ${e instanceof Error ? e.name : "error"}`,
+              ),
+            );
+      }
       return (await accessTo(this.deps, id, user_id)).agent;
     });
   }
@@ -500,14 +504,8 @@ export class AgentService {
       for (const j of await cluster.listTurnJobs())
         if (j.metadata?.labels?.["open-cowork.dev/agent-id"] === id)
           await cluster.deleteJob(j.metadata.name ?? "", "Foreground");
-      // Removed people too: their chats are still on their volumes.
-      const shares = await db.kysely
-        .selectFrom("app.agent_shares")
-        .select("id")
-        .where("agent_id", "=", id)
-        .execute();
       // Under the start lock: a start already past its live check would otherwise recreate the claim after its delete.
-      for (const thread of [id, ...shares.map((s) => s.id)])
+      for (const thread of await threadIds(db, id))
         await withUserLock(`agent-turn:${thread}`, async () => {
           const name = agentObjectName(thread);
           await cluster.deleteSecret(name);
