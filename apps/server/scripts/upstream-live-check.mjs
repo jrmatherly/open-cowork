@@ -224,18 +224,21 @@ function mcpClient(url) {
   };
 }
 
+const sendRevoke = (provider, tokens) =>
+  revokeAtProvider(provider, {
+    access: tokens.accessToken,
+    refresh: tokens.refreshToken,
+    // Just issued, so revokeAtProvider never refreshes first.
+    accessExpiresAt: null,
+  });
+
 /** Answers the revoke's HTTP status, or null when none came back, and records a revoke the vendor did not confirm. */
 async function revoke(provider, tokens) {
   if (provider.revokeUrl === null) {
     grantMayRemain = true;
     return null;
   }
-  const { status, confirmed } = await revokeAtProvider(provider, {
-    access: tokens.accessToken,
-    refresh: tokens.refreshToken,
-    // Just issued, so revokeAtProvider never refreshes first.
-    accessExpiresAt: null,
-  });
+  const { status, confirmed } = await sendRevoke(provider, tokens);
   if (!confirmed) {
     grantMayRemain = true;
     revokeError =
@@ -395,6 +398,10 @@ async function main() {
     revoked && current.refreshToken !== null
       ? await replayAfterRevoke(provider, current.refreshToken)
       : null;
+  // How the vendor answers for a token already gone: information only. After the replay, which has to see one revoke.
+  const secondRevokeStatus = revoked
+    ? (await sendRevoke(provider, current)).status
+    : null;
   console.log(
     redact(
       JSON.stringify({
@@ -411,6 +418,7 @@ async function main() {
         after_refresh_tools: afterRefresh,
         revoke_status: revokeStatus,
         refresh_after_revoke: refreshAfterRevoke,
+        second_revoke_status: secondRevokeStatus,
       }),
     ),
   );
