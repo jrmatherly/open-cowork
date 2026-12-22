@@ -3,8 +3,10 @@ import type { AppEnv, ServerDeps } from "../../deps.js";
 import { type Principal, requireUser } from "../principal.js";
 
 /**
- * Client-only desktop features, audited at v0.18.81: none calls an org route we don't serve,
+ * Client-only desktop features, audited at v0.18.82: none calls an org route we don't serve,
  * except the fire-and-forget usage ping (POST /v1/org/feature-usage), which `quiet.ts` answers 204 (D77).
+ * v0.18.82 no longer reads `sideQuestions`, `sideChatActions` and `singleSlotSidePane`; older desktops still do.
+ * Never add `organizationSetting`: that page needs an org id in the client's own format.
  * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes, though an admin's own provider may.
  */
 export const ORG_FEATURES: readonly string[] = [

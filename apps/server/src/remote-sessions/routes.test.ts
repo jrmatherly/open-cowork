@@ -863,6 +863,32 @@ forEachServerEngine(
       SLOW_STORE_MS,
     );
 
+    test("a_file_from_a_folder_reaches_the_pod_by_its_name", async () => {
+      ws.set(U1, "ready");
+      const r = await chat();
+      const out = await call(act("send"), {
+        sessionId: r.id,
+        cloudChat: true,
+        messageId: newMessageId(),
+        prompt: "hi",
+        files: [
+          {
+            name: "a.txt",
+            path: "notes/a.txt",
+            mime: "text/plain",
+            data: "YQ==",
+          },
+        ],
+      });
+      expect(await json(out)).toMatchObject({ state: "accepted" });
+      const read = await json(
+        await call(act("read"), { sessionId: r.id, cloudChat: true }),
+      );
+      expect(read.messages[0].files).toEqual([
+        { name: "a.txt", mime: "text/plain" },
+      ]);
+    });
+
     test("a_model_from_another_provider_is_400", async () => {
       const r = await chat();
       for (const model of [

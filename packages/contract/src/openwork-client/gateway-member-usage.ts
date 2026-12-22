@@ -1,9 +1,10 @@
 // Copied from different-ai/openwork packages/types/src/den/gateway-member-usage.ts @ v0.18.79 (verbatim function bodies).
-// Re-copied at v0.18.81: gatewayMemberUsageResponseSchema, GatewayMemberUsageResponse.
+// Re-copied at v0.18.82: gatewayMemberUsageResponseSchema, GatewayMemberUsageResponse.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only the response schemas are copied. Local stub: GatewayUsageResponse (from @openwork/types/den/gateway-usage), typed here from the report schema it annotates.
 import { z } from "zod"
+import { gatewayExternalBudgetSchema } from "./gateway-usage-limits.js"
 
 type GatewayUsageResponse = {
   usage: {
@@ -106,5 +107,6 @@ export const gatewayMemberUsageResponseSchema = z.object({
   tokenMix: z.array(gatewayMemberTokenMixSchema),
   models: z.array(gatewayMemberModelSchema),
   providerManagedBudgets: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })).optional(),
+  externalBudgets: z.array(gatewayExternalBudgetSchema).optional(),
 })
 export type GatewayMemberUsageResponse = z.infer<typeof gatewayMemberUsageResponseSchema>

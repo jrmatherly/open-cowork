@@ -1,5 +1,5 @@
 // Copied from different-ai/openwork packages/types/src/den/desktop-policies.ts @ v0.18.79 (verbatim function bodies).
-// Copied at v0.18.81: desktopConfigSchema and the schemas it reaches.
+// Copied at v0.18.81: desktopConfigSchema and the schemas it reaches. At v0.18.82: desktopConfigSchema.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Only desktopConfigSchema and what it reaches are copied. No local stubs.
@@ -237,6 +237,8 @@ export const desktopUpdatePolicySchema = z.object({
 export const desktopConfigSchema = desktopPolicyValueSchema
   .extend({
     desktopUpdatePolicy: desktopUpdatePolicySchema.optional(),
+    computerSharingIdentity: desktopUpdatePolicySchema.pick({ organizationId: true, memberId: true })
+      .extend({ principalId: z.string().trim().min(1).max(255) }).optional(),
     execution: effectiveDesktopExecutionPolicySchema.optional(),
     allowedDesktopVersions: z
       .array(z.string().trim().min(1).max(32))

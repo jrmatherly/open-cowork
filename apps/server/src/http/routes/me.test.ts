@@ -523,7 +523,7 @@ forEachServerEngine(
       for (const bad of [
         { allowCustomProviders: "no" },
         { allowLocalModels: "no" },
-        { allowedDesktopVersions: "0.18.81" },
+        { allowedDesktopVersions: "0.18.82" },
         { allowedDesktopVersions: [18] },
       ])
         expect(accepts.desktopConfigFields(bad), JSON.stringify(bad)).toBe(
@@ -1543,8 +1543,8 @@ forEachServerEngine(
 
     test("resolved-plugins answers an unknown plugin with no items", async () => {
       withSkills();
-      // Any failures[id] makes the client throw and lose every plugin (den.ts:2994-3000), and a 404
-      // sends it to a per-plugin path we don't serve (den.ts:4326-4329), so a stale id is an empty success.
+      // Any failures[id] makes the client throw and lose every plugin (den.ts:3219), and a 404
+      // sends it to a per-plugin path we don't serve (den.ts:4815-4823), so a stale id is an empty success.
       const body = await json(
         get("/v1/resolved-plugins?pluginIds=org-skills,nope"),
       );

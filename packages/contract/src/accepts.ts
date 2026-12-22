@@ -131,7 +131,7 @@ function managedConfigKept(value: unknown): boolean {
   );
 }
 
-// Stricter than the client's verifyInventory filters (den.ts:4267, :4279), which drop bad items; we require none dropped.
+// Stricter than the client's verifyInventory filters (den.ts:3655, :4595), which drop bad items; we require none dropped.
 const keepsEveryItem =
   (read: (body: unknown) => unknown[]) =>
   (body: unknown): boolean =>
