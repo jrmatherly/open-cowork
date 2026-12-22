@@ -4,6 +4,7 @@ import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
 import type { Role, ShareRow } from "./shares.js";
 import { type AgentSpend, isOverBudget } from "./spend.js";
+import { refuses } from "./tool-scopes.js";
 import type { TurnPart } from "./turn-output.js";
 
 export type ToolPolicy = {
@@ -65,7 +66,7 @@ const changed = (
     [...new Set([...from.keys(), ...to.keys()])]
       .filter(
         (k) =>
-          from.get(k) !== to.get(k) && (to.has(k) || from.get(k) !== "block"),
+          from.get(k) !== to.get(k) && (to.has(k) || !refuses(from.get(k))),
       )
       .map((k) => [k, to.get(k) ?? null]),
   );
@@ -93,7 +94,7 @@ const perConnection = <A, B, R extends object>(
   );
 };
 
-/** A block that `next` leaves out is no change: the desktop never removes one, so its copy is old. */
+/** A block or ask that `next` leaves out is no change: the copy is old, or the connection refuses the tool anyway. */
 export const toolPolicyChange = (
   current: ToolPolicy,
   next: ToolPolicy,

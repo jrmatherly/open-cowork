@@ -7,7 +7,9 @@ const PREFIX = "automation:";
 const TOOL_MAX = 128;
 const NEVER = "Never: ";
 
-const refuses = (access: unknown) => access === "block" || access === "ask";
+/** `ask` acts as a block: nobody is there to answer it. */
+export const refuses = (access: unknown) =>
+  access === "block" || access === "ask";
 const entries = (o: unknown): [string, unknown][] =>
   typeof o === "object" && o !== null ? Object.entries(o) : [];
 
