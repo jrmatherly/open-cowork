@@ -60,7 +60,12 @@ jobs:
         with:
           install_args: opencode
           cache: false
-      - run: OPENCODE_BIN="$(mise which opencode)" pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts
+      # Assigned first, so a missing binary fails the step instead of skipping the test.
+      - run: |
+          OPENCODE_BIN="$(mise which opencode)"
+          test -x "$OPENCODE_BIN"
+          export OPENCODE_BIN
+          pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts
 
   # new code: the workflow and shell linters lefthook runs locally, so a skipped hook cannot land a failure.
   lint-meta:
