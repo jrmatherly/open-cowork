@@ -457,7 +457,6 @@ export class LlmKeyService {
   async revoke(userId: string, actor: Actor): Promise<void> {
     const row = await liveRow(this.db, userId);
     if (row === undefined) return;
-    const key = await openKey(row, userId, this.options.keyring);
     const line = await withTx(this.db, async (trx) => {
       // Waits out a push in flight, so it cannot add the key back after the removal below.
       await lockPush(trx, row.id, true);
@@ -477,16 +476,21 @@ export class LlmKeyService {
       });
     });
     this.options.log(line);
-    await this.removeFromCpa(key, row.caller_scope);
+    // Opened only now: a key that cannot be opened must still end.
+    await this.removeFromCpa(
+      openKey(row, userId, this.options.keyring),
+      row.caller_scope,
+    );
     this.emit({ userId, reason: "revoked" });
   }
 
   /** For a revoked row; the reconciler removes a key left in CPA on its next pass. */
   private async removeFromCpa(
-    key: string,
+    opening: string | Promise<string>,
     scope: string | null,
   ): Promise<void> {
     try {
+      const key = await opening;
       await this.options.cpa.removeKeys([key]);
       // An unbound key has no plan limits, so it stays bound while it is still in CPA.
       await this.options.billing.unbind(scope ?? callerScope(key));

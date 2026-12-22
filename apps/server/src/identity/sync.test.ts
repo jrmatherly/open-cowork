@@ -1,5 +1,6 @@
 import { listAudit } from "@open-cowork/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { setDefaultBudget } from "../models/plans.js";
 import {
   createDesktopSessionRow,
   fakePocket,
@@ -21,6 +22,7 @@ import {
   U5,
 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
+import { withModels } from "../testing/models.js";
 import { accessOf } from "./access.js";
 import { recordLogin } from "./login.js";
 import { createPocketIdAdmin, PocketIdError } from "./pocket-id.js";
@@ -298,6 +300,55 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
       ended.find((r) => r.targetId === id)?.after;
     expect(reasonOf(U5)).toEqual({ reason: "disabled" });
     expect(reasonOf(U4)).toEqual({ reason: "not_member" });
+  });
+
+  /** U1 with a live model key, about to leave a directory that keeps U2. */
+  async function leaverWithKey() {
+    await recordLogin(deps, member(U1));
+    await recordLogin(deps, member(U2));
+    const m = withModels(deps);
+    await setDefaultBudget(
+      m.deps,
+      { weeklyUsd: 50, dailyUsd: 20, concurrency: 3, weeklyReset: "Wed 13:00" },
+      { kind: "system" },
+    );
+    await m.models.keys.ensureKey(U1);
+    const key = (await m.models.keys.getActiveKeyPlaintext(U1)) ?? "";
+    expect(m.cpa.keys).toContain(key);
+    deps.pocketId = fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]);
+    return { ...m, key, deps: { ...m.deps, pocketId: deps.pocketId } };
+  }
+  const keyStatuses = async () =>
+    (
+      await db.kysely
+        .selectFrom("app.llm_keys")
+        .select("status")
+        .where("user_id", "=", U1)
+        .execute()
+    ).map((r) => r.status);
+
+  test("sync ends a non-member who still holds a live model key", async () => {
+    const m = await leaverWithKey();
+    // What `revokeModelKeyOnAccessEnd` calls.
+    vi.spyOn(m.models.keys, "revoke").mockRejectedValueOnce(new Error("down"));
+    const first = await syncDirectory(m.deps);
+    expect(first.ok && first.ended).toContain(U1);
+    expect(await keyStatuses()).toEqual(["active"]);
+    expect(await syncDirectory(m.deps)).toMatchObject({ ended: [U1] });
+    expect(await keyStatuses()).toEqual(["revoked"]);
+    expect(m.cpa.keys).not.toContain(m.key);
+    expect(await syncDirectory(m.deps)).toMatchObject({ ended: [] });
+  });
+
+  test("without models a live key row does not end a leaver again", async () => {
+    await db.kysely.deleteFrom("app.llm_keys").execute();
+    const m = await leaverWithKey();
+    deps.accessRevoked.length = 0;
+    const off = { ...m.deps, models: undefined };
+    const first = await syncDirectory(off);
+    expect(first.ok && first.ended).toContain(U1);
+    expect(await keyStatuses()).toEqual(["active"]);
+    expect(await syncDirectory(off)).toMatchObject({ ended: [] });
   });
 
   test("a failing convergence query still ends the run's own users", async () => {

@@ -242,6 +242,25 @@ forEachServerEngine("llm key lifecycle", ({ db }) => {
     expect(billing.unbound).not.toContain(scope);
   });
 
+  test("revoke ends a key it cannot open", async () => {
+    const { svc, events, lines } = await setup();
+    await svc.ensureKey(U1);
+    await db.kysely
+      .updateTable("app.llm_keys")
+      .set({ key_id: "k99" })
+      .execute();
+    const changed: unknown[] = [];
+    events.on("key-changed", (p) => changed.push(p));
+    await svc.revoke(U1, ADMIN);
+    expect(await liveRows()).toEqual([]);
+    expect(
+      lines.filter((l) =>
+        l.startsWith("warn: model key removal left CPA behind"),
+      ),
+    ).toHaveLength(1);
+    expect(changed).toEqual([{ userId: U1, reason: "revoked" }]);
+  });
+
   test("a CPA failure leaves pushed_at null and the key row in place", async () => {
     const { svc, cpa } = await setup();
     cpa.fail = new UpstreamUnavailable();

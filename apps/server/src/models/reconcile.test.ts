@@ -127,6 +127,18 @@ forEachServerEngine("model key reconciler", ({ db, config }) => {
     expect(cpa.keys).not.toContain(k);
   });
 
+  test("removes a key that revoke could not open", async () => {
+    const { deps, cpa, key } = await setupWithUsers([U1]);
+    await db.kysely
+      .updateTable("app.llm_keys")
+      .set({ key_id: "k99" })
+      .execute();
+    await deps.models.keys.revoke(U1, SYSTEM);
+    expect(cpa.keys).toContain(key(U1));
+    expect((await reconcileOnce(deps)).removed).toBe(1);
+    expect(cpa.keys).toEqual(["svc-main"]);
+  });
+
   test("never removes keys it does not own", async () => {
     const { deps, cpa } = await setupWithUsers([U1]);
     const foreign = `ocw_k_${"b".repeat(43)}`;
