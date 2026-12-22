@@ -171,20 +171,20 @@ export async function listShares(
   return rows.map(({ email, name, ...s }) => ({ ...s, name: name ?? email }));
 }
 
-/** Runs `fn` under the agent's lock with the caller's access and the member's live share as they are now. */
-const changeShare = <T>(
+/** Runs `fn` under the agent's lock with the caller's access and the member's row, a removed one too, as they are now. */
+const changeShare = (
   deps: WriteDeps,
   a: AgentAccess,
   memberId: string,
-  fn: (now: AgentAccess, row: ShareRow | undefined) => Promise<T>,
-): Promise<T> =>
+  fn: (now: AgentAccess, row: ShareRow | undefined) => Promise<void>,
+): Promise<void> =>
   withUserLock(`agent:${a.agent.id}`, async () => {
     const now = await liveAccess(deps, a.agent.id, a.userId);
     const row = await shareOfPerson(deps.db, a.agent.id, memberId);
     requireRole(now, "owner", "manager");
     if (row?.removed_at === null && row.role === "manager")
       requireRole(now, "owner");
-    return fn(now, row?.removed_at === null ? row : undefined);
+    return fn(now, row);
   });
 
 /** Adds a person or changes their role. Only the owner may make or change a manager. */
@@ -195,7 +195,8 @@ export function setShare(
   role: ShareRow["role"],
   actor: Actor,
 ): Promise<void> {
-  return changeShare(deps, a, memberId, async (now, live) => {
+  return changeShare(deps, a, memberId, async (now, row) => {
+    const live = row?.removed_at === null ? row : undefined;
     if (role === "manager") requireRole(now, "owner");
     const { agent } = now;
     if (memberId === agent.user_id)
@@ -242,33 +243,40 @@ export function setShare(
   });
 }
 
-/** Ends a person's access and returns their row; null when they had none. Only the owner may remove a manager. */
+/**
+ * Ends a person's access, then their thread. Only the owner may remove a manager.
+ * A repeat for someone already removed ends the thread again, so it finishes a removal whose `endThread` failed.
+ */
 export function removeShare(
   deps: WriteDeps,
   a: AgentAccess,
   memberId: string,
   actor: Actor,
-): Promise<ShareRow | null> {
-  return changeShare(deps, a, memberId, async ({ agent }, live) => {
-    if (live === undefined) return null;
-    return auditedWrite(
-      deps,
-      {
-        actorSub: actor.userId,
-        actorKind: "user",
-        ip: actor.ip,
-        action: "personal_agent.unshare",
-        targetType: "personal_agent",
-        targetId: agent.id,
-        after: { memberId },
-      },
-      (trx) =>
-        trx
-          .updateTable("app.agent_shares")
-          .set({ removed_at: new Date(deps.now()) })
-          .where("id", "=", live.id)
-          .returningAll()
-          .executeTakeFirstOrThrow(),
-    );
+  endThread: (threadId: string) => Promise<void>,
+): Promise<void> {
+  return changeShare(deps, a, memberId, async ({ agent }, row) => {
+    if (row === undefined) return;
+    // The row first, so a send in flight cannot start.
+    if (row.removed_at === null)
+      await auditedWrite(
+        deps,
+        {
+          actorSub: actor.userId,
+          actorKind: "user",
+          ip: actor.ip,
+          action: "personal_agent.unshare",
+          targetType: "personal_agent",
+          targetId: agent.id,
+          after: { memberId },
+        },
+        (trx) =>
+          trx
+            .updateTable("app.agent_shares")
+            .set({ removed_at: new Date(deps.now()) })
+            .where("id", "=", row.id)
+            .execute(),
+      );
+    // Still under the agent's lock, so sharing again waits and its first turn keeps its Secret.
+    await endThread(row.id);
   });
 }

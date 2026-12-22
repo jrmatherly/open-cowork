@@ -1185,7 +1185,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const s = await setup();
     const { turn, started } = await s.send();
     await started;
-    await stopTurnsOnAccessEnd(db, s.turns, () => {})(U1);
+    await stopTurnsOnAccessEnd(db, s.turns, clock.now, () => {})(U1);
     expect(await s.row(turn.id)).toMatchObject({
       status: "failed",
       error: "stopped",
@@ -1204,7 +1204,9 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       return stop(id);
     });
     const lines: string[] = [];
-    await stopTurnsOnAccessEnd(db, s.turns, (l) => lines.push(l))(U1);
+    await stopTurnsOnAccessEnd(db, s.turns, clock.now, (l) => lines.push(l))(
+      U1,
+    );
     expect((await s.row(b.turn.id)).error).toBe("stopped");
     expect(lines).toEqual([`error: agents access end ${s.agent.id} Error`]);
   });
@@ -1535,7 +1537,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       await db.kysely.insertInto("app.user_groups").values(row).execute();
     }
     const removed = await waiting("removed");
-    await removeShare(s.deps, s.owner, U2, { userId: U1 });
+    await removeShare(s.deps, s.owner, U2, { userId: U1 }, async () => {});
     await refused(removed);
   });
 
@@ -1625,5 +1627,66 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       ).toBeDefined();
     }
     expect(await s.liveTokens()).toEqual([]);
+  });
+
+  test("a_leaver_loses_shares_and_a_return_does_not_restore_them", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    const other = await s.newAgent("Other");
+    await setShare(s.deps, asOwner(other), U2, "manager", { userId: U1 });
+    const second = await accessTo(s.deps, other.id, U2);
+    const a = await s.send("a");
+    const b = await s.send("b", "hi", access);
+    const c = await s.send("c", "hi", second);
+    await Promise.all([a.started, b.started, c.started]);
+    // One Secret that cannot be deleted does not keep the other.
+    const real = s.cluster.deleteSecret.bind(s.cluster);
+    vi.spyOn(s.cluster, "deleteSecret").mockImplementation(async (name) => {
+      if (name === `agt-${shareId}`) throw new Error("api down");
+      return real(name);
+    });
+    const lines: string[] = [];
+    const row = { user_id: U2, group_name: "cowork_users" };
+    await db.kysely
+      .deleteFrom("app.user_groups")
+      .where("user_id", "=", U2)
+      .execute();
+    try {
+      await stopTurnsOnAccessEnd(db, s.turns, clock.now, (l) => lines.push(l))(
+        U2,
+      );
+    } finally {
+      await db.kysely.insertInto("app.user_groups").values(row).execute();
+    }
+    for (const t of [b.turn, c.turn])
+      expect((await s.row(t.id)).error).toBe("stopped");
+    expect(s.cluster.secrets.has(`agt-${second.share?.id}`)).toBe(false);
+    expect(s.cluster.claims.has(`agt-${second.share?.id}`)).toBe(true);
+    expect(lines).toEqual([`error: agents access end ${shareId} Error`]);
+    expect((await s.row(a.turn.id)).status).toBe("running");
+    for (const id of [s.agent.id, other.id])
+      await expect(accessTo(s.deps, id, U2)).rejects.toMatchObject({
+        status: 404,
+      });
+    const rows = await db.kysely
+      .selectFrom("app.agent_shares")
+      .select("removed_at")
+      .execute();
+    const at = new Date(clock.now());
+    expect(rows).toEqual([{ removed_at: at }, { removed_at: at }]);
+  });
+
+  test("an_owner_leaving_stops_every_thread", async () => {
+    const s = await setup();
+    const { access } = await s.shareWithU2();
+    const a = await s.send("a");
+    const b = await s.send("b", "hi", access);
+    await Promise.all([a.started, b.started]);
+    await stopTurnsOnAccessEnd(db, s.turns, clock.now, () => {})(U1);
+    for (const t of [a.turn, b.turn])
+      expect((await s.row(t.id)).error).toBe("stopped");
+    expect(await s.liveTokens()).toEqual([]);
+    // The agent returns with its owner, still shared.
+    expect((await accessTo(s.deps, s.agent.id, U2)).role).toBe("collaborator");
   });
 });

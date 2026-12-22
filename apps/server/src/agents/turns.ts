@@ -29,6 +29,7 @@ import {
   type TurnPart,
 } from "./turn-output.js";
 import {
+  agentObjectName,
   fitMemory,
   renderAgentClaim,
   renderTurnJob,
@@ -522,6 +523,18 @@ export class TurnRunner {
     );
   }
 
+  /** For a person who lost access: `stopThread`, then deletes the Secret, which holds their model key. The claim stays. Safe to repeat. */
+  async endThread(threadId: string): Promise<void> {
+    try {
+      await this.stopThread(threadId);
+    } finally {
+      // Under Start's lock: a start in flight writes the Secret after the stop and does not take it back.
+      await withUserLock(`agent-turn:${threadId}`, () =>
+        this.deps.automations.cluster.deleteSecret(agentObjectName(threadId)),
+      );
+    }
+  }
+
   async #stop(running: { id: string }[]): Promise<void> {
     // Together, so one that throws does not keep the others running.
     await Promise.all(
@@ -540,24 +553,41 @@ export class TurnRunner {
   }
 }
 
-/** The `accessRevoked` handler: the member's model key and tokens are already revoked; this ends their agents' turns. */
+/**
+ * The `accessRevoked` handler: the member's model key and tokens are already revoked. Ends every
+ * thread's turn of the agents they own, their shares of other people's agents, and their threads there.
+ */
 export function stopTurnsOnAccessEnd(
   db: Db,
   turns: TurnRunner,
+  now: () => number,
   log: (line: string) => void,
 ): (userId: string) => Promise<void> {
+  // One failure does not skip the rest.
+  const each = (rows: { id: string }[], end: (id: string) => Promise<void>) =>
+    Promise.all(
+      rows.map(({ id }) =>
+        end(id).catch((e: unknown) =>
+          log(`error: agents access end ${id} ${errName(e)}`),
+        ),
+      ),
+    );
   return async function stopAgentTurnsOnAccessEnd(userId) {
     const agents = await db.kysely
       .selectFrom("app.personal_agents")
       .select("id")
       .where("user_id", "=", userId)
       .execute();
-    for (const a of agents)
-      try {
-        await turns.stop(a.id);
-      } catch (e) {
-        log(`error: agents access end ${a.id} ${errName(e)}`);
-      }
+    await each(agents, (id) => turns.stop(id));
+    // The rows first, so a send in flight cannot start.
+    const shares = await db.kysely
+      .updateTable("app.agent_shares")
+      .set({ removed_at: new Date(now()) })
+      .where("user_id", "=", userId)
+      .where("removed_at", "is", null)
+      .returning("id")
+      .execute();
+    await each(shares, (id) => turns.endThread(id));
   };
 }
 

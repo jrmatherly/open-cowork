@@ -508,10 +508,10 @@ export class AgentService {
   }
 
   /**
-   * D40: removes an archived agent for good, in an order a failure can retry: its turn, its routines
+   * D40: removes an archived agent for good, in an order a failure can retry: its turns, its routines
    * (C1's remove, archived and hidden ones too: `automations.agent_id` has no on-delete action), its
-   * turn Jobs, Secret and claim, then its row, which cascades its turns and requests. Deleting the
-   * claim deletes the conversation; the volume's reclaim policy is Delete. 409 personal_agent_not_archived for a live one.
+   * turn Jobs, every thread's Secret and claim, then its row, which cascades its shares, turns and requests. Deleting a
+   * claim deletes that conversation; the volume's reclaim policy is Delete. 409 personal_agent_not_archived for a live one.
    */
   purge(
     id: string,
@@ -530,24 +530,31 @@ export class AgentService {
         );
       const { db } = this.deps;
       const { service, cluster } = this.deps.automations;
-      // Under the start lock too: a start already past its live check would otherwise recreate the claim after its delete.
-      await withUserLock(`agent-turn:${id}`, async () => {
-        await stopTurn(id);
-        const routines = await db.kysely
-          .selectFrom("app.automations")
-          .select("id")
-          .where("agent_id", "=", id)
-          .execute();
-        for (const r of routines) await service.remove(r.id, actor);
-        // Turn Jobs are listed by label (the Role allows it on Jobs); the claim is only ever deleted by name.
-        for (const j of await cluster.listTurnJobs())
-          if (j.metadata?.labels?.["open-cowork.dev/agent-id"] === id)
-            await cluster.deleteJob(j.metadata.name ?? "", "Foreground");
-        const name = agentObjectName(id);
-        await cluster.deleteSecret(name);
-        // Kubernetes holds the claim's deletion until a terminating turn pod on it is gone.
-        await cluster.deleteClaim(name);
-      });
+      await stopTurn(id);
+      const routines = await db.kysely
+        .selectFrom("app.automations")
+        .select("id")
+        .where("agent_id", "=", id)
+        .execute();
+      for (const r of routines) await service.remove(r.id, actor);
+      // Turn Jobs are listed by label (the Role allows it on Jobs); the claims are only ever deleted by name.
+      for (const j of await cluster.listTurnJobs())
+        if (j.metadata?.labels?.["open-cowork.dev/agent-id"] === id)
+          await cluster.deleteJob(j.metadata.name ?? "", "Foreground");
+      // Removed people too: their chats are still on their volumes.
+      const shares = await db.kysely
+        .selectFrom("app.agent_shares")
+        .select("id")
+        .where("agent_id", "=", id)
+        .execute();
+      // Under the start lock: a start already past its live check would otherwise recreate the claim after its delete.
+      for (const thread of [id, ...shares.map((s) => s.id)])
+        await withUserLock(`agent-turn:${thread}`, async () => {
+          const name = agentObjectName(thread);
+          await cluster.deleteSecret(name);
+          // Kubernetes holds the claim's deletion until a terminating turn pod on it is gone.
+          await cluster.deleteClaim(name);
+        });
       await auditedWrite(
         this.deps,
         {
