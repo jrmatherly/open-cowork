@@ -72,6 +72,8 @@ pre {
 ul { margin: 1rem 0 0; padding: 0; list-style: none; }
 li { padding: 0.6rem 0; border-top: 1px solid var(--border); }
 li:has(h2) { padding: 1.25rem 0; }
+li:last-child { padding-bottom: 0; }
 li p { margin: 0.25rem 0; color: var(--muted); }
 li form { margin-top: 0.75rem; }
+li form + p { margin-top: 0.5rem; }
 `;
