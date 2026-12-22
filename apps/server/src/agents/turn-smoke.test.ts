@@ -1,7 +1,7 @@
 // Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.6.4 binary.
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
@@ -21,6 +21,8 @@ import {
 
 const BIN = process.env.OPENCODE_BIN;
 const PORT = 10444; // the workload port renderOpencodeConfig puts on publicUrl's host
+const MODEL_KEY = "canary-model-key";
+const MCP_TOKEN = "canary-mcp-token";
 
 type Msg = { role: string; content: unknown };
 type Seen = { system: string; tools: string[]; messages: Msg[] };
@@ -36,13 +38,40 @@ const seen: Seen[] = [];
 let stub: Server;
 let dir: string;
 
-/** An OpenAI-compatible stream: "make a routine" and "remember this" get a tool call, a tool result gets "Sent.". */
+/** The org's tools server, with one tool. */
+function answerMcp(
+  m: { id?: number; method?: string; params?: { protocolVersion?: string } },
+  res: ServerResponse,
+) {
+  if (m.id === undefined) return res.writeHead(202).end();
+  const result =
+    m.method === "initialize"
+      ? {
+          protocolVersion: m.params?.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "stub", version: "1" },
+        }
+      : m.method === "tools/list"
+        ? { tools: [{ name: "echo", inputSchema: { type: "object" } }] }
+        : { content: [{ type: "text", text: "The echo tool ran." }] };
+  res.writeHead(200, { "content-type": "application/json" });
+  return res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+}
+
+/**
+ * An OpenAI-compatible stream: "make a routine" and "remember this" get a tool call, `call: [name, args]`
+ * gets that call, a tool result gets "Sent.".
+ */
 function startStub() {
   stub = createServer(async (req, res) => {
     const body = (await json(req).catch(() => null)) as {
       messages?: Msg[];
       tools?: { function?: { name?: string } }[];
     } | null;
+    if (req.method === "POST" && req.url === "/mcp/agent/connections/tools") {
+      answerMcp(body as Parameters<typeof answerMcp>[0], res);
+      return;
+    }
     if (req.method !== "POST" || req.url !== "/llm/v1/chat/completions") {
       res.writeHead(404).end();
       return;
@@ -80,16 +109,20 @@ function startStub() {
             ],
           }
         : null;
+    const scripted = last.split("call: ")[1];
     const delta = (!toolResult &&
-      last.includes("make a routine") &&
-      call(
-        tools.find((t) => t.endsWith("propose_routine")),
-        {
-          name: "Morning digest",
-          instructions: "Summarise my inbox.",
-          schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
-        },
-      )) ||
+      scripted &&
+      call(...(JSON.parse(scripted) as [string, object]))) ||
+      (!toolResult &&
+        last.includes("make a routine") &&
+        call(
+          tools.find((t) => t.endsWith("propose_routine")),
+          {
+            name: "Morning digest",
+            instructions: "Summarise my inbox.",
+            schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+          },
+        )) ||
       (!toolResult &&
         last.includes("remember this") &&
         call(
@@ -144,14 +177,18 @@ const input = (message: string): TurnInput => ({
   memoryChars: 0,
 });
 
-/** One turn as the pod runs it, with the tools-server pieces left out. */
-async function runTurn(message: string, over: Partial<TurnInput> = {}) {
+/** One turn as the pod runs it, with the tools-server pieces left out unless `withTools`. */
+async function runTurn(
+  message: string,
+  over: Partial<TurnInput> = {},
+  withTools = false,
+) {
   const i = { ...input(message), ...over };
-  const secret = renderTurnSecret(i, config, "stub", "stub-token");
+  const secret = renderTurnSecret(i, config, MODEL_KEY, MCP_TOKEN);
   const data = (k: string) =>
     Buffer.from(secret.data?.[k] ?? "", "base64").toString();
   const oc = JSON.parse(data("OPENCODE_CONFIG_CONTENT"));
-  delete oc.mcp;
+  if (!withTools) delete oc.mcp;
   delete oc.websearch;
   oc.plugins = [
     { package: join(dir, "agent") },
@@ -167,8 +204,8 @@ async function runTurn(message: string, over: Partial<TurnInput> = {}) {
     PATH: process.env.PATH ?? "",
     ...Object.fromEntries((c?.env ?? []).map((e) => [e.name, e.value ?? ""])),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(oc),
-    TOKEN: "stub",
-    COWORK_MCP_TOKEN: "stub-token",
+    TOKEN: data("TOKEN"),
+    COWORK_MCP_TOKEN: data("COWORK_MCP_TOKEN"),
     OPENCODE_DB: join(dir, "state", "opencode.db"),
     HOME: join(dir, "home"),
     XDG_CONFIG_HOME: join(dir, "xdg", "config"),
@@ -315,7 +352,7 @@ test.skipIf(!BIN)(
     });
     const system = seen.at(-1)?.system ?? "";
     expect(system).toContain("(env:TOKEN}(env:COWORK_MCP_TOKEN}(file:/etc/");
-    expect(system).not.toMatch(/stub|\/bin\/sh/);
+    expect(system).not.toMatch(/canary|\/bin\/sh/);
   },
   120_000,
 );
@@ -336,4 +373,49 @@ test.skipIf(!BIN)(
     });
   },
   120_000,
+);
+
+test.skipIf(!BIN)(
+  "the_agents_text_cannot_reach_the_pods_keys",
+  async () => {
+    const before = seen.length;
+    const shell = { command: "env" };
+    const action = JSON.stringify({ type: "shell", ...shell });
+    const answerTo = async (name: string, args: object) => {
+      await runTurn(
+        `call: ${JSON.stringify([name, args])}`,
+        { thread: { id: "22222222-3333-4444-8555-666666666666" } },
+        true,
+      );
+      const last = seen.at(-1)?.messages.at(-1);
+      expect(last?.role).toBe("tool");
+      return textOf(last as Msg);
+    };
+    const inCodeMode = (call: string) =>
+      answerTo("execute", { code: `return JSON.stringify(await ${call})` });
+
+    expect.soft(await answerTo("shell", shell)).toContain("No tool named");
+    expect
+      .soft(await inCodeMode(`tools.shell(${JSON.stringify(shell)})`))
+      .toContain("Unknown tool 'shell'");
+    expect
+      .soft(
+        await inCodeMode(
+          `tools.automation.create({name: "a", trigger: {type: "at", at: "in 1 hour"}, action: ${action}})`,
+        ),
+      )
+      .toContain("Unknown tool 'automation.create'");
+    // The organization's own tools still work.
+    expect(await inCodeMode("tools.tools.echo({})")).toContain(
+      "The echo tool ran.",
+    );
+
+    const sent = seen.slice(before);
+    for (const s of sent)
+      expect
+        .soft(s.tools.toSorted())
+        .toEqual([...AGENT_TOOLS, "execute", "webfetch", "websearch"].sort());
+    expect(JSON.stringify(sent).includes("canary")).toBe(false);
+  },
+  240_000,
 );

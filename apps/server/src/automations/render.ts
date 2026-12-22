@@ -81,6 +81,7 @@ const denies = (blocks: string[]) =>
  * `extra.plugins` are appended to the web-search plugin; `extra.agent` becomes the `agent` key.
  * `extra.agentId` loads the tag plugin, so the agent's model requests are billed to it.
  * `extra.blocks` are the agent's block scopes (`agentBlockScopes`).
+ * `extra.allow` are the only permission actions the run may use; without it, every tool is on.
  */
 export function renderOpencodeConfig(
   a: Pick<AutomationRow, "model">,
@@ -90,6 +91,7 @@ export function renderOpencodeConfig(
     agent?: Record<string, unknown>;
     agentId?: string;
     blocks?: string[];
+    allow?: string[];
   } = {},
 ): string {
   const origin = workloadOrigin(config.publicUrl);
@@ -127,8 +129,17 @@ export function renderOpencodeConfig(
           ]),
       NO_CROSS_SESSION,
     ],
-    // `run` rejects every ask, and reading /data or /tmp from /work asks.
-    permission: { external_directory: "allow", ...denies(extra.blocks ?? []) },
+    // OpenCode takes the last match, so the blocks come last.
+    permission: {
+      ...(extra.allow === undefined
+        ? // `run` rejects every ask, and reading /data or /tmp from /work asks.
+          { external_directory: "allow" }
+        : {
+            "*": "deny",
+            ...Object.fromEntries(extra.allow.map((a) => [a, "allow"])),
+          }),
+      ...denies(extra.blocks ?? []),
+    },
     ...(extra.agent && { agent: extra.agent }),
   });
 }

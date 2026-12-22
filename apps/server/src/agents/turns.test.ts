@@ -196,8 +196,9 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       data?.OPENCODE_CONFIG_CONTENT ?? "",
       "base64",
     ).toString();
-    expect(JSON.parse(content).permission).toEqual({
-      external_directory: "allow",
+    expect(JSON.parse(content).permission).toMatchObject({
+      "*": "deny",
+      "tools_*": "allow",
       "tools_github_*": "deny",
     });
     await db.kysely.deleteFrom("app.mcp_backends").execute();

@@ -1,5 +1,5 @@
 import type { V1Job, V1Secret } from "@kubernetes/client-node";
-import type { Config } from "@open-cowork/core";
+import { type Config, OCW_TOOLS_MCP_ID } from "@open-cowork/core";
 import {
   automationsOf,
   OPENCODE_CONFIG_DIR,
@@ -152,6 +152,16 @@ export function renderAgentClaim(i: Ids, config: Config): object {
   };
 }
 
+// The pod's environment holds the reader's model key and MCP token, so no tool here may read
+// it: no shell, files, subagents or OpenCode automations, directly or through Code Mode (`execute`).
+const CHAT_TOOLS = [
+  "agent_*",
+  `${OCW_TOOLS_MCP_ID}_*`,
+  "webfetch",
+  "websearch",
+  "execute",
+];
+
 const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
   renderOpencodeConfig({ model: i.model }, config, {
     plugins: [{ package: `${OPENCODE_CONFIG_DIR}/agent` }],
@@ -163,6 +173,7 @@ const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
     },
     agentId: i.agent.id,
     blocks,
+    allow: CHAT_TOOLS,
   });
 
 /**
