@@ -26,6 +26,7 @@ import {
   keepAliveOnce,
   revokeUpstreamOnAccessEnd,
   runKeepAlive,
+  startKeepAlive,
 } from "./keepalive.js";
 import type { ProviderId } from "./providers.js";
 import { seedProviders } from "./providers.js";
@@ -118,13 +119,13 @@ function throwsOnce(text: string) {
   return { lines, log };
 }
 
-/** Hides the first table a pass purges, so the pass fails; answers how to bring it back. */
+/** Hides the first table a pass purges, so the pass fails; answers how to bring it back, safe to call twice. */
 async function breakThePass(db: Db) {
   await sql`alter table app.mcp_tokens rename to mcp_tokens_hidden`.execute(
     db.kysely,
   );
   return () =>
-    sql`alter table app.mcp_tokens_hidden rename to mcp_tokens`.execute(
+    sql`alter table if exists app.mcp_tokens_hidden rename to mcp_tokens`.execute(
       db.kysely,
     );
 }
@@ -257,6 +258,15 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
         actorSub: null,
         after: { userId: U1, provider: "linear" },
       });
+  });
+
+  test("keepalive_ends_a_member_who_left_the_group", async () => {
+    const as = tokenEndpoint();
+    await seedUser(db, U3, { groups: [] });
+    await connect(U3, "linear", later);
+    expect((await keepAliveOnce(deps(as.fetch), now))?.purged).toBe(1);
+    expect(as.revokes()).toEqual(["r0"]);
+    expect(await conn(U3, "linear")).toBeUndefined();
   });
 
   test("keepalive_retries_a_pending_revoke", async () => {
@@ -494,6 +504,80 @@ forEachServerEngine("upstream keep-alive", ({ db, config }) => {
     await revokePending(storeDepsOf(d));
     expect(as.revokes()).toEqual(["r0"]);
     expect(await conn(U1, "linear")).toEqual(marked);
+  });
+
+  test("access_end_keeps_a_grant_that_needs_reconnecting", async () => {
+    const as = tokenEndpoint();
+    const d = deps(as.fetch);
+    const ways = [
+      [U1, () => revokeUpstreamOnAccessEnd(d)(U1)],
+      [U2, () => disable(U2).then(() => runKeepAlive(d, now))],
+    ] as const;
+    for (const [userId, end] of ways) {
+      as.seen.length = 0;
+      await connect(userId, "linear", later, {
+        status: "reconnect_required",
+        last_error: "access_expired",
+      });
+      await end();
+      const pending = await conn(userId, "linear");
+      expect(pending?.status).toBe("revoked");
+      expect(pending?.access_token_enc).not.toBeNull();
+      expect(as.seen).toEqual([]);
+      await revokePending(storeDepsOf(d));
+      expect(as.revokes()).toEqual(["r0"]);
+      expect(await conn(userId, "linear")).toBeUndefined();
+    }
+  });
+
+  test.each([
+    ["a good first night", false],
+    ["a first night that fails", true],
+  ])("start_keepalive_asks_again_the_next_night: %s", async (_name, fails) => {
+    const answers = [503, 200] as const;
+    const as = fakeAs((app) =>
+      app.post("/revoke", (c) => c.body(null, answers[as.seen.length - 1])),
+    );
+    const lines: string[] = [];
+    let clock = Math.floor(now.getTime() / DAY) * DAY;
+    const d = {
+      ...makeTestDeps({ db, config }, { fetch: as.fetch, now: () => clock }),
+      log: (l: string) => lines.push(l),
+    };
+    await connect(U1, "linear", later);
+    await revokeUpstreamOnAccessEnd(d)(U1);
+    /** Moves both clocks on and waits for that night's closing line. */
+    const night = async (ms: number, line: RegExp) => {
+      lines.length = 0;
+      clock += ms;
+      vi.advanceTimersByTime(ms);
+      await vi.waitFor(() =>
+        expect(lines).toContainEqual(expect.stringMatching(line)),
+      );
+    };
+    const mend = fails ? await breakThePass(db) : async () => {};
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+      // The pool's own idle timers started before this.
+      shouldClearNativeTimers: true,
+    });
+    const stop = startKeepAlive(d, { hourUtc: 3 });
+    try {
+      await night(
+        3 * 3_600_000,
+        fails ? /^error: upstream keep-alive \w+$/ : /^upstream keep-alive: /,
+      );
+      expect(as.seen).toHaveLength(1);
+      expect((await conn(U1, "linear"))?.status).toBe("revoked");
+      await mend();
+      await night(DAY, /^upstream keep-alive: /);
+      expect(as.seen).toHaveLength(2);
+      expect(await conn(U1, "linear")).toBeUndefined();
+    } finally {
+      stop();
+      vi.useRealTimers();
+      await mend();
+    }
   });
 
   test("access_end_names_the_provider_that_failed", async () => {
