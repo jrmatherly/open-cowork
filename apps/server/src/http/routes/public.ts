@@ -1,6 +1,7 @@
 import { open } from "node:fs/promises";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
+import { PAGES_CSS, PAGES_CSS_PATH } from "../pages-css.js";
 
 export const BRAND_LOGO_PATH = "/v1/brand/logo";
 // No script, fetch, embed, framing, base URL or form: an SVG opened on its own runs nothing.
@@ -37,6 +38,12 @@ export function publicRoutes(deps: ServerDeps): Hono<AppEnv> {
       )
       .get("/v1/features", (c) =>
         c.json({ features: { remoteDesktopDeviceLogin: true } }),
+      )
+      .get(PAGES_CSS_PATH, (c) =>
+        c.body(PAGES_CSS, 200, {
+          "cache-control": "no-cache",
+          "content-type": "text/css; charset=utf-8",
+        }),
       )
       // The desktop loads the organization's logo from here without a session.
       .get(BRAND_LOGO_PATH, async (c) => {

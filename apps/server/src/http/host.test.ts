@@ -56,6 +56,8 @@ test.each([
   [ADMIN, "/auth/error", 200],
   [ADMIN, "/v1/me", 404],
   [ADMIN, "/api/runtime-config", 404],
+  [ADMIN, "/_cowork/pages.css", 200],
+  [ADMIN, "/_cowork/wait.js", 404],
   ["10.0.0.5:8080", "/healthz", 200],
   ["10.0.0.5:8080", "/readyz", 200],
   ["10.0.0.5:8080", "/startupz", 200],

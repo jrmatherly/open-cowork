@@ -11,12 +11,14 @@ import {
 } from "../models/errors.js";
 import { testIdTokens } from "../testing/id-tokens.js";
 import {
+  ADMIN,
   lastAudit,
   PUBLIC,
   seedUser,
   U1,
   U2,
   U3,
+  WS,
 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
@@ -371,6 +373,17 @@ forEachServerEngine(
       expect(r.headers.get("content-type")).toMatch(/^text\/javascript/);
       expect(r.headers.get("cache-control")).toBe("no-cache");
       expect(await r.text()).toBe(WAIT_JS);
+    });
+
+    test("pages_css_is_served_on_every_host", async () => {
+      const s = setup();
+      // WS has no owner: a signed-out visitor sees these pages too.
+      for (const host of [PUBLIC, ADMIN, WS]) {
+        const r = await request(s.app, "GET", "/_cowork/pages.css", { host });
+        expect(r.status, host).toBe(200);
+        expect(r.headers.get("content-type")).toBe("text/css; charset=utf-8");
+        expect(r.headers.get("cache-control")).toBe("no-cache");
+      }
     });
 
     test("wait.js shows the slow-start text", () => {

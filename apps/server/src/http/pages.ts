@@ -1,5 +1,6 @@
 import { html } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
+import { PAGES_CSS_PATH } from "./pages-css.js";
 
 type Page = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -13,11 +14,15 @@ export const layout = (
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>${title}</title>
+<link rel="stylesheet" href="${PAGES_CSS_PATH}">
 ${head}
 </head>
 <body>
+<main>
 ${body}
+</main>
 </body>
 </html>`;
 

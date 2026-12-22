@@ -8,6 +8,7 @@ import { HttpError } from "../http/errors.js";
 import { hostOf, isWorkspaceHost } from "../http/host.js";
 import { memberAccess } from "../http/member-access.js";
 import { notMemberPage } from "../http/pages.js";
+import { PAGES_CSS, PAGES_CSS_PATH } from "../http/pages-css.js";
 import { SAFE_METHODS } from "../http/principal.js";
 import { slidingWindow } from "../http/rate-limit.js";
 import { accessOf } from "../identity/access.js";
@@ -101,7 +102,8 @@ export function workspaceHostRoutes(
 
   const scheme = new URL(config.publicUrl).protocol;
   const analytics = config.workspaces?.analytics;
-  const scripts: Record<string, string> = {
+  const assets: Record<string, string> = {
+    [PAGES_CSS_PATH]: PAGES_CSS,
     "/_cowork/wait.js": WAIT_JS,
     "/_cowork/enter.js": ENTER_JS,
     "/_cowork/analytics.js": `window.__OCW_ANALYTICS__=${
@@ -149,11 +151,12 @@ export function workspaceHostRoutes(
     const svc = deps.workspaces;
     if (svc === undefined) return c.json({ error: NOT_CONFIGURED }, 503);
     const get = c.req.method === "GET";
-    const script = get ? scripts[c.req.path] : undefined;
-    if (script !== undefined) {
-      return c.body(script, 200, {
+    const asset = get ? assets[c.req.path] : undefined;
+    if (asset !== undefined) {
+      const type = c.req.path === PAGES_CSS_PATH ? "css" : "javascript";
+      return c.body(asset, 200, {
         "cache-control": "no-cache",
-        "content-type": "text/javascript; charset=utf-8",
+        "content-type": `text/${type}; charset=utf-8`,
       });
     }
     const owner = await svc.bySlug(slug);
