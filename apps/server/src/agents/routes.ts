@@ -21,6 +21,7 @@ import { personOf } from "./service.js";
 import {
   type AgentAccess,
   accessTo,
+  agentFor,
   asOwner,
   liveAccess,
   requireRole,
@@ -212,17 +213,13 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // AM9: the job and the notes; no routines, chat or requests, and the budget only for its owner. The client sends no body.
   app.post(`${BASE}/:id/duplicate`, ...guard, async (c) => {
-    const { agent: a, role } = await liveAccess(
-      deps,
-      c.req.param("id"),
-      caller(c),
-    );
+    const a = agentFor(await liveAccess(deps, c.req.param("id"), caller(c)));
     const { agent } = await svc().create(
       {
         name: copyName(a.name),
         brief: a.brief,
         toolPolicy: a.tool_policy,
-        monthlyBudgetMicros: role === "owner" ? a.monthly_budget_micros : null,
+        monthlyBudgetMicros: a.monthly_budget_micros,
       },
       actor(c),
     );

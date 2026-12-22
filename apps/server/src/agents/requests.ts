@@ -10,7 +10,7 @@ import { withUserLock } from "../workspaces/lock.js";
 import { appendNote, MEMORY_NOTE_MAX, oneLine } from "./memory.js";
 import { AGENT_TOOLS } from "./plugin.js";
 import { createRoutine, updateRoutine } from "./routines.js";
-import { type AgentDeps, peopleOf } from "./service.js";
+import { type AgentDeps, liveRoutines, peopleOf } from "./service.js";
 import {
   type AgentAccess,
   accessOfTurn,
@@ -136,15 +136,18 @@ async function pendingOf(
   return Number(n);
 }
 
-/** Files what a person asked for, for the owner to decide: 409 personal_agent_change_limit over their limit. */
-export function fileChange(
+/**
+ * Files what a manager asks for, for the owner to decide, and answers it as the client's PersonalAgentPendingChange.
+ * 409 personal_agent_change_limit over the person's limit.
+ */
+export async function askOwner(
   deps: Pick<AgentDeps, "db" | "config" | "now" | "log">,
   a: AgentAccess,
   summary: string,
   change: Change,
-): Promise<RequestRow> {
+) {
   const { agent, userId } = a;
-  return withUserLock(`agent:${agent.id}`, async () => {
+  const row = await withUserLock(`agent:${agent.id}`, async () => {
     requireRole(await liveAccess(deps, agent.id, userId), "manager");
     if ((await pendingOf(deps.db, agent.id, userId)) >= MAX_PENDING_PER_PERSON)
       throw new HttpError(
@@ -166,16 +169,6 @@ export function fileChange(
       .returningAll()
       .executeTakeFirstOrThrow()) as unknown as RequestRow;
   });
-}
-
-/** `fileChange`, answered as the client's PersonalAgentPendingChange. */
-export async function askOwner(
-  deps: Pick<AgentDeps, "db" | "config" | "now" | "log">,
-  a: AgentAccess,
-  summary: string,
-  change: Change,
-) {
-  const row = await fileChange(deps, a, summary, change);
   const [request] = await requestViews(deps.db, a, [row]);
   return { request };
 }
@@ -200,7 +193,7 @@ export async function fileRequests(
   const requestedBy = asker.role === "owner" ? null : asker.userId;
   const limit = requestedBy === null ? MAX_PENDING : MAX_PENDING_PER_PERSON;
   const [rows, filed, pending] = await Promise.all([
-    deps.automations.service.listOwned(agent.user_id),
+    liveRoutines(deps.automations.service, agent),
     db.kysely
       .selectFrom("app.agent_requests")
       .select("call_id")
@@ -208,9 +201,7 @@ export async function fileRequests(
       .execute(),
     pendingOf(db, agent.id, requestedBy),
   ]);
-  const routines = rows
-    .filter((r) => r.agent_id === agent.id && r.archived_at === null)
-    .map((r) => ({ id: r.id, name: r.title ?? r.name }));
+  const routines = rows.map((r) => ({ id: r.id, name: r.title ?? r.name }));
   const seen = new Set(filed.map((f) => f.call_id));
   let inTurn = seen.size;
   let open = pending;

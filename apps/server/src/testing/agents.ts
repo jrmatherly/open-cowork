@@ -110,7 +110,7 @@ export const AGENT_PATHS = [
   "POST /v1/personal-agents/:p/requests/:p/decision",
 ];
 
-/** Every schedule an agent's proposal is filed with; each must also approve (Task 8). */
+/** Every schedule an agent's proposal is filed with; each must also approve. */
 export const ACCEPTED_SCHEDULES = [
   { kind: "daily", timezone: "America/Chicago", hour: 9, minute: 0 },
   {
