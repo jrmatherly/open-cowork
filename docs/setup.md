@@ -126,12 +126,12 @@ To check a provider's app against the live vendor, build the server and run `nod
 
 #### Disconnecting and leaving
 
-When a member disconnects, or an admin revokes a connection, the server removes its copy of the tokens first and then asks the vendor once to revoke the grant. If the vendor does not confirm, the log has `upstream: <provider> provider revoke not confirmed (<HTTP status>)`, and the grant may still exist at the vendor. For a vendor with no revoke endpoint, the member's `/connections` page says under the Disconnect button that the vendor keeps the access.
+When a member disconnects, or an admin revokes a connection, the server removes its copy of the tokens first and then asks the vendor once to revoke the grant. If the vendor does not confirm, the log has `upstream: <provider> provider revoke not confirmed (<HTTP status>)`, and the grant may still exist at the vendor. The line ends in `(not sent or no answer)` instead when no request was sent or no answer came. For a vendor with no revoke endpoint, the member's `/connections` page says under the Disconnect button that the vendor keeps the access.
 
 When a member's access ends, the server works in two steps, so that a slow vendor cannot keep anyone signed in.
 
 1. It ends each of the leaver's connections on the server at once, without calling a vendor. A connection whose vendor has a revoke endpoint keeps its sealed tokens for step 2, and the audit log records `upstream.revoke_pending`. Any other connection is deleted and recorded as `upstream.disconnected`; that grant stays at the vendor until someone removes it there.
-2. Once the directory sync has ended every leaver, it asks the vendors to revoke the waiting grants, in the background. The nightly pass (03:00 UTC) asks again for every grant still waiting. When a vendor confirms, or says the grant is already dead, the server deletes its copy and records `upstream.disconnected`.
+2. Once the directory sync has ended every leaver, it asks the vendors to revoke the waiting grants, in the background. The nightly pass (03:00 UTC) asks again for every grant still waiting. The admin portal shows a connection that still waits for its vendor as "Revoked". When a vendor confirms, or says the grant is already dead, the server deletes its copy and records `upstream.disconnected`.
 
 A grant still waiting 7 days after the member left is asked for one last time. Then the server deletes its copy, the audit log records `upstream.revoke_abandoned` with the member and the provider, and the log has `error: upstream <provider> revoke abandoned after 7 days; remove the grant at the vendor`. Remove that grant in the vendor's own admin console.
 
