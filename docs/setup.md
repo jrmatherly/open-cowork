@@ -244,7 +244,7 @@ Personal agents are on whenever automations are. The desktop shows its Agents se
 - An agent cannot change itself. It proposes a new routine, a paused routine or a new job description, and its owner approves or denies each proposal in the chat.
 - Agents use the default model set in Org config. With none set, or one the organization does not offer, an agent says so in its reply.
 - An agent has memory notes, at most 20,000 characters. Its owner reads and edits them in the agent's panel. The agent can ask to add a note, and the owner approves or denies it in the chat like any other proposal. All of the notes are part of every reply's prompt, so they count toward the agent's budget: a full memory of English text is about 5,000 tokens on each model request, about as much again as the agent's fixed prompt. Keep notes short and delete the ones that no longer matter. When the memory is full the agent says so, and a note waiting for approval can be approved once there is room. A very long job description and very long notes in a script such as Chinese or Japanese can together be more than one reply can carry; the oldest notes, or a single paragraph that does not fit, are then left out of that reply. Routines do not use the notes, and a `Never:` line works only in the job description, not in a note. Duplicating an agent copies its job, tool settings, budget and notes, and not its routines or conversation; tell the copy in its chat what to run. At the agent limit the desktop says only that it couldn't duplicate the agent.
-- Images in the chat, sharing an agent, and the agent's own computer are not available.
+- Images in the chat and the agent's own computer are not available.
 
 An agent's owner sets a monthly budget and a tool policy in the agent's settings in the desktop. The server enforces both.
 
@@ -265,6 +265,26 @@ The tool policy works as follows:
 - Publish again after you add an MCP backend. An owner cannot block a backend as a whole when it was added after the last publish. Its tools can still be blocked one by one.
 - A `Never:` line in the agent's job description blocks a whole connector when the first word of an entry is that connector's name.
 
+An agent's owner shares it with other members from the agent's panel in the desktop, each as a manager or a collaborator. Sharing works as follows:
+
+- The owner changes everything about the agent. Only the owner sets the budget, deletes the agent, chooses a routine's model, and adds, changes or removes a manager.
+- A manager chats with the agent, renames it, edits its memory notes, and adds or removes collaborators. A manager's change to the job description, the tool settings or a routine waits for the owner, who approves or denies it.
+- A collaborator chats with the agent and reads its settings and memory notes. A collaborator changes nothing.
+- An agent is shared with at most 50 people. A member appears in the list of people to share with only when they have a name in Pocket ID.
+- Each person has a private chat with the agent. Nobody else reads it, the owner included.
+- A reply in a person's chat runs on that person's own connections, model key and model budget, with the tools that person can reach, less the ones the agent's tool policy blocks. Its spend does not count toward the agent's monthly budget, and that budget never stops it. Only the owner sees the agent's spend and budget.
+- What the agent proposes in a manager's or collaborator's chat goes to that person first. If they approve it, it goes to the owner, who decides. Until then the owner does not see it. One person can have 10 changes waiting for the owner.
+- Routines stay with the owner. A scheduled run uses the owner's connections, model key and budget.
+- When a manager or collaborator presses Run on a routine, the routine's instructions run as a message in their own chat, on their own accounts, with the default model. It does not appear among the routine's runs, and it counts toward the same three concurrent runs.
+- A manager or collaborator sees the results of the scheduled runs that started after they got access. They do not see earlier runs, runs the owner started by hand, or the output of a failed run. A result is the last 20,000 characters the run printed, so it can hold anything the routine read from the owner's accounts. The cluster keeps each routine's last three successful runs.
+- Everyone the agent is shared with reads its memory notes. Keep out of the notes what not all of them should read.
+- Use an agent only from people you trust. Its owner writes or approves the job description and the routines, its owner and managers write the notes, and all of that text steers replies that run on your accounts.
+- In an agent's name, job description, routine names and notes, the opening brace of `{env:` and `{file:` reaches the model as `(`.
+- Removing a person ends their access at once. The server stops a reply of theirs that is still running and deletes the Secret that holds their model key. Their chat stays on its volume. Sharing with them again brings the chat back, and they see scheduled results from the new date only.
+- A member who leaves the organization loses every agent shared with them. If they return, the owner shares again. When the owner leaves, the agent disappears for everyone else, and it returns when the owner does.
+- A copy that a manager or collaborator makes with Duplicate is their own agent and has no budget.
+- Each person's chat is on its own 1 GiB volume claim in the automations namespace, created at their first message. Size the namespace's storage quota for the agents plus the people they are shared with.
+
 These limits are known and not fixed:
 
 - A program that the agent runs inside its job can read the job's model key and call the model without the agent's tag. That spend counts toward the member's own model budget, not toward the agent's budget.
@@ -274,7 +294,7 @@ These limits are known and not fixed:
 - A budget never stops an agent that uses only models with no price, because their requests add nothing to its spend.
 - Blocking a whole connector also hides some tools of another connector from the agent: those whose connector name starts with the blocked name followed by `_`. A `.` in a connector name counts as `_` here, so blocking `a.b` also hides the tools of `a_b`. vMCP still allows calls to those tools. This only narrows what the agent sees.
 
-Deleting an agent in the desktop keeps its volume, so the namespace's storage quota fills with deleted agents. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its volume and its rows, and its chat history is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
+Deleting an agent in the desktop keeps its volumes, and removing a person keeps theirs, so the namespace's storage quota fills with deleted agents and removed people. An administrator lists every agent with `GET /api/admin/personal-agents` and removes a deleted one with `DELETE /api/admin/personal-agents/<id>`, using an admin session. Removal deletes the agent's routines, its rows and every person's volume, and every chat with it is gone for good. There is no portal page for this yet. Removing the automations namespace, for example by turning automations off in the cluster's configuration, deletes every agent's chat history.
 
 ### Desktop branding
 
