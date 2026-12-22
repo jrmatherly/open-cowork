@@ -33,8 +33,8 @@ function reasonOf(status: string): Ended["reason"] {
 }
 
 /**
- * Non-members who still hold a live desktop session or MCP token, so a run
- * whose revocation failed is finished by the next one.
+ * Non-members who still hold a live desktop session, MCP token or (with models
+ * on) model key, so a run whose revocation failed is finished by the next one.
  */
 async function unrevokedNonMembers(deps: ServerDeps): Promise<Ended[]> {
   const { usersGroup } = deps.config.pocketId;
@@ -70,6 +70,18 @@ async function unrevokedNonMembers(deps: ServerDeps): Promise<Ended[]> {
               .whereRef("m.user_id", "=", "u.id")
               .where("m.revoked_at", "is", null),
           ),
+          // Without models nothing could revoke the key, so every run would end them again.
+          ...(deps.models !== undefined
+            ? [
+                eb.exists(
+                  eb
+                    .selectFrom("app.llm_keys as l")
+                    .select("l.user_id")
+                    .whereRef("l.user_id", "=", "u.id")
+                    .where("l.status", "<>", "revoked"),
+                ),
+              ]
+            : []),
         ]),
       ]),
     )
