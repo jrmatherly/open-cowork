@@ -979,6 +979,18 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
     expect(as.seen).toEqual([]);
   });
 
+  test("a_returning_member_starts_from_the_automation_default", async () => {
+    const deps = storeDeps(db);
+    await connect(deps, U1, "linear");
+    await setAutomationOptIn(db, U1, "linear", true);
+    expect(await endConnection(deps, U1, "linear")).toBe(true);
+    await saveConnection(deps, U1, "linear", tokens());
+    expect(await row()).toMatchObject({
+      status: "connected",
+      allow_automations: false,
+    });
+  });
+
   test("one_bad_row_does_not_stop_the_pass", async () => {
     const l = await leaver(
       "linear",

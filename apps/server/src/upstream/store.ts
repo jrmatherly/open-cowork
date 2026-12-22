@@ -664,12 +664,12 @@ export async function endConnection(
     await lockConnection(trx, userId, p);
     const row = await readRow(trx, userId, p);
     if (row === undefined || isPending(row)) return null;
-    const { revoke_url } = await trx
+    const provider = await trx
       .selectFrom("app.upstream_providers")
-      .select("revoke_url")
+      .select(["revoke_url", "allow_automations_default"])
       .where("id", "=", p)
       .executeTakeFirstOrThrow();
-    if (row.access_token_enc === null || revoke_url === null) {
+    if (row.access_token_enc === null || provider.revoke_url === null) {
       await trx
         .deleteFrom("app.upstream_connections")
         .where("id", "=", row.id)
@@ -678,7 +678,13 @@ export async function endConnection(
     }
     await trx
       .updateTable("app.upstream_connections")
-      .set({ status: "revoked", updated_at: now, version: row.version + 1 })
+      .set({
+        status: "revoked",
+        // A reconnect keeps this, and a returning member starts over.
+        allow_automations: provider.allow_automations_default,
+        updated_at: now,
+        version: row.version + 1,
+      })
       .where("id", "=", row.id)
       .execute();
     return auditLeaver(trx, row, userId, p, "upstream.revoke_pending");
