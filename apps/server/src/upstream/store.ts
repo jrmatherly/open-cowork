@@ -555,8 +555,8 @@ const providerForRevoke = (deps: StoreDeps, p: ProviderId) =>
  * Under the refresh's advisory lock, so it waits for an in-flight refresh and
  * sees the tokens that refresh wrote: `self` deletes the row; `admin` keeps it
  * as `revoked` with both token pairs cleared. Then revokes those tokens at the
- * provider (best effort). False when there was none. A leaver's connection ends
- * through `endConnection` instead.
+ * provider (best effort). False when there was none, or when `admin` met a
+ * leaver's pending row, whose tokens `revokePending` still needs.
  */
 export async function disconnect(
   deps: StoreDeps,
@@ -569,7 +569,7 @@ export async function disconnect(
   const out = await withTx(deps.db, async (trx) => {
     await lockConnection(trx, userId, p);
     const row = await readRow(trx, userId, p);
-    if (row === undefined) return null;
+    if (row === undefined || (keep && isPending(row))) return null;
     if (!keep) {
       await trx
         .deleteFrom("app.upstream_connections")
