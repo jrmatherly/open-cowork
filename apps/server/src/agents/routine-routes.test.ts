@@ -648,6 +648,17 @@ forEachServerEngine(
       expect(read.mock.calls.map(([n]) => n)).toEqual([after]);
     });
 
+    test("a_cached_result_is_gone_after_a_new_share", async () => {
+      const { s, a, names, runs } = await fourRuns();
+      const [, after = ""] = names;
+      expect(await runs()).toContainEqual([after, `log of ${after}`]);
+      const path = `/v1/personal-agents/${a}/shares/${U2}`;
+      expect((await s.call("DELETE", path)).status).toBe(200);
+      clock.advance(10_000);
+      await s.share(a, "collaborator");
+      expect(await runs()).toEqual([]);
+    });
+
     test("a_run_cannot_be_opened_by_id", async () => {
       const { s, a, names } = await fourRuns();
       for (const n of names) {
