@@ -16,6 +16,8 @@ afterEach(() => {
 const NOW = new Date("2026-12-08T12:00:00Z");
 const DAY = 86_400_000;
 const REDIRECT = "https://cowork.example.test/oauth/upstream/callback/x";
+/** What a revoke that needed no refresh reports beside its outcome. */
+const NO_REFRESH = { rotated: null, refreshFailed: null };
 
 test("authorize_url_has_state_pkce_s256_scopes_and_redirect", () => {
   const p = providerRow("linear");
@@ -411,7 +413,7 @@ test("github_revoke_uses_basic_and_json_body", async () => {
     },
     as.fetch,
   );
-  expect(r).toEqual({ status: 204, confirmed: true });
+  expect(r).toEqual({ status: 204, confirmed: true, ...NO_REFRESH });
   const del = as.seen.find((s) => s.method === "DELETE");
   expect(del?.url.pathname).toBe("/applications/github-client/grant");
   expect(del?.headers.get("authorization")).toBe(
@@ -454,7 +456,7 @@ test("github_expired_access_without_a_refresh_token_is_still_sent", async () => 
     as.fetch,
   );
   expect(as.seen.map((s) => s.json)).toEqual([{ access_token: "ghu_old" }]);
-  expect(r).toEqual({ status: 404, confirmed: false });
+  expect(r).toEqual({ status: 404, confirmed: false, ...NO_REFRESH });
 });
 
 const LIVE = {
@@ -468,7 +470,7 @@ test("dropbox_revokes_with_a_bearer_access_token", async () => {
     app.post("/2/auth/token/revoke", (c) => c.json(null)),
   );
   const r = await revokeAtProvider(providerRow("dropbox"), LIVE, as.fetch);
-  expect(r).toEqual({ status: 200, confirmed: true });
+  expect(r).toEqual({ status: 200, confirmed: true, ...NO_REFRESH });
   expect(as.seen).toHaveLength(1);
   const [sent] = as.seen;
   expect(sent?.method).toBe("POST");
@@ -482,7 +484,7 @@ test("zoom_revokes_the_access_token_with_basic_auth", async () => {
     app.post("/oauth/revoke", (c) => c.json({ status: "success" })),
   );
   const r = await revokeAtProvider(providerRow("zoom"), LIVE, as.fetch);
-  expect(r).toEqual({ status: 200, confirmed: true });
+  expect(r).toEqual({ status: 200, confirmed: true, ...NO_REFRESH });
   expect(as.seen).toHaveLength(1);
   const [sent] = as.seen;
   expect(sent?.method).toBe("POST");
@@ -513,22 +515,95 @@ test.each(LIVE_ACCESS_REVOKES)(
       app.post("/revoke", (c) => c.json({ ok: true }));
     });
     const r = await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, as.fetch);
-    expect(r).toEqual({ status: 200, confirmed: true });
+    expect(r).toEqual({
+      status: 200,
+      confirmed: true,
+      rotated: expect.objectContaining({
+        accessToken: "fresh",
+        refreshToken: "r2",
+      }),
+      refreshFailed: null,
+    });
     expect(as.seen.map((s) => s.url.pathname)).toEqual(["/token", "/revoke"]);
     const sent = as.seen[1];
     expect(
       sent?.form.get("token") ?? sent?.headers.get("authorization"),
     ).toMatch(/^(Bearer )?fresh$/);
 
-    const dead = fakeAs((app) =>
-      app.post("/token", (c) => c.json({ error: "invalid_grant" }, 400)),
-    );
+    const json = (body: unknown, status: number) => () =>
+      Response.json(body, { status });
+    const refused =
+      id === "slack"
+        ? {
+            dead: json({ ok: false, error: "invalid_refresh_token" }, 200),
+            client: json({ ok: false, error: "invalid_auth" }, 200),
+          }
+        : {
+            dead: json({ error: "invalid_grant" }, 400),
+            client: json({ error: "invalid_client" }, 401),
+          };
+    for (const [answer, refreshFailed] of [
+      [refused.dead, "dead"],
+      [refused.client, null],
+      [() => new Response("down", { status: 503 }), "unanswered"],
+      [json({}, 200), "unanswered"],
+    ] as const) {
+      const failing = fakeAs((app) => app.post("/token", answer));
+      expect(
+        await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, failing.fetch),
+      ).toEqual({
+        status: null,
+        confirmed: false,
+        rotated: null,
+        refreshFailed,
+      });
+      expect(failing.seen.map((s) => s.url.pathname)).toEqual(["/token"]);
+    }
+    const lost = (() =>
+      Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
     expect(
-      await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, dead.fetch),
-    ).toEqual({ status: null, confirmed: false });
-    expect(dead.seen.map((s) => s.url.pathname)).toEqual(["/token"]);
+      await revokeAtProvider(providerRow(id, LOCAL), EXPIRED, lost),
+    ).toMatchObject({ refreshFailed: "unanswered" });
+    // No client: nothing is sent, so no answer can be lost.
+    expect(
+      await revokeAtProvider(
+        providerRow(id, { ...LOCAL, client: null }),
+        EXPIRED,
+        lost,
+      ),
+    ).toEqual({ status: null, confirmed: false, ...NO_REFRESH });
   },
 );
+
+test("a_refused_revoke_still_reports_the_rotated_pair", async () => {
+  const as = fakeAs((app) => {
+    app.post("/token", (c) =>
+      c.json({ access_token: "fresh", refresh_token: "r2" }),
+    );
+    app.post("/revoke", (c) => c.body(null, 503));
+  });
+  expect(
+    await revokeAtProvider(providerRow("zoom", LOCAL), EXPIRED, as.fetch),
+  ).toMatchObject({
+    status: 503,
+    confirmed: false,
+    rotated: { accessToken: "fresh", refreshToken: "r2" },
+  });
+});
+
+test("slack_dead_token_counts_as_revoked", async () => {
+  for (const [error, confirmed] of [
+    ["token_revoked", true],
+    ["fatal_error", false],
+  ] as const) {
+    const as = fakeAs((app) =>
+      app.post("/revoke", (c) => c.json({ ok: false, error })),
+    );
+    expect(
+      await revokeAtProvider(providerRow("slack", LOCAL), LIVE, as.fetch),
+    ).toEqual({ status: 200, confirmed, ...NO_REFRESH });
+  }
+});
 
 test("a_slow_refresh_leaves_the_revoke_its_own_time", async () => {
   const timers: AbortController[] = [];
@@ -548,7 +623,7 @@ test("a_slow_refresh_leaves_the_revoke_its_own_time", async () => {
   }) as typeof fetch;
   expect(
     await revokeAtProvider(providerRow("slack", LOCAL), EXPIRED, slow),
-  ).toEqual({ status: 200, confirmed: true });
+  ).toMatchObject({ status: 200, confirmed: true });
 });
 
 test("a_hung_revoke_times_out", async () => {
@@ -568,7 +643,7 @@ test("a_hung_revoke_times_out", async () => {
         { access: "a", refresh: "r", accessExpiresAt: null },
         hung,
       ),
-    ).toEqual({ status: null, confirmed: false });
+    ).toEqual({ status: null, confirmed: false, ...NO_REFRESH });
 });
 
 test.each([
@@ -590,7 +665,7 @@ test.each([
         { access: "a", refresh: "r", accessExpiresAt: null },
         as.fetch,
       ),
-    ).toEqual({ status, confirmed });
+    ).toEqual({ status, confirmed, ...NO_REFRESH });
   },
 );
 
@@ -622,7 +697,7 @@ test("revoke_without_an_endpoint_sends_nothing", async () => {
       { access: "a", refresh: "r", accessExpiresAt: null },
       as.fetch,
     ),
-  ).toEqual({ status: null, confirmed: false });
+  ).toEqual({ status: null, confirmed: false, ...NO_REFRESH });
   expect(as.seen).toEqual([]);
 });
 
@@ -644,6 +719,6 @@ test("revoke_swallows_errors", async () => {
         { access: "a", refresh: "r", accessExpiresAt: null },
         boom,
       ),
-    ).resolves.toEqual({ status: null, confirmed: false });
+    ).resolves.toEqual({ status: null, confirmed: false, ...NO_REFRESH });
   }
 });
