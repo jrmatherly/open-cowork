@@ -332,6 +332,10 @@ const REFUSED = new Set([
   "unauthorized_client",
   "invalid_request",
   "access_denied",
+  // GitHub, then Slack. Both answer HTTP 200 with these.
+  "incorrect_client_credentials",
+  "invalid_client_id",
+  "bad_client_secret",
 ]);
 
 function refreshFailedLine(

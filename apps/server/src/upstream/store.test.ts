@@ -296,52 +296,86 @@ forEachServerEngine("upstream connection store", ({ db, config }) => {
   test.each([
     [
       "503",
+      "linear",
       () => Promise.resolve(new Response("down", { status: 503 })),
       {},
       "upstream: linear refresh failed (503 server_error)",
     ],
     [
       "network error",
+      "linear",
       () => Promise.reject(new TypeError("fetch failed")),
       {},
       "upstream: linear refresh failed (network_error)",
     ],
     [
       "no client",
+      "linear",
       () => Promise.reject(new Error("must not be called")),
       { client: null },
       "error: upstream linear refresh refused (no_client); check its client id and secret",
     ],
     [
       "invalid_client",
+      "linear",
       answers(401, { error: "invalid_client" }),
       {},
       "error: upstream linear refresh refused (401 invalid_client); check its client id and secret",
     ],
     [
       "unfiltered vendor text",
+      "linear",
       answers(400, { error: "Bad Token abc123" }),
       {},
       "upstream: linear refresh failed (400 vendor_error)",
     ],
-  ])("transient_refresh_is_logged: %s", async (_name, answer, over, line) => {
-    const deps = storeDeps(db, {
-      fetch: answer as typeof fetch,
-      providers: async () => providerRow("linear", over),
-    });
-    await saveConnection(
-      deps,
-      U1,
-      "linear",
-      tokens({ accessExpiresAt: new Date(T0.getTime() - 1000) }),
-    );
-    expect(await tokenForUse(deps, U1, "linear")).toEqual({
-      ok: false,
-      reason: "transient",
-    });
-    expect(deps.lines).toEqual([line]);
-    expect((await row())?.status).toBe("connected");
-  });
+    [
+      "github bad client",
+      "github",
+      answers(200, {
+        error: "incorrect_client_credentials",
+        error_description:
+          "The client_id and/or client_secret passed are incorrect.",
+        error_uri: "https://docs.example.test/errors",
+      }),
+      {},
+      "error: upstream github refresh refused (200 incorrect_client_credentials); check its client id and secret",
+    ],
+    [
+      "slack bad client id",
+      "slack",
+      answers(200, { ok: false, error: "invalid_client_id" }),
+      {},
+      "error: upstream slack refresh refused (200 invalid_client_id); check its client id and secret",
+    ],
+    [
+      "slack bad client secret",
+      "slack",
+      answers(200, { ok: false, error: "bad_client_secret" }),
+      {},
+      "error: upstream slack refresh refused (200 bad_client_secret); check its client id and secret",
+    ],
+  ] as const)(
+    "transient_refresh_is_logged: %s",
+    async (_name, p, answer, over, line) => {
+      const deps = storeDeps(db, {
+        fetch: answer as typeof fetch,
+        providers: async () => providerRow(p, over),
+      });
+      await saveConnection(
+        deps,
+        U1,
+        p,
+        tokens({ accessExpiresAt: new Date(T0.getTime() - 1000) }),
+      );
+      expect(await tokenForUse(deps, U1, p)).toEqual({
+        ok: false,
+        reason: "transient",
+      });
+      expect(deps.lines).toEqual([line]);
+      expect((await row(U1, p))?.status).toBe("connected");
+    },
+  );
 
   test("a_failed_early_refresh_uses_the_live_token", async () => {
     let now = T0;
