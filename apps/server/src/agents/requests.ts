@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Db } from "@open-cowork/core";
 import { z } from "zod";
 import { auditedWrite } from "../admin/audit-write.js";
@@ -138,6 +139,7 @@ async function pendingOf(
 
 /**
  * Files what a manager asks for, for the owner to decide, and answers it as the client's PersonalAgentPendingChange.
+ * The same change again answers the request that already waits for the owner.
  * 409 personal_agent_change_limit over the person's limit.
  */
 export async function askOwner(
@@ -149,7 +151,16 @@ export async function askOwner(
   const { agent, userId } = a;
   const row = await withUserLock(`agent:${agent.id}`, async () => {
     requireRole(await liveAccess(deps, agent.id, userId), "manager");
-    if ((await pendingOf(deps.db, agent.id, userId)) >= MAX_PENDING_PER_PERSON)
+    const pending = (await requestRows(deps)
+      .where("agent_id", "=", agent.id)
+      .where("requested_by", "=", userId)
+      .where("status", "=", "pending")
+      .execute()) as unknown as RequestRow[];
+    const same = pending.find(
+      (r) => !r.awaiting_requester && isDeepStrictEqual(r.change, change),
+    );
+    if (same !== undefined) return same;
+    if (pending.length >= MAX_PENDING_PER_PERSON)
       throw new HttpError(
         409,
         "personal_agent_change_limit",
