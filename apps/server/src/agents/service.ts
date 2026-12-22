@@ -134,13 +134,24 @@ export class AgentService {
       .orderBy("created_at")
       .orderBy("id")
       .execute();
+    const agents = rows.map(rowOf);
+    const owners = [...new Set(agents.map((a) => a.user_id))];
+    // An agent whose owner lost access is hidden, as in accessTo.
+    const hidden = new Set(
+      (
+        await Promise.all(
+          owners.map(async (id) =>
+            id === userId || (await isMember(this.deps, id)) ? [] : [id],
+          ),
+        )
+      ).flat(),
+    );
     const own: AgentAccess[] = [];
     const shared: AgentAccess[] = [];
-    for (const agent of rows.map(rowOf)) {
+    for (const agent of agents) {
       const share = shares.get(agent.id);
       if (agent.user_id === userId) own.push(asOwner(agent));
-      // An agent whose owner lost access is hidden, as in accessTo.
-      else if (share && (await isMember(this.deps, agent.user_id)))
+      else if (share && !hidden.has(agent.user_id))
         shared.push({ agent, userId, role: share.role, share });
     }
     return this.#details([...own, ...shared]);

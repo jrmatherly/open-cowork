@@ -261,10 +261,13 @@ forEachServerEngine(
         "GET /v1/sessions",
         "GET /v1/tool-approvals",
       ];
-      expect(AGENT_PATHS.filter((c) => !clientCalls.has(c))).toEqual([]);
+      // A newly served path must join AGENT_PATHS, so a_stranger_gets_404_on_every_route covers it.
       expect(
-        AGENT_PATHS.filter((c) => UNSERVED.has(c) || TOLERATED.has(c)),
-      ).toEqual([]);
+        [...clientCalls]
+          .filter((c) => c.split(" ")[1]?.startsWith("/v1/personal-agents"))
+          .filter((c) => !UNSERVED.has(c) && !TOLERATED.has(c))
+          .sort(),
+      ).toEqual([...AGENT_PATHS].sort());
       expect(gaps.filter((c) => !UNSERVED.has(c) && !TOLERATED.has(c))).toEqual(
         [],
       );

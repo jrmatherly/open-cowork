@@ -339,6 +339,14 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
     expect((await s.share(U2, U4, "collaborator")).status).toBe(200);
   });
 
+  test("a_collaborators_malformed_share_is_403_before_it_is_400", async () => {
+    const s = await setup();
+    await s.share(U1, U2, "manager");
+    await s.share(U1, U3, "collaborator");
+    expect((await s.share(U3, U4, "boss")).status).toBe(403);
+    expect((await s.share(U2, U4, "boss")).status).toBe(400);
+  });
+
   test("sharing_refuses_the_owner_a_non_member_and_a_51st_person", async () => {
     const s = await setup();
     const owner = await s.share(U1, U1, "collaborator");
