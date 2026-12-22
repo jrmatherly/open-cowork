@@ -299,7 +299,7 @@ test("a_decided_request_cannot_be_decided", () => {
 test("a_tool_policy_change_holds_only_what_changed_and_merges_back", () => {
   const current = {
     connections: { a: "ask", b: "allow" },
-    tools: { a: { read: "allow", send: "allow" }, b: { x: "ask" } },
+    tools: { a: { read: "allow", send: "allow" }, b: { x: "allow" } },
   };
   const next = {
     connections: { a: "ask", c: "block" },
@@ -321,9 +321,11 @@ test("a_tool_policy_change_holds_only_what_changed_and_merges_back", () => {
   expect(withToolPolicyChange(current, change)).toEqual(next);
   const none = { connections: {}, tools: {} };
   expect(toolPolicyChange(next, next)).toEqual(none);
-  // A missing block is an old copy; naming another access is a change.
-  const blocked = { connections: { a: "block" }, tools: { a: { x: "block" } } };
-  expect(toolPolicyChange(blocked, none)).toEqual(none);
-  const allowed = { connections: { a: "allow" }, tools: { a: { x: "ask" } } };
-  expect(toolPolicyChange(blocked, allowed)).toEqual(allowed);
+  // A missing block or ask is an old copy; naming another access is a change.
+  const allowed = { connections: { a: "allow" }, tools: { a: { x: "allow" } } };
+  for (const access of ["block", "ask"]) {
+    const refused = { connections: { a: access }, tools: { a: { x: access } } };
+    expect(toolPolicyChange(refused, none)).toEqual(none);
+    expect(toolPolicyChange(refused, allowed)).toEqual(allowed);
+  }
 });

@@ -19,6 +19,7 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { accessTo } from "./shares.js";
+import { agentBlockScopes } from "./tool-scopes.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -820,17 +821,17 @@ forEachServerEngine(
       expect((await s.requests(id)).map((x) => x.id)).toEqual([r.id]);
     });
 
-    test("a_managers_stale_policy_does_not_undo_a_newer_block", async () => {
+    test("a_managers_stale_policy_does_not_undo_a_newer_block_or_ask", async () => {
       const { s, id } = await managed();
       const own = (toolPolicy: unknown) => patch(s, id, { toolPolicy }, u1);
       await own({ tools: { c7: { find: "allow", docs: "allow" } } });
       const stale = { find: "allow", docs: "allow" };
       const now = {
-        connections: { gh: "block" },
-        tools: { c7: { ...stale, a: "block" } },
+        connections: { gh: "block", jira: "ask" },
+        tools: { c7: { ...stale, a: "block", send: "ask" } },
       };
       await own(now);
-      // The manager's screen still shows the policy from before both blocks.
+      // The manager's screen still shows the policy from before those.
       const unchanged = await patch(s, id, {
         toolPolicy: { connections: {}, tools: { c7: stale } },
       });
@@ -853,6 +854,33 @@ forEachServerEngine(
       const r2 = await asked(await patch(s, id, { toolPolicy: removal }));
       expect((await s.decide(id, r2.id, "approve")).status).toBe(200);
       expect((await s.detail(id)).revision.toolPolicy).toEqual(removal);
+    });
+
+    test("a_manager_who_allows_only_chosen_tools_keeps_the_connection_refused", async () => {
+      const { s, id } = await managed();
+      const off = {
+        connections: { gh: "block" },
+        tools: { gh: { send: "ask", read: "block" } },
+      };
+      await patch(s, id, { toolPolicy: off }, u1);
+      // What the client's nextAgentToolPolicy sends for one tool turned on in a connection that is off: `send` is gone.
+      const r = await asked(
+        await patch(s, id, {
+          toolPolicy: {
+            connections: { gh: "ask" },
+            tools: { gh: { read: "block", list: "allow" } },
+          },
+        }),
+      );
+      expect((await s.decide(id, r.id, "approve")).status).toBe(200);
+      expect((await s.detail(id)).revision.toolPolicy).toEqual({
+        connections: { gh: "ask" },
+        tools: { gh: { send: "ask", read: "block", list: "allow" } },
+      });
+      // The connection's own scope refuses every tool of it, so the entry that stays changes nothing.
+      expect(await agentBlockScopes(db, `automation:${id}`, ["gh"])).toContain(
+        "block-backend:gh",
+      );
     });
 
     test("two_tool_changes_from_a_manager_both_apply", async () => {
