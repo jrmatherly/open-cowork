@@ -72,10 +72,10 @@ const stored = () =>
   );
 
 /** One start of a turn's OpenCode: the number of tools it got. */
-async function start() {
+async function start(options: { keepImages?: number } = {}) {
   let tools = 0;
   await plugin.setup({
-    options: { session: "s1" },
+    options: { session: "s1", ...options },
     tool: {
       transform: async (cb: (t: object) => void) => cb({ add: () => tools++ }),
     },
@@ -127,6 +127,17 @@ const full = (messages: number) => {
   for (let n = 0; n < messages; n++)
     add(`m${n}`, n, { text: `t${n}`, files: images(`i${n}`, 4) });
 };
+
+test("a_session_told_to_keep_none_loses_every_image", async () => {
+  full(2);
+  add("plain", 5, { text: "no files" });
+  expect(await start({ keepImages: 0 })).toBe(4);
+  expect(stored().map((r) => JSON.parse(String(r.data)))).toEqual([
+    { text: "t0\n[Older images removed from this chat: 4]" },
+    { text: "t1\n[Older images removed from this chat: 4]" },
+    { text: "no files" },
+  ]);
+});
 
 let held: DatabaseSync | undefined;
 

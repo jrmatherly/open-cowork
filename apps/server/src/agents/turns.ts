@@ -301,7 +301,9 @@ export class TurnRunner {
         { kind: "automation", userId: thread.userId, automationId: agent.id },
         now,
       );
-      const textOnly = await this.#textOnly(thread.id, t);
+      const refused = await this.#imageRefused(thread.id);
+      // A text turn hides the images instead of dropping them, because the clean-up can fail.
+      const textOnly = refused && t.image_count === 0;
       const r = await db.kysely
         .updateTable("app.agent_turns")
         .set({ token_id: minted.tokenId, text_only: textOnly })
@@ -337,6 +339,7 @@ export class TurnRunner {
         skillsOff: agent.skills_off,
         images: (await imagesOfTurns(db, [t.id])).get(t.id),
         textOnly,
+        dropImages: refused && t.image_count > 0,
       };
       const input = { ...full, memory: fitMemory(full, config, blocks) };
       // Never the notes.
@@ -397,9 +400,8 @@ export class TurnRunner {
     }
   }
 
-  /** A refused image stays in the session and would fail every later turn. A new image gets a real try. */
-  async #textOnly(threadId: string, t: TurnRow): Promise<boolean> {
-    if (t.image_count > 0) return false;
+  /** Whether the thread's newest image outcome is a refusal. A refused image stays in the session and would fail every later turn. */
+  async #imageRefused(threadId: string): Promise<boolean> {
     const newest = await this.#ofThread(threadId)
       .where((eb) =>
         eb.or([

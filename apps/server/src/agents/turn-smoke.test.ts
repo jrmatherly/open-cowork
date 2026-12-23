@@ -52,8 +52,8 @@ const textOf = (m: Msg) =>
 const seen: Seen[] = [];
 let stub: Server;
 let dir: string;
-/** Set: the model answers 400 to any request with an image. */
-let refuseImages = false;
+/** Set: the model answers 400 to any request that holds this text. */
+let refused: string | undefined;
 /** Set: the tools server answers as our helper with these skills, instead of `echo`. */
 let catalog: SkillCatalog | undefined;
 
@@ -110,7 +110,7 @@ function startStub() {
       tools,
       messages,
     });
-    if (refuseImages && JSON.stringify(messages).includes('"image_url"')) {
+    if (refused && JSON.stringify(messages).includes(refused)) {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(
         JSON.stringify({
@@ -613,7 +613,7 @@ test.skipIf(!BIN)(
   async () => {
     const thread = { id: "66666666-7777-4888-8999-aaaaaaaaaaaa" };
     const images = await putImages([paddedPng(10)]);
-    refuseImages = true;
+    refused = '"image_url"';
     try {
       const failed = await runTurn("What is in it?", {
         thread,
@@ -640,7 +640,41 @@ test.skipIf(!BIN)(
       expect(sent).toContain("What is in it?");
       expect(sent).not.toContain("image_url");
     } finally {
-      refuseImages = false;
+      refused = undefined;
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!BIN)(
+  "a_new_image_after_a_refusal_is_not_sent_with_the_refused_one",
+  async () => {
+    const thread = { id: "88888888-9999-4aaa-8bbb-cccccccccccc" };
+    const [bad, good] = [paddedPng(10), paddedPng(10)];
+    refused = bad.toString("base64");
+    try {
+      const failed = await runTurn("The bad one", {
+        thread,
+        images: await putImages([bad]),
+      }).then(
+        () => undefined,
+        (e: { stdout: string }) => e,
+      );
+      expect(parseTurnOutput(failed?.stdout ?? "").errorStatus).toBe(400);
+      const { stdout } = await runTurn("The good one", {
+        thread,
+        images: await putImages([good]),
+        dropImages: true,
+      });
+      expect(parseTurnOutput(stdout)).toMatchObject({
+        reply: "Hello.",
+        error: null,
+      });
+      expect(imagesIn(seen.at(-1)?.messages)).toEqual([
+        good.toString("base64"),
+      ]);
+    } finally {
+      refused = undefined;
     }
   },
   120_000,
