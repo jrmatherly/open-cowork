@@ -282,7 +282,7 @@ Images in the chat work as follows:
 
 - Anyone who chats with an agent can add images to a message: at most four per message, each at most 5 MiB, as PNG, JPEG, GIF or WebP. The server judges the type by the file's first bytes and refuses anything else. A message can be images alone.
 - Routines take no images. Neither does a routine that a manager or collaborator runs in their chat.
-- The default model set in Org config must accept images. If it does not, the reply to a message with an image says "I couldn't use an image in this chat. The model I run on may not accept images. Send your message again and I'll answer without it." Text the agent wrote before that is kept. The chat keeps working: later messages are answered without the images until the person sends a new image, which gets a fresh try.
+- The default model set in Org config must accept images. If it does not, the reply to a message with an image says "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it." Text the agent wrote before that is kept. The chat keeps working: later messages are answered without the images until the person sends a new image, which gets a fresh try.
 - An image the agent cannot open gets "I couldn't open that image. It may be damaged. Try another copy."
 - Images are kept in the server's database, so they are in its backups. Allow up to 20 MiB for one message.
 - A person's images stay with their own chat. Nobody else sees them in the app, the owner included. They stay after that person's access ends, as the chat does.

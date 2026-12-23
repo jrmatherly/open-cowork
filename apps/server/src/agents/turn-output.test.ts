@@ -81,6 +81,7 @@ describe("parseTurnOutput", () => {
       calls: [],
       error: null,
       errorType: null,
+      errorStatus: null,
     });
   });
 
@@ -131,17 +132,22 @@ describe("parseTurnOutput", () => {
     expect(parseTurnOutput(REFUSED)).toMatchObject({
       error: "this model does not support image input",
       errorType: "provider.invalid-request",
+      errorStatus: 400,
     });
     expect(parseTurnOutput(UNREADABLE)).toMatchObject({
       error: "Image could not be decoded: broken.png",
       errorType: "unknown",
+      errorStatus: null,
     });
     // A 403 with the same message.
     const auth = REFUSED.replace("provider.invalid-request", "provider.auth");
     expect(parseTurnOutput(auth).errorType).toBe("provider.auth");
     // The type goes with the last error, and may be missing.
     const untyped = JSON.stringify({ type: "error", error: { message: "x" } });
-    expect(parseTurnOutput(`${REFUSED}\n${untyped}`).errorType).toBeNull();
+    expect(parseTurnOutput(`${REFUSED}\n${untyped}`)).toMatchObject({
+      errorType: null,
+      errorStatus: null,
+    });
     expect(parseTurnOutput(text("Hello")).errorType).toBeNull();
   });
 
@@ -163,6 +169,7 @@ describe("parseTurnOutput", () => {
       calls: [],
       error: null,
       errorType: null,
+      errorStatus: null,
     });
   });
 

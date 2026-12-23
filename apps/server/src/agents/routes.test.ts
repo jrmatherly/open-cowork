@@ -1313,14 +1313,28 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
 
     test("a_tool_change_with_an_old_policy_keeps_the_skill_off", async () => {
       const s = await skillSetup();
+      const off = { brand: true, pdf: false };
       await s.put("pdf", false);
       const r = await s.call("PATCH", s.base, { toolPolicy: POLICY });
       expect(r.status).toBe(200);
       expect(await r.text()).not.toContain("skills_off");
-      expect(await switches(await s.call("GET", `${s.base}/tools`))).toEqual({
-        brand: true,
-        pdf: false,
-      });
+      const tools = `${s.base}/tools`;
+      expect(await switches(await s.call("GET", tools))).toEqual(off);
+
+      // A manager's change is applied when the owner approves it.
+      await s.share("manager");
+      const toolPolicy = { connections: { github: "block" }, tools: {} };
+      const asked = await s.call("PATCH", s.base, { toolPolicy }, u2);
+      expect(asked.status).toBe(202);
+      const { id } = (await json(asked)).request;
+      const decided = await s.call(
+        "POST",
+        `${s.base}/requests/${id}/decision`,
+        { decision: "approve" },
+      );
+      expect(decided.status).toBe(200);
+      expect((await rows())[0]?.tool_policy).toEqual(toolPolicy);
+      expect(await switches(await s.call("GET", tools))).toEqual(off);
     });
 
     test("a_manager_switches_a_skill_at_once", async () => {

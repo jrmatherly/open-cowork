@@ -39,14 +39,15 @@ const tool = (id: string) =>
       },
     },
   });
-const errorLine = (m: string, type?: string) =>
-  JSON.stringify({ type: "error", error: { type, message: m } });
+const errorLine = (m: string, type?: string, status?: number) =>
+  JSON.stringify({ type: "error", error: { type, message: m, status } });
 const REFUSED = errorLine(
   "this model does not support image input",
   "provider.invalid-request",
+  400,
 );
 const REFUSED_REPLY =
-  "I couldn't use an image in this chat. The model I run on may not accept images. Send your message again and I'll answer without it.";
+  "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it.";
 const UNREADABLE_REPLY =
   "I couldn't open that image. It may be damaged. Try another copy.";
 
@@ -1799,6 +1800,8 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       error: "image_refused",
       reply: REFUSED_REPLY,
     });
+    for (const { turn } of [sent, bare])
+      expect(s.lines).toContain(`agents turn ${turn.id} image_refused 400`);
     expect(s.lines.join("\n")).not.toMatch(/image input|look/);
   });
 
@@ -1811,6 +1814,8 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       error: "image_unreadable",
       reply: UNREADABLE_REPLY,
     });
+    expect(s.lines).toContain(`agents turn ${sent.turn.id} image_unreadable`);
+    expect(s.lines.join("\n")).not.toContain("decoded");
     // It never entered the session, so nothing is held back.
     await (await s.send("c-2")).started;
     expect(s.modelEntry()).toEqual({});

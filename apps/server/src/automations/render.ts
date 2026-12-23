@@ -192,7 +192,7 @@ export function renderSecret(
 /** A Secret whose `data` is `values`, base64-encoded. */
 export function opaqueSecret(
   metadata: V1Secret["metadata"],
-  values: Record<string, string>,
+  values: Record<string, string | Buffer>,
 ): V1Secret {
   return {
     apiVersion: "v1",

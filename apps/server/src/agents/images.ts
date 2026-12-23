@@ -161,11 +161,6 @@ export async function attachImages(
       throw new HttpError(400, "invalid_request", "Attach the image again.");
     images.push(imageOf(row));
   }
-  await trx
-    .updateTable("app.agent_turns")
-    .set({ image_count: images.length })
-    .where("id", "=", turnId)
-    .execute();
   return images;
 }
 

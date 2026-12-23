@@ -382,16 +382,13 @@ export function renderImageSecret(
   const { name, namespace, labels, uid } = job.metadata ?? {};
   if (name === undefined || uid === undefined)
     throw new Error("the Job has no uid");
-  return {
-    apiVersion: "v1",
-    kind: "Secret",
-    metadata: {
+  return opaqueSecret(
+    {
       name: imageSecretName(name, i.image, i.piece),
       namespace,
       labels,
       ownerReferences: [{ apiVersion: "batch/v1", kind: "Job", name, uid }],
     },
-    type: "Opaque",
-    data: { b: i.data.toString("base64") },
-  };
+    { b: i.data },
+  );
 }

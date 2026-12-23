@@ -46,7 +46,7 @@ const Upload = z.strictObject({
   data: z.string(),
 });
 
-/** The standing chat, each person's own: the thread from rows, a send that answers before the turn's Job starts, and Stop. */
+/** The standing chat, each person's own: the thread from rows, a send that answers before the turn's Job starts, Stop, and an image's upload and read. */
 export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
