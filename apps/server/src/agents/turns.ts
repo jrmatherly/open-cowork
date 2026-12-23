@@ -23,6 +23,7 @@ import {
   deleteOldImages,
   imagePiece,
   imagesOfTurns,
+  limitImageSends,
 } from "./images.js";
 import { readMemory } from "./memory.js";
 import { type AgentDeps, liveRoutines, personOf } from "./service.js";
@@ -169,6 +170,7 @@ export class TurnRunner {
           .executeTakeFirstOrThrow()) as TurnRow;
         await deleteOldImages(trx, thread.id, THREAD_TURNS);
         if (!input.imageIds?.length) return row;
+        await limitImageSends(trx, thread.userId, row.id, this.deps.now());
         const attachments = await attachImages(
           trx,
           thread.id,
