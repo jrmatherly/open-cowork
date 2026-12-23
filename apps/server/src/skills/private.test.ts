@@ -102,15 +102,14 @@ forEachServerEngine("private skills", ({ db, config }) => {
       })
     ).token;
   const hex = () => randomUUID().replaceAll("-", "");
-  /** A saved skill, `ageMs` old, with one version per text. */
+  /** A saved skill with one version per text. */
   const save = async (
     ownerId: string,
     name: string,
     texts: string[],
-    ageMs = 60_000,
     archived = false,
   ) => {
-    const at = new Date(clock.now() - ageMs);
+    const at = new Date(clock.now());
     const id = `plg_${hex()}`;
     const objectId = `cob_${hex()}`;
     await db.kysely
@@ -161,11 +160,6 @@ forEachServerEngine("private skills", ({ db, config }) => {
       digest: string;
     }[];
   };
-  const listed = (catalog: SkillCatalog) =>
-    rpc(catalog, "resources/list", {}).result.resources as {
-      uri: string;
-      name: string;
-    }[];
   const getSkill = (catalog: SkillCatalog, name: string): string =>
     rpc(catalog, "tools/call", { name: "get_skill", arguments: { name } })
       .result.content[0].text;
@@ -179,7 +173,7 @@ forEachServerEngine("private skills", ({ db, config }) => {
 
   test("the_owner_gets_the_org_list_and_their_own", async () => {
     const mine = await save(U1, "notes", ["old text", "new téxt\n"]);
-    await save(U1, "gone", ["archived"], 60_000, true);
+    await save(U1, "gone", ["archived"], true);
     const cat = await catalogFor(deps(), await token(U1));
     expect(indexOf(cat)).toEqual([
       expect.objectContaining({ name: "tdd", pluginName: "Org skills" }),
@@ -202,8 +196,6 @@ forEachServerEngine("private skills", ({ db, config }) => {
         arguments: { name: mine.capability },
       }).result.content[0].text,
     ).toBe("new téxt\n");
-    // vMCP shows this list to the member's automations too, for up to 30 s.
-    expect(JSON.stringify(listed(cat))).not.toMatch(/notes/);
     expect(cat.agents).toBe(ORG.agents);
   });
 
@@ -292,19 +284,6 @@ forEachServerEngine("private skills", ({ db, config }) => {
     expect(getSkill(cat, "tdd")).toBe(orgText);
     expect(getSkill(cat, "skill:tdd")).toBe(orgText);
     expect(getSkill(cat, mine.capability)).toBe("MY-BODY");
-  });
-
-  test("a_new_skill_enters_the_index_after_vmcps_view_has_expired", async () => {
-    const mine = await save(U1, "notes", ["text"], 10_000);
-    const bearer = await token(U1);
-    const young = await catalogFor(deps(), bearer);
-    expect(listed(young).map((r) => r.uri)).toContain(mine.url);
-    expect(indexOf(young).map((s) => s.name)).toEqual(["tdd"]);
-    expect(getSkill(young, "notes")).toBe("text");
-    clock.advance(26_000);
-    const later = await catalogFor(deps(), bearer);
-    expect(listed(later).map((r) => r.uri)).toContain(mine.url);
-    expect(indexOf(later).map((s) => s.name)).toEqual(["tdd", "notes"]);
   });
 
   test("with_the_flag_off_the_caller_is_known_and_the_list_is_the_orgs", async () => {

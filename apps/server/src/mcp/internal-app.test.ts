@@ -182,11 +182,17 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
           body: { jsonrpc: "2.0", id: 1, method, params },
         })
       ).text();
-    for (const method of ["initialize", "ping", "tools/list"])
+    for (const method of [
+      "initialize",
+      "ping",
+      "tools/list",
+      "resources/templates/list",
+    ])
       await rpc(method);
+    // vMCP shows this list to the member's automations too, for up to 30 s.
+    expect(await rpc("resources/list")).not.toContain("private-");
     expect(reads).toBe(0);
     const uri = `skill://private-${id}/SKILL.md`;
-    expect(await rpc("resources/list")).toContain(uri);
     expect(await rpc("resources/read", { uri })).toContain("MINE");
     const get = { name: "get_skill", arguments: { name: "notes" } };
     expect(await rpc("tools/call", get)).toContain("MINE");

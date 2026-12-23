@@ -235,13 +235,24 @@ export function agentIndex(catalog: SkillCatalog): string {
   });
 }
 
+/**
+ * vMCP fixes a session's resource list when the session opens; a template also
+ * reaches a skill added later. When several backends' templates match, the first
+ * in text order wins, so the private one must sort before any `skill://{…}`.
+ * The second can still lose a late skill to a backend that offers one before it.
+ */
+const TEMPLATES = [
+  { uriTemplate: "skill://private-{id}/SKILL.md", name: "private skill" },
+  { uriTemplate: "skill://{name}/{+path}", name: "skill file" },
+];
+
 function listResources(catalog: SkillCatalog): object[] {
   return [
     { uri: INDEX_URI, name: "index.json", mimeType: "application/json" },
-    // Always listed: vMCP routes a read only to a backend that lists the URI.
+    // Always listed: no template matches it, and vMCP routes a read only to a backend that offers the URI.
     { uri: AGENT_INDEX_URI, name: "agents.json", mimeType: "application/json" },
     ...catalog.skills.flatMap((s) => [
-      { uri: s.url, name: s.resourceName ?? s.name, mimeType: "text/markdown" },
+      { uri: s.url, name: s.name, mimeType: "text/markdown" },
       ...s.files.map((f) => ({ uri: f.url, name: f.path })),
     ]),
   ];
@@ -307,6 +318,8 @@ export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
       return ok(id, { tools: TOOLS });
     case "resources/list":
       return ok(id, { resources: listResources(catalog) });
+    case "resources/templates/list":
+      return ok(id, { resourceTemplates: TEMPLATES });
     case "resources/read": {
       const content = readResource(params.uri, catalog);
       return content === null

@@ -41,8 +41,9 @@ export type ApplyOpts = {
 export const POLICY_APPLY_LOCK = 7_301_006;
 /**
  * vMCP's hidden backend for the composite tools; never grantable. vMCP keeps
- * the first backend by byte-sorted name for a resource URI, so the leading
+ * the first backend by byte-sorted name for a listed resource URI, so the leading
  * `0-` keeps the helper's `skill://` catalog ahead of letter-first backends.
+ * Templates go by their own text instead (`TEMPLATES` in helper-rpc.ts).
  */
 export const HELPER_BACKEND_ID = "0-openwork-helper";
 
