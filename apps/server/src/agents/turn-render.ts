@@ -53,6 +53,8 @@ export type TurnInput = {
   images?: { id: string; size: number }[];
   /** The session holds an image that the model refused. */
   textOnly?: boolean;
+  /** The message's own images go to the model without the session's older ones. */
+  dropImages?: boolean;
 };
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
@@ -189,7 +191,10 @@ const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
     plugins: [
       {
         package: `${OPENCODE_CONFIG_DIR}/agent`,
-        options: { session: sessionIdOf(i.thread.id) },
+        options: {
+          session: sessionIdOf(i.thread.id),
+          ...(i.dropImages && { keepImages: 0 }),
+        },
       },
     ],
     agent: {

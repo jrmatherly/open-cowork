@@ -12,7 +12,8 @@ export const AGENT_TOOLS = [
  * output and files it as a change request (D41). `schedule` is a bare object so a wrong
  * first guess reaches the server, which validates it, instead of failing the tool call.
  *
- * Its setup also keeps only the newest images in the session named by its `session` option.
+ * Its setup also keeps only the newest images in the session named by its `session` option:
+ * `keepImages` of them, or 16 without that option.
  */
 export const AGENT_PLUGIN_JS = `// Open CoWork's personal-agent tools for OpenCode 2.x, rendered by the org server.
 const sent = async () => ({ output: "Sent for approval." });
@@ -22,7 +23,7 @@ const KEEP_IMAGES = 16;
 
 // OpenCode keeps a copy of every image and loads the whole session on each turn, so without this a chat
 // outgrows the pod's memory. Setup runs before that load and before this turn's message is stored.
-async function dropOldImages(session) {
+async function dropOldImages({ session, keepImages = KEEP_IMAGES } = {}) {
   const { Database } = await import("bun:sqlite");
   const db = new Database(process.env.OPENCODE_DB, { readwrite: true, create: false });
   try {
@@ -33,7 +34,7 @@ async function dropOldImages(session) {
         "select id, (select count(*) from json_each(data, '$.files') where value ->> '$.mime' like 'image/%') images" +
           " from session_message where session_id = ? and type = 'user' order by seq desc",
       ).all(session);
-      let left = KEEP_IMAGES;
+      let left = keepImages;
       for (const { id, images } of messages) {
         if (images === 0 || (left -= images) >= 0) continue;
         const data = JSON.parse(db.prepare("select data from session_message where id = ?").get(id).data);
@@ -57,7 +58,7 @@ export default {
   id: "cowork.agent",
   setup: async (ctx) => {
     // The turn runs all the same: another OpenCode version may store its session in another way.
-    await dropOldImages(ctx.options?.session).catch((e) =>
+    await dropOldImages(ctx.options).catch((e) =>
       console.warn("warn: old images stay in the session " + (e?.code ?? e?.name)),
     );
     await ctx.tool.transform((t) => {

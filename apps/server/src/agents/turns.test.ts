@@ -148,6 +148,11 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     /** The running turn's model entry, which is `{}` unless the turn is text-only. */
     const modelEntry = () =>
       JSON.parse(configText()).provider["ocw-llms"].models.m1;
+    /** How many older images the turn's plugin leaves in the session; undefined is its own limit. */
+    const keepImages = () =>
+      JSON.parse(configText()).plugins.find(
+        (p: { options?: { session?: string } }) => p.options?.session,
+      ).options.keepImages;
     const imageRows = () =>
       db.kysely
         .selectFrom("app.agent_images")
@@ -240,6 +245,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       over,
       finish,
       modelEntry,
+      keepImages,
       shareWithU2,
       secretOf,
       row,
@@ -1854,6 +1860,28 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const last = await plain("c-7");
     expect(last.entry).toEqual({});
     expect((await s.row(last.sent.turn.id)).text_only).toBe(false);
+  });
+
+  test("an_image_after_a_refusal_goes_without_the_older_ones", async () => {
+    const s = await setup();
+    const first = await s.sendImages([await s.image()]);
+    await first.started;
+    expect(s.keepImages()).toBeUndefined();
+    await s.finish(first, REFUSED);
+    const plain = await s.send("c-2");
+    await plain.started;
+    expect(s.keepImages()).toBeUndefined();
+    await s.finish(plain, text("Hello."), "Complete");
+
+    const second = await s.sendImages([await s.image()], "c-3");
+    await second.started;
+    expect(s.keepImages()).toBe(0);
+    expect(s.modelEntry()).toEqual({});
+    await s.finish(second, text("A cat."), "Complete");
+
+    const third = await s.sendImages([await s.image()], "c-4");
+    await third.started;
+    expect(s.keepImages()).toBeUndefined();
   });
 
   test("a_refused_image_in_one_thread_leaves_the_others_alone", async () => {
