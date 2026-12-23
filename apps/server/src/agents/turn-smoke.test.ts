@@ -540,6 +540,24 @@ function paddedPng(padding: number) {
   ]);
 }
 
+/** The pod's image folder with one message's images, each small enough for one piece. */
+async function putImages(images: Buffer[]) {
+  for (const f of await readdir(join(dir, "images")))
+    await rm(join(dir, "images", f));
+  for (const [n, image] of images.entries())
+    await writeFile(join(dir, "images", `${n}.0`), image);
+  return images.map((b, n) => ({ id: `fl_${n}`, size: b.length }));
+}
+
+const imagesIn = (messages: Msg[] = []) =>
+  messages.flatMap((m) =>
+    typeof m.content === "string"
+      ? []
+      : (
+          (m.content ?? []) as { type: string; image_url?: { url: string } }[]
+        ).flatMap((p) => p.image_url?.url.split(",")[1] ?? []),
+  );
+
 test.skipIf(!BIN)(
   "an_image_reaches_the_model",
   async () => {
@@ -593,16 +611,13 @@ test.skipIf(!BIN)(
 test.skipIf(!BIN)(
   "a_chat_works_again_after_a_refused_image",
   async () => {
-    const image = paddedPng(10);
     const thread = { id: "66666666-7777-4888-8999-aaaaaaaaaaaa" };
-    for (const f of await readdir(join(dir, "images")))
-      await rm(join(dir, "images", f));
-    await writeFile(join(dir, "images", "0.0"), image);
+    const images = await putImages([paddedPng(10)]);
     refuseImages = true;
     try {
       const failed = await runTurn("What is in it?", {
         thread,
-        images: [{ id: "fl_a", size: image.length }],
+        images,
       }).then(
         () => undefined,
         (e: { code: number; stdout: string }) => e,
@@ -623,6 +638,38 @@ test.skipIf(!BIN)(
     } finally {
       refuseImages = false;
     }
+  },
+  120_000,
+);
+
+test.skipIf(!BIN)(
+  "an_old_image_leaves_the_session",
+  async () => {
+    const thread = { id: "77777777-8888-4999-8aaa-bbbbbbbbbbbb" };
+    const sent = [4, 4, 4, 4, 4, 1].map((n) =>
+      Array.from({ length: n }, () => paddedPng(10)),
+    );
+    for (const [n, images] of sent.entries()) {
+      const { stdout } = await runTurn(`message ${n}`, {
+        thread,
+        images: await putImages(images),
+      });
+      expect(parseTurnOutput(stdout)).toMatchObject({
+        reply: "Hello.",
+        error: null,
+      });
+    }
+    const messages = seen.at(-1)?.messages;
+    expect(imagesIn(messages)).toEqual(
+      sent
+        .slice(1)
+        .flat()
+        .map((b) => b.toString("base64")),
+    );
+    expect(messages?.filter((m) => m.role === "user").map(textOf)).toEqual([
+      "message 0\n[Older images removed from this chat: 4]",
+      ...[1, 2, 3, 4, 5].map((n) => `message ${n}`),
+    ]);
   },
   120_000,
 );
