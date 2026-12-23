@@ -350,6 +350,30 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
 
+## Coding in a workspace
+
+A member can ask the agent in their browser workspace to change a GitHub repository. The agent loads the repository into the workspace, makes and tests the change there, and opens a pull request in the member's own GitHub name. The workspace holds no Git credential. The files go through the organization's GitHub tools.
+
+To set it up:
+
+1. Turn on the GitHub provider (see [Upstream connections](#upstream-connections)) and install its GitHub App on the repositories members may change. The App needs read and write access to contents and pull requests.
+2. On the **MCP Grants** page, permit six tools of the `github` backend by name for the `workspace` client: `get_repository_tree`, `get_file_contents`, `create_branch`, `push_files`, `delete_file` and `create_pull_request`. Remove any permit for the whole `github` backend that covers workspaces, because it allows every GitHub tool that writes. If desktops or the CLI relied on that permit, add it again for those clients.
+3. Publish the policy. Each member connects GitHub on their connections page.
+
+A workspace asks the member before every GitHub tool that is not a read, whichever grants exist. There is nothing to turn on, and there is no "Always allow" for these tools. In a cloud task, an agent in another chat can turn such a request down but cannot approve it.
+
+**The prompt guides the agent. It is not a security boundary.** A command that runs in the workspace, such as a repository's own test script, can use the member's granted GitHub tools without a prompt. The grants, the repositories the App is installed on and your branch rules are the hard limits. If a repository deploys from its main branch, protect that branch with a rule that requires a pull request.
+
+What it does not do:
+
+- A loaded repository has no Git history, submodules, symbolic links or Git LFS content. A public repository can also be cloned with `git clone`.
+- One load takes at most 1,000 files. A larger repository can be loaded one folder at a time, unless it is so large that GitHub cannot list it whole.
+- It pushes UTF-8 text files up to 1 MB. It refuses new or changed executable, binary and linked files, and says which.
+- It refuses to push over a file that changed on GitHub after the load.
+- Edits arrive as one commit, and each deleted file as one more.
+- A change under `.github/workflows` needs the App's Workflows permission.
+- In a cloud chat or cloud task, a request nobody answers is declined after 30 minutes.
+
 ## Cloud chats
 
 In the desktop app, a member starts a cloud chat from **New session** by choosing **Run in Cloud**. The chat runs in the member's own workspace, so it keeps working after the desktop app closes.
@@ -492,7 +516,7 @@ Who sees the prompt:
 
 A desktop receives these rules only on the OpenCode v2 engine, which the organization server already requires.
 
-In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool. The desktop app offers "Allow for session" instead, which stops later prompts for that tool in that session.
+In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool. GitHub tools that write are the exception in workspaces: they ask every time (see [Coding in a workspace](#coding-in-a-workspace)). The desktop app offers "Allow for session" instead, which stops later prompts for that tool in that session.
 
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
 - A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI and in the desktop app, a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
