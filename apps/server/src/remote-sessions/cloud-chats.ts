@@ -1,4 +1,3 @@
-import type { ServerResponse } from "node:http";
 import { cloudChatLiveCursorSchema } from "@open-cowork/contract";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
@@ -7,6 +6,7 @@ import { orgDefaultModel } from "../automations/default-model.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
+import { responseSent } from "../http/sent.js";
 import { listOfferedModels } from "../models/offered.js";
 import { EngineError } from "./engine.js";
 import {
@@ -59,22 +59,10 @@ export function cloudChatRoutes(
   // biome-ignore lint/style/noNonNullAssertion: the guard has checked it.
   const svc = (): RemoteSessions => deps.remoteSessions!;
   const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
-  /** Settles once the response is sent or its reader is cut off at the client's own deadline. */
   const sent = (c: Context<AppEnv>) =>
-    new Promise<void>((done) => {
-      const out = (c.env as { outgoing?: ServerResponse } | undefined)
-        ?.outgoing;
-      // A reader that already left closes nothing more.
-      if (out === undefined || out.destroyed) return done();
-      const deadline = setTimeout(() => {
-        deps.log("remote-sessions: download deadline");
-        out.destroy();
-      }, opts.fileTransferMs ?? FILE_TRANSFER_MS);
-      out.once("close", () => {
-        clearTimeout(deadline);
-        done();
-      });
-    });
+    responseSent(c, opts.fileTransferMs ?? FILE_TRANSFER_MS, () =>
+      deps.log("remote-sessions: download deadline"),
+    );
   /** The caller's own cloud chat, else 404 with no pod call. */
   const chatOf = async (c: Context<AppEnv>, sessionId: string) => {
     if (!SessionId.safeParse(sessionId).success) throw NOT_FOUND();

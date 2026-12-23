@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import { accepts } from "@open-cowork/contract";
 import { sql, withTx } from "@open-cowork/core";
-import type { Hono } from "hono";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { Hono } from "hono";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { createApp } from "../http/app.js";
 import { testAgents } from "../testing/agents.js";
@@ -14,6 +16,7 @@ import {
   U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
+import { agentChatRoutes } from "./chat-routes.js";
 import {
   attachImages,
   IMAGE_ID,
@@ -128,6 +131,7 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
       });
     return {
       app,
+      deps,
       call,
       agentId,
       newAgent,
@@ -349,6 +353,90 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
       expect((await second.answer).status).toBe(status);
       expect(await s.stored()).toHaveLength(1);
     }
+  });
+
+  /** One read as the HTTP server runs it: its response is sent when `outgoing` closes. */
+  function heldRead(app: Hono<AppEnv>, path: string, bearer: string) {
+    const outgoing = new ServerResponse(new IncomingMessage(new Socket()));
+    let answered = false;
+    const answer = Promise.resolve(
+      app.request(
+        `https://${PUBLIC}${path}`,
+        { headers: { authorization: `Bearer ${bearer}` } },
+        { outgoing },
+      ),
+    ).finally(() => {
+      answered = true;
+    });
+    return {
+      answer,
+      answered: () => answered,
+      close: () => outgoing.destroy(),
+    };
+  }
+
+  test("a_members_images_are_sent_one_at_a_time", async () => {
+    const s = await setup();
+    await s.share();
+    const path = `${s.chat()}/files/${await s.save()}`;
+    const theirs = (await json(await s.upload({}, u2))).id;
+    const first = heldRead(s.app, path, u1);
+    expect((await first.answer).status).toBe(200);
+    const second = heldRead(s.app, path, u1);
+    // Another member's read starts later and is done while the first is still being sent.
+    expect((await s.read(theirs, u2)).status).toBe(200);
+    expect(second.answered()).toBe(false);
+    first.close();
+    expect((await second.answer).status).toBe(200);
+    second.close();
+    // A refused read holds nothing back.
+    expect((await s.read(`fl_${"0".repeat(32)}`)).status).toBe(404);
+    expect((await s.read("x")).status).toBe(404);
+  });
+
+  test("access_lost_while_a_read_waits_sends_nothing", async () => {
+    const s = await setup();
+    await s.share();
+    const path = `${s.chat()}/files/${(await json(await s.upload({}, u2))).id}`;
+    const first = heldRead(s.app, path, u2);
+    expect((await first.answer).status).toBe(200);
+    const second = heldRead(s.app, path, u2);
+    const gone = await s.call(
+      "DELETE",
+      `/v1/personal-agents/${s.agentId}/shares/${U2}`,
+    );
+    expect(gone.status).toBeLessThan(300);
+    first.close();
+    expect((await second.answer).status).toBe(404);
+  });
+
+  test("a_reader_who_left_while_waiting_gets_no_image", async () => {
+    const s = await setup();
+    const path = `${s.chat()}/files/${await s.save()}`;
+    const first = heldRead(s.app, path, u1);
+    await first.answer;
+    const second = heldRead(s.app, path, u1);
+    const third = heldRead(s.app, path, u1);
+    second.close();
+    first.close();
+    expect((await second.answer).status).toBe(404);
+    expect((await third.answer).status).toBe(200);
+    third.close();
+  });
+
+  test("a_stalled_reader_is_cut_off", async () => {
+    const s = await setup();
+    const path = `${s.chat()}/files/${await s.save()}`;
+    const log = vi.fn();
+    const app = new Hono<AppEnv>().route(
+      "/",
+      agentChatRoutes({ ...s.deps, log }, { fileTransferMs: 200 }),
+    );
+    await heldRead(app, path, u1).answer;
+    const second = heldRead(app, path, u1);
+    expect((await second.answer).status).toBe(200);
+    expect(log.mock.calls).toEqual([["agents: image download deadline"]]);
+    second.close();
   });
 
   test("an_image_being_sent_is_not_trimmed", async (ctx) => {
