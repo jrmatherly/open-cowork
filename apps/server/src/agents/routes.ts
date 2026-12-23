@@ -5,6 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import { orgSkills } from "../skills/current.js";
 import { agentToolCatalogue } from "./catalogue.js";
 import {
   appendNote,
@@ -74,6 +75,7 @@ const Patch = z
   .refine((b) => Object.keys(b).length > 0, {
     message: "At least one field is required",
   });
+const SkillPut = z.strictObject({ granted: z.boolean() });
 const MemoryPut = z.strictObject({
   notes: z.string().max(MEMORY_MAX).refine(storable),
   expectedVersion: z.int().min(0).max(2_147_483_647),
@@ -219,6 +221,7 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
         name: copyName(a.name),
         brief: a.brief,
         toolPolicy: a.tool_policy,
+        skillsOff: a.skills_off,
         monthlyBudgetMicros: a.monthly_budget_micros,
       },
       actor(c),
@@ -253,10 +256,26 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     });
   });
 
-  // No skills and no shared logins keep that UI off.
+  // It offers no shared logins, which keeps that UI off.
   app.get(`${BASE}/:id/tools`, ...guard, async (c) => {
     const a = await accessTo(deps, c.req.param("id"), caller(c));
     return c.json(await catalogue(a.agent, a.userId));
+  });
+
+  // Applies at once, a manager's too: no change request.
+  app.put(`${BASE}/:id/skills/:skillId`, ...guard, async (c) => {
+    const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    requireRole(a, "owner", "manager");
+    const { granted } = await readBody(c, SkillPut);
+    const name = c.req.param("skillId");
+    if (!orgSkills(deps).skills.some((s) => s.name === name))
+      throw new HttpError(404, "not_found");
+    const agent = await svc().update(
+      a.agent,
+      { skill: { name, granted } },
+      actor(c),
+    );
+    return c.json(await catalogue(agent, a.userId));
   });
 
   const memoryAnswer = async (a: AgentAccess, written?: MemoryRow) => {

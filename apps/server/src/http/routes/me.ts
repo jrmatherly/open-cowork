@@ -14,11 +14,8 @@ import {
   OCW_DESKTOP_PROVIDER_ID,
   OCW_PROVIDER_ID,
 } from "../../models/offered.js";
-import {
-  EMPTY_CATALOG,
-  SKILL_PLUGIN_ID,
-  SKILL_PLUGIN_NAME,
-} from "../../skills/catalog.js";
+import { SKILL_PLUGIN_ID, SKILL_PLUGIN_NAME } from "../../skills/catalog.js";
+import { orgSkills } from "../../skills/current.js";
 import { usableConnections } from "../../upstream/connections-route.js";
 import { recordAppliedConfig } from "../../workspace-tools/ask.js";
 import { HttpError } from "../errors.js";
@@ -267,13 +264,9 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get("/v1/resources/marketplace-capabilities", user, (c) =>
     c.json({ items: [] }),
   );
-  // The desktop reads org skills only through the cloud tools, so with MCP off it gets none.
-  const orgSkills = () =>
-    (deps.config.mcp === undefined ? undefined : deps.skills?.current()) ??
-    EMPTY_CATALOG;
   // A workspace mounts the same skills natively, and its UI never asks for /v1/resolved-plugins.
   app.get("/v1/me/library", user, (c) => {
-    const skills = orgSkills().skills;
+    const skills = orgSkills(deps).skills;
     if (
       skills.length === 0 ||
       (c.var.principal as Principal).via === "workspace"
@@ -307,7 +300,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
         `Ask for at most ${MAX_PLUGIN_IDS} plugins at a time`,
       );
     }
-    const catalog = orgSkills();
+    const catalog = orgSkills(deps);
     const skillItems = catalog.skills.map((s) => ({
       id: `${SKILL_PLUGIN_ID}:${s.name}`,
       pluginId: SKILL_PLUGIN_ID,

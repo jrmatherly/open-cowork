@@ -24,6 +24,7 @@ const row = (over: Partial<AgentRow> = {}): AgentRow => ({
   name: "Inbox helper",
   brief: "Sort my inbox.",
   tool_policy: { connections: {}, tools: {} },
+  skills_off: [],
   monthly_budget_micros: null,
   archived_at: null,
   created_at: T,

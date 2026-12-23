@@ -8,7 +8,10 @@ import {
   mintMcpToken,
   revokeMcpToken,
 } from "../mcp/tokens.js";
+import type { SkillCatalog } from "../skills/catalog.js";
+import { orgSkills } from "../skills/current.js";
 import { agentBlockScopes } from "./tool-scopes.js";
+import type { AgentRow } from "./view.js";
 
 export type ReachableTool = { name: string; write: boolean };
 type Access = "allow" | "ask" | "block";
@@ -18,6 +21,8 @@ const TOKEN_TTL_MS = 60_000;
 const MAX_PAGES = 20;
 // The client's tool name limit; one longer name would fail its parse of the whole catalogue.
 const TOOL_MAX = 128;
+// Its skill description limit, for the same reason; ours go to 1,024.
+const SKILL_DESCRIPTION_MAX = 500;
 /** The catalogue's principal is `automation:catalogue:<userId>`: an automation, so D18 applies, but no agent, so no block scope hides a tool. */
 export const CATALOGUE_SUBJECT = "catalogue:";
 
@@ -119,13 +124,23 @@ export function toolCatalogue(
           })),
       };
     }),
-    skills: [],
   };
 }
 
+/** The client's PersonalAgentSkill: every organization skill, on unless its name is in `off`. */
+export const skillsOf = (catalog: SkillCatalog, off: readonly string[]) =>
+  catalog.skills.map((s) => ({
+    id: s.name,
+    capability: s.capability,
+    name: s.name,
+    title: s.name,
+    description: s.description.slice(0, SKILL_DESCRIPTION_MAX),
+    granted: !off.includes(s.name),
+  }));
+
 type CatalogueDeps = Pick<
   ServerDeps,
-  "db" | "config" | "fetch" | "log" | "now"
+  "db" | "config" | "fetch" | "log" | "now" | "skills"
 >;
 
 /**
@@ -170,7 +185,7 @@ export function agentToolCatalogue(deps: CatalogueDeps) {
   }
 
   return async (
-    agent: { id: string; tool_policy: unknown },
+    agent: Pick<AgentRow, "id" | "tool_policy" | "skills_off">,
     userId: string,
   ) => {
     const backends = [...(await grantableBackends(deps.db))];
@@ -178,6 +193,9 @@ export function agentToolCatalogue(deps: CatalogueDeps) {
       reach(userId),
       agentBlockScopes(deps.db, `automation:${agent.id}`, backends),
     ]);
-    return toolCatalogue(tools, backends, agent.tool_policy, blocks);
+    return {
+      ...toolCatalogue(tools, backends, agent.tool_policy, blocks),
+      skills: skillsOf(orgSkills(deps), agent.skills_off),
+    };
   };
 }

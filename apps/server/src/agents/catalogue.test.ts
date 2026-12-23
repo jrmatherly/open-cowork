@@ -1,6 +1,8 @@
 import { accepts } from "@open-cowork/contract";
 import { expect, test } from "vitest";
-import { reachableTools, toolCatalogue } from "./catalogue.js";
+import { EMPTY_CATALOG } from "../skills/catalog.js";
+import { testSkill } from "../testing/agents.js";
+import { reachableTools, skillsOf, toolCatalogue } from "./catalogue.js";
 
 const ro = (name: string) => ({ name, write: false });
 const rw = (name: string) => ({ name, write: true });
@@ -60,19 +62,48 @@ test("catalogue_lists_reachable_backends_with_blocked_flags", () => {
   ]);
 });
 
-test("catalogue_keeps_skills_and_logins_off", () => {
+test("the_catalogue_lists_every_org_skill_on", () => {
+  const catalog = {
+    ...EMPTY_CATALOG,
+    skills: [testSkill("brand-voice"), testSkill("pdf-forms")],
+  };
+  const skills = skillsOf(catalog, []);
+  expect(accepts.personalAgentToolCatalog({ connections: [], skills })).toBe(
+    true,
+  );
+  expect(skills).toEqual(
+    ["brand-voice", "pdf-forms"].map((name) => ({
+      id: name,
+      capability: `plugin:org-skills:${name}`,
+      name,
+      title: name,
+      description: `About ${name}.`,
+      granted: true,
+    })),
+  );
+});
+
+test("a_long_skill_description_is_cut_to_500", () => {
+  const catalog = {
+    ...EMPTY_CATALOG,
+    skills: [testSkill("long", "d".repeat(1024))],
+  };
+  const skills = skillsOf(catalog, []);
+  expect(accepts.personalAgentToolCatalog({ connections: [], skills })).toBe(
+    true,
+  );
+  expect(skills[0]?.description).toBe("d".repeat(500));
+});
+
+test("catalogue_keeps_logins_off", () => {
   const body = toolCatalogue([ro("c_t")], ["c"], {}, []);
   expect(accepts.personalAgentToolCatalog(body)).toBe(true);
-  expect(body.skills).toEqual([]);
   expect(body.connections[0]).toMatchObject({
     sharedLogin: null,
     canShareLogin: false,
     lockedByOrganization: false,
   });
-  expect(toolCatalogue([], ["c"], {}, [])).toEqual({
-    connections: [],
-    skills: [],
-  });
+  expect(toolCatalogue([], ["c"], {}, [])).toEqual({ connections: [] });
 });
 
 test("reachable_tools_follows_pages_over_sse", async () => {

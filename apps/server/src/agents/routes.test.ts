@@ -4,7 +4,8 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { objectName } from "../automations/render.js";
 import { createApp } from "../http/app.js";
 import { introspectionResponse } from "../mcp/introspect-route.js";
-import { publishModel, testAgents } from "../testing/agents.js";
+import { EMPTY_CATALOG } from "../skills/catalog.js";
+import { publishModel, testAgents, testSkill } from "../testing/agents.js";
 import {
   auditCount,
   createDesktopSessionRow,
@@ -492,6 +493,7 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
           { workspaceId: "w", sessionId: "s" },
         ],
         ["GET", `/v1/personal-agents/${id}/tools`],
+        ["PUT", `/v1/personal-agents/${id}/skills/pdf`, { granted: false }],
         ["GET", `/v1/personal-agents/${id}/memory`],
         [
           "PUT",
@@ -1222,6 +1224,195 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
     });
   });
 
+  describe("skill switches", () => {
+    const POLICY = { connections: {}, tools: {} };
+    /** An agent of U1 on a server whose catalogue holds the skills `s.offer` last named. */
+    async function skillSetup() {
+      const s = setup({
+        vmcp: async () => {
+          throw new TypeError("fetch failed");
+        },
+      });
+      let names = ["brand", "pdf"];
+      s.deps.skills = {
+        current: () => ({
+          ...EMPTY_CATALOG,
+          skills: names.map((n) => testSkill(n)),
+        }),
+      };
+      const id: string = (await s.create()).agent.id;
+      const base = `/v1/personal-agents/${id}`;
+      return {
+        ...s,
+        id,
+        base,
+        offer: (...n: string[]) => {
+          names = n;
+        },
+        put: (name: string, granted: unknown, bearer = u1) =>
+          s.call("PUT", `${base}/skills/${name}`, { granted }, bearer),
+        share: async (role: string) =>
+          expect(
+            (await s.call("PUT", `${base}/shares/${U2}`, { role })).status,
+          ).toBe(200),
+      };
+    }
+    const switches = async (r: Response) => {
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.personalAgentToolCatalog(body)).toBe(true);
+      return Object.fromEntries(
+        body.skills.map((k: { name: string; granted: boolean }) => [
+          k.name,
+          k.granted,
+        ]),
+      );
+    };
+    const offOf = async (id: string) =>
+      (await rows()).find((r) => r.id === id)?.skills_off;
+
+    test("the_catalogue_route_lists_every_org_skill_on", async () => {
+      const s = await skillSetup();
+      expect(await switches(await s.call("GET", `${s.base}/tools`))).toEqual({
+        brand: true,
+        pdf: true,
+      });
+    });
+
+    test("turning_a_skill_off_answers_the_catalogue_with_it_off", async () => {
+      const s = await skillSetup();
+      const off = { brand: true, pdf: false };
+      expect(await switches(await s.put("pdf", false))).toEqual(off);
+      expect(await switches(await s.put("pdf", false))).toEqual(off);
+      expect(await offOf(s.id)).toEqual(["pdf"]);
+      expect(await switches(await s.call("GET", `${s.base}/tools`))).toEqual(
+        off,
+      );
+      const on = { brand: true, pdf: true };
+      expect(await switches(await s.put("pdf", true))).toEqual(on);
+      expect(await switches(await s.put("pdf", true))).toEqual(on);
+      expect(await offOf(s.id)).toEqual([]);
+    });
+
+    test("two_quick_switches_both_count", async () => {
+      const s = await skillSetup();
+      await Promise.all([s.put("pdf", false), s.put("brand", false)]);
+      expect(await offOf(s.id)).toEqual(["brand", "pdf"]);
+    });
+
+    test("a_switch_takes_only_granted", async () => {
+      const s = await skillSetup();
+      expect((await s.put("pdf", "no")).status).toBe(400);
+      const extra = await s.call("PUT", `${s.base}/skills/pdf`, {
+        granted: false,
+        extra: 1,
+      });
+      expect(extra.status).toBe(400);
+      expect(await offOf(s.id)).toEqual([]);
+    });
+
+    test("a_tool_change_with_an_old_policy_keeps_the_skill_off", async () => {
+      const s = await skillSetup();
+      await s.put("pdf", false);
+      const r = await s.call("PATCH", s.base, { toolPolicy: POLICY });
+      expect(r.status).toBe(200);
+      expect(await r.text()).not.toContain("skills_off");
+      expect(await switches(await s.call("GET", `${s.base}/tools`))).toEqual({
+        brand: true,
+        pdf: false,
+      });
+    });
+
+    test("a_manager_switches_a_skill_at_once", async () => {
+      const s = await skillSetup();
+      await s.share("manager");
+      expect(await switches(await s.put("pdf", false, u2))).toEqual({
+        brand: true,
+        pdf: false,
+      });
+      expect(await offOf(s.id)).toEqual(["pdf"]);
+      expect(
+        await db.kysely.selectFrom("app.agent_requests").selectAll().execute(),
+      ).toEqual([]);
+    });
+
+    test("a_collaborator_cannot_switch_a_skill", async () => {
+      const s = await skillSetup();
+      await s.share("collaborator");
+      const before = await rows();
+      const audits = await auditCount(db);
+      const r = await s.put("pdf", false, u2);
+      expect(r.status).toBe(403);
+      expect((await json(r)).error).toBe("personal_agent_role_required");
+      expect(await rows()).toEqual(before);
+      expect(await auditCount(db)).toBe(audits);
+    });
+
+    test("a_stranger_or_an_archived_agent_gets_no_switch", async () => {
+      const s = await skillSetup();
+      const stranger = await s.put("pdf", false, u2);
+      expect(stranger.status).toBe(404);
+      await s.call("DELETE", s.base);
+      const archived = await s.put("pdf", false);
+      expect(archived.status).toBe(409);
+      expect((await json(archived)).error).toBe("personal_agent_archived");
+      expect(await offOf(s.id)).toEqual([]);
+    });
+
+    test("an_unknown_skill_is_not_found", async () => {
+      const s = await skillSetup();
+      const audits = await auditCount(db);
+      const r = await s.put("nope", false);
+      expect(r.status).toBe(404);
+      expect(await r.text()).toBe('{"error":"not_found"}');
+      expect(await offOf(s.id)).toEqual([]);
+      expect(await auditCount(db)).toBe(audits);
+    });
+
+    test("a_skill_that_left_the_catalogue_stays_off_and_unlisted", async () => {
+      const s = await skillSetup();
+      await s.put("pdf", false);
+      s.offer("brand");
+      expect(await switches(await s.put("brand", false))).toEqual({
+        brand: false,
+      });
+      expect(await offOf(s.id)).toEqual(["brand", "pdf"]);
+      s.offer("brand", "pdf");
+      expect(await switches(await s.call("GET", `${s.base}/tools`))).toEqual({
+        brand: false,
+        pdf: false,
+      });
+    });
+
+    test("duplicate_copies_the_skills_that_are_off", async () => {
+      const s = await skillSetup();
+      await s.put("pdf", false);
+      await s.share("collaborator");
+      for (const bearer of [u1, u2]) {
+        const r = await s.call(
+          "POST",
+          `${s.base}/duplicate`,
+          undefined,
+          bearer,
+        );
+        expect(r.status).toBe(201);
+        expect(await offOf((await json(r)).agent.id)).toEqual(["pdf"]);
+      }
+    });
+
+    test("the_audit_row_names_the_skill_and_the_choice", async () => {
+      const s = await skillSetup();
+      await s.put("pdf", false);
+      const audit = await lastAudit(db);
+      expect(audit?.action).toBe("personal_agent.update");
+      expect(audit?.after).toEqual({
+        fields: ["skill"],
+        skill: "pdf",
+        granted: false,
+      });
+    });
+  });
+
   test("routes_answer_503_when_agents_are_off", async () => {
     const s = setup({ on: false });
     const id = randomUUID();
@@ -1236,6 +1427,7 @@ forEachServerEngine("personal agent routes", ({ db, config, clock }) => {
         { workspaceId: "w", sessionId: "s" },
       ],
       ["GET", `/v1/personal-agents/${id}/tools`],
+      ["PUT", `/v1/personal-agents/${id}/skills/pdf`, { granted: false }],
       ["GET", `/v1/personal-agents/${id}/memory`],
       [
         "PUT",

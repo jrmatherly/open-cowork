@@ -12,6 +12,7 @@ import { AgentService } from "../agents/service.js";
 import { TurnRunner } from "../agents/turns.js";
 import { AutomationService } from "../automations/service.js";
 import type { ServerDeps } from "../deps.js";
+import { capabilityOf, type OrgSkill } from "../skills/catalog.js";
 import { makeTestDeps } from "./deps.js";
 import { FakeAutomationCluster } from "./fake-cluster.js";
 import { fakeModels } from "./workspaces.js";
@@ -71,6 +72,20 @@ export function testAgents(o: {
   return { deps, cluster, models };
 }
 
+export const testSkill = (
+  name: string,
+  description = `About ${name}.`,
+): OrgSkill => ({
+  name,
+  capability: capabilityOf(name),
+  url: "",
+  description,
+  markdown: "",
+  digest: "",
+  size: 0,
+  files: [],
+});
+
 /** Publishes an org config whose default model is `model` (`ocw-llms/<id>`). */
 export function publishModel(
   deps: Pick<ServerDeps, "db" | "config">,
@@ -94,6 +109,7 @@ export const AGENT_PATHS = [
   "PUT /v1/personal-agents/:p/shares/:p",
   "DELETE /v1/personal-agents/:p/shares/:p",
   "GET /v1/personal-agents/:p/tools",
+  "PUT /v1/personal-agents/:p/skills/:p",
   "GET /v1/personal-agents/:p/memory",
   "PUT /v1/personal-agents/:p/memory",
   "POST /v1/personal-agents/:p/memory/notes",

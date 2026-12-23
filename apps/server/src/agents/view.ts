@@ -118,6 +118,8 @@ export type AgentRow = {
   name: string;
   brief: string;
   tool_policy: ToolPolicy;
+  /** Organization skills turned off, by name; one that left the catalogue stays, so it is still off if it comes back. */
+  skills_off: string[];
   monthly_budget_micros: number | null;
   archived_at: Date | null;
   created_at: Date;
