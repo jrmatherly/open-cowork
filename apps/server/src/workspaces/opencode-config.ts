@@ -46,6 +46,9 @@ const fileRef = (name: string) => `{file:${OPENCODE_DIR}/${name}}`;
 /** The member's workspace folder: the engine's working directory in the pod. */
 const WORKSPACE_DIR = "/data/workspace";
 
+/** Skills the workspace image ships; they call the org's tools. */
+const IMAGE_SKILLS_DIR = "/usr/local/share/open-cowork/skills";
+
 /** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.79; re-check on a bump). */
 const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
 
@@ -72,6 +75,25 @@ const WORKSPACE_POLICIES = [
   { action: "websearch.use", resource: "*", effect: "deny" },
   { action: "websearch.use", resource: WEBSEARCH_PROVIDER_ID, effect: "allow" },
   { action: "integration.connect", resource: "*", effect: "deny" },
+  // Asks before each GitHub tool not named like a read, one GitHub adds later included, and offers no lasting
+  // "Always allow". It holds the agent, not a shell command that uses the mounted tools token.
+  {
+    action: "experimental.tool.auto",
+    resource: "tools_github_*",
+    effect: "deny",
+  },
+  ...["get_*", "list_*", "search_*", "*_get:*", "*_list:*", "*_read:*"].map(
+    (name) => ({
+      action: "experimental.tool.auto",
+      resource: `tools_github_${name}`,
+      effect: "allow",
+    }),
+  ),
+  {
+    action: "experimental.tool.auto",
+    resource: "tools_github_mark_*",
+    effect: "deny",
+  },
 ];
 
 /** The `opencode.json` a workspace pod mounts: models and tools on the workload port, keys read from mounted files. */
@@ -112,6 +134,7 @@ export function buildWorkspaceOpenCodeConfig(
     instructions: [...instructions, `${WORKSPACE_DIR}/AGENTS.md`],
     skills: [
       `${WORKSPACE_DIR}/.opencode/skills`,
+      ...(input.toolsEnabled ? [IMAGE_SKILLS_DIR] : []),
       ...(input.orgSkillsDir ? [input.orgSkillsDir] : []),
     ],
     share: "disabled",

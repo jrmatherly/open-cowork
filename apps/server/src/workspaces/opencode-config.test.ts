@@ -122,7 +122,10 @@ test("the workspace root's AGENTS.md and skills load, whatever is published", ()
     toolsEnabled: true,
   });
   expect(cfg.instructions).toEqual(["/data/workspace/AGENTS.md"]);
-  expect(cfg.skills).toEqual(["/data/workspace/.opencode/skills"]);
+  expect(cfg.skills).toEqual([
+    "/data/workspace/.opencode/skills",
+    "/usr/local/share/open-cowork/skills",
+  ]);
 });
 
 test("the org skills directory comes last, so the org copy wins", () => {
@@ -135,6 +138,7 @@ test("the org skills directory comes last, so the org copy wins", () => {
   });
   expect(cfg.skills).toEqual([
     "/data/workspace/.opencode/skills",
+    "/usr/local/share/open-cowork/skills",
     "/opt/org-skills/repo/skills",
   ]);
 });
@@ -146,7 +150,10 @@ test("no org entry without one", () => {
     published: null,
     toolsEnabled: true,
   });
-  expect(cfg.skills).toEqual(["/data/workspace/.opencode/skills"]);
+  expect(cfg.skills).toEqual([
+    "/data/workspace/.opencode/skills",
+    "/usr/local/share/open-cowork/skills",
+  ]);
 });
 
 test("no tools entry without config.mcp", () => {
@@ -194,6 +201,10 @@ test("a workspace config carries the managed policies, then the org tool denies"
     { action: "websearch.use", resource: "*", effect: "deny" },
     { action: "websearch.use", resource: "cowork", effect: "allow" },
     { action: "integration.connect", resource: "*", effect: "deny" },
+    // The GitHub prompt has its own test.
+    ...cfg.policies.filter(
+      (p: { action: string }) => p.action === "experimental.tool.auto",
+    ),
     {
       action: "tool.use",
       resource: "tools_github_delete_repo:*",
@@ -296,8 +307,8 @@ test("published policies never reach a workspace", () => {
     effect: "allow",
   });
   expect(cfg.policies.at(-1)).toEqual({
-    action: "integration.connect",
-    resource: "*",
+    action: "experimental.tool.auto",
+    resource: "tools_github_mark_*",
     effect: "deny",
   });
 });
@@ -324,4 +335,59 @@ test("without orgAgents the config equals today's", () => {
   const cfg = build(input);
   expect(cfg).not.toHaveProperty("agent");
   expect(build({ ...input, orgAgents: {} })).toEqual(cfg);
+});
+
+test("the image's skills load with the org tools, after the member's and before the org's", () => {
+  const input = {
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    orgSkillsDir: "/opt/org-skills/repo/skills",
+  };
+  expect(build({ ...input, toolsEnabled: true }).skills).toEqual([
+    "/data/workspace/.opencode/skills",
+    "/usr/local/share/open-cowork/skills",
+    "/opt/org-skills/repo/skills",
+  ]);
+  expect(build({ ...input, toolsEnabled: false }).skills).toEqual([
+    "/data/workspace/.opencode/skills",
+    "/opt/org-skills/repo/skills",
+  ]);
+});
+
+test("a workspace asks before every GitHub tool that is not a read", () => {
+  const cfg = build({
+    publicUrl,
+    models: ["m1"],
+    published: null,
+    toolsEnabled: true,
+  });
+  // As OpenCode decides: the last matching policy wins, and none means no forced prompt.
+  const auto = (tool: string) =>
+    (cfg.policies as { action: string; resource: string; effect: string }[])
+      .filter((p) => p.action === "experimental.tool.auto")
+      .findLast((p) =>
+        new RegExp(`^${p.resource.replaceAll("*", ".*")}$`).test(`${tool}:*`),
+      )?.effect ?? "allow";
+  for (const t of [
+    "push_files",
+    "create_branch",
+    "delete_file",
+    "create_pull_request",
+    "merge_pull_request",
+    "mark_all_notifications_read",
+    "a_tool_added_later",
+  ])
+    expect.soft(auto(`tools_github_${t}`), t).toBe("deny");
+  for (const t of [
+    "get_file_contents",
+    "get_repository_tree",
+    "list_commits",
+    "search_code",
+    "issue_read",
+    "actions_get",
+    "projects_list",
+  ])
+    expect.soft(auto(`tools_github_${t}`), t).toBe("allow");
+  expect(auto("tools_linear_create_issue")).toBe("allow");
 });
