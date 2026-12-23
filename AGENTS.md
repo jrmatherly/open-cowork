@@ -76,7 +76,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 - Contract drift against the MIT client: `OPENWORK_SRC=<openwork export at v0.18.82> pnpm --filter @open-cowork/contract test drift`.
 - Image: `docker build --platform linux/amd64 -f deploy/Dockerfile -t open-cowork:dev . && deploy/image-check.sh open-cowork:dev`.
 - Guard self-test: `.claude/hooks/guard.test.sh`.
-- An agent chat's tools against the pinned OpenCode (skipped without `OPENCODE_BIN`): `OPENCODE_BIN="$(mise which opencode)" pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts`.
+- An agent chat's tools and the GitHub coding skill against the pinned OpenCode (skipped without `OPENCODE_BIN`): `OPENCODE_BIN="$(mise which opencode)" pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts src/workspaces/coding-smoke.test.ts`.
 - Admin portal end-to-end: `pnpm -C apps/web e2e` (Playwright).
 - Workspace image smoke test: `images/workspace/test.sh` (builds the image unless `IMAGE` is set).
 - vMCP image: `docker build --platform linux/amd64 -t open-cowork-vmcp:dev images/vmcp && images/vmcp/image-check.sh open-cowork-vmcp:dev`.

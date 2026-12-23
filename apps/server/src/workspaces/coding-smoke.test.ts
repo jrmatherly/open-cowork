@@ -112,8 +112,10 @@ async function chat(
   opts: {
     structured?: boolean;
     prompt?: boolean;
-    moved?: boolean;
+    moved?: File;
     deleteFails?: boolean;
+    readFails?: string;
+    truncated?: boolean;
   } = {},
 ) {
   const { structured = true } = opts;
@@ -132,7 +134,7 @@ async function chat(
     switch (name) {
       case "get_repository_tree":
         return answer({
-          truncated: false,
+          truncated: opts.truncated === true && a.tree_sha !== "main",
           tree: [
             { path: "src", type: "tree", mode: "040000", sha: "x" },
             ...Object.entries(branches[a.tree_sha] ?? {}).map(([path, f]) => ({
@@ -145,6 +147,8 @@ async function chat(
           ],
         });
       case "get_file_contents": {
+        if (a.path === opts.readFails)
+          return { content: [{ type: "text", text: "boom" }], isError: true };
         const bytes =
           branches[a.ref.replace("refs/heads/", "")]?.[a.path]?.bytes ??
           Buffer.alloc(0);
@@ -175,7 +179,7 @@ async function chat(
       case "create_branch":
         branches[a.branch] = {
           ...branches[a.from_branch],
-          ...(opts.moved && { "src/app.ts": file("someone else's change\n") }),
+          ...(opts.moved && { "src/app.ts": opts.moved }),
         };
         return answer({ ref: a.branch });
       case "push_files":
@@ -363,8 +367,41 @@ test.skipIf(!BIN).each([
 );
 
 test.skipIf(!BIN)(
-  "refuses to push over a file that changed on GitHub",
+  "pushes more files than one chunk of the list holds",
   async () => {
+    const { load, push } = await scripts();
+    const r = await chat([
+      ["execute", { code: load }],
+      [
+        "shell",
+        {
+          command:
+            "cd r && for i in $(seq 1 150); do echo $i > file-$i.txt; done",
+        },
+      ],
+      ["execute", { code: push }],
+    ]);
+    const added = Array.from({ length: 150 }, (_, i) => [
+      `file-${i + 1}.txt`,
+      file(`${i + 1}\n`),
+    ]);
+    expect(shown(r.branch)).toEqual(
+      shown({ ...MAIN, ...Object.fromEntries(added) }),
+    );
+    expect(r.count("push_files")).toBe(1);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN).each([
+  { what: "changed", moved: file("someone else's change\n") },
+  {
+    what: "became executable",
+    moved: file("export const greeting = 'hello';\n", "100755"),
+  },
+])(
+  "refuses to push over a file that $what on GitHub",
+  async ({ moved }) => {
     const { load, push } = await scripts();
     const r = await chat(
       [
@@ -372,7 +409,7 @@ test.skipIf(!BIN)(
         ["shell", { command: EDIT }],
         ["execute", { code: push }],
       ],
-      { moved: true },
+      { moved },
     );
     expect(JSON.parse(r.results[2] ?? "")).toEqual({
       pushed: false,
@@ -402,6 +439,73 @@ test.skipIf(!BIN)(
   90_000,
 );
 
+test.skipIf(!BIN).each([
+  { what: "a file under a link", edit: "mkdir link && echo x > link/b.md" },
+  {
+    what: "a file that became a folder",
+    edit: "rm README.md && mkdir README.md && echo x > README.md/b.md",
+  },
+  {
+    what: "a folder that became a file",
+    edit: "rm -r src && echo x > src",
+  },
+])(
+  "refuses $what",
+  async ({ edit }) => {
+    const { load, push } = await scripts();
+    const r = await chat([
+      ["execute", { code: load }],
+      ["shell", { command: `cd r && ${edit}` }],
+      ["execute", { code: push }],
+    ]);
+    expect(JSON.parse(r.results[2] ?? "")).toEqual({
+      pushed: false,
+      refused: [
+        {
+          path: expect.stringMatching(/^(link\/b\.md|README\.md\/b\.md|src)$/),
+          why: expect.stringContaining("GitHub has"),
+        },
+      ],
+    });
+    expect(r.calls.filter((c) => WRITES.includes(c))).toEqual([]);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a push stops when GitHub cannot list the whole branch",
+  async () => {
+    const { load, push } = await scripts();
+    const r = await chat(
+      [
+        ["execute", { code: load }],
+        ["shell", { command: EDIT }],
+        ["execute", { code: push }],
+      ],
+      { truncated: true },
+    );
+    expect(r.results[2]).toContain("cannot list this whole repository");
+    expect(r.calls.filter((c) => WRITES.includes(c))).toEqual([]);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a file that cannot be read is named and the rest loads",
+  async () => {
+    const { load } = await scripts();
+    const r = await chat([["execute", { code: load }]], {
+      readFails: "src/app.ts",
+    });
+    expect(JSON.parse(r.results[0] ?? "")).toMatchObject({
+      loaded: Object.keys(MAIN).length - 2,
+      notLoaded: ["src/app.ts"],
+      readError: expect.stringContaining("boom"),
+    });
+  },
+  90_000,
+);
+
 test.skipIf(!BIN)(
   "a push that stopped partway finishes on the next run",
   async () => {
@@ -421,6 +525,34 @@ test.skipIf(!BIN)(
     expect(r.results[2]).toContain("boom");
     expect(shown(r.branch)).toEqual(shown(WANT));
     expect(r.count("push_files")).toBe(1);
+    expect(r.count("create_pull_request")).toBe(1);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "what is undone after a push that stopped partway is undone on GitHub too",
+  async () => {
+    const { load, push } = await scripts();
+    const undo =
+      "cd r && rm new.md && echo \"export const greeting = 'hello';\" > src/app.ts";
+    const r = await chat(
+      [
+        ["execute", { code: load }],
+        ["shell", { command: EDIT }],
+        ["execute", { code: push }],
+        ["shell", { command: undo }],
+        [
+          "execute",
+          { code: push.replace("newBranch = true", "newBranch = false") },
+        ],
+      ],
+      { deleteFails: true },
+    );
+    const { "new.md": _new, ...rest } = WANT;
+    expect(shown(r.branch)).toEqual(
+      shown({ ...rest, "src/app.ts": MAIN["src/app.ts"] as File }),
+    );
     expect(r.count("create_pull_request")).toBe(1);
   },
   90_000,
