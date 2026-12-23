@@ -172,7 +172,7 @@ The server checks each request against the policy published on the **MCP Grants*
 - Uploads through the server, and Gmail attachments, take up to 4 MiB per request. The desktop sends a larger Drive upload straight to Google.
 - Each request to Google has 90 seconds. On a link slower than about 1 Mbit/s, one part of a pull (8 MiB) or a large export can run out of time.
 - Pushing over an existing Drive file needs full Drive access. Members who connected Google before the server asked for it must reconnect once. Until then, saving into a Drive folder that the organization's Google app did not create may be refused too; everything else works. If an admin has changed the Google scopes in the portal, add `https://www.googleapis.com/auth/drive` there first.
-- A web application firewall in front of the server must let multipart POST bodies up to 4.5 MiB through on `/v1/direct-uploads/google-workspace/drive-files` and `/v1/direct-uploads/google-workspace/gmail-drafts`.
+- A web application firewall in front of the server must let multipart POST bodies up to 4.5 MiB through on `/v1/direct-uploads/google-workspace/drive-files` and `/v1/direct-uploads/google-workspace/gmail-drafts`, and must keep the `content-length` header.
 
 The desktop asks the member before it sends a file. The member can allow that one send. For files in the workspace folder, they can also allow the same tool and Google account for the chat, or always. "Always" lasts until the member removes it in Settings, and the desktop offers it only when the agent names the Google account. Once the desktop has read this setting, it refuses to send whenever it cannot read it again.
 

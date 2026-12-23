@@ -85,6 +85,24 @@ forEachServerEngine("app", (ctx) => {
       }
   });
 
+  test("a_sign_in_path_takes_no_body_over_64_kib", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    for (const path of [
+      "/api/auth/device/code",
+      "/api/auth/device/token",
+      "/api/auth/sign-in/social",
+      "/v1/auth/desktop-handoff/exchange",
+      "/device",
+    ]) {
+      const post = (bytes: number) =>
+        request(app, "POST", path, { body: "x".repeat(bytes - 2) });
+      const big = await post(64 * 1024 + 1);
+      expect([path, big.status]).toEqual([path, 413]);
+      expect(await big.json()).toMatchObject({ error: "payload_too_large" });
+      expect([path, (await post(64 * 1024)).status]).not.toEqual([path, 413]);
+    }
+  });
+
   test("a_small_body_without_a_length_reaches_its_route_whole", async () => {
     const app = createApp(makeTestDeps(ctx));
     app.post("/v1/probe", async (c) => {
