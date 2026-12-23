@@ -22,12 +22,11 @@ const answer = (c: Context<AppEnv>, reply: Reply) =>
     : c.json(reply.body, reply.status);
 const bearerOf = (c: Context<AppEnv>) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
-/** vMCP also sends an initialize and a ping around each call; those need no catalogue. */
-const READS_CATALOG = new Set<unknown>([
-  "resources/list",
-  "resources/read",
-  "tools/call",
-]);
+/**
+ * What needs the caller's own catalogue. `resources/list` must stay out: vMCP caches it
+ * per member, not per token, so a private address there would reach their automations.
+ */
+const OWN_CATALOG = new Set<unknown>(["resources/read", "tools/call"]);
 const notAllowed = (c: Context<AppEnv>) =>
   c.json({ error: "method_not_allowed" }, 405);
 
@@ -41,9 +40,9 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   app.post("/mcp/helper", async (c) => {
     const body = await bodyOf(c);
     const catalog =
-      isRecord(body) && READS_CATALOG.has(body.method)
+      isRecord(body) && OWN_CATALOG.has(body.method)
         ? await catalogFor(deps, bearerOf(c))
-        : undefined;
+        : deps.skills?.current();
     return answer(c, helperRpc(body, catalog));
   });
   app.on(["GET", "DELETE"], "/mcp/helper", notAllowed);

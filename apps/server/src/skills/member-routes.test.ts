@@ -455,13 +455,11 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     );
   });
 
-  test("a_restored_skill_waits_for_vmcps_view_again", async () => {
+  test("a_restored_skill_is_in_the_index_at_once", async () => {
     const { deps, clock, signIn } = setup();
     const call = await signIn(U1);
     const id = await create(call, "notes");
-    clock.advance(60_000);
     await call("POST", `/v1/plugins/${id}/archive`, {});
-    await call("POST", `/v1/plugins/${id}/restore`, {});
     const { token } = await mintDesktopToken(
       db,
       U1,
@@ -469,7 +467,11 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
       ["mcp:read"],
       new Date(clock.now()),
     );
-    expect((await catalogFor(deps, token)).skills[0]?.indexed).toBe(false);
+    expect((await catalogFor(deps, token)).skills).toEqual([]);
+    await call("POST", `/v1/plugins/${id}/restore`, {});
+    const [restored] = (await catalogFor(deps, token)).skills;
+    expect(restored?.name).toBe("notes");
+    expect(restored?.indexed).toBeUndefined();
   });
 
   test("a_member_has_at_most_50_skills_and_60_writes_an_hour", async () => {

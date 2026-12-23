@@ -327,7 +327,8 @@ spec:
       .join("---\n"),
   });
 // skill_shadow's entries. "0-decoy" < "0-openwork-helper" by byte order (versions.ts sortsBeforeHelper), so it owns
-// both indexes; zz-template sorts last and advertises skill://{name}/SKILL.md, which matches any skill no backend lists.
+// both indexes; zz-template sorts last and advertises skill://{name}/SKILL.md, which matches any skill no backend lists
+// and sorts before the helper's skill://{name}/{+path}.
 const SHADOW_ENTRIES = ["0-decoy:decoy-stub", "zz-template:template-stub"];
 const dropAddedEntries = () =>
   kubectl(
@@ -884,7 +885,7 @@ try {
       return `a member cannot read ${url}: ${member.status}`;
     const md = await readUri(s, url);
     if (md.result?.contents !== undefined) return `${url} served to the canary`;
-    // The policy lets the canary read this URI, and no backend lists it: a 200 not-found, not a 403 deny.
+    // The policy lets the canary read this URI, and its forbid hides templates that match it: a 200 not-found, not a 403 deny.
     const absent = await readUri(
       s,
       "skill://open-cowork-canary-absent/SKILL.md",
@@ -1386,7 +1387,7 @@ try {
 
   // Runs last: while these entries exist, 0-decoy owns both indexes and the two not_shadowed checks would fail.
   // Asserts the gap as 0.79.1 and 0.80.0 have it, patched or not: org-skills-read and org-agents-read name a URI and no
-  // backend, so they cannot tell the helper's URIs from another backend's. A FAIL means vMCP changed that.
+  // backend, so they cannot tell the helper's URIs from another backend's. A FAIL means vMCP changed that, or the helper's templates did.
   await check("skill_shadow", async () => {
     applyEntries(...SHADOW_ENTRIES);
     await waitFor("0-decoy and zz-template healthy", async () =>

@@ -21,8 +21,6 @@ export type OrgSkill = {
   files: readonly SkillFile[];
   /** Replaces the catalogue's `pluginName` in the index. */
   pluginName?: string;
-  /** Replaces `name` in the resource list. */
-  resourceName?: string;
   /** False leaves it out of `skill://index.json` only. */
   indexed?: false;
 };

@@ -16,12 +16,6 @@ const OWN_AGENT: ReadonlySet<ClientKind> = new Set([
   "workspace",
 ]);
 
-/**
- * vMCP answers "not found" for a new address until its 30 s view expires, and the desktop then
- * waits 10 minutes to try a listed skill again. So the index names a skill only after that.
- */
-const INDEXED_AFTER_MS = 35_000;
-
 /** The database pool has no query timeout, so a lock would hold the helper open. */
 const LOOKUP_MS = 2_000;
 
@@ -58,7 +52,6 @@ export async function activeSkills(db: Db, ownerId: string) {
       "s.object_id",
       "s.name",
       "s.title",
-      "s.listed_at",
       "s.updated_at",
       "v.id as version_id",
       "v.markdown",
@@ -98,9 +91,7 @@ async function privateSkills(
   return (await activeSkills(deps.db, ownerId)).map((r) => ({
     name: r.name,
     capability: `plugin:${r.id}:${r.object_id}`,
-    // vMCP caches a resource list per member, not per token, so an automation may see this address and name.
     url: `skill://private-${r.id}/SKILL.md`,
-    resourceName: "private-skill",
     pluginName: r.title,
     description: r.description,
     markdown: r.markdown,
@@ -108,10 +99,7 @@ async function privateSkills(
     size: r.size,
     files: [],
     // The client keeps one skill per name, and the organization's wins it (M5).
-    ...((taken.has(r.name) ||
-      deps.now() - r.listed_at.getTime() < INDEXED_AFTER_MS) && {
-      indexed: false as const,
-    }),
+    ...(taken.has(r.name) && { indexed: false as const }),
   }));
 }
 

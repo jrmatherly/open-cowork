@@ -30,7 +30,7 @@ type Reply = {
   error?: { message?: unknown };
 } | null;
 
-// vMCP answers -32602 "Resource not found" when no backend lists the URI; the helper, -32002.
+// vMCP answers -32602 "Resource not found" when no backend offers this caller the URI (the canary's forbid hides templates from it); the helper, -32002.
 const notFound = (r: Reply) =>
   /not found/i.test(String(r?.error?.message ?? ""));
 

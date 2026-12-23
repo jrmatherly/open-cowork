@@ -350,6 +350,17 @@ test("resources_list_has_both_indexes_each_skill_and_each_file", () => {
   expect(resources[2].mimeType).toBe("text/markdown");
 });
 
+test("every_caller_gets_the_same_two_templates", () => {
+  const templates = (catalog?: SkillCatalog) =>
+    rpc("resources/templates/list", {}, 1, catalog).body.result
+      .resourceTemplates;
+  // Fixed text: vMCP takes the first match in text order, so the private one must sort before a broad `skill://{…}`.
+  expect(
+    templates(CATALOG).map((t: { uriTemplate: string }) => t.uriTemplate),
+  ).toEqual(["skill://private-{id}/SKILL.md", "skill://{name}/{+path}"]);
+  expect(templates()).toEqual(templates(CATALOG));
+});
+
 test("skill_index_is_accepted_by_the_client_schema", () => {
   const body = index();
   expect(accepts.skillIndex(body)).toBe(true);
