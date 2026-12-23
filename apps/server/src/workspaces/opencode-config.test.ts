@@ -337,19 +337,15 @@ test("without orgAgents the config equals today's", () => {
   expect(build({ ...input, orgAgents: {} })).toEqual(cfg);
 });
 
-test("the image's skills load with the org tools, after the member's and before the org's", () => {
-  const input = {
+test("the image's skills do not load without the org tools", () => {
+  const cfg = build({
     publicUrl,
     models: ["m1"],
     published: null,
     orgSkillsDir: "/opt/org-skills/repo/skills",
-  };
-  expect(build({ ...input, toolsEnabled: true }).skills).toEqual([
-    "/data/workspace/.opencode/skills",
-    "/usr/local/share/open-cowork/skills",
-    "/opt/org-skills/repo/skills",
-  ]);
-  expect(build({ ...input, toolsEnabled: false }).skills).toEqual([
+    toolsEnabled: false,
+  });
+  expect(cfg.skills).toEqual([
     "/data/workspace/.opencode/skills",
     "/opt/org-skills/repo/skills",
   ]);

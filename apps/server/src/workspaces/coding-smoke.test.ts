@@ -54,6 +54,7 @@ const MAIN: Files = {
   ".gitattributes": file("* text=auto\n*.txt ident\n"),
   ".gitignore": file("node_modules\nkept.log\n"),
   "kept.log": file("tracked though ignored\n"),
+  "talks-of.md": file("[Binary resource x] is only text here\n"),
   link: file("README.md", "120000"),
 };
 const EDIT = [
@@ -112,11 +113,15 @@ async function chat(
   opts: {
     structured?: boolean;
     prompt?: boolean;
-    moved?: File;
+    moved?: Files;
+    pushFails?: boolean;
     deleteFails?: boolean;
     readFails?: string;
     busy?: number;
-    truncated?: boolean;
+    /** The branch whose tree GitHub cuts short. */
+    truncated?: string;
+    /** The branch goes back to main once its pull request is open. */
+    reset?: boolean;
   } = {},
 ) {
   // GitHub's hosted server sends text and resource content only.
@@ -126,6 +131,7 @@ async function chat(
   const requests: string[] = [];
   let messages: Message[] = [];
   let deleteFails = opts.deleteFails === true;
+  let pushFails = opts.pushFails === true;
   let busy = opts.busy ?? 0;
 
   const answer = (o: object) => ({
@@ -137,7 +143,7 @@ async function chat(
     switch (name) {
       case "get_repository_tree":
         return answer({
-          truncated: opts.truncated === true && a.tree_sha !== "main",
+          truncated: opts.truncated === a.tree_sha,
           tree: [
             { path: "src", type: "tree", mode: "040000", sha: "x" },
             ...Object.entries(branches[a.tree_sha] ?? {}).map(([path, f]) => ({
@@ -187,11 +193,15 @@ async function chat(
       case "create_branch":
         branches[a.branch] = {
           ...branches[a.from_branch],
-          ...(opts.moved && { "src/app.ts": opts.moved }),
+          ...opts.moved,
         };
         return answer({ ref: a.branch });
       case "push_files":
         for (const f of a.files) on[f.path] = file(f.content);
+        if (pushFails) {
+          pushFails = false;
+          return { content: [{ type: "text", text: "boom" }], isError: true };
+        }
         return answer({ ref: a.branch });
       case "delete_file":
         if (deleteFails) {
@@ -201,6 +211,7 @@ async function chat(
         delete on[a.path];
         return answer({});
       default:
+        if (opts.reset) branches.fix = { ...branches.main };
         return answer({ url: "https://github.example/pull/1" });
     }
   };
@@ -335,6 +346,16 @@ async function chat(
   };
 }
 
+/** Loads, runs `command` in the workspace's shell, then pushes. */
+const edited = (
+  { load, push }: { load: string; push: string },
+  command = EDIT,
+): [string, object][] => [
+  ["execute", { code: load }],
+  ["shell", { command }],
+  ["execute", { code: push }],
+];
+
 const shown = (files: Files | undefined) =>
   Object.fromEntries(
     Object.entries(files ?? {}).map(([p, f]) => [
@@ -351,14 +372,7 @@ test.skipIf(!BIN).each([
   "loads a repository, pushes exactly the change and opens one pull request (structured results: $structured)",
   async ({ structured, notLoaded }) => {
     const { load, push } = await scripts();
-    const r = await chat(
-      [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
-      ],
-      { structured },
-    );
+    const r = await chat(edited({ load, push }), { structured });
     expect(JSON.parse(r.results[0] ?? "")).toEqual({
       loaded: Object.keys(MAIN).length - 1 - notLoaded.length,
       notLoaded,
@@ -399,27 +413,27 @@ test.skipIf(!BIN)(
   90_000,
 );
 
-test.skipIf(!BIN).each([
-  { what: "changed", moved: file("someone else's change\n") },
+test.skipIf(!BIN).each<{ what: string; moved: Files }>([
+  { what: "changed", moved: { "src/app.ts": file("theirs\n") } },
+  {
+    what: "changed and is deleted here",
+    moved: { "old.txt": file("theirs\n") },
+  },
+  { what: "is new there too", moved: { "new.md": file("theirs\n") } },
   {
     what: "became executable",
-    moved: file("export const greeting = 'hello';\n", "100755"),
+    moved: {
+      "src/app.ts": file("export const greeting = 'hello';\n", "100755"),
+    },
   },
 ])(
   "refuses to push over a file that $what on GitHub",
   async ({ moved }) => {
     const { load, push } = await scripts();
-    const r = await chat(
-      [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
-      ],
-      { moved },
-    );
+    const r = await chat(edited({ load, push }), { moved });
     expect(JSON.parse(r.results[2] ?? "")).toEqual({
       pushed: false,
-      changedOnGitHub: ["src/app.ts"],
+      changedOnGitHub: Object.keys(moved),
     });
     expect(r.calls.filter((c) => WRITES.includes(c))).toEqual([]);
   },
@@ -430,11 +444,9 @@ test.skipIf(!BIN)(
   "refuses a changed executable before any write",
   async () => {
     const { load, push } = await scripts();
-    const r = await chat([
-      ["execute", { code: load }],
-      ["shell", { command: `${EDIT} && echo more >> run.sh` }],
-      ["execute", { code: push }],
-    ]);
+    const r = await chat(
+      edited({ load, push }, `${EDIT} && echo more >> run.sh`),
+    );
     expect(JSON.parse(r.results[2] ?? "").refused).toEqual([
       expect.objectContaining({ path: "run.sh" }),
     ]);
@@ -445,33 +457,26 @@ test.skipIf(!BIN)(
   90_000,
 );
 
-test.skipIf(!BIN).each([
-  { what: "a file under a link", edit: "mkdir link && echo x > link/b.md" },
-  {
-    what: "a file that became a folder",
-    edit: "rm README.md && mkdir README.md && echo x > README.md/b.md",
-  },
-  {
-    what: "a folder that became a file",
-    edit: "rm -r src && echo x > src",
-  },
-])(
-  "refuses $what",
-  async ({ edit }) => {
-    const { load, push } = await scripts();
-    const r = await chat([
-      ["execute", { code: load }],
-      ["shell", { command: `cd r && ${edit}` }],
-      ["execute", { code: push }],
-    ]);
+test.skipIf(!BIN)(
+  "refuses a path where GitHub has a link or file as its folder, or a folder",
+  async () => {
+    const swap = [
+      "cd r",
+      "mkdir link",
+      "echo x > link/b.md",
+      "rm -r README.md src",
+      "mkdir README.md",
+      "echo x > README.md/b.md",
+      "echo x > src",
+    ].join(" && ");
+    const r = await chat(edited(await scripts(), swap));
+    const why = expect.stringContaining("GitHub has");
     expect(JSON.parse(r.results[2] ?? "")).toEqual({
       pushed: false,
-      refused: [
-        {
-          path: expect.stringMatching(/^(link\/b\.md|README\.md\/b\.md|src)$/),
-          why: expect.stringContaining("GitHub has"),
-        },
-      ],
+      refused: ["README.md/b.md", "link/b.md", "src"].map((path) => ({
+        path,
+        why,
+      })),
     });
     expect(r.calls.filter((c) => WRITES.includes(c))).toEqual([]);
   },
@@ -482,14 +487,7 @@ test.skipIf(!BIN)(
   "a push stops when GitHub cannot list the whole branch",
   async () => {
     const { load, push } = await scripts();
-    const r = await chat(
-      [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
-      ],
-      { truncated: true },
-    );
+    const r = await chat(edited({ load, push }), { truncated: "fix" });
     expect(r.results[2]).toContain("cannot list this whole repository");
     expect(r.calls.filter((c) => WRITES.includes(c))).toEqual([]);
   },
@@ -551,9 +549,7 @@ test.skipIf(!BIN)(
     const { load, push } = await scripts();
     const r = await chat(
       [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
+        ...edited({ load, push }),
         [
           "execute",
           { code: push.replace("newBranch = true", "newBranch = false") },
@@ -569,25 +565,124 @@ test.skipIf(!BIN)(
   90_000,
 );
 
-test.skipIf(!BIN)(
-  "a folder that was pushed to one branch is not pushed to another",
-  async () => {
+test.skipIf(!BIN).each([
+  { what: "another branch", next: { '"fix"': '"fix2"' }, reset: false },
+  {
+    what: "the same branch after it was reset",
+    next: { "newBranch = true": "newBranch = false" },
+    reset: true,
+  },
+])(
+  "refuses $what, which lacks what the folder pushed before",
+  async ({ next, reset }) => {
     const { load, push } = await scripts();
+    const again = Object.entries(next).reduce(
+      (s, [a, b]) => s.replace(a, b),
+      push,
+    );
     const r = await chat(
       [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
-        ["execute", { code: push.replace('"fix"', '"fix2"') }],
+        ...edited({ load, push }),
+        ["shell", { command: "echo two > r/two.md" }],
+        ["execute", { code: again }],
       ],
-      { deleteFails: true },
+      { reset },
     );
-    expect(JSON.parse(r.results[3] ?? "")).toEqual({
+    expect(JSON.parse(r.results[4] ?? "")).toEqual({
       pushed: false,
-      folderBelongsTo: "fix",
+      changedOnGitHub: [
+        "crlf.txt",
+        "new.md",
+        "old.txt",
+        "src/app.ts",
+        "src/big.txt",
+      ],
     });
-    expect(r.count("create_branch")).toBe(1);
-    expect(r.count("create_pull_request")).toBe(0);
+    expect(r.count("push_files")).toBe(1);
+    expect(r.count("create_pull_request")).toBe(1);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a push with nothing to push says so and writes nothing",
+  async () => {
+    const { load, push } = await scripts();
+    const r = await chat([
+      ...edited({ load, push }, "echo x > r/kept.log.tmp && rm r/kept.log.tmp"),
+      [
+        "execute",
+        {
+          code: push
+            .replace("newBranch = true", "newBranch = false")
+            .replace("openPullRequest = true", "openPullRequest = false"),
+        },
+      ],
+    ]);
+    for (const i of [2, 3])
+      expect(JSON.parse(r.results[i] ?? "")).toEqual({
+        pushed: false,
+        nothingChanged: true,
+      });
+    expect(
+      r.calls.filter((c) => c === "create_branch" || WRITES.includes(c)),
+    ).toEqual([]);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a push whose answer was lost is not repeated, and the next commit goes on top",
+  async () => {
+    const { load, push } = await scripts();
+    const more = push.replace("newBranch = true", "newBranch = false");
+    const r = await chat(
+      [
+        ...edited({ load, push }),
+        ["execute", { code: more }],
+        ["shell", { command: "echo more >> r/new.md" }],
+        [
+          "execute",
+          {
+            code: more.replace(
+              "openPullRequest = true",
+              "openPullRequest = false",
+            ),
+          },
+        ],
+      ],
+      { pushFails: true },
+    );
+    expect(r.results[2]).toContain("boom");
+    expect(JSON.parse(r.results[5] ?? "")).toEqual({ pushed: true });
+    expect(shown(r.branch)).toEqual(
+      shown({ ...WANT, "new.md": file("new\nmore\n") }),
+    );
+    expect(r.count("push_files")).toBe(2);
+    expect(r.count("create_pull_request")).toBe(1);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a load stops when GitHub cannot list the whole repository",
+  async () => {
+    const { load } = await scripts();
+    const r = await chat([["execute", { code: load }]], { truncated: "main" });
+    expect(r.results[0]).toContain("cannot list this whole repository");
+    expect(r.count("get_file_contents")).toBe(0);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a load says when `only` matches no file",
+  async () => {
+    const { load } = await scripts();
+    const r = await chat([
+      ["execute", { code: load.replace('only = ""', 'only = "src/"') }],
+    ]);
+    expect(r.results[0]).toContain("No files under");
   },
   90_000,
 );
@@ -600,9 +695,7 @@ test.skipIf(!BIN)(
       "cd r && rm new.md && echo \"export const greeting = 'hello';\" > src/app.ts";
     const r = await chat(
       [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
+        ...edited({ load, push }),
         ["shell", { command: undo }],
         [
           "execute",
@@ -624,14 +717,7 @@ test.skipIf(!BIN)(
   "the workspace's policy asks before a GitHub write and not before a read",
   async () => {
     const { load, push } = await scripts();
-    const r = await chat(
-      [
-        ["execute", { code: load }],
-        ["shell", { command: EDIT }],
-        ["execute", { code: push }],
-      ],
-      { prompt: true },
-    );
+    const r = await chat(edited({ load, push }), { prompt: true });
     expect(r.results[2]).toContain("cannot ask the user for permission");
     expect(r.results[2]).toContain("github_create_branch");
     expect(new Set(r.calls)).toEqual(

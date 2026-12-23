@@ -360,7 +360,7 @@ To set it up:
 2. On the **MCP Grants** page, permit six tools of the `github` backend by name for the `workspace` client: `get_repository_tree`, `get_file_contents`, `create_branch`, `push_files`, `delete_file` and `create_pull_request`. Remove any permit for the whole `github` backend that covers workspaces, because it allows every GitHub tool that writes. If desktops or the CLI relied on that permit, add it again for those clients.
 3. Publish the policy. Each member connects GitHub on their connections page.
 
-A workspace asks the member before every GitHub tool that is not a read, whichever grants exist. There is nothing to turn on, and there is no "Always allow" for these tools. In a cloud task, an agent in another chat can turn such a request down but cannot approve it.
+A workspace asks the member before every GitHub tool that is not named like a read (such as `get_…`, `list_…` or `search_…`), whichever grants exist. There is nothing to turn on, and there is no "Always allow" for these tools. In a cloud task, an agent in another chat can turn such a request down but cannot approve it.
 
 **The prompt guides the agent. It is not a security boundary.** A command that runs in the workspace, such as a repository's own test script, can use the member's granted GitHub tools without a prompt. The grants, the repositories the App is installed on and your branch rules are the hard limits. If a repository deploys from its main branch, protect that branch with a rule that requires a pull request.
 
@@ -372,7 +372,7 @@ What it does not do:
 - It pushes UTF-8 text files up to 1 MB. It refuses new or changed executable, binary and linked files, and says which.
 - It refuses to push over a file that changed on GitHub after the load. The check runs before the member is asked to approve the push. When the agent adds commits to an existing pull request, a commit that someone else makes to that branch while the question waits can be overwritten.
 - It refuses a new file under a path where GitHub has a file, link or submodule, and a file in place of a folder. Changing a file into a folder, or the reverse, takes two pull requests.
-- One loaded folder goes with one branch. For a second pull request the agent loads the repository again.
+- It refuses a branch that lacks what the same loaded folder pushed before. For a second, separate pull request the agent loads the repository again.
 - Edits arrive as one commit, and each deleted file as one more.
 - A change under `.github/workflows` needs the App's Workflows permission.
 - In a cloud chat or cloud task, a request nobody answers is declined after 30 minutes.

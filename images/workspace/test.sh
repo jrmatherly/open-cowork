@@ -87,7 +87,7 @@ sh_in -v "$bk:/data" "$image" -c '
 # The coding skill's helper runs as uid 1000 on the read-only root.
 out=$(sh_in "$image" -c 'cd /tmp && ocw-repo start r && ocw-repo put r a.txt first text hi%20 &&
   ocw-repo put r --tree first text "%5B%5D" && ocw-repo seal r 0 && ocw-repo changes r 0')
-[ "$(tail -1 <<<"$out")" = '[52,"{\"branch\":null,\"files\":[],\"deletes\":[],\"refused\":[]}"]' ] || { echo "$out" >&2; exit 1; }
+[ "$(tail -1 <<<"$out")" = '[50,"{\"files\":[],\"deletes\":[],\"refused\":[],\"pushed\":[]}"]' ] || { echo "$out" >&2; exit 1; }
 
 # No room for the copy: the start stops before openwork-server, with no partial backup.
 if out=$(sh_in --mount type=tmpfs,destination=/data,tmpfs-size=1m,tmpfs-mode=1777 "$image" -c '
