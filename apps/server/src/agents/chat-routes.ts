@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import { withUserLock } from "../workspaces/lock.js";
 import {
   IMAGE_CSP,
   IMAGE_ID,
@@ -76,28 +77,31 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ ok: true });
   });
 
-  app.post(`${BASE}/images`, ...guard, async (c) => {
-    const a = await liveAccess(deps, c.req.param("id"), caller(c));
-    const { name, mediaType, data } = await readBody(c, Upload);
-    const bytes = Buffer.from(data, "base64");
-    if (
-      bytes.length > IMAGE_MAX_BYTES ||
-      imageTypeOf(bytes) !== mediaType ||
-      // Node's decoder skips characters that are not base64.
-      bytes.toString("base64") !== data
-    )
-      throw new HttpError(
-        400,
-        "invalid_request",
-        "Choose a PNG, JPEG, GIF or WebP image of at most 5 MB.",
+  // One at a time per person, the next body unread: an upload holds its image several times over, so many at once run out of memory.
+  app.post(`${BASE}/images`, ...guard, (c) =>
+    withUserLock(`agent-image:${caller(c)}`, async () => {
+      const a = await liveAccess(deps, c.req.param("id"), caller(c));
+      const { name, mediaType, data } = await readBody(c, Upload);
+      const bytes = Buffer.from(data, "base64");
+      if (
+        bytes.length > IMAGE_MAX_BYTES ||
+        imageTypeOf(bytes) !== mediaType ||
+        // Node's decoder skips characters that are not base64.
+        bytes.toString("base64") !== data
+      )
+        throw new HttpError(
+          400,
+          "invalid_request",
+          "Choose a PNG, JPEG, GIF or WebP image of at most 5 MB.",
+        );
+      const image = await saveImage(
+        deps.db,
+        { agentId: a.agent.id, shareId: threadOf(a).shareId },
+        { name, mediaType, bytes },
       );
-    const image = await saveImage(
-      deps.db,
-      { agentId: a.agent.id, shareId: threadOf(a).shareId },
-      { name, mediaType, bytes },
-    );
-    return c.json(image, 201);
-  });
+      return c.json(image, 201);
+    }),
+  );
 
   // `?inline=1` changes nothing: the client draws the bytes itself.
   app.get(`${BASE}/files/:fileId`, ...guard, async (c) => {
@@ -107,12 +111,14 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
       ? await readImage(deps.db, threadOf(a).id, id)
       : null;
     if (image === null) throw new HttpError(404, "not_found");
-    return c.body(new Uint8Array(image.data), 200, {
-      "content-type": image.mediaType,
-      "content-disposition": "attachment",
-      "content-security-policy": IMAGE_CSP,
-      "x-content-type-options": "nosniff",
-      "cache-control": "no-store",
+    return new Response(image.data, {
+      headers: {
+        "content-type": image.mediaType,
+        "content-disposition": "attachment",
+        "content-security-policy": IMAGE_CSP,
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
     });
   });
 
