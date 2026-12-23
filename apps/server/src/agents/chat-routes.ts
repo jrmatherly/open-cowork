@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import { readerLeft, responseSent } from "../http/sent.js";
+import { FILE_TRANSFER_MS } from "../remote-sessions/routes.js";
 import { withUserLock } from "../workspaces/lock.js";
 import {
   IMAGE_CSP,
@@ -47,7 +49,10 @@ const Upload = z.strictObject({
 });
 
 /** The standing chat, each person's own: the thread from rows, a send that answers before the turn's Job starts, Stop, and an image's upload and read. */
-export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
+export function agentChatRoutes(
+  deps: ServerDeps,
+  opts: { fileTransferMs?: number } = {},
+): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
   const guard = [requireUser(deps), agentsOn(deps)] as const;
@@ -111,23 +116,34 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
     }),
   );
 
+  // One at a time per person, the next image unread until this one is sent: the desktop asks for every image of a chat at once.
   // `?inline=1` changes nothing: the client draws the bytes itself.
-  app.get(`${BASE}/files/:fileId`, ...guard, async (c) => {
-    const a = await accessTo(deps, c.req.param("id"), caller(c));
-    const id = c.req.param("fileId");
-    const image = IMAGE_ID.test(id)
-      ? await readImage(deps.db, threadOf(a).id, id)
-      : null;
-    if (image === null) throw new HttpError(404, "not_found");
-    return new Response(image.data, {
-      headers: {
-        "content-type": image.mediaType,
-        "content-disposition": "attachment",
-        "content-security-policy": IMAGE_CSP,
-        "x-content-type-options": "nosniff",
-        "cache-control": "no-store",
-      },
-    });
+  app.get(`${BASE}/files/:fileId`, ...guard, (c) => {
+    const answer = Promise.withResolvers<Response>();
+    withUserLock(`agent-image-read:${caller(c)}`, async () => {
+      const a = await accessTo(deps, c.req.param("id"), caller(c));
+      const id = c.req.param("fileId");
+      const image =
+        IMAGE_ID.test(id) && !readerLeft(c)
+          ? await readImage(deps.db, threadOf(a).id, id)
+          : null;
+      if (image === null) throw new HttpError(404, "not_found");
+      answer.resolve(
+        new Response(image.data, {
+          headers: {
+            "content-type": image.mediaType,
+            "content-disposition": "attachment",
+            "content-security-policy": IMAGE_CSP,
+            "x-content-type-options": "nosniff",
+            "cache-control": "no-store",
+          },
+        }),
+      );
+      await responseSent(c, opts.fileTransferMs ?? FILE_TRANSFER_MS, () =>
+        deps.log("agents: image download deadline"),
+      );
+    }).catch(answer.reject);
+    return answer.promise;
   });
 
   return app;
