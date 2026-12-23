@@ -79,7 +79,7 @@ forEachServerEngine("direct transfers", (ctx) => {
       new URL("/v1/direct-uploads/slack/files", testConfig.publicUrl),
       {
         method: "POST",
-        // As a client sends it: with no length, bodyLimit reads the body itself and hides a missing drain.
+        // As a client sends it: with no length, an upload this size is refused before it reaches the route.
         headers: { "content-length": String(1024 * 1024) },
         body: new Uint8Array(1024 * 1024),
       },

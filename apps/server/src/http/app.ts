@@ -47,6 +47,7 @@ import {
   SVG_LOGO_CSP,
 } from "./routes/public.js";
 import { quietRoutes } from "./routes/quiet.js";
+import { isUnsized, unsizedLimit } from "./unsized.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -170,11 +171,13 @@ export function createApp(
       );
     },
   });
-  // new code: D62's cloud send has its own limit, checked after sign-in (remote-sessions/routes.ts).
+  // new code: D62's cloud send has its own limit, checked after sign-in (remote-sessions/routes.ts); a body that states no size gets a small one.
   app.use((c, next) =>
     c.req.method === "POST" && c.req.path === "/v1/remote-sessions/send"
       ? next()
-      : appLimit(c, next),
+      : isUnsized(c)
+        ? unsizedLimit(c, next)
+        : appLimit(c, next),
   );
 
   // new code: ahead of the desktop handoff's GET /, which must not answer the admin host.
