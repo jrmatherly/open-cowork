@@ -625,6 +625,14 @@ test("personal agent answers the client accepts", () => {
     accepts.personalAgentStandingChat({ turns: [succeededTurn, runningTurn] }),
   ).toBe(true);
   expect(accepts.personalAgentTurn({ turn: runningTurn })).toBe(true);
+  const image = {
+    id: `fl_${"a".repeat(32)}`,
+    name: "a.png",
+    mediaType: "image/png",
+    size: 1,
+  };
+  expect(accepts.personalAgentImage(image)).toBe(true);
+  expect(accepts.personalAgentImage({ ...image, id: "x" })).toBe(false);
   expect(
     accepts.personalAgentToolCatalog({ connections: [], skills: [] }),
   ).toBe(true);

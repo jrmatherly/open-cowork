@@ -117,6 +117,8 @@ export const AGENT_PATHS = [
   "GET /v1/personal-agents/:p/standing-chat",
   "POST /v1/personal-agents/:p/standing-chat",
   "POST /v1/personal-agents/:p/standing-chat/stop",
+  "POST /v1/personal-agents/:p/standing-chat/images",
+  "GET /v1/personal-agents/:p/standing-chat/files/:p",
   "POST /v1/personal-agents/:p/routines",
   "PATCH /v1/personal-agents/:p/routines/:p",
   "POST /v1/personal-agents/:p/run",

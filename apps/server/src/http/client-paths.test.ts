@@ -117,9 +117,7 @@ const UNSERVED = new Set([
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
   "POST /v1/personal-agents/:p/standing-chat/desktop/action",
   "POST /v1/personal-agents/:p/standing-chat/desktop/viewer",
-  "GET /v1/personal-agents/:p/standing-chat/files/:p",
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview/:p",
-  "POST /v1/personal-agents/:p/standing-chat/images",
   "GET /v1/plugins",
   "GET /v1/plugins/:p/access",
   "POST /v1/plugins/:p/access",
@@ -242,8 +240,8 @@ forEachServerEngine(
       }
     });
 
-    test("the 25 agent paths are served and the rest stay known gaps", () => {
-      // The 25th is GET /v1/org with personalAgents (routes/org.test.ts).
+    test("the 27 agent paths are served and the rest stay known gaps", () => {
+      // The 27th is GET /v1/org with personalAgents (routes/org.test.ts).
       const gaps = [
         "GET /v1/personal-agents/:p/chat",
         "POST /v1/personal-agents/:p/requests",
@@ -253,9 +251,7 @@ forEachServerEngine(
         "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
         "POST /v1/personal-agents/:p/standing-chat/desktop/action",
         "POST /v1/personal-agents/:p/standing-chat/desktop/viewer",
-        "GET /v1/personal-agents/:p/standing-chat/files/:p",
         "GET /v1/personal-agents/:p/standing-chat/files/:p/preview/:p",
-        "POST /v1/personal-agents/:p/standing-chat/images",
         "GET /v1/sessions",
         "GET /v1/tool-approvals",
       ];

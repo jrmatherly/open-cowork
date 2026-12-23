@@ -1,0 +1,317 @@
+import { randomBytes } from "node:crypto";
+import { accepts } from "@open-cowork/contract";
+import { sql, withTx } from "@open-cowork/core";
+import { beforeAll, beforeEach, expect, test } from "vitest";
+import { createApp } from "../http/app.js";
+import { testAgents } from "../testing/agents.js";
+import {
+  createDesktopSessionRow,
+  PUBLIC,
+  seedUser,
+  U1,
+  U2,
+} from "../testing/identity.js";
+import { forEachServerEngine, request } from "../testing/kit.js";
+import { IMAGE_ID, IMAGE_MAX_BYTES, saveImage } from "./images.js";
+
+// biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+const json = async (r: Response): Promise<any> => r.json();
+
+// 0xfb is not text, and gives base64 a `+` or `/`, which base64url writes differently.
+const withBody = (...head: (string | number[])[]) =>
+  Buffer.concat([
+    ...head.map((h) => Buffer.from(h as string)),
+    Buffer.alloc(41, 0xfb),
+  ]);
+const PNG = withBody([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const IMAGES: [string, Buffer][] = [
+  ["image/png", PNG],
+  ["image/jpeg", withBody([0xff, 0xd8, 0xff])],
+  ["image/gif", withBody("GIF87a")],
+  ["image/gif", withBody("GIF89a")],
+  ["image/webp", withBody("RIFF", [1, 2, 3, 4], "WEBP")],
+];
+
+forEachServerEngine("agent images", ({ db, config, clock }) => {
+  let u1: string;
+  let u2: string;
+  beforeAll(async () => {
+    await seedUser(db, U1);
+    await seedUser(db, U2);
+    u1 = await createDesktopSessionRow(db, U1);
+    u2 = await createDesktopSessionRow(db, U2);
+  });
+  beforeEach(async () => {
+    await db.kysely.deleteFrom("app.personal_agents").execute();
+  });
+
+  async function setup() {
+    const { deps } = testAgents({ db, config, now: clock.now });
+    const app = createApp(deps);
+    const call = (method: string, path: string, body?: unknown, bearer = u1) =>
+      request(app, method, path, { host: PUBLIC, bearer, body });
+    const newAgent = async (): Promise<string> =>
+      (
+        await json(
+          await call("POST", "/v1/personal-agents", { name: "A", brief: "B" }),
+        )
+      ).agent.id;
+    const agentId = await newAgent();
+    const chat = (id = agentId) => `/v1/personal-agents/${id}/standing-chat`;
+    const upload = (body: object = {}, bearer = u1) =>
+      call(
+        "POST",
+        `${chat()}/images`,
+        {
+          name: "a.png",
+          mediaType: "image/png",
+          data: PNG.toString("base64"),
+          ...body,
+        },
+        bearer,
+      );
+    const read = (id: string, bearer = u1, agent = agentId) =>
+      call("GET", `${chat(agent)}/files/${id}`, undefined, bearer);
+    /** Saves one image in the owner's thread, past the route. */
+    const save = async () =>
+      (
+        await saveImage(
+          db,
+          { agentId, shareId: null },
+          { name: "a.png", mediaType: "image/png", bytes: PNG },
+        )
+      ).id;
+    /** One after the other, a second apart: PGlite's clock has whole milliseconds. */
+    const saveMany = async (n: number) => {
+      const ids: string[] = [];
+      for (let i = 0; i < n; i++) {
+        await db.kysely
+          .updateTable("app.agent_images")
+          .set({ created_at: sql`created_at - interval '1 second'` })
+          .execute();
+        ids.push(await save());
+      }
+      return ids;
+    };
+    const newTurn = async () =>
+      (
+        await db.kysely
+          .insertInto("app.agent_turns")
+          .values({
+            agent_id: agentId,
+            client_message_id: randomBytes(8).toString("hex"),
+            message: "hi",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+    const stored = async () =>
+      (
+        await db.kysely
+          .selectFrom("app.agent_images")
+          .select("id")
+          .where("agent_id", "=", agentId)
+          .execute()
+      )
+        .map((r) => r.id)
+        .sort();
+    const share = () =>
+      call("PUT", `/v1/personal-agents/${agentId}/shares/${U2}`, {
+        role: "collaborator",
+      });
+    return {
+      call,
+      agentId,
+      newAgent,
+      chat,
+      upload,
+      read,
+      save,
+      saveMany,
+      newTurn,
+      stored,
+      share,
+    };
+  }
+
+  test("an_uploaded_image_reads_back_byte_for_byte", async () => {
+    const s = await setup();
+    for (const [mediaType, bytes] of IMAGES) {
+      const r = await s.upload({
+        name: " photo é ",
+        mediaType,
+        data: bytes.toString("base64"),
+      });
+      expect(r.status).toBe(201);
+      const image = await json(r);
+      expect(accepts.personalAgentImage(image)).toBe(true);
+      expect(image).toEqual({
+        id: expect.stringMatching(IMAGE_ID),
+        name: "photo é",
+        mediaType,
+        size: bytes.length,
+      });
+      for (const query of ["", "?inline=1"]) {
+        const back = await s.read(`${image.id}${query}`);
+        expect(back.status).toBe(200);
+        expect(bytes.equals(Buffer.from(await back.arrayBuffer()))).toBe(true);
+      }
+    }
+  });
+
+  test("the_largest_image_is_stored", async () => {
+    const s = await setup();
+    const bytes = Buffer.alloc(IMAGE_MAX_BYTES);
+    PNG.copy(bytes);
+    const r = await s.upload({ data: bytes.toString("base64") });
+    expect(r.status).toBe(201);
+    const back = await s.read((await json(r)).id);
+    expect(bytes.equals(Buffer.from(await back.arrayBuffer()))).toBe(true);
+  });
+
+  test("an_image_must_be_what_it_says", async () => {
+    const s = await setup();
+    const tooLarge = Buffer.alloc(IMAGE_MAX_BYTES + 1);
+    PNG.copy(tooLarge);
+    const png = PNG.toString("base64");
+    const bad = {
+      "a text file": { data: Buffer.from("hello, world").toString("base64") },
+      "a PNG as a JPEG": { mediaType: "image/jpeg" },
+      "another type": { mediaType: "image/svg+xml" },
+      "a bad character": { data: `${png.slice(0, 20)}!${png.slice(20)}` },
+      "a line break": { data: `${png.slice(0, 20)}\n${png.slice(20)}` },
+      base64url: { data: PNG.toString("base64url") },
+      "a data URL": { data: `data:image/png;base64,${png}` },
+      "no data": { data: "" },
+      "5,242,881 bytes": { data: tooLarge.toString("base64") },
+      "an empty name": { name: "" },
+      "a blank name": { name: "  " },
+      "a NUL in the name": { name: "a\u0000.png" },
+      "a long name": { name: "a".repeat(256) },
+      "an extra field": { extra: 1 },
+    };
+    for (const [what, body] of Object.entries(bad)) {
+      const r = await s.upload(body);
+      expect([what, r.status, (await json(r)).error]).toEqual([
+        what,
+        400,
+        "invalid_request",
+      ]);
+    }
+    expect(await s.stored()).toEqual([]);
+  });
+
+  test("an_image_is_only_its_uploaders", async () => {
+    const s = await setup();
+    await s.share();
+    const mine = (await json(await s.upload())).id;
+    const theirs = (await json(await s.upload({}, u2))).id;
+    expect((await s.read(mine)).status).toBe(200);
+    expect((await s.read(theirs, u2)).status).toBe(200);
+    const missing = `fl_${"0".repeat(32)}`;
+    for (const r of [
+      await s.read(mine, u2),
+      await s.read(theirs),
+      await s.read(mine, u1, await s.newAgent()),
+      await s.read(missing),
+      await s.read("x"),
+      await s.read(mine.toUpperCase()),
+      await s.read("%00"),
+    ]) {
+      expect(r.status).toBe(404);
+      expect(await r.text()).toBe('{"error":"not_found"}');
+    }
+  });
+
+  test("a_deleted_agent_takes_no_image_and_still_shows_its_own", async () => {
+    const s = await setup();
+    const { id } = await json(await s.upload());
+    await s.call("DELETE", `/v1/personal-agents/${s.agentId}`);
+    const r = await s.upload();
+    expect(r.status).toBe(409);
+    expect((await json(r)).error).toBe("personal_agent_archived");
+    expect((await s.read(id)).status).toBe(200);
+  });
+
+  test("only_the_newest_12_unsent_images_are_kept", async () => {
+    const s = await setup();
+    await s.share();
+    const theirs = (await json(await s.upload({}, u2))).id;
+    const ids = await s.saveMany(3);
+    const turn_id = await s.newTurn();
+    const sent = ids.slice(0, 2);
+    for (const [idx, id] of sent.entries())
+      await db.kysely
+        .updateTable("app.agent_images")
+        .set({ turn_id, idx })
+        .where("id", "=", id)
+        .execute();
+    ids.push(...(await s.saveMany(11)));
+    expect(await s.stored()).toEqual([theirs, ...ids].sort());
+    ids.push(...(await s.saveMany(2)));
+    expect(await s.stored()).toEqual(
+      [theirs, ...sent, ...ids.slice(-12)].sort(),
+    );
+  });
+
+  test("uploads_at_once_all_succeed_and_leave_12", async () => {
+    const s = await setup();
+    await s.saveMany(12);
+    const all = await Promise.all(Array.from({ length: 10 }, () => s.upload()));
+    expect(all.map((r) => r.status)).toEqual(Array(10).fill(201));
+    expect(await s.stored()).toHaveLength(12);
+  });
+
+  test("an_image_being_sent_is_not_trimmed", async (ctx) => {
+    // PGlite has one session, so nothing runs beside an open transaction.
+    if (db.engine !== "postgres") return ctx.skip();
+    const s = await setup();
+    const ids = await s.saveMany(12);
+    const oldest = ids[0] as string;
+    const turn_id = await s.newTurn();
+    const { saving } = await withTx(db, async (trx) => {
+      await trx
+        .updateTable("app.agent_images")
+        .set({ turn_id, idx: 0 })
+        .where("id", "=", oldest)
+        .execute();
+      const saving = s.save();
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql`select 1 from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock'`.execute(
+                db.kysely,
+              )
+            ).rows.length,
+        )
+        .toBe(1);
+      return { saving };
+    });
+    ids.push(await saving);
+    expect(await s.stored()).toEqual(ids.sort());
+  });
+
+  test("an_image_is_served_as_inert", async () => {
+    const s = await setup();
+    for (const [mediaType, bytes] of IMAGES) {
+      const { id } = await json(
+        await s.upload({
+          name: "holiday.png",
+          mediaType,
+          data: bytes.toString("base64"),
+        }),
+      );
+      const { headers } = await s.read(`${id}?inline=1`);
+      expect(Object.fromEntries(headers)).toMatchObject({
+        "content-type": mediaType,
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "content-disposition": "attachment",
+      });
+      expect(JSON.stringify([...headers])).not.toContain("holiday");
+    }
+  });
+});

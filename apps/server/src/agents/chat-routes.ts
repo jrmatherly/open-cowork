@@ -3,6 +3,15 @@ import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import {
+  IMAGE_CSP,
+  IMAGE_ID,
+  IMAGE_MAX_BYTES,
+  IMAGE_TYPES,
+  imageTypeOf,
+  readImage,
+  saveImage,
+} from "./images.js";
 import { agentsOn } from "./routes.js";
 import { accessTo, liveAccess, threadOf } from "./shares.js";
 import { storable, turnOf } from "./view.js";
@@ -18,6 +27,13 @@ const Send = z.strictObject({
   // Accepted and ignored (S9).
   references: z.unknown().optional(),
   handBack: z.boolean().optional(),
+});
+
+// The client's personalAgentImageUploadSchema (personal-agents.ts); the route checks `data`.
+const Upload = z.strictObject({
+  name: z.string().trim().min(1).max(255).refine(storable),
+  mediaType: z.enum(IMAGE_TYPES),
+  data: z.string(),
 });
 
 /** The standing chat, each person's own: the thread from rows, a send that answers before the turn's Job starts, and Stop. */
@@ -58,6 +74,46 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await accessTo(deps, c.req.param("id"), caller(c));
     await agents().turns.stopThread(threadOf(a).id);
     return c.json({ ok: true });
+  });
+
+  app.post(`${BASE}/images`, ...guard, async (c) => {
+    const a = await liveAccess(deps, c.req.param("id"), caller(c));
+    const { name, mediaType, data } = await readBody(c, Upload);
+    const bytes = Buffer.from(data, "base64");
+    if (
+      bytes.length > IMAGE_MAX_BYTES ||
+      imageTypeOf(bytes) !== mediaType ||
+      // Node's decoder skips characters that are not base64.
+      bytes.toString("base64") !== data
+    )
+      throw new HttpError(
+        400,
+        "invalid_request",
+        "Choose a PNG, JPEG, GIF or WebP image of at most 5 MB.",
+      );
+    const image = await saveImage(
+      deps.db,
+      { agentId: a.agent.id, shareId: threadOf(a).shareId },
+      { name, mediaType, bytes },
+    );
+    return c.json(image, 201);
+  });
+
+  // `?inline=1` changes nothing: the client draws the bytes itself.
+  app.get(`${BASE}/files/:fileId`, ...guard, async (c) => {
+    const a = await accessTo(deps, c.req.param("id"), caller(c));
+    const id = c.req.param("fileId");
+    const image = IMAGE_ID.test(id)
+      ? await readImage(deps.db, threadOf(a).id, id)
+      : null;
+    if (image === null) throw new HttpError(404, "not_found");
+    return c.body(new Uint8Array(image.data), 200, {
+      "content-type": image.mediaType,
+      "content-disposition": "attachment",
+      "content-security-policy": IMAGE_CSP,
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
   });
 
   return app;
