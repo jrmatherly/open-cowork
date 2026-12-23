@@ -52,7 +52,7 @@ const TOOLS = [
   {
     name: "get_skill",
     description:
-      "Read one organization skill's full instructions by name or capability.",
+      "Read one skill's full instructions by name or capability, your organization's or your own.",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" } },
@@ -62,7 +62,8 @@ const TOOLS = [
   },
   {
     name: "list_skills",
-    description: "List the organization's skills.",
+    description:
+      "List the skills you can use, your organization's and your own.",
     inputSchema: { type: "object", properties: {} },
     annotations: READ_ONLY,
   },
@@ -79,6 +80,10 @@ const SEARCH_HEAD =
   "Your organization's tools are already listed on this server. Call them by their listed names";
 const SEARCH_TEXT = `${SEARCH_HEAD}; this search has nothing more to add.`;
 const NO_SKILLS = "No organization skills are available on this server.";
+// The client's system prompt has the model read `create-skill` here before it creates one. The text must hold with MEMBER_SKILLS off too.
+const CREATORS = new Set(["create-skill", "skill-creator"]);
+const CREATE_TEXT =
+  "Skills can't be created through this server. If your organization lets members create skills, create one in the OpenWork desktop app, under Library, Add, Skill.";
 const GET_USAGE = 'get_skill takes {"name": "<skill name>"}.';
 // A skill is asked for as `skill:<name>` or by its `plugin:<id>:<name>` capability; a backend may be named `plugin`.
 const SKILL_NAME = /^(skill:|plugin:[^:]*:)/;
@@ -110,17 +115,19 @@ const skillLine = (s: OrgSkill) =>
   `- ${s.name} (${s.capability}): ${s.description}`;
 
 function skillText(name: string, catalog: SkillCatalog): ToolResult {
-  if (catalog.skills.length === 0) return text(NO_SKILLS, true);
   const skill = catalog.skills.find(
     (s) =>
       name === s.name || name === `skill:${s.name}` || name === s.capability,
   );
-  return skill === undefined
-    ? text(
-        `No organization skill named "${name}". Call list_skills to see the names.`,
-        true,
-      )
-    : text(skill.markdown);
+  if (skill !== undefined) return text(skill.markdown);
+  if (CREATORS.has(name.replace(SKILL_NAME, "")))
+    return text(CREATE_TEXT, true);
+  return text(
+    catalog.skills.length === 0
+      ? NO_SKILLS
+      : `No skill named "${name}". Call list_skills to see the names.`,
+    true,
+  );
 }
 
 function getSkill(rawArgs: unknown, catalog: SkillCatalog): ToolResult {
@@ -161,7 +168,7 @@ function searchCapabilities(
         });
   const skills =
     hits.length === 0
-      ? "Organization skills are listed by list_skills."
+      ? "Skills are listed by list_skills."
       : `Organization skills matching your search:\n${hits.map(skillLine).join("\n")}`;
   return text(`${SEARCH_HEAD}.\n\n${skills}`);
 }
