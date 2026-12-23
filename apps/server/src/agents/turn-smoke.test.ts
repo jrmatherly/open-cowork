@@ -405,6 +405,16 @@ test.skipIf(!BIN)(
         ),
       )
       .toContain("Unknown tool 'automation.create'");
+    // A file it could read if any tool still reached the disk, `webfetch` included.
+    const file = join(dir, "work", "notes.txt");
+    await writeFile(file, "canary-file");
+    expect
+      .soft(await inCodeMode(`tools.read(${JSON.stringify({ path: file })})`))
+      .toContain("Unknown tool 'read'");
+    const url = `file://${file}`;
+    expect
+      .soft(await answerTo("webfetch", { url }))
+      .toContain("Unable to fetch file://");
     // The organization's own tools still work.
     expect(await inCodeMode("tools.tools.echo({})")).toContain(
       "The echo tool ran.",

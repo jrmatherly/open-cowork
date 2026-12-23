@@ -710,6 +710,11 @@ forEachServerEngine(
         requestedBy: { memberId: U2, name: U2 },
         canDecide: ["approve", "deny"],
       });
+      // Nobody but the owner reads someone else's, confirmed or the owner's own.
+      const owners = await s.turn(id, [rememberLine("Mine.")]);
+      expect(owners).toHaveLength(2);
+      expect(await s.requests(id, u3)).toEqual([]);
+      expect((await s.requests(id, u2)).map((r) => r.id)).toEqual([rid]);
       expect((await s.decide(id, rid, "approve", u2)).status).toBe(404);
       expect((await s.decide(id, rid, "approve", u3)).status).toBe(404);
       expect((await s.decide(id, rid, "approve")).status).toBe(200);
