@@ -1,6 +1,7 @@
 import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
+import { AGENT_SKILLS_PLUGIN_JS } from "../agents/skills-plugin.js";
 import { AGENT_TAG_PLUGIN_JS } from "../agents/tag-plugin.js";
 import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 import {
@@ -133,6 +134,13 @@ test("cronjob is hardened and forbids overlap", () => {
                 "metadata.annotations['open-cowork.dev/agent-tag-server-js']",
             },
           },
+          {
+            path: "skills/server.js",
+            fieldRef: {
+              fieldPath:
+                "metadata.annotations['open-cowork.dev/agent-skills-server-js']",
+            },
+          },
         ],
       },
     },
@@ -216,13 +224,41 @@ test("automation_config_removes_cross_session_tools", () => {
   );
 });
 
-test("pod_mounts_tag_plugin", () => {
+test("nothing_changes_while_every_skill_is_on", () => {
+  const a = row({ agent_id: AGENT });
+  expect(renderSecret(a, config, "k", "t", [], [])).toEqual(
+    renderSecret(a, config, "k", "t"),
+  );
+  expect(secretInputsHash(a, config, "k", [], [])).toBe(
+    secretInputsHash(a, config, "k"),
+  );
+  expect(JSON.stringify(pluginsOf(a))).not.toContain("opencode/skills");
+});
+
+test("a_routine_loads_the_skills_plugin_with_the_skills_that_are_off", () => {
+  const a = row({ agent_id: AGENT });
+  const { OPENCODE_CONFIG_CONTENT } = decoded(
+    renderSecret(a, config, "k", "t", [], ["beta"]),
+  );
+  expect(JSON.parse(OPENCODE_CONFIG_CONTENT ?? "").plugins).toContainEqual({
+    package: "/data/.config/opencode/skills",
+    options: { off: ["beta"] },
+  });
+  expect(secretInputsHash(a, config, "k", [], ["beta"])).not.toBe(
+    secretInputsHash(a, config, "k"),
+  );
+});
+
+test.each([
+  ["tag/server.js", AGENT_TAG_PLUGIN_JS],
+  ["skills/server.js", AGENT_SKILLS_PLUGIN_JS],
+])("pod_mounts_%s", (path, js) => {
   const tpl = renderCronJob(row(), config).spec?.jobTemplate.spec?.template;
   const item = tpl?.spec?.volumes
     ?.find((v) => v.name === "opencode-config")
-    ?.downwardAPI?.items?.find((i) => i.path === "tag/server.js");
+    ?.downwardAPI?.items?.find((i) => i.path === path);
   const key = item?.fieldRef?.fieldPath.match(/\['(.+)'\]/)?.[1] ?? "";
-  expect(tpl?.metadata?.annotations?.[key]).toBe(AGENT_TAG_PLUGIN_JS);
+  expect(tpl?.metadata?.annotations?.[key]).toBe(js);
 });
 
 type Hook = (evt: { headers: Record<string, string> }) => void;
@@ -388,7 +424,7 @@ test("rendering without automations configured throws", () => {
 
 test("the CronJob and config renders are pinned", () => {
   expect(cronJobHash(row(), config)).toBe(
-    "aedafe0ec887eeeac08e362416a703fd24ecb5049ad6efe726009495097eef75",
+    "6c7258f711840c281eb4cbdb970ce2abfb121005fb813427f2d9e00021fb833a",
   );
   expect(renderOpencodeConfig(row(), config)).toBe(
     '{"$schema":"https://opencode.ai/config.json","autoupdate":false,"share":"disabled","model":"ocw-llms/claude-sonnet-5-5","provider":{"ocw-llms":{"name":"Open CoWork","models":{"claude-sonnet-5-5":{}},"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://cowork.test:10444/llm/v1","apiKey":"{env:TOKEN}"}}},"enabled_providers":["ocw-llms"],"mcp":{"tools":{"type":"remote","enabled":true,"url":"https://cowork.test:10444/mcp/agent/connections/tools","headers":{"Authorization":"Bearer {env:COWORK_MCP_TOKEN}"},"oauth":false}},"plugins":[{"package":"/data/.config/opencode/websearch","options":{"mcpUrl":"https://cowork.test:10444/mcp/agent/connections/tools","token":{"env":"COWORK_MCP_TOKEN"},"tools":["firecrawl_firecrawl_search","exa_web_search_exa"]}},"-opencode.tool.cross-session"],"websearch":{"provider":"cowork"},"permission":{"external_directory":"allow"}}',

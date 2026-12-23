@@ -288,6 +288,7 @@ export class TurnRunner {
         model,
         memory: stored,
         memoryChars: stored.length,
+        skillsOff: agent.skills_off,
       };
       const input = { ...full, memory: fitMemory(full, config, blocks) };
       // Never the notes.

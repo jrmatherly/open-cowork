@@ -3,14 +3,26 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { json } from "node:stream/consumers";
 import { promisify } from "node:util";
+import type { V1Container, V1Secret } from "@kubernetes/client-node";
 import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { renderCronJob, renderSecret } from "../automations/render.js";
+import type { AutomationRow } from "../automations/schema.js";
+import { helperRpc } from "../mcp/helper-rpc.js";
+import {
+  EMPTY_CATALOG,
+  type SkillCatalog,
+  skillFileUrl,
+  skillUrl,
+} from "../skills/catalog.js";
+import { testSkill } from "../testing/agents.js";
 import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
 import { changeOf } from "./requests.js";
+import { AGENT_SKILLS_PLUGIN_JS } from "./skills-plugin.js";
 import { parseTurnOutput, type ToolCall } from "./turn-output.js";
 import {
   fitMemory,
@@ -37,6 +49,8 @@ const textOf = (m: Msg) =>
 const seen: Seen[] = [];
 let stub: Server;
 let dir: string;
+/** Set: the tools server answers as our helper with these skills, instead of `echo`. */
+let catalog: SkillCatalog | undefined;
 
 /** The org's tools server, with one tool. */
 function answerMcp(
@@ -44,6 +58,11 @@ function answerMcp(
   res: ServerResponse,
 ) {
   if (m.id === undefined) return res.writeHead(202).end();
+  if (catalog) {
+    const { status, body } = helperRpc(m, catalog);
+    res.writeHead(status, { "content-type": "application/json" });
+    return res.end(JSON.stringify(body));
+  }
   const result =
     m.method === "initialize"
       ? {
@@ -178,23 +197,65 @@ const input = (message: string): TurnInput => ({
 });
 
 /** One turn as the pod runs it, with the tools-server pieces left out unless `withTools`. */
-async function runTurn(
+function runTurn(
   message: string,
   over: Partial<TurnInput> = {},
   withTools = false,
 ) {
   const i = { ...input(message), ...over };
-  const secret = renderTurnSecret(i, config, MODEL_KEY, MCP_TOKEN);
+  return runPod(
+    renderTurnSecret(i, config, MODEL_KEY, MCP_TOKEN),
+    renderTurnJob(i, config).spec?.template.spec?.containers[0],
+    withTools,
+  );
+}
+
+/** One run of a routine as the pod runs it. */
+function runRoutine(message: string, skillsOff: string[]) {
+  const a: AutomationRow = {
+    id: "33333333-4444-4555-8666-777777777777",
+    user_id: "user-1",
+    name: "digest",
+    cron: "0 9 * * *",
+    tz: "UTC",
+    prompt: message,
+    model: "m1",
+    enabled: true,
+    active_deadline_seconds: 900,
+    status: "ok",
+    mcp_token_id: null,
+    agent_id: input("").agent.id,
+  };
+  const c = renderCronJob(a, config).spec?.jobTemplate.spec?.template.spec
+    ?.containers[0];
+  // Without these OpenCode leaves a background service running and asks the stub for a title.
+  c?.args?.splice(1, 0, "--standalone", "--title=digest");
+  return runPod(
+    renderSecret(a, config, MODEL_KEY, MCP_TOKEN, [], skillsOff),
+    c,
+    true,
+  );
+}
+
+async function runPod(
+  secret: V1Secret,
+  c: V1Container | undefined,
+  withTools: boolean,
+) {
   const data = (k: string) =>
     Buffer.from(secret.data?.[k] ?? "", "base64").toString();
   const oc = JSON.parse(data("OPENCODE_CONFIG_CONTENT"));
   if (!withTools) delete oc.mcp;
   delete oc.websearch;
-  oc.plugins = [
-    { package: join(dir, "agent") },
-    ...oc.plugins.filter((p: unknown) => typeof p === "string"),
-  ];
-  const c = renderTurnJob(i, config).spec?.template.spec?.containers[0];
+  oc.plugins = oc.plugins.flatMap(
+    (p: string | { package: string; options?: object }) => {
+      if (typeof p === "string") return [p];
+      const name = basename(p.package);
+      return name === "agent" || name === "skills"
+        ? [{ ...p, package: join(dir, name) }]
+        : [];
+    },
+  );
   const args = (c?.args ?? []).map((a) =>
     a
       .replace("$(OCW_TITLE)", data("OCW_TITLE"))
@@ -231,9 +292,10 @@ async function runTurn(
 beforeAll(async () => {
   if (!BIN) return;
   dir = await mkdtemp(join(tmpdir(), "turn-smoke-"));
-  for (const d of ["agent", "state", "home", "work"])
+  for (const d of ["agent", "skills", "state", "home", "work"])
     await mkdir(join(dir, d), { recursive: true });
   await writeFile(join(dir, "agent", "server.js"), AGENT_PLUGIN_JS);
+  await writeFile(join(dir, "skills", "server.js"), AGENT_SKILLS_PLUGIN_JS);
   await startStub();
 });
 
@@ -426,6 +488,89 @@ test.skipIf(!BIN)(
         .soft(s.tools.toSorted())
         .toEqual([...AGENT_TOOLS, "execute", "webfetch", "websearch"].sort());
     expect(JSON.stringify(sent).includes("canary")).toBe(false);
+  },
+  240_000,
+);
+
+const skill = (name: string) => ({
+  ...testSkill(name),
+  url: skillUrl(name),
+  markdown: `The text of ${name}.`,
+  files: [
+    {
+      path: "notes.md",
+      url: skillFileUrl(name, "notes.md"),
+      digest: "",
+      size: 0,
+      bytes: Buffer.from(`The text of ${name}, in a file.`),
+    },
+  ],
+});
+
+test.skipIf(!BIN).each([
+  {
+    pod: "turn",
+    run: (message: string) =>
+      runTurn(
+        message,
+        {
+          thread: { id: "44444444-5555-4666-8777-888888888888" },
+          skillsOff: ["beta"],
+        },
+        true,
+      ),
+  },
+  {
+    pod: "routine",
+    run: (message: string) => runRoutine(message, ["beta"]),
+  },
+])(
+  "a_skill_that_is_off_cannot_be_read ($pod)",
+  async ({ pod, run }) => {
+    catalog = { ...EMPTY_CATALOG, skills: [skill("alpha"), skill("beta")] };
+    const before = seen.length;
+    const answerTo = async (name: string, args: object) => {
+      await run(`call: ${JSON.stringify([name, args])}`);
+      const last = seen.at(-1)?.messages.at(-1);
+      expect(last?.role).toBe("tool");
+      return textOf(last as Msg);
+    };
+    const inCodeMode = (call: string) =>
+      answerTo("execute", { code: `return JSON.stringify(await ${call})` });
+    const OFF = /The skill \\*"beta\\*" is turned off for this agent/;
+    try {
+      for (const name of ["beta", "skill:beta", "plugin:org-skills:beta"]) {
+        const args = JSON.stringify({ name });
+        expect.soft(await answerTo("tools_get_skill", { name })).toMatch(OFF);
+        for (const t of ["get_skill", "execute_capability"])
+          expect
+            .soft(await inCodeMode(`tools.tools.${t}(${args})`))
+            .toMatch(OFF);
+      }
+      for (const call of [
+        "list_skills({})",
+        'search_capabilities({query: "about"})',
+      ]) {
+        const list = await inCodeMode(`tools.tools.${call}`);
+        expect.soft(list).toContain("- alpha (");
+        expect.soft(list).not.toContain("beta");
+      }
+      expect(await inCodeMode('tools.tools.get_skill({name: "alpha"})')).toBe(
+        '"The text of alpha."',
+      );
+      if (pod === "routine") {
+        const read = (name: string, file: string) =>
+          inCodeMode(
+            `tools.opencode.read_mcp_resource({server: "tools", uri: "skill://${name}/${file}"})`,
+          );
+        expect.soft(await read("beta", "SKILL.md")).toMatch(OFF);
+        expect.soft(await read("beta", "notes.md")).toMatch(OFF);
+        expect(await read("alpha", "SKILL.md")).toContain("The text of alpha.");
+      }
+      expect(JSON.stringify(seen.slice(before))).not.toContain("text of beta");
+    } finally {
+      catalog = undefined;
+    }
   },
   240_000,
 );

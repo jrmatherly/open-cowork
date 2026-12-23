@@ -319,6 +319,32 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     await db.kysely.deleteFrom("app.mcp_backends").execute();
   });
 
+  test("a_routine_is_rendered_again_when_a_skill_is_switched", async () => {
+    const r = await agentRoutine("0");
+    const off = () =>
+      JSON.parse(
+        secretData(cluster, r.name).OPENCODE_CONFIG_CONTENT ?? "{}",
+      ).plugins.find(
+        (p: { package?: string }) =>
+          p.package === "/data/.config/opencode/skills",
+      )?.options.off;
+    const switchOff = (skills_off: string[]) =>
+      db.kysely
+        .updateTable("app.personal_agents")
+        .set({ skills_off })
+        .where("id", "=", r.agentId)
+        .execute();
+    await reconcileAutomations(deps);
+    expect(off()).toBeUndefined();
+    await switchOff(["beta"]);
+    expect((await reconcileAutomations(deps)).applied).toBe(1);
+    expect(off()).toEqual(["beta"]);
+    expect((await reconcileAutomations(deps)).applied).toBe(0);
+    await switchOff([]);
+    expect((await reconcileAutomations(deps)).applied).toBe(1);
+    expect(off()).toBeUndefined();
+  });
+
   test("the key check wins over the budget check", async () => {
     const r = await agentRoutine("1");
     keys.revoke(U1);

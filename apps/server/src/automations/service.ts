@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { V1CronJob, V1Job } from "@kubernetes/client-node";
 import { type Config, type Db, type Tx, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
+import { agentById } from "../agents/agent-row.js";
 import { agentOverBudget } from "../agents/spend.js";
 import { agentBlockScopes } from "../agents/tool-scopes.js";
 import { HttpError } from "../http/errors.js";
@@ -529,26 +530,30 @@ export class AutomationService {
       (force ? null : cur.rendered_hash) ?? "."
     ).split(".");
     const cjHash = cronJobHash(row, config);
-    // An agent's routine renders its tool blocks, so a policy edit re-applies the Secret on the next pass.
+    // An agent's routine renders its tool blocks and the skills that are off, so an edit of either re-applies the Secret on the next pass.
     const blocks =
       modelKey !== null && row.agent_id !== null
         ? await agentBlockScopes(db, `automation:${row.id}`, [
             ...(await grantableBackends(db)),
           ])
         : [];
+    const skillsOff =
+      modelKey !== null && row.agent_id !== null
+        ? (await agentById(db, row.agent_id))?.skills_off
+        : undefined;
     let secretHash =
       modelKey === null
         ? (secretStored ?? "")
-        : secretInputsHash(row, config, modelKey, blocks);
+        : secretInputsHash(row, config, modelKey, blocks, skillsOff);
     if (
       modelKey !== null &&
       (secretHash !== secretStored || !(await this.#tokenGood(row)))
     ) {
       const t = await mintAutomationToken(db, row, new Date(this.deps.now()));
       row = { ...row, mcp_token_id: t.tokenId };
-      secretHash = secretInputsHash(row, config, modelKey, blocks);
+      secretHash = secretInputsHash(row, config, modelKey, blocks, skillsOff);
       await cluster.applySecret(
-        renderSecret(row, config, modelKey, t.token, blocks),
+        renderSecret(row, config, modelKey, t.token, blocks, skillsOff),
       );
       wrote = true;
     }
