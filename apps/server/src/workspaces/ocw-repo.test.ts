@@ -34,8 +34,18 @@ const sha = (s: string) =>
     input: s,
     encoding: "utf8",
   }).trim();
-const put = (path: string, s: string) =>
-  run("put", dir, path, "first", "text", encodeURIComponent(s));
+// In pieces, as the skill does: Linux takes at most 128 KiB in one argument.
+const put = (path: string, s: string) => {
+  for (let i = 0; i === 0 || i < s.length; i += 12_000)
+    run(
+      "put",
+      dir,
+      path,
+      i === 0 ? "first" : "more",
+      "text",
+      encodeURIComponent(s.slice(i, i + 12_000)),
+    );
+};
 const paged = (...a: string[]) => {
   let got = "";
   for (;;) {
@@ -46,14 +56,14 @@ const paged = (...a: string[]) => {
 };
 const seal = () => JSON.parse(paged("seal", dir));
 const changes = () => {
-  const { branch: _, ...listed } = JSON.parse(paged("changes", dir));
+  const { pushed: _, ...listed } = JSON.parse(paged("changes", dir));
   return listed;
 };
-/** Records everything the last `changes` listed. */
+/** Records everything `changes` lists now. */
 const pushed = () => {
   const { files, deletes } = changes();
-  for (const f of files) run("pushed", dir, "fix", f.sha, f.path);
-  for (const d of deletes) run("pushed", dir, "fix", "-", d.path);
+  for (const f of files) run("pushed", dir, f.sha, f.path);
+  for (const d of deletes) run("pushed", dir, "-", d.path);
 };
 function load(
   files: Record<string, string>,
@@ -116,6 +126,25 @@ test.each([
   expect(r.stderr).toContain("refused path");
 });
 
+test("a tree entry outside the folder is refused, and that file stays", () => {
+  const mine = join(work, "mine.txt");
+  writeFileSync(mine, "mine");
+  run("start", dir);
+  put("--tree", JSON.stringify([["../mine.txt", "100644", sha("x")]]));
+  expect(raw("seal", dir, "0").stderr).toContain("refused path");
+  expect(existsSync(mine)).toBe(true);
+});
+
+test("a moved file is one new file and one delete", () => {
+  load({ "a.txt": "a" });
+  execFileSync("git", ["-C", dir, "mv", "a.txt", "b.txt"]);
+  expect(changes()).toEqual({
+    files: [{ path: "b.txt", base: null, sha: sha("a") }],
+    deletes: [{ path: "a.txt", base: sha("a") }],
+    refused: [],
+  });
+});
+
 test("start refuses a folder with content", () => {
   load({ "a.txt": "a" });
   expect(raw("start", dir).status).toBe(1);
@@ -147,7 +176,7 @@ test("changes lists edits, new files and deletes, and leaves ignored files out",
 test("changes refuses what GitHub's tool cannot store", () => {
   load({ "run.sh": "#!/bin/sh\n", "a.txt": "a" }, { "run.sh": "100755" });
   writeFileSync(join(dir, "run.sh"), "#!/bin/sh\necho\n");
-  writeFileSync(join(dir, "bin"), Buffer.from([0xff, 0xfe, 0]));
+  writeFileSync(join(dir, "bin"), Buffer.from([0xff, 0xfe]));
   writeFileSync(join(dir, "nul"), "a\0b");
   writeFileSync(join(dir, "big"), "x".repeat(1_000_001));
   execFileSync("ln", ["-s", "a.txt", join(dir, "link")]);
@@ -193,7 +222,7 @@ test("an edit staged after changes is not pushed, and the next changes lists it"
   expect(paged("cat", dir, listed.sha)).toBe("b");
   // Another chat lists the folder while the push waits.
   changes();
-  run("pushed", dir, "fix", listed.sha, listed.path);
+  run("pushed", dir, listed.sha, listed.path);
   expect(changes().files).toEqual([
     { path: "a.txt", base: sha("b"), sha: sha("c") },
     { path: "late.txt", base: null, sha: sha("late") },
@@ -207,8 +236,8 @@ test("each write is recorded on its own, so a later revert is a change again", (
   rmSync(join(dir, "x.txt"));
   rmSync(join(dir, "y.txt"));
   changes();
-  run("pushed", dir, "fix", sha("b"), "a.txt", sha("n"), "new.txt");
-  run("pushed", dir, "fix", "-", "x.txt");
+  run("pushed", dir, sha("b"), "a.txt", sha("n"), "new.txt");
+  run("pushed", dir, "-", "x.txt");
   // GitHub has b, new.txt and y.txt now, and no x.txt.
   writeFileSync(join(dir, "a.txt"), "a");
   writeFileSync(join(dir, "x.txt"), "x");
@@ -226,13 +255,17 @@ test("each write is recorded on its own, so a later revert is a change again", (
   });
 });
 
-test("a folder remembers the branch it was pushed to", () => {
-  load({ "a.txt": "a" });
+test("changes also lists what the folder pushed before", () => {
+  load({ "a.txt": "a", "old.txt": "old" });
+  const before = () => JSON.parse(paged("changes", dir)).pushed;
+  expect(before()).toEqual([]);
   writeFileSync(join(dir, "a.txt"), "b");
-  const branch = () => JSON.parse(paged("changes", dir)).branch;
-  expect(branch()).toBe(null);
-  run("pushed", dir, "fix", sha("b"), "a.txt");
-  expect(branch()).toBe("fix");
+  rmSync(join(dir, "old.txt"));
+  pushed();
+  expect(before()).toEqual([
+    { path: "a.txt", sha: sha("b") },
+    { path: "old.txt", sha: null },
+  ]);
 });
 
 test("a file deleted in Git but still in the folder is refused until someone decides", () => {
@@ -272,10 +305,7 @@ test("a load names every file it left out, however many", () => {
     (_, i) => `packages/some-package/src/components/folder/file-${i}.tsx`,
   );
   const missing = sha("x");
-  const tree = encodeURIComponent(
-    JSON.stringify(names.map((n) => [n, "100644", missing])),
-  );
-  run("put", dir, "--tree", "first", "text", tree);
+  put("--tree", JSON.stringify(names.map((n) => [n, "100644", missing])));
   const first = raw("seal", dir, "0").stdout;
   expect(first.length).toBeLessThan(50 * 1024);
   let [n, got] = JSON.parse(first);
@@ -292,7 +322,7 @@ test("a folder that never loaded does not touch the repository above it", () => 
   for (const a of [
     ["changes", dir, "0"],
     ["cat", dir, sha("a"), "0"],
-    ["pushed", dir, "fix", "-", "a.txt"],
+    ["pushed", dir, "-", "a.txt"],
   ]) {
     const r = raw(...a);
     expect(r.status).toBe(1);
@@ -303,7 +333,8 @@ test("a folder that never loaded does not touch the repository above it", () => 
 
 test("a repository's .gitattributes changes neither the bytes nor the hash", () => {
   const files = {
-    ".gitattributes": "* text=auto\n*.txt ident\n",
+    ".gitattributes":
+      "* text=auto\n*.txt ident working-tree-encoding=UTF-16LE\n",
     "a.txt": "a\r\n$Id$\r\n",
   };
   load(files);

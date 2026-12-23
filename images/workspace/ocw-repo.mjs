@@ -8,10 +8,10 @@ import { dirname, join } from "node:path";
 
 const CHUNK = 8_000; // characters; a shell result holds 50 KiB, and JSON spends up to 6 bytes on one
 const MAX_FILE = 1_000_000; // GitHub's tool returns no content from 1 MiB up
-const BASE = "refs/ocw/base";
+const LOADED = "refs/ocw/loaded"; // as loaded
+const BASE = "refs/ocw/base"; // as loaded, plus what was pushed since
 const TREE = ".ocw-tree";
 const LISTED = ".git/ocw-listed.json"; // the last output of `seal` or `changes`, read in chunks
-const BRANCH = ".git/ocw-branch"; // the branch this folder was pushed to; the base describes that branch only
 const [cmd, dir, ...args] = process.argv.slice(2);
 const gitWith = (options, ...a) =>
   execFileSync(
@@ -58,10 +58,7 @@ const chunk = (s, offset) => out([s.length, s.slice(+offset, +offset + CHUNK)]);
 // A list can be longer than a shell result: at offset 0 it is made and saved, and each call prints one chunk.
 const listed = (make, offset = 0) => {
   const file = join(dir, LISTED);
-  if (+offset === 0) {
-    const list = JSON.stringify(make());
-    fs.writeFileSync(file, list);
-  }
+  if (+offset === 0) fs.writeFileSync(file, JSON.stringify(make()));
   chunk(fs.readFileSync(file, "utf8"), offset);
 };
 const blobSha = (b) =>
@@ -116,19 +113,16 @@ const commands = {
     loaded();
     chunk(utf8(git("cat-file", "blob", args[0])), args[1]);
   },
-  // pushed <dir> <branch> (<sha> <path> | - <path>)…: the branch has these files with these hashes now, or (-) no
-  // longer has them.
+  // pushed <dir> (<sha> <path> | - <path>)…: GitHub has these files with these hashes now, or (-) no longer has them.
   // Each write is recorded on its own, so the base is what GitHub has even when a push stops partway.
   pushed() {
     loaded();
-    const [branch, ...pairs] = args;
-    fs.writeFileSync(join(dir, BRANCH), branch);
     let entries = "";
-    for (let i = 0; i + 1 < pairs.length; i += 2)
+    for (let i = 0; i + 1 < args.length; i += 2)
       entries +=
-        pairs[i] === "-"
-          ? `0 ${"0".repeat(40)}\t${pairs[i + 1]}\0`
-          : `100644 ${pairs[i]}\t${pairs[i + 1]}\0`;
+        args[i] === "-"
+          ? `0 ${"0".repeat(40)}\t${args[i + 1]}\0`
+          : `100644 ${args[i]}\t${args[i + 1]}\0`;
     const index = ".git/ocw-index";
     const env = { ...process.env, GIT_INDEX_FILE: index };
     gitWith({ env }, "read-tree", BASE);
@@ -162,11 +156,11 @@ function seal() {
   );
   git("add", "-A", "-f");
   git("commit", "-q", "--allow-empty", "-m", "As loaded from GitHub");
+  git("update-ref", LOADED, "HEAD");
   git("update-ref", BASE, "HEAD");
   return { loaded: tree.length - notLoaded.length, notLoaded };
 }
 
-/** The entries of a raw diff against the base. */
 const diff = (...a) => {
   const raw = git("diff", "--raw", "--no-renames", "--abbrev=40", "-z", ...a)
     .toString()
@@ -211,11 +205,11 @@ function changes() {
       else files.push({ path, base, sha });
     }
   }
-  const pushedTo = join(dir, BRANCH);
-  const branch = fs.existsSync(pushedTo)
-    ? fs.readFileSync(pushedTo, "utf8")
-    : null;
-  return { branch, files, deletes, refused };
+  const pushed = diff(LOADED, BASE).map((e) => ({
+    path: e.path,
+    sha: e.status === "D" ? null : e.sha,
+  }));
+  return { files, deletes, refused, pushed };
 }
 
 try {
