@@ -416,10 +416,11 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
     const first = heldRead(s.app, path, u1);
     await first.answer;
     const second = heldRead(s.app, path, u1);
-    const third = heldRead(s.app, path, u1);
     second.close();
     first.close();
     expect((await second.answer).status).toBe(404);
+    // Sent only now: started beside the second, it could reach the queue first and hold it.
+    const third = heldRead(s.app, path, u1);
     expect((await third.answer).status).toBe(200);
     third.close();
   });
