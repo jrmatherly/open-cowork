@@ -148,7 +148,7 @@ type Content = Pick<
   "brief" | "tool_policy" | "monthly_budget_micros"
 >;
 
-/** S1: no revisions table; the digest covers what a run starts from. Memory notes (AM1) and the skills that are off are left out on purpose. */
+/** S1: no revisions table; the digest covers what a run starts from. Memory notes are left out on purpose (AM1), and so are the skills that are off: a switch needs no approval. */
 export function agentRevisionDigest(a: Content): string {
   return hashOf([a.brief, a.tool_policy, a.monthly_budget_micros]);
 }

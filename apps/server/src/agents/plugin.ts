@@ -57,7 +57,8 @@ async function dropOldImages({ session, keepImages = KEEP_IMAGES } = {}) {
 export default {
   id: "cowork.agent",
   setup: async (ctx) => {
-    // The turn runs all the same: another OpenCode version may store its session in another way.
+    // The turn runs all the same: another OpenCode version may store its session in another way. In a chat turn
+    // OpenCode discards this warning, so turn-smoke.test.ts is what notices such a version.
     await dropOldImages(ctx.options).catch((e) =>
       console.warn("warn: old images stay in the session " + (e?.code ?? e?.name)),
     );

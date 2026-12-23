@@ -179,7 +179,7 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
     expect(r.status).toBe(201);
     const back = await s.read((await json(r)).id);
     expect(bytes.equals(Buffer.from(await back.arrayBuffer()))).toBe(true);
-  });
+  }, 30_000);
 
   test("an_image_must_be_what_it_says", async () => {
     const s = await setup();

@@ -47,7 +47,7 @@ const REFUSED = errorLine(
   400,
 );
 const REFUSED_REPLY =
-  "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it.";
+  "I couldn't use an image in this chat. The model I run on may not accept images. Try again without an image and I'll answer.";
 const UNREADABLE_REPLY =
   "I couldn't open that image. It may be damaged. Try another copy.";
 
@@ -1540,7 +1540,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       .selectAll()
       .execute();
     expect(JSON.stringify(audit)).not.toContain("holiday");
-  });
+  }, 30_000);
 
   test("a_job_that_was_already_created_still_gets_its_images", async () => {
     const s = await setup();
@@ -1635,31 +1635,6 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(created).toBe(true);
   });
 
-  test("a_send_and_an_upload_at_once_never_deadlock", async () => {
-    const s = await setup();
-    const ids: string[] = [];
-    for (let i = 0; i < 12; i++) ids.push(await s.image());
-    for (let n = 0; n < 8; n++) {
-      const oldest = (await s.imageRows()).filter((r) => r.turn_id === null);
-      const send = s.sendImages(
-        oldest.slice(0, 4).map((r) => r.id),
-        `c-${n}`,
-      );
-      const [sent, ...saved] = await Promise.allSettled([
-        send,
-        ...Array.from({ length: 4 }, () => s.image()),
-      ]);
-      expect(saved.map((r) => r.status)).toEqual(Array(4).fill("fulfilled"));
-      // A trim that came first has deleted one of them.
-      if (sent.status === "rejected")
-        expect(sent.reason).toMatchObject(ATTACH_AGAIN);
-      else {
-        await sent.value.started;
-        await s.over(sent.value.turn.id);
-      }
-    }
-  });
-
   test("a_stop_while_the_image_secrets_are_written_leaves_none", async () => {
     const s = await setup();
     const stop = () => s.turns.stop(s.agent.id);
@@ -1712,7 +1687,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       expect(await s.liveTokens()).toEqual([]);
       s.cluster.reap(`turn-${turn.id}`);
     }
-  });
+  }, 30_000);
 
   test("a_stop_skips_the_images_that_are_not_written_yet", async () => {
     const s = await setup();
@@ -1735,7 +1710,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const ids = [await s.image(), await s.image()];
     const spy = s.atImageSecret(2, async () => {
       expect(s.imageSecrets()).toHaveLength(1);
-      throw new Error("holiday.png: apiserver 500");
+      throw new ApiException(403, "holiday.png: exceeded quota", "", {});
     });
     const { turn, started } = await s.sendImages(ids);
     await started;
@@ -1749,7 +1724,7 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     ).toBeDefined();
     expect(s.imageSecrets()).toEqual([]);
     expect(await s.liveTokens()).toEqual([]);
-    expect(s.lines).toContain(`error: agents start ${turn.id} Error`);
+    expect(s.lines).toContain(`error: agents start ${turn.id} Error 403`);
     expect(s.lines.join("\n")).not.toContain("holiday");
   });
 

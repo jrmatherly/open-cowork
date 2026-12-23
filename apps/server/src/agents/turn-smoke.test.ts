@@ -630,7 +630,7 @@ test.skipIf(!BIN)(
       });
       const { stdout } = await runTurn("hello again", {
         thread,
-        textOnly: true,
+        olderImages: "hide",
       });
       expect(parseTurnOutput(stdout)).toMatchObject({
         reply: "Hello.",
@@ -664,7 +664,7 @@ test.skipIf(!BIN)(
       const { stdout } = await runTurn("The good one", {
         thread,
         images: await putImages([good]),
-        dropImages: true,
+        olderImages: "drop",
       });
       expect(parseTurnOutput(stdout)).toMatchObject({
         reply: "Hello.",
