@@ -109,8 +109,9 @@ export function agentRoutineRoutes(deps: ServerDeps): Hono<AppEnv> {
     const log = await automations(deps)
       .cluster.readLog(jobName, LOG_BYTES)
       .catch((e: unknown) => {
+        // `auto-` and the routine's short id: the rest of the name is its title.
         deps.log(
-          `warn: agents run log ${e instanceof Error ? e.name : "error"}`,
+          `warn: agents run log ${jobName.slice(0, 13)} ${e instanceof Error ? e.name : "error"}`,
         );
         return "";
       });

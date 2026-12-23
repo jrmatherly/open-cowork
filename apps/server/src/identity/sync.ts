@@ -33,8 +33,9 @@ function reasonOf(status: string): Ended["reason"] {
 }
 
 /**
- * Non-members who still hold a live desktop session, MCP token or (with models
- * on) model key, so a run whose revocation failed is finished by the next one.
+ * Non-members who still hold a live desktop session, MCP token, (with models on)
+ * model key or (with agents on) share of an agent, so a run whose revocation
+ * failed is finished by the next one.
  */
 async function unrevokedNonMembers(deps: ServerDeps): Promise<Ended[]> {
   const { usersGroup } = deps.config.pocketId;
@@ -79,6 +80,18 @@ async function unrevokedNonMembers(deps: ServerDeps): Promise<Ended[]> {
                     .select("l.user_id")
                     .whereRef("l.user_id", "=", "u.id")
                     .where("l.status", "<>", "revoked"),
+                ),
+              ]
+            : []),
+          // The same for shares without agents.
+          ...(deps.agents !== undefined
+            ? [
+                eb.exists(
+                  eb
+                    .selectFrom("app.agent_shares as a")
+                    .select("a.user_id")
+                    .whereRef("a.user_id", "=", "u.id")
+                    .where("a.removed_at", "is", null),
                 ),
               ]
             : []),
