@@ -83,7 +83,7 @@ export function publishModel(
   });
 }
 
-/** Every agent path the desktop calls and we serve; the first `:p` is the agent's id. */
+/** Every agent path the desktop's code names and we serve; the first `:p` is the agent's id. */
 export const AGENT_PATHS = [
   "GET /v1/personal-agents",
   "POST /v1/personal-agents",

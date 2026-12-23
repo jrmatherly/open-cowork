@@ -95,7 +95,7 @@ async function accessOfShare(
   return { agent, userId: share.user_id, role: share.role, share };
 }
 
-/** The access a turn runs on, as it is now; undefined once the person has lost it. */
+/** The access a turn runs on, as it is now; undefined once its share gives none. The owner's own thread always has access, so check `isMember` before spending. */
 export async function accessOfTurn(
   deps: ReadDeps,
   agent: AgentRow,

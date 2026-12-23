@@ -81,7 +81,8 @@ const denies = (blocks: string[]) =>
  * `extra.plugins` are appended to the web-search plugin; `extra.agent` becomes the `agent` key.
  * `extra.agentId` loads the tag plugin, so the agent's model requests are billed to it.
  * `extra.blocks` are the agent's block scopes (`agentBlockScopes`).
- * `extra.allow` are the only permission actions the run may use; without it, every tool is on.
+ * `extra.allow` are the only permission actions the run may use; without it, every tool is on but the blocked ones and
+ * OpenCode's cross-session tools.
  */
 export function renderOpencodeConfig(
   a: Pick<AutomationRow, "model">,

@@ -7,7 +7,7 @@ const PREFIX = "automation:";
 const TOOL_MAX = 128;
 const NEVER = "Never: ";
 
-/** `ask` acts as a block: nobody is there to answer it. */
+/** `ask` acts as a block: `opencode run` rejects every ask, in a chat too. */
 export const refuses = (access: unknown) =>
   access === "block" || access === "ask";
 const entries = (o: unknown): [string, unknown][] =>
