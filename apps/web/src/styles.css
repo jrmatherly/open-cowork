@@ -56,6 +56,7 @@ h2 {
 
 h1,
 h2,
+h3,
 label,
 p[role="status"],
 p[role="alert"] {
@@ -69,6 +70,11 @@ textarea {
   font-size: 0.875rem;
 }
 
+/* A path or a digest has no spaces to break at. */
+p > code {
+  overflow-wrap: anywhere;
+}
+
 /* Wrapped, not scrolled: a scroll box with nothing to focus fails keyboard users. */
 pre {
   white-space: pre-wrap;
@@ -77,6 +83,17 @@ pre {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--subtle);
+}
+
+/* A long text in its own box, which takes focus so that a keyboard can scroll it. */
+.text-scroll {
+  max-height: 60vh;
+  overflow-y: auto;
+  border-radius: var(--radius);
+}
+
+.text-scroll > pre {
+  margin: 0;
 }
 
 mark {

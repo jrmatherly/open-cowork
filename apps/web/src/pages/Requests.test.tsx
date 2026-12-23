@@ -17,6 +17,7 @@ import {
 
 afterEach(cleanup);
 
+const SKILLS_OFF = { enabled: false, requests: [] };
 const APPROVE = "Approve: full fresh allowance, daily and weekly";
 const ID = "0b9c2f9e-5a3c-4b1e-9d6a-1f2e3d4c5b6a";
 const WAITING = {
@@ -61,6 +62,7 @@ function page(
   serve({
     "GET /api/admin/me": ME,
     "GET /api/admin/requests": { requests },
+    "GET /api/admin/skill-requests": SKILLS_OFF,
     ...extra,
   });
   return at("/admin/requests");
@@ -105,6 +107,7 @@ it("approve_confirms_then_posts_and_reloads", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
     "GET /api/admin/requests": { requests: [WAITING] },
+    "GET /api/admin/skill-requests": SKILLS_OFF,
     [`POST /api/admin/requests/${ID}/approve`]: noContent,
   });
   const c = await at("/admin/requests");
@@ -126,6 +129,7 @@ it("a_cancelled_confirm_posts_nothing", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
     "GET /api/admin/requests": { requests: [WAITING] },
+    "GET /api/admin/skill-requests": SKILLS_OFF,
   });
   const c = await at("/admin/requests");
   await act(async () => button(c, `${APPROVE}, for bea@x.test`).click());
@@ -138,6 +142,7 @@ it("decline_posts_and_reloads", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
     "GET /api/admin/requests": { requests: [WAITING] },
+    "GET /api/admin/skill-requests": SKILLS_OFF,
     [`POST /api/admin/requests/${ID}/decline`]: noContent,
   });
   const c = await at("/admin/requests");
@@ -159,6 +164,7 @@ it("a_failed_approve_reloads_and_keeps_its_error", async () => {
   const calls = serve({
     "GET /api/admin/me": ME,
     "GET /api/admin/requests": { requests: [WAITING] },
+    "GET /api/admin/skill-requests": SKILLS_OFF,
     [`POST /api/admin/requests/${ID}/approve`]: () =>
       refuse(503, "reset_unconfirmed"),
   });
