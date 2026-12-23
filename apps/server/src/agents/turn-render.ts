@@ -186,7 +186,12 @@ const CHAT_TOOLS = [
 
 const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
   renderOpencodeConfig({ model: i.model }, config, {
-    plugins: [{ package: `${OPENCODE_CONFIG_DIR}/agent` }],
+    plugins: [
+      {
+        package: `${OPENCODE_CONFIG_DIR}/agent`,
+        options: { session: sessionIdOf(i.thread.id) },
+      },
+    ],
     agent: {
       personal: {
         mode: "primary",
@@ -344,7 +349,7 @@ function addImages(
     0,
     ...images.flatMap((_, n) => ["--file", `/tmp/image-${n}`]),
   );
-  // Measured: four large photos take OpenCode up to 700Mi more than a turn without one.
+  // Measured: about 1.1Gi for four large photos beside the 16 images that plugin.ts leaves in the session.
   c.resources = {
     ...c.resources,
     limits: { ...c.resources?.limits, memory: "1536Mi" },

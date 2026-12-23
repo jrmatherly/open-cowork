@@ -11,14 +11,55 @@ export const AGENT_TOOLS = [
  * dependencies and no network call: the server reads each completed call from the turn's
  * output and files it as a change request (D41). `schedule` is a bare object so a wrong
  * first guess reaches the server, which validates it, instead of failing the tool call.
+ *
+ * Its setup also keeps only the newest images in the session named by its `session` option.
  */
 export const AGENT_PLUGIN_JS = `// Open CoWork's personal-agent tools for OpenCode 2.x, rendered by the org server.
 const sent = async () => ({ output: "Sent for approval." });
 const options = { namespace: "agent", codemode: false };
 
+const KEEP_IMAGES = 16;
+
+// OpenCode keeps a copy of every image and loads the whole session on each turn, so without this a chat
+// outgrows the pod's memory. Setup runs before that load and before this turn's message is stored.
+async function dropOldImages(session) {
+  const { Database } = await import("bun:sqlite");
+  const db = new Database(process.env.OPENCODE_DB, { readwrite: true, create: false });
+  try {
+    db.exec("pragma busy_timeout = 1000");
+    db.exec("begin immediate");
+    try {
+      const messages = db.prepare(
+        "select id, (select count(*) from json_each(data, '$.files') where value ->> '$.mime' like 'image/%') images" +
+          " from session_message where session_id = ? and type = 'user' order by seq desc",
+      ).all(session);
+      let left = KEEP_IMAGES;
+      for (const { id, images } of messages) {
+        if (images === 0 || (left -= images) >= 0) continue;
+        const data = JSON.parse(db.prepare("select data from session_message where id = ?").get(id).data);
+        const files = data.files.filter((f) => !/^image\\//i.test(f.mime));
+        data.files = files.length ? files : undefined;
+        data.text = (data.text ?? "") + "\\n[Older images removed from this chat: " + images + "]";
+        db.prepare("update session_message set data = ? where id = ?").run(JSON.stringify(data), id);
+      }
+      db.exec("commit");
+    } catch (e) {
+      // Bun's close alone keeps the lock until it collects the statements.
+      db.exec("rollback");
+      throw e;
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export default {
   id: "cowork.agent",
   setup: async (ctx) => {
+    // The turn runs all the same: another OpenCode version may store its session in another way.
+    await dropOldImages(ctx.options?.session).catch((e) =>
+      console.warn("warn: old images stay in the session " + (e?.code ?? e?.name)),
+    );
     await ctx.tool.transform((t) => {
       t.add({
         name: "propose_routine",
