@@ -7,6 +7,7 @@ import {
   parseDenPluginListAccess,
 } from "@open-cowork/contract";
 import { sql } from "@open-cowork/core";
+import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../desktop/sessions.js";
 import { createApp } from "../http/app.js";
@@ -66,7 +67,11 @@ const orgCatalog = (...names: string[]): SkillCatalog => ({
 });
 
 forEachServerEngine("member skill routes", ({ db, config }) => {
-  const setup = (memberSkills = true, catalog = orgCatalog()) => {
+  const setup = (
+    memberSkills = true,
+    catalog = orgCatalog(),
+    workspaces?: typeof config.workspaces,
+  ) => {
     const clock = fakeClock();
     let current = catalog;
     const deps = makeTestDeps(
@@ -74,6 +79,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
         db,
         config: {
           ...config,
+          workspaces,
           mcp: {
             introspection: { clientId: "vmcp-tools", clientSecret: "i" },
             namespace: "mcp",
@@ -540,21 +546,27 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     expect((await fileOf(a, id)).rawSourceText).toContain("Secret plan");
   });
 
-  test("sharing_points_to_our_page", async () => {
-    const call = await setup().signIn(U1);
-    const id = await create(call, "notes");
-    expect(
-      await call("POST", `/v1/plugins/${id}/access`, {
-        orgWide: true,
-        role: "viewer",
-      }),
-    ).toEqual({
-      status: 409,
-      body: {
-        error: "approval_required",
-        message: `Only an administrator can share a skill with everyone. Ask at ${new URL("/skills", config.publicUrl)}.`,
-      },
-    });
+  test("sharing_points_to_our_page_when_there_is_a_repository", async () => {
+    const skills = { repo: "o/r", commit: "0".repeat(40), path: "skills" };
+    const only = "Only an administrator can share a skill with everyone.";
+    for (const [workspaces, message] of [
+      [undefined, only],
+      [testWorkspacesConfig, only],
+      [
+        { ...testWorkspacesConfig, skills },
+        `${only} Ask at ${new URL("/skills", config.publicUrl)}.`,
+      ],
+    ] as const) {
+      const call = await setup(true, orgCatalog(), workspaces).signIn(U1);
+      const id = await create(call, "notes");
+      expect(
+        await call("POST", `/v1/plugins/${id}/access`, {
+          orgWide: true,
+          role: "viewer",
+        }),
+      ).toEqual({ status: 409, body: { error: "approval_required", message } });
+      await call("POST", `/v1/plugins/${id}/archive`, {});
+    }
   });
 
   test("writes_are_audited_without_the_text_or_name", async () => {

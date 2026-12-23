@@ -5,14 +5,13 @@ import * as oauth from "oauth4webapi";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError } from "../http/errors.js";
-import { memberAccess } from "../http/member-access.js";
+import { memberOrPage } from "../http/member-access.js";
 import {
   type ConnectionRow,
   connectCancelledPage,
   connectedPage,
   connectFailedPage,
   connectionsPage,
-  notMemberPage,
 } from "../http/pages.js";
 import { type Principal, requireBrowser } from "../http/principal.js";
 import { createStartTicket, usableConnections } from "./connections-route.js";
@@ -41,25 +40,6 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
   const now = () => new Date(deps.now());
   const noStore = (c: Context) => c.header("cache-control", "no-store");
 
-  /** Signed out → sign-in and back; not a member → the no-access page; else the user. */
-  const member = async (c: Context) => {
-    const access = await memberAccess(deps, deps.config, c);
-    if (access === "signed_out") {
-      const back = new URL(c.req.url);
-      return {
-        page: c.redirect(
-          `/auth/sign-in?next=${encodeURIComponent(back.pathname + back.search)}`,
-        ),
-      };
-    }
-    if (access === "not_member") {
-      return {
-        page: c.html(notMemberPage(deps.config.pocketId.usersGroup), 403),
-      };
-    }
-    return { access };
-  };
-
   // Hono runs GET handlers for HEAD; a link preview must neither use a ticket nor mint one.
   for (const path of ["/oauth/upstream/start", "/connections"]) {
     app.use(path, async (c, next) => {
@@ -72,7 +52,7 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
     noStore(c);
     // The ticket must not leak to the provider through Referer.
     c.header("referrer-policy", "no-referrer");
-    const m = await member(c);
+    const m = await memberOrPage(deps, c);
     if ("page" in m) return m.page;
     const ticket = c.req.query("t") ?? "";
     const row = await deps.db.kysely
@@ -241,7 +221,7 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
     noStore(c);
     // Under no-referrer a browser posts this page's forms with `Origin: null`, which the origin check refuses.
     c.header("referrer-policy", "same-origin");
-    const m = await member(c);
+    const m = await memberOrPage(deps, c);
     if ("page" in m) return m.page;
     const items = await usableConnections(deps, {
       userId: m.access.user.id,

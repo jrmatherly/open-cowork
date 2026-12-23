@@ -23,7 +23,9 @@ import { notificationRoutes } from "../notifications/routes.js";
 import { cloudChatRoutes } from "../remote-sessions/cloud-chats.js";
 import { remoteSessionRoutes } from "../remote-sessions/routes.js";
 import { requestAdminRoutes } from "../requests/routes.js";
+import { skillRequestAdminRoutes } from "../skills/admin-routes.js";
 import { memberSkillRoutes } from "../skills/member-routes.js";
+import { skillPageRoutes } from "../skills/pages-route.js";
 import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
@@ -219,6 +221,7 @@ export function createApp(
   app.route("/", orgRoutes(deps));
   // new code: Wave 3 member skills.
   app.route("/", memberSkillRoutes(deps));
+  app.route("/", skillPageRoutes(deps));
   app.route("/", appVersionRoutes());
   app.route("/", directTransferRoutes());
   app.route("/", quietRoutes());
@@ -257,6 +260,8 @@ export function createApp(
   app.route("/", budgetAdminRoutes(deps));
   // new code: Wave 2 member requests.
   app.route("/", requestAdminRoutes(deps));
+  // new code: Wave 3 skill share requests.
+  app.route("/", skillRequestAdminRoutes(deps));
   // new code: P6's own admin routes.
   app.route("/", adminRoutes(deps));
 

@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import {
+  block,
+  archiveCommit as commit,
+  type ArchiveEntry as Entry,
+  TOP,
+  tarGz,
+} from "../testing/skill-archive.js";
+import {
   agentObjectId,
   capabilityOf,
   EMPTY_CATALOG,
@@ -11,50 +18,9 @@ import {
   skillFileUrl,
 } from "./catalog.js";
 
-const commit = "0123456789abcdef0123456789abcdef01234567";
 const pin = { commit, path: "skills" };
-const TOP = `skills-${commit}`;
-
-type Entry = { path: string; data?: string | Uint8Array; type?: string };
-
 const sha256hex = (b: string | Uint8Array) =>
   createHash("sha256").update(b).digest("hex");
-
-function block(name: string, size: number, type: string): Buffer {
-  const h = Buffer.alloc(512);
-  h.write(name, 0, 100, "utf8");
-  h.write("0000644\0", 100);
-  h.write(`${size.toString(8).padStart(11, "0")}\0`, 124);
-  h.write(type, 156);
-  h.write("ustar\0", 257);
-  h.write("00", 263);
-  return h;
-}
-
-function record(name: string, data: Uint8Array, type: string): Buffer[] {
-  const pad = Buffer.alloc((512 - (data.length % 512)) % 512);
-  return [block(name, data.length, type), Buffer.from(data), pad];
-}
-
-/** A git-style archive: a pax global header naming the commit, then each entry under the top folder. */
-function tarGz(entries: Entry[], archiveCommit = commit): Uint8Array {
-  const comment = `comment=${archiveCommit}\n`;
-  const paxLine = `${comment.length + 3} ${comment}`;
-  const parts = [
-    ...record("pax_global_header", Buffer.from(paxLine), "g"),
-    ...entries.flatMap((e) =>
-      record(
-        `${TOP}/${e.path}`,
-        typeof e.data === "string" || e.data === undefined
-          ? Buffer.from(e.data ?? "")
-          : e.data,
-        e.type ?? "0",
-      ),
-    ),
-    Buffer.alloc(1024),
-  ];
-  return gzipSync(Buffer.concat(parts));
-}
 
 const md = (description: string, body = "Body\n") =>
   `---\nname: x\ndescription: ${description}\n---\n${body}`;

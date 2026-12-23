@@ -3,7 +3,10 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { type Db, loadConfig, openDatabase, sql } from "@open-cowork/core";
-import { testConfig } from "@open-cowork/core/testing/config";
+import {
+  testConfig,
+  testWorkspacesConfig,
+} from "@open-cowork/core/testing/config";
 import type { Hono } from "hono";
 import { createAuth } from "../auth/auth.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -148,8 +151,8 @@ async function database(
  * `localhost` as the public host and `127.0.0.1` as the admin host, a mock
  * Pocket ID signing in E2E_ADMIN or E2E_MEMBER (by `login_hint`, else the
  * admin), and fakes for Pocket ID's admin API, CPA, cpa-key-billing and
- * ToolHive. MCP and models are on; workspaces, automations and upstream
- * providers are not. No default budget is set.
+ * ToolHive. MCP, models and member skills are on; workspaces, automations and
+ * upstream providers are not. No default budget is set.
  */
 export async function startE2eServer(): Promise<E2eServer> {
   const users = [E2E_ADMIN, E2E_MEMBER];
@@ -187,7 +190,7 @@ export async function startE2eServer(): Promise<E2eServer> {
         (info: AddressInfo) => resolve(info.port),
       ) as Server;
     });
-    const config = loadConfig({
+    const loaded = loadConfig({
       PUBLIC_URL: `http://localhost:${port}`,
       ADMIN_URL: `http://127.0.0.1:${port}`,
       DATABASE_URL: url,
@@ -197,9 +200,23 @@ export async function startE2eServer(): Promise<E2eServer> {
       POCKET_ID_CLIENT_SECRET: testConfig.pocketId.clientSecret,
       POCKET_ID_API_KEY: "e2e-api-key",
       MCP_INTROSPECTION_CLIENT_SECRET: "e2e-introspection-secret",
+      MCP_EXCHANGE_CLIENT_SECRET: "e2e-exchange-secret",
+      MEMBER_SKILLS: "true",
       CPA_MANAGEMENT_KEY: "e2e-mgmt",
       PORT: String(port),
     });
+    // Names the skills repository, which sharing needs. Workspaces stay off: `deps` has no service for them.
+    const config = {
+      ...loaded,
+      workspaces: {
+        ...testWorkspacesConfig,
+        skills: {
+          repo: "https://git.example.test/org/skills",
+          commit: "0".repeat(40),
+          path: "skills",
+        },
+      },
+    };
     await migrateAll(db, config);
     await ensureOrg(db, config.org);
 

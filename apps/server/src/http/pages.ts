@@ -160,6 +160,7 @@ export const homePage = (opts: {
   email: string;
   workspaces: boolean;
   cloudChats: boolean;
+  skills: boolean;
 }) =>
   layout(
     "Open CoWork",
@@ -168,6 +169,7 @@ export const homePage = (opts: {
 <ul>
 <li><a href="/connections">Connected accounts</a></li>
 <li><a href="/cli">Use the OpenCode CLI</a></li>
+${opts.skills ? html`<li><a href="/skills">Your skills</a></li>` : ""}
 ${opts.workspaces ? html`<li><a href="/workspace">Open your browser workspace</a>${opts.cloudChats ? ". Your cloud chats are there too." : ""}</li>` : ""}
 </ul>`,
   );
@@ -205,4 +207,65 @@ export const connectFailedPage = () =>
     "Connection failed",
     html`<h1>Connection failed</h1>
 <p>The service did not complete the connection. Return to OpenWork to try again.</p>`,
+  );
+
+// new code: Wave 3's member skills.
+export type SkillRow = {
+  id: string;
+  name: string;
+  title: string;
+  /** Of the newest text. */
+  state: "private" | "pending" | "denied" | "approved" | "published";
+  /** The waiting request; `earlier` when it names an older text than the newest. */
+  asked: { reason: string | null; earlier: boolean } | null;
+  earlierApproved: boolean;
+};
+
+const skillState: Record<SkillRow["state"], string> = {
+  private: "Private. Only you can use it.",
+  pending: "Waiting for an administrator",
+  denied: "Declined. Only you can use it.",
+  approved: "Approved, waiting to be published",
+  published: "Published to everyone",
+};
+
+const skillItem = (r: SkillRow, canAsk: boolean) => html`<li>
+<h2>${r.title}</h2>
+<p><code>${r.name}</code></p>
+<p>${skillState[r.state]}</p>
+${r.earlierApproved && r.state !== "approved" && r.state !== "published" ? html`<p>An administrator approved an earlier version of this skill. That approval does not cover the current text.</p>` : ""}
+${r.asked?.earlier ? html`<p>You asked to share an earlier version of this skill. To share the current text, withdraw that request and ask again.</p>` : ""}
+${r.asked?.reason ? html`<p>Your reason: ${r.asked.reason}</p>` : ""}
+${
+  r.asked !== null
+    ? html`<form method="post" action="/skills/${r.id}/withdraw">
+<button type="submit">Withdraw request</button>
+</form>`
+    : canAsk && r.state !== "approved" && r.state !== "published"
+      ? html`<form method="post" action="/skills/${r.id}/ask">
+<label for="reason-${r.id}">Reason (optional)</label>
+<input id="reason-${r.id}" name="reason" maxlength="2000" autocomplete="off">
+<button type="submit">Ask to share with everyone</button>
+</form>`
+      : ""
+}
+</li>`;
+
+export const skillsPage = (rows: SkillRow[], canAsk: boolean) =>
+  layout(
+    "Your skills",
+    html`<h1>Your skills</h1>
+<p>${
+      canAsk
+        ? "Ask to share a skill with everyone in your organization. An administrator reads its current text and decides."
+        : "Sharing is not available: your organization has no skills repository."
+    }</p>
+${
+  rows.length === 0
+    ? html`<p>You have no skills yet. Create one in the OpenWork desktop app, in the Library.</p>`
+    : html`<ul>
+${rows.map((r) => skillItem(r, canAsk))}
+</ul>`
+}
+<p><a href="/home">Back to your home page</a></p>`,
   );

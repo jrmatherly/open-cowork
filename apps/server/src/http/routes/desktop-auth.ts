@@ -17,6 +17,7 @@ import {
   safeNext,
 } from "../../desktop/handoff.js";
 import { revokeDesktopSession } from "../../desktop/sessions.js";
+import { memberSkillsOn } from "../../skills/current.js";
 import { clientIp, limitBucket } from "../client-ip.js";
 import { HttpError } from "../errors.js";
 import { isAdminHost } from "../host.js";
@@ -155,6 +156,7 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
         email: access.user.email,
         workspaces: deps.workspaces !== undefined,
         cloudChats: deps.remoteSessions !== undefined,
+        skills: memberSkillsOn(deps),
       }),
     );
   });

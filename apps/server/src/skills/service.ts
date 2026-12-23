@@ -95,7 +95,8 @@ function versionOf(name: string, markdown: string): Version {
 
 const sizeAndDigest = ({ size, sha256 }: Version) => ({ size, sha256 });
 
-const write = <T>(
+/** One audited write in the member's lock. */
+export const write = <T>(
   deps: ServerDeps,
   by: Writer,
   action: string,
@@ -267,7 +268,12 @@ export async function archiveSkill(
       .where("id", "=", id)
       .where("archived_at", "is", null)
       .execute();
-    // A skill someone asked to share stays, so its request can still be reviewed or published.
+    await trx
+      .deleteFrom("app.skill_share_requests")
+      .where("skill_id", "=", id)
+      .where("status", "=", "pending")
+      .execute();
+    // A skill with a reviewed request stays, so an approved text can still be published.
     await sql`delete from app.member_skills where id in (
       select s.id from app.member_skills s
       where s.owner_id = ${by.userId} and s.archived_at is not null
