@@ -51,10 +51,8 @@ export type TurnInput = {
   skillsOff?: string[];
   /** The message's images, in order. */
   images?: { id: string; size: number }[];
-  /** The session holds an image that the model refused. */
-  textOnly?: boolean;
-  /** The message's own images go to the model without the session's older ones. */
-  dropImages?: boolean;
+  /** After a refused image: "hide" the session's images behind a line of text, or "drop" them so that only the message's own go to the model. */
+  olderImages?: "hide" | "drop";
 };
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
@@ -193,7 +191,7 @@ const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
         package: `${OPENCODE_CONFIG_DIR}/agent`,
         options: {
           session: sessionIdOf(i.thread.id),
-          ...(i.dropImages && { keepImages: 0 }),
+          ...(i.olderImages === "drop" && { keepImages: 0 }),
         },
       },
     ],
@@ -206,7 +204,7 @@ const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
     agentId: i.agent.id,
     blocks,
     skillsOff: i.skillsOff,
-    textOnly: i.textOnly,
+    textOnly: i.olderImages === "hide",
     allow: CHAT_TOOLS,
   });
 

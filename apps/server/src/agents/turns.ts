@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { V1Job } from "@kubernetes/client-node";
+import { ApiException, type V1Job } from "@kubernetes/client-node";
 import { type Db, withTx } from "@open-cowork/core";
 import { orgDefaultModel } from "../automations/default-model.js";
 import { ClaimQuotaExceeded } from "../automations/k8s.js";
@@ -89,7 +89,7 @@ const REFUSALS = {
   storage_quota:
     "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.",
   image_refused:
-    "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it.",
+    "I couldn't use an image in this chat. The model I run on may not accept images. Try again without an image and I'll answer.",
   image_unreadable:
     "I couldn't open that image. It may be damaged. Try another copy.",
 } as const;
@@ -303,10 +303,17 @@ export class TurnRunner {
       );
       const refused = await this.#imageRefused(thread.id);
       // A text turn hides the images instead of dropping them, because the clean-up can fail.
-      const textOnly = refused && t.image_count === 0;
+      const olderImages = !refused
+        ? undefined
+        : t.image_count > 0
+          ? ("drop" as const)
+          : ("hide" as const);
       const r = await db.kysely
         .updateTable("app.agent_turns")
-        .set({ token_id: minted.tokenId, text_only: textOnly })
+        .set({
+          token_id: minted.tokenId,
+          text_only: olderImages === "hide",
+        })
         .where("id", "=", t.id)
         .where("status", "=", "running")
         .executeTakeFirst();
@@ -338,8 +345,7 @@ export class TurnRunner {
         memoryChars: stored.length,
         skillsOff: agent.skills_off,
         images: (await imagesOfTurns(db, [t.id])).get(t.id),
-        textOnly,
-        dropImages: refused && t.image_count > 0,
+        olderImages,
       };
       const input = { ...full, memory: fitMemory(full, config, blocks) };
       // Never the notes.
@@ -373,7 +379,9 @@ export class TurnRunner {
         await revokeMcpToken(db, minted.tokenId, new Date(this.deps.now()));
       }
     } catch (e) {
-      log(`error: agents start ${t.id} ${errName(e)}`);
+      // The status tells a refused write, such as a full quota, from a cluster that did not answer.
+      const status = e instanceof ApiException ? ` ${e.code}` : "";
+      log(`error: agents start ${t.id} ${errName(e)}${status}`);
       if (minted !== undefined)
         await revokeMcpToken(db, minted.tokenId, new Date(this.deps.now()));
       await this.#end(t.id, { error: "start_failed", reply: null }, false);
@@ -416,7 +424,7 @@ export class TurnRunner {
     return newest?.error === "image_refused";
   }
 
-  /** What a failed turn's output says about an image. By the error's type: the message differs by provider. */
+  /** What a failed turn's output says about an image. A refusal goes by the error's type, because each provider words it differently; an unreadable image by OpenCode's own message. */
   async #imageError(
     t: TurnRow,
     out: TurnOutput,
