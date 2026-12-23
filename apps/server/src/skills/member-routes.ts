@@ -16,6 +16,7 @@ import {
   saveSkill,
   writerOf,
 } from "./service.js";
+import { skillsPath } from "./share.js";
 
 const WRITES_PER_HOUR = 60;
 
@@ -103,7 +104,7 @@ export function memberSkillRoutes(deps: ServerDeps): Hono<AppEnv> {
     throw new HttpError(
       409,
       "approval_required",
-      `Only an administrator can share a skill with everyone. Ask at ${new URL("/skills", deps.config.publicUrl)}.`,
+      `Only an administrator can share a skill with everyone.${skillsPath(deps) === undefined ? "" : ` Ask at ${new URL("/skills", deps.config.publicUrl)}.`}`,
     );
   });
 

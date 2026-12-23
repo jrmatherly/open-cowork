@@ -22,6 +22,7 @@ import {
   notMemberPage,
   signInAgainPage,
   signInFailedPage,
+  skillsPage,
   tooManyAttemptsPage,
 } from "./pages.js";
 
@@ -60,10 +61,12 @@ test.each<[string, ReturnType<typeof layout>]>([
       email: "member@example.test",
       workspaces: true,
       cloudChats: true,
+      skills: true,
     }),
   ],
   ["connected accounts", connectionsPage([connection])],
   ["no connected accounts", connectionsPage([])],
+  ["no skills", skillsPage([], true)],
   ["connected", connectedPage("GitHub")],
   ["connection cancelled", connectCancelledPage()],
   ["connection failed", connectFailedPage()],
