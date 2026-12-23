@@ -11,6 +11,7 @@ const MAX_FILE = 1_000_000; // GitHub's tool returns no content from 1 MiB up
 const BASE = "refs/ocw/base";
 const TREE = ".ocw-tree";
 const LISTED = ".git/ocw-listed.json"; // the last output of `seal` or `changes`, read in chunks
+const BRANCH = ".git/ocw-branch"; // the branch this folder was pushed to; the base describes that branch only
 const [cmd, dir, ...args] = process.argv.slice(2);
 const gitWith = (options, ...a) =>
   execFileSync(
@@ -115,16 +116,19 @@ const commands = {
     loaded();
     chunk(utf8(git("cat-file", "blob", args[0])), args[1]);
   },
-  // pushed <dir> (<sha> <path> | - <path>)…: GitHub has these files with these hashes now, or (-) no longer has them.
+  // pushed <dir> <branch> (<sha> <path> | - <path>)…: the branch has these files with these hashes now, or (-) no
+  // longer has them.
   // Each write is recorded on its own, so the base is what GitHub has even when a push stops partway.
   pushed() {
     loaded();
+    const [branch, ...pairs] = args;
+    fs.writeFileSync(join(dir, BRANCH), branch);
     let entries = "";
-    for (let i = 0; i + 1 < args.length; i += 2)
+    for (let i = 0; i + 1 < pairs.length; i += 2)
       entries +=
-        args[i] === "-"
-          ? `0 ${"0".repeat(40)}\t${args[i + 1]}\0`
-          : `100644 ${args[i]}\t${args[i + 1]}\0`;
+        pairs[i] === "-"
+          ? `0 ${"0".repeat(40)}\t${pairs[i + 1]}\0`
+          : `100644 ${pairs[i]}\t${pairs[i + 1]}\0`;
     const index = ".git/ocw-index";
     const env = { ...process.env, GIT_INDEX_FILE: index };
     gitWith({ env }, "read-tree", BASE);
@@ -176,8 +180,7 @@ const diff = (...a) => {
 };
 
 const onDisk = (path) =>
-  fs.existsSync(join(dir, path)) &&
-  !fs.statSync(join(dir, path)).isDirectory();
+  fs.existsSync(join(dir, path)) && !fs.statSync(join(dir, path)).isDirectory();
 
 function changes() {
   git("add", "-A");
@@ -203,11 +206,16 @@ function changes() {
     else {
       const bytes = staged(path, sha);
       if (bytes.length > MAX_FILE) refuse("larger than 1 MB");
-      else if (utf8(bytes) === null) refuse("not UTF-8 text");
+      else if (bytes.includes(0) || utf8(bytes) === null)
+        refuse("not UTF-8 text");
       else files.push({ path, base, sha });
     }
   }
-  return { files, deletes, refused };
+  const pushedTo = join(dir, BRANCH);
+  const branch = fs.existsSync(pushedTo)
+    ? fs.readFileSync(pushedTo, "utf8")
+    : null;
+  return { branch, files, deletes, refused };
 }
 
 try {

@@ -23,13 +23,13 @@ const run = async (...a) => {
 };
 const put = async (path, kind, s) => {
   const size = kind === "base64" ? 80000 : 12000;
-  for (let i = 0; i === 0 || i < s.length; ) {
+  let i = 0;
+  do {
     let end = Math.min(i + size, s.length);
     if (kind === "text" && end < s.length && s.charCodeAt(end) >= 0xdc00 && s.charCodeAt(end) <= 0xdfff) end++;
     await run("put", dir, path, i === 0 ? "first" : "more", kind, kind === "text" ? encodeURIComponent(s.slice(i, end)) : s.slice(i, end));
     i = end;
-    if (s.length === 0) break;
-  }
+  } while (i < s.length);
 };
 const paged = async (...a) => {
   for (let s = ""; ; ) {
@@ -100,6 +100,7 @@ const paged = async (...a) => {
   }
 };
 const c = JSON.parse(await paged("changes", dir));
+if (c.branch !== null && c.branch !== branch) return { pushed: false, folderBelongsTo: c.branch };
 if (c.refused.length > 0) return { pushed: false, refused: c.refused };
 if (newBranch) await gh.github_create_branch({ owner, repo, branch, from_branch: base });
 let t = await gh.github_get_repository_tree({ owner, repo, tree_sha: branch, recursive: true });
@@ -122,10 +123,10 @@ const read = async (f) => ({ path: f.path, content: await paged("cat", dir, f.sh
 for (let i = 0; i < edits.length; i += 10) files.push(...(await Promise.all(edits.slice(i, i + 10).map(read))));
 if (files.length > 0) await gh.github_push_files({ owner, repo, branch, message, files });
 // Each write is recorded as soon as GitHub has it, so a retry starts from what is really there.
-for (let i = 0; i < c.files.length; i += 50) await run("pushed", dir, ...c.files.slice(i, i + 50).flatMap((f) => [f.sha, f.path]));
+for (let i = 0; i < c.files.length; i += 50) await run("pushed", dir, branch, ...c.files.slice(i, i + 50).flatMap((f) => [f.sha, f.path]));
 for (const f of c.deletes) {
   if (deletes.includes(f)) await gh.github_delete_file({ owner, repo, branch, path: f.path, message: "Delete " + f.path });
-  await run("pushed", dir, "-", f.path);
+  await run("pushed", dir, branch, "-", f.path);
 }
 return openPullRequest ? await gh.github_create_pull_request({ owner, repo, head: branch, base, title, body }) : { pushed: true };
 ```
@@ -134,6 +135,7 @@ return openPullRequest ? await gh.github_create_pull_request({ owner, repo, head
 
 - **A pull request.** Give the person its link.
 - **`refused`.** These files cannot be pushed safely. This run pushed nothing. Tell the person which files and why. Do not work around it.
+- **`folderBelongsTo`.** This folder was already pushed to that branch, so another branch would miss those changes. Nothing was pushed. Go on with that branch and `newBranch = false`. For a separate pull request, load the repository into another new folder.
 - **`changedOnGitHub`.** These files on the branch differ from what you loaded. This run pushed nothing. Tell the person which files. Someone changed them on GitHub, or you created a file that `notLoaded` or `links` named. For such a file, choose another name. Otherwise load the repository again into another new folder, make the change there, and push to another new branch name.
 - **An error or a refused prompt partway.** Tell the person. If they want to go on, run the same script with `newBranch = false` if the branch was created. It skips what is already pushed, and it also pushes what you edit or undo in between. If you put back a file that `.gitignore` covers, run `git add -f` on it. Only if `push_files` or `delete_file` itself ended in an error, edit nothing before that run, because GitHub may have made the change.
 

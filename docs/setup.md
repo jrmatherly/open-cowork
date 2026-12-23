@@ -182,7 +182,7 @@ For larger attachments, the server has its own agent tool, `gmail_draft_with_dri
 
 | Variable | Meaning |
 |---|---|
-| `UPSTREAM_GITHUB_CLIENT_ID`, `UPSTREAM_GITHUB_CLIENT_SECRET` | GitHub OAuth app. |
+| `UPSTREAM_GITHUB_CLIENT_ID`, `UPSTREAM_GITHUB_CLIENT_SECRET` | The GitHub App's client id and secret. |
 | `UPSTREAM_GOOGLE_CLIENT_ID`, `UPSTREAM_GOOGLE_CLIENT_SECRET` | Google OAuth client. |
 | `UPSTREAM_MICROSOFT_TENANT_ID`, `UPSTREAM_MICROSOFT_CLIENT_ID`, `UPSTREAM_MICROSOFT_CLIENT_SECRET` | Microsoft Entra app. The tenant id is a UUID, and all three are needed. |
 | `UPSTREAM_SLACK_CLIENT_ID`, `UPSTREAM_SLACK_CLIENT_SECRET` | Slack app. |
@@ -370,8 +370,9 @@ What it does not do:
 - Images and other binary files are not loaded. The agent names them, and a push leaves them as they are on GitHub.
 - One load takes at most 1,000 files. GitHub limits how fast they can be read: 412 files took about 100 seconds in a test. A larger repository can be loaded one folder at a time, unless it is so large that GitHub cannot list it whole.
 - It pushes UTF-8 text files up to 1 MB. It refuses new or changed executable, binary and linked files, and says which.
-- It refuses to push over a file that changed on GitHub after the load. The check runs before the member is asked. When the agent adds commits to an existing pull request, a commit that someone else makes to that branch while the question waits can be overwritten.
+- It refuses to push over a file that changed on GitHub after the load. The check runs before the member is asked to approve the push. When the agent adds commits to an existing pull request, a commit that someone else makes to that branch while the question waits can be overwritten.
 - It refuses a new file under a path where GitHub has a file, link or submodule, and a file in place of a folder. Changing a file into a folder, or the reverse, takes two pull requests.
+- One loaded folder goes with one branch. For a second pull request the agent loads the repository again.
 - Edits arrive as one commit, and each deleted file as one more.
 - A change under `.github/workflows` needs the App's Workflows permission.
 - In a cloud chat or cloud task, a request nobody answers is declined after 30 minutes.
@@ -520,6 +521,7 @@ A desktop receives these rules only on the OpenCode v2 engine, which the organiz
 
 In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool. GitHub tools that write are the exception in workspaces: they ask every time (see [Coding in a workspace](#coding-in-a-workspace)). The desktop app offers "Allow for session" instead, which stops later prompts for that tool in that session.
 
+- In a cloud task, an agent in another chat can reject an organization tool's prompt but cannot approve it. The member answers it.
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
 - A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI and in the desktop app, a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
 - These conversions apply to the top-level `permission` only. A `tools_` entry inside an agent's own `permission` stays an OpenCode rule: a deny there hides the tool instead of refusing it, and desktops do not receive it.

@@ -45,12 +45,15 @@ const paged = (...a: string[]) => {
   }
 };
 const seal = () => JSON.parse(paged("seal", dir));
-const changes = () => JSON.parse(paged("changes", dir));
+const changes = () => {
+  const { branch: _, ...listed } = JSON.parse(paged("changes", dir));
+  return listed;
+};
 /** Records everything the last `changes` listed. */
 const pushed = () => {
   const { files, deletes } = changes();
-  for (const f of files) run("pushed", dir, f.sha, f.path);
-  for (const d of deletes) run("pushed", dir, "-", d.path);
+  for (const f of files) run("pushed", dir, "fix", f.sha, f.path);
+  for (const d of deletes) run("pushed", dir, "fix", "-", d.path);
 };
 function load(
   files: Record<string, string>,
@@ -145,6 +148,7 @@ test("changes refuses what GitHub's tool cannot store", () => {
   load({ "run.sh": "#!/bin/sh\n", "a.txt": "a" }, { "run.sh": "100755" });
   writeFileSync(join(dir, "run.sh"), "#!/bin/sh\necho\n");
   writeFileSync(join(dir, "bin"), Buffer.from([0xff, 0xfe, 0]));
+  writeFileSync(join(dir, "nul"), "a\0b");
   writeFileSync(join(dir, "big"), "x".repeat(1_000_001));
   execFileSync("ln", ["-s", "a.txt", join(dir, "link")]);
   const c = changes();
@@ -153,6 +157,7 @@ test("changes refuses what GitHub's tool cannot store", () => {
     "big",
     "bin",
     "link",
+    "nul",
     "run.sh",
   ]);
 });
@@ -188,7 +193,7 @@ test("an edit staged after changes is not pushed, and the next changes lists it"
   expect(paged("cat", dir, listed.sha)).toBe("b");
   // Another chat lists the folder while the push waits.
   changes();
-  run("pushed", dir, listed.sha, listed.path);
+  run("pushed", dir, "fix", listed.sha, listed.path);
   expect(changes().files).toEqual([
     { path: "a.txt", base: sha("b"), sha: sha("c") },
     { path: "late.txt", base: null, sha: sha("late") },
@@ -202,8 +207,8 @@ test("each write is recorded on its own, so a later revert is a change again", (
   rmSync(join(dir, "x.txt"));
   rmSync(join(dir, "y.txt"));
   changes();
-  run("pushed", dir, sha("b"), "a.txt", sha("n"), "new.txt");
-  run("pushed", dir, "-", "x.txt");
+  run("pushed", dir, "fix", sha("b"), "a.txt", sha("n"), "new.txt");
+  run("pushed", dir, "fix", "-", "x.txt");
   // GitHub has b, new.txt and y.txt now, and no x.txt.
   writeFileSync(join(dir, "a.txt"), "a");
   writeFileSync(join(dir, "x.txt"), "x");
@@ -219,6 +224,15 @@ test("each write is recorded on its own, so a later revert is a change again", (
     ],
     refused: [],
   });
+});
+
+test("a folder remembers the branch it was pushed to", () => {
+  load({ "a.txt": "a" });
+  writeFileSync(join(dir, "a.txt"), "b");
+  const branch = () => JSON.parse(paged("changes", dir)).branch;
+  expect(branch()).toBe(null);
+  run("pushed", dir, "fix", sha("b"), "a.txt");
+  expect(branch()).toBe("fix");
 });
 
 test("a file deleted in Git but still in the folder is refused until someone decides", () => {
@@ -278,7 +292,7 @@ test("a folder that never loaded does not touch the repository above it", () => 
   for (const a of [
     ["changes", dir, "0"],
     ["cat", dir, sha("a"), "0"],
-    ["pushed", dir, "-", "a.txt"],
+    ["pushed", dir, "fix", "-", "a.txt"],
   ]) {
     const r = raw(...a);
     expect(r.status).toBe(1);
@@ -303,7 +317,7 @@ test("a repository's .gitattributes changes neither the bytes nor the hash", () 
 
 test("the repository's own hooks never run", () => {
   load({ "a.txt": "a" });
-  const hook = join(dir, ".git/hooks/pre-commit");
+  const hook = join(dir, ".git/hooks/reference-transaction");
   writeFileSync(hook, `#!/bin/sh\ntouch ${join(work, "ran")}\n`, {
     mode: 0o755,
   });

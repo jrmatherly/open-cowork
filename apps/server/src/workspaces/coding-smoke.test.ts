@@ -119,7 +119,8 @@ async function chat(
     truncated?: boolean;
   } = {},
 ) {
-  const { structured = true } = opts;
+  // GitHub's hosted server sends text and resource content only.
+  const { structured = false } = opts;
   const branches: Record<string, Files> = { main: { ...MAIN } };
   const calls: string[] = [];
   const requests: string[] = [];
@@ -272,9 +273,7 @@ async function chat(
   const dir = await mkdtemp(join(tmpdir(), "coding-smoke-"));
   try {
     for (const d of ["work", "home", "bin"]) await mkdir(join(dir, d));
-    // The image copies it executable; the mode is not in this checkout.
     await copyFile(join(IMAGE, "ocw-repo.mjs"), join(dir, "bin/ocw-repo"));
-    await promisify(execFile)("chmod", ["755", join(dir, "bin/ocw-repo")]);
     const config = JSON.parse(
       JSON.stringify(
         buildWorkspaceOpenCodeConfig(
@@ -505,8 +504,8 @@ test.skipIf(!BIN)(
       readFails: "src/app.ts",
     });
     expect(JSON.parse(r.results[0] ?? "")).toMatchObject({
-      loaded: Object.keys(MAIN).length - 2,
-      notLoaded: ["src/app.ts"],
+      loaded: Object.keys(MAIN).length - 3,
+      notLoaded: ["src/app.ts", "logo.png"],
       readError: expect.stringContaining("boom"),
     });
   },
@@ -522,8 +521,8 @@ test.skipIf(!BIN)(
       { busy: 15 },
     );
     expect(JSON.parse(r.results[0] ?? "")).toEqual({
-      loaded: Object.keys(MAIN).length - 1,
-      notLoaded: [],
+      loaded: Object.keys(MAIN).length - 2,
+      notLoaded: ["logo.png"],
       links: ["link"],
     });
   },
@@ -566,6 +565,29 @@ test.skipIf(!BIN)(
     expect(shown(r.branch)).toEqual(shown(WANT));
     expect(r.count("push_files")).toBe(1);
     expect(r.count("create_pull_request")).toBe(1);
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a folder that was pushed to one branch is not pushed to another",
+  async () => {
+    const { load, push } = await scripts();
+    const r = await chat(
+      [
+        ["execute", { code: load }],
+        ["shell", { command: EDIT }],
+        ["execute", { code: push }],
+        ["execute", { code: push.replace('"fix"', '"fix2"') }],
+      ],
+      { deleteFails: true },
+    );
+    expect(JSON.parse(r.results[3] ?? "")).toEqual({
+      pushed: false,
+      folderBelongsTo: "fix",
+    });
+    expect(r.count("create_branch")).toBe(1);
+    expect(r.count("create_pull_request")).toBe(0);
   },
   90_000,
 );
