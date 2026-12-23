@@ -61,7 +61,7 @@ export const SKILL_CANARY_ONLY_ID = "skill-canary-only";
 const ANCHOR =
   '@id("default-deny-anchor") permit(principal, action, resource) when { false };';
 const BOTH_ACTIONS = `action in [Action::"${CEDAR_ACTIONS.call}", Action::"${CEDAR_ACTIONS.read}"]`;
-// The helper serves the org skills catalog to every member, so every principal may read it.
+// The helper serves the org skills to every member and a private skill to its owner alone, checked on each read (D84), so every principal may ask.
 const ORG_SKILLS_READ = `@id("${ORG_SKILLS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri like "skill://*" };`;
 // Exact, not a wildcard: the helper serves no other agent:// URI, so a wider permit would only open other backends' (D53).
 const ORG_AGENTS_READ = `@id("${ORG_AGENTS_READ_ID}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { resource has uri && resource.uri == "agent://index.json" };`;

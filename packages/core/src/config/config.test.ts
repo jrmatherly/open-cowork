@@ -232,6 +232,7 @@ test("mcp_config_defaults_and_file_variants", () => {
     exchangeClientSecret: undefined,
     internalPort: 8081,
     appResources: [],
+    memberSkills: false,
   });
   const d = loadConfig({
     ...base,
@@ -770,6 +771,35 @@ test("workspace_tools_refuses_other_values", () => {
   }
   expect(err).toBeInstanceOf(ConfigError);
   expect((err as Error).message).toMatch(/WORKSPACE_TOOLS/);
+});
+
+const memberSkillsOf = (env: Record<string, string | undefined>) =>
+  loadConfig({
+    ...base,
+    MCP_INTROSPECTION_CLIENT_SECRET: "i",
+    MCP_EXCHANGE_CLIENT_SECRET: "x",
+    ...env,
+  }).mcp?.memberSkills;
+
+test("member_skills_is_off_by_default", () => {
+  for (const MEMBER_SKILLS of [undefined, "", "0", "false"])
+    expect(memberSkillsOf({ MEMBER_SKILLS }), String(MEMBER_SKILLS)).toBe(
+      false,
+    );
+  for (const MEMBER_SKILLS of ["1", "true"])
+    expect(memberSkillsOf({ MEMBER_SKILLS })).toBe(true);
+});
+
+test("member_skills_refuses_to_start_without_the_exchange", () => {
+  for (const name of [
+    "MCP_INTROSPECTION_CLIENT_SECRET",
+    "MCP_EXCHANGE_CLIENT_SECRET",
+  ]) {
+    expect(() =>
+      memberSkillsOf({ MEMBER_SKILLS: "true", [name]: undefined }),
+    ).toThrow(new RegExp(name));
+    memberSkillsOf({ [name]: undefined });
+  }
 });
 
 test("the connect fence refuses an analytics host it cannot admit", () => {

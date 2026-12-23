@@ -121,6 +121,78 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     ]);
   });
 
+  test("the_helper_passes_the_bearer_and_looks_it_up_only_for_a_catalog", async () => {
+    await db.kysely.deleteFrom("app.users").execute();
+    await seedUser(db, U1);
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "desktop",
+      subjectRef: "s",
+      scopes: ["mcp:read"],
+    });
+    const id = `plg_${"a".repeat(32)}`;
+    await db.kysely
+      .insertInto("app.member_skills")
+      .values({
+        id,
+        object_id: `cob_${"b".repeat(32)}`,
+        owner_id: U1,
+        name: "notes",
+        title: "Notes",
+      })
+      .execute();
+    await db.kysely
+      .insertInto("app.member_skill_versions")
+      .values({
+        id: U1,
+        skill_id: id,
+        markdown: "MINE",
+        description: "",
+        sha256: "0".repeat(64),
+        size: 4,
+      })
+      .execute();
+    let reads = 0;
+    const counted = {
+      ...db,
+      get kysely() {
+        reads++;
+        return db.kysely;
+      },
+    };
+    const cfg = withMcp(config);
+    const helper = internalApp(
+      makeTestDeps({
+        db: counted,
+        config: {
+          ...cfg,
+          mcp: cfg.mcp && {
+            ...cfg.mcp,
+            exchangeClientSecret: "x",
+            memberSkills: true,
+          },
+        },
+      }),
+    );
+    const rpc = async (method: string, params: object = {}, bearer = token) =>
+      (
+        await request(helper, "POST", "/mcp/helper", {
+          host: INTERNAL,
+          bearer,
+          body: { jsonrpc: "2.0", id: 1, method, params },
+        })
+      ).text();
+    for (const method of ["initialize", "ping", "tools/list"])
+      await rpc(method);
+    expect(reads).toBe(0);
+    const uri = `skill://private-${id}/SKILL.md`;
+    expect(await rpc("resources/list")).toContain(uri);
+    expect(await rpc("resources/read", { uri })).toContain("MINE");
+    const get = { name: "get_skill", arguments: { name: "notes" } };
+    expect(await rpc("tools/call", get)).toContain("MINE");
+    expect(await rpc("tools/call", get, "ocw-probe")).not.toContain("MINE");
+  });
+
   test("the_route_is_absent_without_remote_sessions", async () => {
     const tools = { jsonrpc: "2.0", id: 1, method: "tools/list" };
     const absent = await request(internal(), "POST", "/mcp/remote-session", {

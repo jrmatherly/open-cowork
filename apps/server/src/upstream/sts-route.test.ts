@@ -12,6 +12,7 @@ import {
 } from "../mcp/tokens.js";
 import { MEMBER_TOOLS_AUDIENCE } from "../member-tools/mcp.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
+import { HELPER_AUDIENCE } from "../skills/private.js";
 import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
 import {
   fakeClock,
@@ -587,6 +588,39 @@ forEachServerEngine("internal STS", ({ db, config }) => {
         const res = await exchange(asUser(t, audience));
         expect(res.status).toBe(400);
         expect(await json(res)).toEqual({ error: "invalid_grant" });
+      }
+    }
+  });
+
+  // A refusal here would hide the helper, and with it the composite tools, from that caller.
+  test("sts_echoes_any_token_to_the_helper_without_a_database_read", async () => {
+    const unread = {
+      ...db,
+      get kysely(): never {
+        throw new Error("read");
+      },
+    };
+    for (const memberSkills of [true, false]) {
+      const cfg = withMcp(config);
+      const a = internalApp(
+        makeTestDeps({
+          db: unread,
+          config: { ...cfg, mcp: cfg.mcp && { ...cfg.mcp, memberSkills } },
+        }),
+      );
+      for (const t of [
+        canaryToken(config.keyring, Date.now()),
+        `ocw_m_${"a".repeat(43)}`,
+        "ocw-probe",
+      ]) {
+        const res = await exchange(asUser(t, HELPER_AUDIENCE), undefined, a);
+        expect(res.status).toBe(200);
+        expect(await json(res)).toEqual({
+          access_token: t,
+          issued_token_type: URN_ACCESS,
+          token_type: "Bearer",
+          expires_in: 300,
+        });
       }
     }
   });

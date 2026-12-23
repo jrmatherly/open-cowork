@@ -7,6 +7,7 @@ import { accessOf } from "../identity/access.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
 import { MEMBER_TOOLS_AUDIENCE } from "../member-tools/mcp.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
+import { HELPER_AUDIENCE } from "../skills/private.js";
 import { type ProviderId, providerFromAudience } from "./providers.js";
 import { storeDepsOf, tokenForUse } from "./store.js";
 
@@ -158,6 +159,17 @@ const ECHO_AUDIENCES = new Set([
   MEMBER_TOOLS_AUDIENCE,
 ]);
 
+/** The token goes only from vMCP to our own :8081 endpoint, so echoing it adds no holder. */
+const echo = (subjectToken: string, expiresIn: number): Answer => ({
+  status: 200,
+  body: {
+    access_token: subjectToken,
+    issued_token_type: ACCESS_TOKEN,
+    token_type: "Bearer",
+    expires_in: expiresIn,
+  },
+});
+
 /**
  * S1, S2: any live member token, answered back with at most 300 s left. A refusal here
  * would hide the backend from the member's desktop for vMCP's shared cache window.
@@ -172,16 +184,7 @@ async function echoMemberToken(
   const access = await accessOf(deps.db, deps.config, row.user_id);
   if (access === null || !access.isMember) return refuse(400, "invalid_grant");
   const left = Math.floor((row.expires_at.getTime() - now) / 1000);
-  return {
-    status: 200,
-    body: {
-      // The token goes only from vMCP to our own :8081 endpoint, so echoing it adds no holder.
-      access_token: subjectToken,
-      issued_token_type: ACCESS_TOKEN,
-      token_type: "Bearer",
-      expires_in: Math.max(1, Math.min(MAX_EXPIRES_IN, left)),
-    },
-  };
+  return echo(subjectToken, Math.max(1, Math.min(MAX_EXPIRES_IN, left)));
 }
 
 const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
@@ -254,6 +257,9 @@ export function stsRoute(deps: ServerDeps): Hono<AppEnv> {
     ) {
       return send(c, refuse(400, "invalid_request"));
     }
+    // vMCP has introspected this token already, and `catalogFor` decides what it may see. A refusal would hide the composite tools.
+    if (audience === HELPER_AUDIENCE)
+      return send(c, echo(subjectToken, MAX_EXPIRES_IN));
     if (ECHO_AUDIENCES.has(audience))
       return send(c, await echoMemberToken(deps, subjectToken));
     return send(c, await exchangeForUpstream(deps, { subjectToken, audience }));

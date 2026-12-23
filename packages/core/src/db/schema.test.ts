@@ -68,6 +68,8 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "mcp_policy_versions",
       "mcp_tokens",
       "member_requests",
+      "member_skill_versions",
+      "member_skills",
       "memberships",
       "model_prices",
       "notifications",
@@ -76,6 +78,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "personal_agents",
       "remote_sessions",
       "sessions_desktop",
+      "skill_share_requests",
       "upstream_connect_states",
       "upstream_connections",
       "upstream_providers",
@@ -675,5 +678,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0028_agent_skills_images");
+  expect(latestMigration).toBe("0030_member_skills");
 });
