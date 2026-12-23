@@ -422,3 +422,24 @@ test.skipIf(!BIN)(
   },
   90_000,
 );
+
+test.skipIf(!BIN)(
+  "the workspace's policy asks before a GitHub write and not before a read",
+  async () => {
+    const { load, push } = await scripts();
+    const r = await chat(
+      [
+        ["execute", { code: load }],
+        ["shell", { command: EDIT }],
+        ["execute", { code: push }],
+      ],
+      { prompt: true },
+    );
+    expect(r.results[2]).toContain("cannot ask the user for permission");
+    expect(r.results[2]).toContain("github_create_branch");
+    expect(new Set(r.calls)).toEqual(
+      new Set(["get_repository_tree", "get_file_contents"]),
+    );
+  },
+  90_000,
+);

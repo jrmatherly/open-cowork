@@ -75,6 +75,46 @@
       "effect": "deny"
     },
     {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_*",
+      "effect": "deny"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_get_*",
+      "effect": "allow"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_list_*",
+      "effect": "allow"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_search_*",
+      "effect": "allow"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_*_get:*",
+      "effect": "allow"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_*_list:*",
+      "effect": "allow"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_*_read:*",
+      "effect": "allow"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "tools_github_mark_*",
+      "effect": "deny"
+    },
+    {
       "action": "tool.use",
       "resource": "tools_github_delete_repo:*",
       "effect": "deny"
@@ -103,6 +143,7 @@
   ],
   "skills": [
     "/data/workspace/.opencode/skills",
+    "/usr/local/share/open-cowork/skills",
     "/opt/org-skills/repo/skills"
   ],
   "share": "disabled",
