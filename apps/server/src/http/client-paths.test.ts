@@ -113,7 +113,6 @@ const UNSERVED = new Set([
   "POST /v1/personal-agents/:p/requests",
   "GET /v1/personal-agents/:p/routines",
   "PUT /v1/personal-agents/:p/shared-logins/:p",
-  "PUT /v1/personal-agents/:p/skills/:p",
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
   "POST /v1/personal-agents/:p/standing-chat/desktop/action",
@@ -243,14 +242,13 @@ forEachServerEngine(
       }
     });
 
-    test("the 24 agent paths are served and the rest stay known gaps", () => {
-      // The 24th is GET /v1/org with personalAgents (routes/org.test.ts).
+    test("the 25 agent paths are served and the rest stay known gaps", () => {
+      // The 25th is GET /v1/org with personalAgents (routes/org.test.ts).
       const gaps = [
         "GET /v1/personal-agents/:p/chat",
         "POST /v1/personal-agents/:p/requests",
         "GET /v1/personal-agents/:p/routines",
         "PUT /v1/personal-agents/:p/shared-logins/:p",
-        "PUT /v1/personal-agents/:p/skills/:p",
         "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
         "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
         "POST /v1/personal-agents/:p/standing-chat/desktop/action",

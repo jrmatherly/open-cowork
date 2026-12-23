@@ -24,6 +24,7 @@ export const AGENT_COLUMNS = [
   "name",
   "brief",
   "tool_policy",
+  "skills_off",
   "monthly_budget_micros",
   "archived_at",
   "created_at",

@@ -56,6 +56,7 @@ export type AgentPatch = {
   /** A function gets the policy as it is under the agent's lock. */
   toolPolicy?: Partial<ToolPolicy> | ((current: ToolPolicy) => ToolPolicy);
   monthlyBudgetMicros?: number | null;
+  skill?: { name: string; granted: boolean };
 };
 
 /** Users as the client shows a person, by id. */
@@ -257,6 +258,7 @@ export class AgentService {
       name: string;
       brief: string;
       toolPolicy?: Partial<ToolPolicy>;
+      skillsOff?: string[];
       monthlyBudgetMicros?: number | null;
       idempotencyKey?: string;
     },
@@ -322,6 +324,7 @@ export class AgentService {
                   name: input.name,
                   brief: input.brief,
                   tool_policy: policyOf(input.toolPolicy ?? {}),
+                  skills_off: input.skillsOff ?? [],
                   monthly_budget_micros: input.monthlyBudgetMicros ?? null,
                   idempotency_key: input.idempotencyKey ?? null,
                   created_at: now,
@@ -350,6 +353,13 @@ export class AgentService {
         typeof patch.toolPolicy === "function"
           ? patch.toolPolicy(current.tool_policy)
           : patch.toolPolicy;
+      const { skill } = patch;
+      const skillsOff =
+        skill &&
+        [
+          ...current.skills_off.filter((name) => name !== skill.name),
+          ...(skill.granted ? [] : [skill.name]),
+        ].sort();
       const now = new Date(this.deps.now());
       await auditedWrite(
         this.deps,
@@ -360,7 +370,10 @@ export class AgentService {
           action: "personal_agent.update",
           targetType: "personal_agent",
           targetId: id,
-          after: { fields: Object.keys(patch) },
+          after: {
+            fields: Object.keys(patch),
+            ...(skill && { skill: skill.name, granted: skill.granted }),
+          },
         },
         (trx) =>
           trx
@@ -369,6 +382,7 @@ export class AgentService {
               ...(patch.name !== undefined && { name: patch.name }),
               ...(patch.brief !== undefined && { brief: patch.brief }),
               ...(policy !== undefined && { tool_policy: policyOf(policy) }),
+              ...(skillsOff && { skills_off: skillsOff }),
               ...(patch.monthlyBudgetMicros !== undefined && {
                 monthly_budget_micros: patch.monthlyBudgetMicros,
               }),
