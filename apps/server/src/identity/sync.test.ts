@@ -1,9 +1,11 @@
 import { listAudit } from "@open-cowork/core";
 import { forEachPostgresPair, testConfig } from "@open-cowork/core/testing";
 import { afterEach, expect, test, vi } from "vitest";
+import { stopTurnsOnAccessEnd } from "../agents/turns.js";
 import { buildDeps } from "../main.js";
 import { migrateAll } from "../migrate-all.js";
 import { setDefaultBudget } from "../models/plans.js";
+import { testAgents } from "../testing/agents.js";
 import {
   createDesktopSessionRow,
   fakePocket,
@@ -355,6 +357,56 @@ forEachServerEngine("sync", ({ deps, db, config }) => {
     expect(first.ok && first.ended).toContain(U1);
     expect(await keyStatuses()).toEqual(["active"]);
     expect(await syncDirectory(off)).toMatchObject({ ended: [] });
+  });
+
+  test("sync ends a non-member whose share outlived a failed handler", async () => {
+    await recordLogin(deps, member(U1));
+    await recordLogin(deps, member(U2));
+    const { deps: on } = testAgents({ db, config, now: deps.now });
+    const agent = await db.kysely
+      .insertInto("app.personal_agents")
+      .values({
+        org_id: config.org.id,
+        user_id: U2,
+        name: "Helper",
+        brief: "Help.",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db.kysely
+      .insertInto("app.agent_shares")
+      .values({ agent_id: agent.id, user_id: U1, role: "collaborator" })
+      .execute();
+    const pocketId = fakePocket([pocketUser(U2, { groups: ["cowork_users"] })]);
+    const live = () =>
+      db.kysely
+        .selectFrom("app.agent_shares")
+        .select("id")
+        .where("removed_at", "is", null)
+        .execute();
+    // The first run ends the access but its agents handler fails.
+    const down = async () => {
+      throw new Error("db down");
+    };
+    const first = await syncDirectory({
+      ...on,
+      pocketId,
+      accessRevoked: [down],
+    });
+    expect(first.ok && first.ended).toContain(U1);
+    expect(await live()).toHaveLength(1);
+    // Without agents nothing could end the share.
+    const off = { ...on, pocketId, agents: undefined };
+    expect(await syncDirectory(off)).toMatchObject({ ended: [] });
+    const { turns } = on.agents as NonNullable<typeof on.agents>;
+    const next = {
+      ...on,
+      pocketId,
+      accessRevoked: [stopTurnsOnAccessEnd(db, turns, deps.now, () => {})],
+    };
+    expect(await syncDirectory(next)).toMatchObject({ ended: [U1] });
+    expect(await live()).toEqual([]);
+    expect(await syncDirectory(next)).toMatchObject({ ended: [] });
   });
 
   test("a failing convergence query still ends the run's own users", async () => {

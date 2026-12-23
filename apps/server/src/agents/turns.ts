@@ -216,7 +216,7 @@ export class TurnRunner {
       } catch (e) {
         if (!(e instanceof BudgetNotConfigured || e instanceof SeatLimitError))
           throw e;
-        log(`warn: agents key ${agent.id} ${errName(e)}`);
+        log(`warn: agents key ${thread.id} ${errName(e)}`);
       }
       if (key === null) return await refuse("key_unavailable");
 
@@ -547,7 +547,13 @@ export class TurnRunner {
   /** `endThread` for every thread of the agent. One that fails does not skip the rest; then it throws, and a repeat finishes it. */
   async endAgent(agentId: string): Promise<void> {
     const ended = await Promise.allSettled(
-      (await threadIds(this.deps.db, agentId)).map((id) => this.endThread(id)),
+      (await threadIds(this.deps.db, agentId)).map((id) =>
+        this.endThread(id).catch((e: unknown) => {
+          // Each by name: its Secret may still hold that person's model key.
+          this.deps.log(`error: agents end thread ${id} ${errName(e)}`);
+          throw e;
+        }),
+      ),
     );
     const failed = ended.find((r) => r.status === "rejected");
     if (failed !== undefined) throw failed.reason;
