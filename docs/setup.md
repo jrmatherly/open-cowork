@@ -367,7 +367,8 @@ A workspace asks the member before every GitHub tool that is not a read, whichev
 What it does not do:
 
 - A loaded repository has no Git history, submodules, symbolic links or Git LFS content. A public repository can also be cloned with `git clone`.
-- One load takes at most 1,000 files. A larger repository can be loaded one folder at a time, unless it is so large that GitHub cannot list it whole.
+- Images and other binary files are not loaded. The agent names them, and a push leaves them as they are on GitHub.
+- One load takes at most 1,000 files. GitHub limits how fast they can be read: 412 files took about 100 seconds in a test. A larger repository can be loaded one folder at a time, unless it is so large that GitHub cannot list it whole.
 - It pushes UTF-8 text files up to 1 MB. It refuses new or changed executable, binary and linked files, and says which.
 - It refuses to push over a file that changed on GitHub after the load. The check runs before the member is asked. When the agent adds commits to an existing pull request, a commit that someone else makes to that branch while the question waits can be overwritten.
 - It refuses a new file under a path where GitHub has a file, link or submodule, and a file in place of a folder. Changing a file into a folder, or the reverse, takes two pull requests.
