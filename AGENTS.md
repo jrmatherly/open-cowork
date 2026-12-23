@@ -39,7 +39,7 @@ Each rule names what enforces it. A rule that is only written down is a candidat
 These files are only on the owner's machine and don't exist in a fresh clone:
 
 - `docs/superpowers/HANDOFF.md`: read it first.
-- `docs/superpowers/specs/2026-12-07-open-cowork-platform-design.md`: the authoritative design, with decisions D1–D59.
+- `docs/superpowers/specs/2026-12-07-open-cowork-platform-design.md`: the authoritative design, with its numbered decisions.
 - `docs/superpowers/plans/2026-12-07-00-roadmap.md`: landing order P0–P8, re-review gates G1–G10, and the Consistency ledger (who produces and who consumes each interface).
 - `docs/superpowers/plans/completed/`: plans whose code has merged. A plan moves there when its code tasks are done.
 - `docs/superpowers/plans/followups-and-validation.md`: release steps, live checks and waits left after a plan merges.
@@ -76,6 +76,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 - Contract drift against the MIT client: `OPENWORK_SRC=<openwork export at v0.18.82> pnpm --filter @open-cowork/contract test drift`.
 - Image: `docker build --platform linux/amd64 -f deploy/Dockerfile -t open-cowork:dev . && deploy/image-check.sh open-cowork:dev`.
 - Guard self-test: `.claude/hooks/guard.test.sh`.
+- An agent chat's tools against the pinned OpenCode (skipped without `OPENCODE_BIN`): `OPENCODE_BIN="$(mise which opencode)" pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts`.
 - Admin portal end-to-end: `pnpm -C apps/web e2e` (Playwright).
 - Workspace image smoke test: `images/workspace/test.sh` (builds the image unless `IMAGE` is set).
 - vMCP image: `docker build --platform linux/amd64 -t open-cowork-vmcp:dev images/vmcp && images/vmcp/image-check.sh open-cowork-vmcp:dev`.

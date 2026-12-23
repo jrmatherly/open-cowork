@@ -328,7 +328,7 @@ export const deciderOf = (r: RequestRow, agent: AgentRow) =>
 
 export type PersonalAgentRequestView = ReturnType<typeof requestOf>;
 
-/** The client's PersonalAgentRequest (PA:550-570), sent whole. `people` holds everyone the row names. */
+/** The client's PersonalAgentRequest (personal-agents.ts), sent whole. `people` holds everyone the row names. */
 export function requestOf(
   r: RequestRow,
   agent: AgentRow,
