@@ -1,4 +1,7 @@
 import { beforeAll, expect, test } from "vitest";
+import { helperRpc } from "../mcp/helper-rpc.js";
+import { EMPTY_CATALOG } from "../skills/catalog.js";
+import { testSkill } from "../testing/agents.js";
 import { AGENT_SKILLS_PLUGIN_JS } from "./skills-plugin.js";
 
 type Evt = {
@@ -84,6 +87,58 @@ test("both_lists_lose_only_the_lines_that_are_off", async () => {
   const other = evtOf("tools_github_list");
   after(other);
   expect(other).toEqual(evtOf("tools_github_list"));
+});
+
+test("a_list_with_no_skill_left_says_so", async () => {
+  const after = (await hooksWith({ off: ["beta"] }))["execute.after"] as Hook;
+  const NONE = "The organization skills found are turned off for this agent.";
+  for (const [name, args, left] of [
+    ["list_skills", {}, /^$/],
+    [
+      "search_capabilities",
+      { query: "beta" },
+      /^Your organization's tools .*\.\n\n$/,
+    ],
+  ] as const) {
+    const { body } = helperRpc(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      },
+      { ...EMPTY_CATALOG, skills: [testSkill("beta")] },
+    ) as unknown as { body: { result: { content: { text: string }[] } } };
+    const served = body.result.content[0]?.text ?? "";
+    expect(served).toContain("- beta (");
+    const evt = {
+      tool: `tools_${name}`,
+      result: { content: [{ type: "text", text: served }], output: served },
+    };
+    after(evt);
+    const read = evt.result.output;
+    expect(read.endsWith(NONE)).toBe(true);
+    expect(read.slice(0, -NONE.length)).toMatch(left);
+    expect(evt.result.content[0]?.text).toBe(read);
+  }
+});
+
+test("an_odd_tool_result_is_left_as_it_is", async () => {
+  const after = (await hooksWith({ off: ["beta"] }))["execute.after"] as (
+    evt: unknown,
+  ) => void;
+  const tool = "tools_list_skills";
+  for (const result of [
+    undefined,
+    { content: "text" },
+    { content: { type: "text" } },
+    { content: [null, { type: "text" }, { type: "text", text: 1 }] },
+    { content: [{ type: "text", text: "" }], output: "" },
+  ]) {
+    const evt = { tool, result: structuredClone(result) };
+    expect(() => after(evt)).not.toThrow();
+    expect(evt).toEqual({ tool, result });
+  }
 });
 
 test("without_a_tool_hook_or_a_skill_off_it_does_nothing", async () => {

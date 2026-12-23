@@ -1,6 +1,6 @@
 /**
  * The run pod's `skills/server.js`. Its `off` option names the skills switched off for the agent: it refuses to read
- * them and drops them from the skill lists. It steers the agent and is not a security boundary.
+ * them and drops them from what `list_skills` and `search_capabilities` answer. It steers the agent and is not a security boundary.
  */
 export const AGENT_SKILLS_PLUGIN_JS = `// Open CoWork's agent skill switches for OpenCode 2.x, rendered by the org server.
 export default {
@@ -20,8 +20,13 @@ export default {
     });
     await ctx.tool.hook("execute.after", (evt) => {
       if (evt.tool !== "tools_list_skills" && evt.tool !== "tools_search_capabilities") return;
-      const keep = (s) => s.split("\\n").filter((l) => !off.has(/^- ([a-z0-9-]+) \\(/.exec(l)?.[1])).join("\\n");
-      for (const c of evt.result?.content ?? []) if (c.type === "text") c.text = keep(c.text);
+      const keep = (s) => {
+        const kept = s.split("\\n").filter((l) => !off.has(/^- ([a-z0-9-]+) \\(/.exec(l)?.[1])).join("\\n");
+        // With no skill left, the list is empty and a search ends at its heading (mcp/helper-rpc.ts searchCapabilities).
+        return kept === s ? s : kept.replace(/^$|Organization skills matching your search:$/, "The organization skills found are turned off for this agent.");
+      };
+      const content = evt.result?.content;
+      for (const c of Array.isArray(content) ? content : []) if (typeof c?.text === "string") c.text = keep(c.text);
       if (typeof evt.result?.output === "string") evt.result.output = keep(evt.result.output);
     });
   },
