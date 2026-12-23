@@ -45,22 +45,28 @@ const wanted = t.tree.filter((e) => e.type !== "tree" && (only === "" || e.path.
 const blobs = wanted.filter((e) => e.type === "blob" && e.mode !== "120000");
 if (blobs.length > 1000) return `${blobs.length} files. Set \`only\` to a folder with at most 1000.`;
 await run("start", dir);
-let readError;
+let readError, waits = 0;
 const one = async (e) => {
   if ((e.size ?? 0) >= 1000000) return;
   let r;
   try {
     r = await gh.github_get_file_contents({ owner, repo, path: e.path, ref: "refs/heads/" + ref });
   } catch (err) {
+    if (waits < 30 && /\b429\b|too many requests/i.test(String(err))) return e; // read it again
     readError ??= String(err).slice(0, 300);
     return; // seal names the file in notLoaded
   }
   const res = typeof r === "object" && r !== null ? r.content?.find((c) => c.resource)?.resource : undefined;
-  if (res?.blob) return put(e.path, "base64", res.blob);
-  if (res) return put(e.path, "text", res.text ?? "");
-  if (typeof r === "string" && !r.includes("[Binary resource ")) return put(e.path, "text", r.slice(r.indexOf("\n") + 1));
+  if (res?.blob) await put(e.path, "base64", res.blob);
+  else if (res) await put(e.path, "text", res.text ?? "");
+  else if (typeof r === "string" && !r.includes("[Binary resource ")) await put(e.path, "text", r.slice(r.indexOf("\n") + 1));
 };
-for (let i = 0; i < blobs.length; i += 10) await Promise.all(blobs.slice(i, i + 10).map(one));
+// GitHub refuses reads for a moment after about 150 in half a minute.
+for (let left = blobs; left.length > 0; ) {
+  const busy = (await Promise.all(left.slice(0, 10).map(one))).filter(Boolean);
+  left = [...busy, ...left.slice(10)];
+  if (busy.length > 0) { waits++; await tools.shell({ command: "sleep 10" }); }
+}
 await put("--tree", "text", JSON.stringify(blobs.map((e) => [e.path, e.mode, e.sha])));
 return { ...JSON.parse(await paged("seal", dir)), links: wanted.filter((e) => !blobs.includes(e)).map((e) => e.path), readError };
 ```

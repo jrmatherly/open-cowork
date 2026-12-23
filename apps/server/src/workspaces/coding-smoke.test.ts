@@ -115,6 +115,7 @@ async function chat(
     moved?: File;
     deleteFails?: boolean;
     readFails?: string;
+    busy?: number;
     truncated?: boolean;
   } = {},
 ) {
@@ -124,6 +125,7 @@ async function chat(
   const requests: string[] = [];
   let messages: Message[] = [];
   let deleteFails = opts.deleteFails === true;
+  let busy = opts.busy ?? 0;
 
   const answer = (o: object) => ({
     content: [{ type: "text", text: JSON.stringify(o) }],
@@ -147,6 +149,11 @@ async function chat(
           ],
         });
       case "get_file_contents": {
+        if (busy-- > 0)
+          return {
+            content: [{ type: "text", text: "429: too many requests" }],
+            isError: true,
+          };
         if (a.path === opts.readFails)
           return { content: [{ type: "text", text: "boom" }], isError: true };
         const bytes =
@@ -501,6 +508,39 @@ test.skipIf(!BIN)(
       loaded: Object.keys(MAIN).length - 2,
       notLoaded: ["src/app.ts"],
       readError: expect.stringContaining("boom"),
+    });
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a load waits when GitHub is busy, and loads every file",
+  async () => {
+    const { load } = await scripts();
+    const r = await chat(
+      [["execute", { code: load.replace("sleep 10", "sleep 1") }]],
+      { busy: 15 },
+    );
+    expect(JSON.parse(r.results[0] ?? "")).toEqual({
+      loaded: Object.keys(MAIN).length - 1,
+      notLoaded: [],
+      links: ["link"],
+    });
+  },
+  90_000,
+);
+
+test.skipIf(!BIN)(
+  "a load ends when GitHub stays busy",
+  async () => {
+    const { load } = await scripts();
+    const r = await chat(
+      [["execute", { code: load.replace("sleep 10", "true") }]],
+      { busy: 1e9 },
+    );
+    expect(JSON.parse(r.results[0] ?? "")).toMatchObject({
+      loaded: 0,
+      readError: expect.stringContaining("429"),
     });
   },
   90_000,
