@@ -8,14 +8,15 @@ import {
   desktopSettingsOf,
   getValidPublished,
 } from "@open-cowork/core";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import {
   OCW_DESKTOP_PROVIDER_ID,
   OCW_PROVIDER_ID,
 } from "../../models/offered.js";
 import { SKILL_PLUGIN_ID, SKILL_PLUGIN_NAME } from "../../skills/catalog.js";
-import { orgSkills } from "../../skills/current.js";
+import { memberSkillsOn, orgSkills } from "../../skills/current.js";
+import { activeSkills, configObjectOf } from "../../skills/private.js";
 import { usableConnections } from "../../upstream/connections-route.js";
 import { recordAppliedConfig } from "../../workspace-tools/ask.js";
 import { HttpError } from "../errors.js";
@@ -264,31 +265,39 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get("/v1/resources/marketplace-capabilities", user, (c) =>
     c.json({ items: [] }),
   );
-  // A workspace mounts the same skills natively, and its UI never asks for /v1/resolved-plugins.
-  app.get("/v1/me/library", user, (c) => {
-    const skills = orgSkills(deps).skills;
-    if (
-      skills.length === 0 ||
-      (c.var.principal as Principal).via === "workspace"
-    )
+  const ownSkills = async (c: Context<AppEnv>) =>
+    memberSkillsOn(deps)
+      ? activeSkills(deps.db, (c.var.principal as Principal).userId)
+      : [];
+  // A workspace mounts the org's skills natively, and its UI never asks for /v1/resolved-plugins.
+  app.get("/v1/me/library", user, async (c) => {
+    if ((c.var.principal as Principal).via === "workspace")
       return c.json({ items: [] });
-    return c.json({
-      items: [
-        {
-          type: "plugin",
-          id: SKILL_PLUGIN_ID,
-          name: SKILL_PLUGIN_NAME,
-          description: "Skills your organization published.",
-          componentKinds: ["skill"],
-          componentCount: skills.length,
-          role: "viewer",
-          edges: [],
-        },
-      ],
-    });
+    const count = orgSkills(deps).skills.length;
+    const org = {
+      type: "plugin",
+      id: SKILL_PLUGIN_ID,
+      name: SKILL_PLUGIN_NAME,
+      description: "Skills your organization published.",
+      componentKinds: ["skill"],
+      componentCount: count,
+      role: "viewer",
+      edges: [],
+    };
+    const own = (await ownSkills(c)).map((s) => ({
+      type: "plugin",
+      id: s.id,
+      name: s.title,
+      description: s.description,
+      componentKinds: ["skill"],
+      componentCount: 1,
+      role: "owner",
+      edges: [{ kind: "mine" }],
+    }));
+    return c.json({ items: count === 0 ? own : [org, ...own] });
   });
   // Every requested id is answered: any failures[id], or an id left out, makes the client drop the whole Library.
-  app.get("/v1/resolved-plugins", user, (c) => {
+  app.get("/v1/resolved-plugins", user, async (c) => {
     const ids = (c.req.query("pluginIds") ?? "")
       .split(",")
       .map((id) => id.trim())
@@ -318,12 +327,19 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
         latestVersion: { id: catalog.revision },
       },
     }));
+    const items = new Map<string, object[]>([[SKILL_PLUGIN_ID, skillItems]]);
+    for (const s of await ownSkills(c))
+      items.set(s.id, [
+        {
+          id: `${s.id}:${s.object_id}`,
+          pluginId: s.id,
+          configObjectId: s.object_id,
+          configObject: configObjectOf(s),
+        },
+      ]);
     return c.json({
       plugins: Object.fromEntries(
-        ids.map((id) => [
-          id,
-          { items: id === SKILL_PLUGIN_ID ? skillItems : [] },
-        ]),
+        ids.map((id) => [id, { items: items.get(id) ?? [] }]),
       ),
       failures: {},
     });
@@ -337,15 +353,6 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       providers: [],
     }),
   );
-
-  // An admin's "Add connector" (and skill or plugin create) posts here; members post to /v1/mcp-connections.
-  app.post("/v1/plugins", user, () => {
-    throw new HttpError(
-      404,
-      "feature_disabled",
-      "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures. Org plugins can't be created on this server.",
-    );
-  });
 
   // The desktop's engine asks on every prompt and caches "off" only on 404 feature_disabled; an empty list reads as enabled.
   app.get("/v1/computers", user, () => {

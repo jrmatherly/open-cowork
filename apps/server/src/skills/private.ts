@@ -1,7 +1,9 @@
+import type { Db } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import { type ClientKind, findActiveMcpToken } from "../mcp/tokens.js";
 import { EMPTY_CATALOG, type OrgSkill, type SkillCatalog } from "./catalog.js";
+import { memberSkillsOn } from "./current.js";
 
 /** Members' private skills behind the helper (D84). */
 
@@ -45,12 +47,9 @@ export async function helperCaller(
   }
 }
 
-async function privateSkills(
-  deps: ServerDeps,
-  ownerId: string,
-  org: SkillCatalog,
-): Promise<OrgSkill[]> {
-  const rows = await deps.db.kysely
+/** A member's active skills with their newest text, by name. */
+export async function activeSkills(db: Db, ownerId: string) {
+  const rows = await db.kysely
     .selectFrom("app.member_skills as s")
     .innerJoin("app.member_skill_versions as v", "v.skill_id", "s.id")
     .distinctOn("s.id")
@@ -60,6 +59,8 @@ async function privateSkills(
       "s.name",
       "s.title",
       "s.listed_at",
+      "s.updated_at",
+      "v.id as version_id",
       "v.markdown",
       "v.description",
       "v.sha256",
@@ -70,27 +71,48 @@ async function privateSkills(
     .orderBy("s.id")
     .orderBy("v.seq", "desc")
     .execute();
+  return rows.sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+type ActiveSkill = Awaited<ReturnType<typeof activeSkills>>[number];
+
+/** The client's config object for a skill. It reads the name from the path. */
+export const configObjectOf = (s: ActiveSkill, version: object = {}) => ({
+  id: s.object_id,
+  objectType: "skill",
+  title: s.name,
+  description: s.description,
+  currentFileName: "SKILL.md",
+  currentFileExtension: "md",
+  currentRelativePath: `skills/${s.name}/SKILL.md`,
+  status: "active",
+  updatedAt: s.updated_at.toISOString(),
+  latestVersion: { id: s.version_id, ...version },
+});
+
+async function privateSkills(
+  deps: ServerDeps,
+  ownerId: string,
+  org: SkillCatalog,
+): Promise<OrgSkill[]> {
   const taken = new Set(org.skills.map((s) => s.name));
-  return rows
-    .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map((r) => ({
-      name: r.name,
-      capability: `plugin:${r.id}:${r.object_id}`,
-      // vMCP caches a resource list per member, not per token, so an automation may see this address and name.
-      url: `skill://private-${r.id}/SKILL.md`,
-      resourceName: "private-skill",
-      pluginName: r.title,
-      description: r.description,
-      markdown: r.markdown,
-      digest: `sha256:${r.sha256}`,
-      size: r.size,
-      files: [],
-      // The client keeps one skill per name, and the organization's wins it (M5).
-      ...((taken.has(r.name) ||
-        deps.now() - r.listed_at.getTime() < INDEXED_AFTER_MS) && {
-        indexed: false as const,
-      }),
-    }));
+  return (await activeSkills(deps.db, ownerId)).map((r) => ({
+    name: r.name,
+    capability: `plugin:${r.id}:${r.object_id}`,
+    // vMCP caches a resource list per member, not per token, so an automation may see this address and name.
+    url: `skill://private-${r.id}/SKILL.md`,
+    resourceName: "private-skill",
+    pluginName: r.title,
+    description: r.description,
+    markdown: r.markdown,
+    digest: `sha256:${r.sha256}`,
+    size: r.size,
+    files: [],
+    // The client keeps one skill per name, and the organization's wins it (M5).
+    ...((taken.has(r.name) ||
+      deps.now() - r.listed_at.getTime() < INDEXED_AFTER_MS) && {
+      indexed: false as const,
+    }),
+  }));
 }
 
 async function ownSkills(
@@ -118,7 +140,7 @@ export async function catalogFor(
   bearer: string | undefined,
 ): Promise<SkillCatalog> {
   const org = deps.skills?.current() ?? EMPTY_CATALOG;
-  if (deps.config.mcp?.memberSkills !== true) return org;
+  if (!memberSkillsOn(deps)) return org;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<OrgSkill[]>((resolve) => {
     timer = setTimeout(() => {

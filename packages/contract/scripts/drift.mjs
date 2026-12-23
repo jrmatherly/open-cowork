@@ -1180,27 +1180,13 @@ const COPIES = [
     784,
     "personalAgentMemorySchema",
   ],
-  // Agent sharing, Task 1: the member directory the share picker reads from GET /v1/org.
+  // The share picker's member directory (GET /v1/org), and the Library's items, files and access lists.
   [
     "den-library.ts",
     "apps/app/src/app/lib/den-library.ts",
-    45,
-    63,
-    "DenLibraryTeam, DenLibraryMember, DenLibraryOrgDirectory",
-  ],
-  [
-    "den-library.ts",
-    "apps/app/src/app/lib/den-library.ts",
-    78,
-    81,
-    "isRecord, readString",
-  ],
-  [
-    "den-library.ts",
-    "apps/app/src/app/lib/den-library.ts",
-    194,
-    223,
-    "parseDenLibraryOrgDirectory",
+    1,
+    247,
+    "whole file",
   ],
   [
     "plugin-agents.ts",

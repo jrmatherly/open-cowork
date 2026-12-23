@@ -93,7 +93,7 @@ const MAX_AGENTS = 32;
 const MAX_AGENT_MD = 32 * 1024;
 // The client's schema refuses any other skill name.
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const validName = (name: string) => NAME.test(name) && name.length <= 64;
+export const validName = (name: string) => NAME.test(name) && name.length <= 64;
 
 const latin = new TextDecoder("latin1");
 const field = (h: Uint8Array, at: number, len: number) =>
@@ -149,25 +149,27 @@ function readTar(tar: Uint8Array, commit: string): Map<string, Uint8Array> {
   return files;
 }
 
-const digestOf = (b: Uint8Array) =>
+export const digestOf = (b: Uint8Array) =>
   `sha256:${createHash("sha256").update(b).digest("hex")}`;
 
-/** The frontmatter's single-line `description:`, unquoted; `""` for none or a block scalar. */
-function descriptionOf(markdown: string): string {
+/** The frontmatter's single-line `<key>:`, unquoted; `""` for none or a block scalar. */
+export function frontmatterField(markdown: string, key: string): string {
   const lines = markdown.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0] !== "---") return "";
   const end = lines.indexOf("---", 1);
   if (end < 0) return "";
   for (const line of lines.slice(1, end)) {
-    const m = /^description:(.*)$/.exec(line);
-    if (m === null) continue;
-    let v = (m[1] ?? "").trim();
+    if (!line.startsWith(`${key}:`)) continue;
+    let v = line.slice(key.length + 1).trim();
     if (/^[|>]/.test(v)) return "";
     if (/^(["']).*\1$/s.test(v)) v = v.slice(1, -1);
-    return v.slice(0, MAX_DESCRIPTION);
+    return v;
   }
   return "";
 }
+
+export const descriptionOf = (markdown: string): string =>
+  frontmatterField(markdown, "description").slice(0, MAX_DESCRIPTION);
 
 const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/;
 // The client's contract can't carry a restriction, so the agent would run without it. v1 and v2 spellings.

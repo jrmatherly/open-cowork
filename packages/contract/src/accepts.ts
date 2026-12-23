@@ -327,6 +327,16 @@ export const accepts = {
       )
     );
   },
+  // A member's own skill: the client builds its capability from our ids and mounts it under its title.
+  resolvedMemberSkill: (body: unknown) => {
+    const { memberships } = getOrgPluginResolved({ id: "", name: "" }, body);
+    const o = memberships[0]?.configObject;
+    return (
+      memberships.length === 1 &&
+      o?.objectType === "skill" &&
+      skillTrigger(o) === o.title
+    );
+  },
   deviceShareOptions: (body: unknown) =>
     deviceShareOptionsSchema.safeParse(body).success,
   gatewayUsageStatus: (body: unknown) =>

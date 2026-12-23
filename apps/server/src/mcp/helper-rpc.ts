@@ -6,8 +6,9 @@ import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
  * health probe needs the names `search_capabilities` and `execute_capability`;
  * it never calls them. The org's real tools are already listed beside them, so
  * neither tool dispatches anything: each tells the model to call the listed tool.
- * `get_skill` and `list_skills` answer from the org skill catalog, which is
- * also served as `skill://` resources for the desktop's native skill sync.
+ * `get_skill` and `list_skills` answer from the caller's catalog, the org's
+ * skills plus their own private ones, which is also served as `skill://`
+ * resources for the desktop's native skill sync.
  * `agent://index.json` gives the desktop the org's agents.
  */
 

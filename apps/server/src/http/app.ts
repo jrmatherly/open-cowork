@@ -23,6 +23,7 @@ import { notificationRoutes } from "../notifications/routes.js";
 import { cloudChatRoutes } from "../remote-sessions/cloud-chats.js";
 import { remoteSessionRoutes } from "../remote-sessions/routes.js";
 import { requestAdminRoutes } from "../requests/routes.js";
+import { memberSkillRoutes } from "../skills/member-routes.js";
 import { upstreamAdminRoutes } from "../upstream/admin.js";
 import { browserRoutes } from "../upstream/browser-routes.js";
 import { connectionsRoute } from "../upstream/connections-route.js";
@@ -216,6 +217,8 @@ export function createApp(
   // new code: P2's /v1/me routes, not the source's.
   app.route("/", meRoutes(deps));
   app.route("/", orgRoutes(deps));
+  // new code: Wave 3 member skills.
+  app.route("/", memberSkillRoutes(deps));
   app.route("/", appVersionRoutes());
   app.route("/", directTransferRoutes());
   app.route("/", quietRoutes());

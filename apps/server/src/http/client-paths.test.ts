@@ -36,7 +36,7 @@ const TOLERATED = new Set([
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:570,472 allowUnavailableResource
   "GET /v1/org/inventory-revision", // lib/den.ts:4785 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:4181 -> null
-  "POST /v1/plugins", // lib/den.ts:4852, deliberate 404 feature_disabled; the client shows our message
+  "POST /v1/plugins", // lib/den.ts:4852, one skill is created; any other kind is a deliberate 404 feature_disabled and the client shows our message
   "POST /v1/remote-devices", // lib/den.ts:3447, deliberate 404 feature_disabled; the client shows our message
   "PUT /v1/remote-devices/this-computer", // lib/den.ts:3471, deliberate 404 feature_disabled; device-report.ts:106,175 stops reporting
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync. Not served (D77): an empty snapshot would queue a "removed" change for every org provider in the member's workspace
@@ -84,8 +84,7 @@ const UNSERVED = new Set([
   "PUT /v1/computers/:p/access",
   "POST /v1/computers/:p/authorize",
   "POST /v1/config-objects/:p/delete",
-  "POST /v1/config-objects/:p/versions",
-  "GET /v1/config-objects/:p/versions/latest",
+  "GET /v1/config-objects/:p/versions/latest", // asked only when config-objects lacks the text (use-library-cloud.ts:152); ours has it
   "POST /v1/inference-providers",
   "GET /v1/inference-providers/:p/connect",
   "GET /v1/inference-providers/:p/credential-sets",
@@ -118,15 +117,9 @@ const UNSERVED = new Set([
   "POST /v1/personal-agents/:p/standing-chat/desktop/action",
   "POST /v1/personal-agents/:p/standing-chat/desktop/viewer",
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview/:p",
-  "GET /v1/plugins",
-  "GET /v1/plugins/:p/access",
-  "POST /v1/plugins/:p/access",
-  "DELETE /v1/plugins/:p/access/:p",
-  "POST /v1/plugins/:p/archive",
-  "GET /v1/plugins/:p/config-objects",
+  "DELETE /v1/plugins/:p/access/:p", // needs a grant id, and we list none
   "POST /v1/plugins/:p/mcp-connections",
   "GET /v1/plugins/:p/resolved",
-  "POST /v1/plugins/:p/restore",
   "DELETE /v1/remote-devices/:p",
   "GET /v1/remote-devices/:p",
   "PATCH /v1/remote-devices/:p",

@@ -34,6 +34,12 @@ export {
   cloudChatModelIdSchema,
 } from "./openwork-client/cloud-chats.js";
 export { OPENWORK_CLOUD_MCP_NAME } from "./openwork-client/cloud-mcp-health.js";
+export {
+  parseDenLibraryAccessGrants,
+  parseDenLibraryItems,
+  parseDenLibraryPluginFiles,
+  parseDenPluginListAccess,
+} from "./openwork-client/den-library.js";
 export type { GatewayMemberUsageResponse } from "./openwork-client/gateway-member-usage.js";
 export type {
   GatewayUsageBucket,

@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert, tablesIn } from "../testing/index.js";
 import { latestMigration, migrate } from "./migrate.js";
 
-test("0028_stays_the_latest_migration", () => {
+test("latest_migration_is_0030_member_skills", () => {
   expect(latestMigration).toBe("0030_member_skills");
 });
 
