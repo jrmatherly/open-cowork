@@ -16,6 +16,8 @@ export const IMAGE_ID = /^fl_[a-f0-9]{32}$/;
 /** No script and no origin, if a browser ever opens an image as a page. */
 export const IMAGE_CSP = "sandbox; default-src 'none'";
 const UNSENT_KEPT = 12;
+const SENDS_MAX = 20;
+const SENDS_MS = 10 * 60_000;
 
 type ImageType = (typeof IMAGE_TYPES)[number];
 
@@ -103,6 +105,35 @@ export async function readImage(
   return row === undefined
     ? null
     : { mediaType: row.media_type, data: row.data };
+}
+
+/**
+ * 409 when the person already sent `SENDS_MAX` other messages with images in the last `SENDS_MS`, in any of their threads.
+ * A message's images reach its pod as Secrets, and etcd keeps a deleted Secret until it compacts, so sends without a limit could fill it.
+ */
+export async function limitImageSends(
+  trx: Tx,
+  userId: string,
+  turnId: string,
+  now: number,
+): Promise<void> {
+  // Until the transaction ends: two sends at once would each miss the other.
+  await sql`select pg_advisory_xact_lock(hashtext('agent_images.send'), hashtext(${userId}))`.execute(
+    trx,
+  );
+  const { rows } = await sql`select 1 from app.agent_turns
+    where image_count > 0 and id <> ${turnId}
+      and created_at > ${new Date(now - SENDS_MS)}
+      and coalesce(share_id, agent_id) in (
+        select id from app.personal_agents where user_id = ${userId}
+        union all select id from app.agent_shares where user_id = ${userId})
+    limit ${SENDS_MAX}`.execute(trx);
+  if (rows.length === SENDS_MAX)
+    throw new HttpError(
+      409,
+      "personal_agent_chat_busy",
+      "You've sent a lot of images. Wait a few minutes and send it again.",
+    );
 }
 
 /** Gives a turn its images, in the order of `ids`; 400 unless every one is an unsent image of the thread. */

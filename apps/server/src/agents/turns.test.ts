@@ -1978,6 +1978,96 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect((await s.row(first.turn.id)).image_count).toBe(1);
   });
 
+  const TOO_MANY = {
+    status: 409,
+    code: "personal_agent_chat_busy",
+    message:
+      "You've sent a lot of images. Wait a few minutes and send it again.",
+  };
+  /** Ended turns of one thread, sent now. */
+  const pastTurns = (
+    agentId: string,
+    n: number,
+    o: { shareId?: string; images?: number } = {},
+  ) =>
+    db.kysely
+      .insertInto("app.agent_turns")
+      .values(
+        Array.from({ length: n }, (_, i) => ({
+          agent_id: agentId,
+          share_id: o.shareId ?? null,
+          client_message_id: `past-${o.images ?? 1}-${i}`,
+          message: "hi",
+          status: "succeeded" as const,
+          image_count: o.images ?? 1,
+          created_at: new Date(clock.now()),
+          finished_at: new Date(clock.now()),
+        })),
+      )
+      .execute();
+
+  test("a_person_sends_images_20_times_in_10_minutes", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    const other = await s.newAgent("Other");
+    await pastTurns(s.agent.id, 10);
+    await pastTurns(s.agent.id, 5, { images: 0 });
+    await pastTurns(other.id, 9);
+    await pastTurns(s.agent.id, 20, { shareId });
+    clock.advance(1000);
+
+    const theirs = await s.image(undefined, shareId);
+    await expect(s.sendImages([theirs], "c-1", access)).rejects.toMatchObject(
+      TOO_MANY,
+    );
+    const ids = [await s.image()];
+    const twentieth = await s.sendImages(ids);
+    await twentieth.started;
+    await s.over(twentieth.turn.id);
+
+    const more = await s.image();
+    const before = (await s.turnRows()).length;
+    await expect(s.sendImages([more], "c-2")).rejects.toMatchObject(TOO_MANY);
+    expect(await s.turnRows()).toHaveLength(before);
+    expect(
+      (await s.imageRows()).filter((r) => r.turn_id === null).map((r) => r.id),
+    ).toEqual(expect.arrayContaining([theirs, more]));
+    expect(await s.sendImages(ids)).toMatchObject({
+      created: false,
+      turn: { id: twentieth.turn.id },
+    });
+    const text = await s.send("c-3");
+    await text.started;
+    await s.over(text.turn.id);
+
+    // The past turns are 10 minutes old, the twentieth is not.
+    clock.advance(10 * 60_000 - 1000);
+    const later = await s.sendImages([more], "c-2");
+    await later.started;
+    expect(later.created).toBe(true);
+  });
+
+  test("two_image_sends_at_once_do_not_pass_the_limit", async () => {
+    const s = await setup();
+    const other = asOwner(await s.newAgent("Other"));
+    await pastTurns(s.agent.id, 19);
+    clock.advance(1000);
+    const theirs = await saveImage(
+      db,
+      { agentId: other.agent.id, shareId: null },
+      { name: "a.png", mediaType: "image/png", bytes: randomBytes(10) },
+    );
+    const mine = await s.image();
+    const sent = await Promise.allSettled([
+      s.sendImages([mine]),
+      s.sendImages([theirs.id], "c-1", other),
+    ]);
+    expect(sent.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    for (const r of sent)
+      if (r.status === "fulfilled") await r.value.started;
+      else expect(r.reason).toMatchObject(TOO_MANY);
+  });
+
   test("two_people_get_two_jobs_secrets_and_claims", async () => {
     const s = await setup();
     const { access, shareId } = await s.shareWithU2();
