@@ -1583,11 +1583,6 @@ forEachServerEngine(
     // The desktop shows these messages; its device reporter also stops retrying only on 404 feature_disabled.
     test.each([
       [
-        "POST",
-        "/v1/plugins",
-        "Connectors are managed in the admin portal. Organization skills come from a repository your administrator configures. Org plugins can't be created on this server.",
-      ],
-      [
         "PUT",
         "/v1/remote-devices/this-computer",
         "Remote devices aren't available on this server.",

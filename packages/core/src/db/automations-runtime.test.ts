@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { columnTypes, forEachEngine, insert } from "../testing/index.js";
 import { latestMigration, migrations } from "./migrate.js";
 
-test("0011_automations_runtime is registered between 0010 and 0012, and 0028 stays latest", () => {
+test("0011_automations_runtime is registered between 0010 and 0012, and 0030 stays latest", () => {
   const names = migrations.map(([name]) => name);
   const i = names.indexOf("0011_automations_runtime");
   expect(names[i - 1]).toBe("0010_workspace_tokens");

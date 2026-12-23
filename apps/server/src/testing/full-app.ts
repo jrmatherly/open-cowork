@@ -48,6 +48,8 @@ export async function fullFeatureApp({
       policyName: "mcp-policy",
       vmcpName: "tools",
       internalPort: 8081,
+      exchangeClientSecret: "exchange-secret",
+      memberSkills: true,
     },
     cpa: testCpaConfig,
     workspaces: testWorkspacesConfig,
