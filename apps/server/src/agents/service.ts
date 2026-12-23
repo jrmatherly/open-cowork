@@ -488,8 +488,9 @@ export class AgentService {
   /**
    * D40: removes an archived agent for good, in an order a failure can retry: its turns, its routines
    * (C1's remove, archived and hidden ones too: `automations.agent_id` has no on-delete action), its
-   * turn Jobs, every thread's Secret and claim, then its row, which cascades its shares, turns and requests. Deleting a
-   * claim deletes that conversation; the volume's reclaim policy is Delete. 409 personal_agent_not_archived for a live one.
+   * turn Jobs, every thread's Secret and claim, then its row, which cascades its shares, turns, images and
+   * requests. Deleting a claim deletes that conversation; the volume's reclaim policy is Delete.
+   * 409 personal_agent_not_archived for a live one.
    */
   purge(
     id: string,

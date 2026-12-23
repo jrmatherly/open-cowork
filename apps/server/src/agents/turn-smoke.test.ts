@@ -626,6 +626,7 @@ test.skipIf(!BIN)(
       expect(parseTurnOutput(failed?.stdout ?? "")).toMatchObject({
         reply: null,
         errorType: "provider.invalid-request",
+        errorStatus: 400,
       });
       const { stdout } = await runTurn("hello again", {
         thread,
@@ -635,6 +636,9 @@ test.skipIf(!BIN)(
         reply: "Hello.",
         error: null,
       });
+      const sent = JSON.stringify(seen.at(-1)?.messages);
+      expect(sent).toContain("What is in it?");
+      expect(sent).not.toContain("image_url");
     } finally {
       refuseImages = false;
     }

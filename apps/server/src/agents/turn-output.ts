@@ -19,6 +19,8 @@ export type TurnOutput = {
   calls: ToolCall[];
   error: string | null;
   errorType: string | null;
+  /** The provider's HTTP status. */
+  errorStatus: number | null;
 };
 
 // Bounds from the client's transcript part schema (packages/contract automations.ts).
@@ -42,6 +44,7 @@ export function parseTurnOutput(log: string): TurnOutput {
   const calls = new Map<string, ToolCall>();
   let error: string | null = null;
   let errorType: string | null = null;
+  let errorStatus: number | null = null;
 
   for (const line of log.split("\n")) {
     try {
@@ -76,6 +79,8 @@ export function parseTurnOutput(log: string): TurnOutput {
         error = storable(event.error.message.slice(0, ERROR_MAX));
         errorType =
           typeof event.error.type === "string" ? event.error.type : null;
+        errorStatus =
+          typeof event.error.status === "number" ? event.error.status : null;
       }
     } catch {
       // Not JSON: stderr, or a line the log tail cut in half.
@@ -90,6 +95,7 @@ export function parseTurnOutput(log: string): TurnOutput {
     calls: [...calls.values()],
     error,
     errorType,
+    errorStatus,
   };
 }
 

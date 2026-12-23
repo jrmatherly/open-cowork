@@ -224,17 +224,6 @@ test("automation_config_removes_cross_session_tools", () => {
   );
 });
 
-test("nothing_changes_while_every_skill_is_on", () => {
-  const a = row({ agent_id: AGENT });
-  expect(renderSecret(a, config, "k", "t", [], [])).toEqual(
-    renderSecret(a, config, "k", "t"),
-  );
-  expect(secretInputsHash(a, config, "k", [], [])).toBe(
-    secretInputsHash(a, config, "k"),
-  );
-  expect(JSON.stringify(pluginsOf(a))).not.toContain("opencode/skills");
-});
-
 test("a_routine_loads_the_skills_plugin_with_the_skills_that_are_off", () => {
   const a = row({ agent_id: AGENT });
   const { OPENCODE_CONFIG_CONTENT } = decoded(

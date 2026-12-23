@@ -89,7 +89,7 @@ const REFUSALS = {
   storage_quota:
     "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.",
   image_refused:
-    "I couldn't use an image in this chat. The model I run on may not accept images. Send your message again and I'll answer without it.",
+    "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it.",
   image_unreadable:
     "I couldn't open that image. It may be damaged. Try another copy.",
 } as const;
@@ -164,6 +164,7 @@ export class TurnRunner {
             routine_id: input.routineId ?? null,
             client_message_id: input.clientMessageId,
             message: input.message,
+            image_count: input.imageIds?.length ?? 0,
             created_at: new Date(this.deps.now()),
           })
           .returningAll()
@@ -177,7 +178,7 @@ export class TurnRunner {
           row.id,
           input.imageIds,
         );
-        return { ...row, image_count: attachments.length, attachments };
+        return { ...row, attachments };
       });
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
@@ -612,8 +613,12 @@ export class TurnRunner {
       failed && view.status !== "deadline_exceeded"
         ? await this.#imageError(t, out)
         : null;
-    if (imageError !== null)
+    if (imageError !== null) {
+      this.deps.log(
+        `agents turn ${t.id} ${imageError} ${out.errorStatus ?? ""}`.trimEnd(),
+      );
       return this.#end(t.id, { ...kept, ...refusal(imageError) }, true);
+    }
     return this.#end(
       t.id,
       {
