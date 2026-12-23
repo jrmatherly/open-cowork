@@ -242,11 +242,11 @@ Personal agents are on whenever automations are. The desktop shows its Agents se
 - Each chat reply runs as a short job in the automations namespace. It counts toward the same three concurrent runs as automations. A reply that has not finished within 15 minutes fails.
 - The messages and replies of each person's chat with an agent are kept in the server's database. The agent's own session for that chat, which is what it remembers, is on a small volume in the automations namespace. The volume needs the workspace storage class, and the server's role there must be allowed to create, read and delete volume claims.
 - An agent cannot change itself. It proposes a new routine, a paused routine or a new job description, and its owner approves or denies each proposal in the chat.
-- In its chat, an agent can use the organization tools that automations of the person it chats with can use, web search, web pages, and its own tools for proposing changes. It can also run short scripts that call those same tools and make web requests. It has no shell, no files, no subagents and no skills there. A scheduled run, and the owner's own Run now, keep the tools that every automation has, the shell and files included.
+- In its chat, an agent can use the organization tools that automations of the person it chats with can use, web search, web pages, and its own tools for proposing changes. It can also run short scripts that call those same tools and make web requests. It has no shell, no files and no subagents there. It reads organization skills through the organization tools, and has none of OpenCode's own skills. A scheduled run, and the owner's own Run now, keep the tools that every automation has, the shell and files included.
 - In an agent's name, job description, routine names and notes, the opening brace of `{env:` and `{file:` reaches the model as `(`.
 - Agents use the default model set in Org config. With none set, or one the organization does not offer, an agent says so in its reply.
 - An agent has memory notes, at most 20,000 characters. Its owner and managers edit them in the agent's panel. The agent can ask to add a note, and the owner approves or denies it in the chat like any other proposal. All of the notes are part of every reply's prompt, so they count toward the model budget of the person in the chat and, in the owner's chat, toward the agent's budget too: a full memory of English text is about 5,000 tokens on each model request, about as much again as the agent's fixed prompt. Keep notes short and delete the ones that no longer matter. When the memory is full the agent says so, and a note waiting for approval can be approved once there is room. A very long job description and very long notes in a script such as Chinese or Japanese can together be more than one reply can carry; the oldest notes, or a single paragraph that does not fit, are then left out of that reply. Scheduled runs, and the owner's own Run now, do not use the notes. A manager's or collaborator's Run now does, because it runs in their chat. A `Never:` line works only in the job description, not in a note. Duplicating an agent copies its job, tool settings, budget and notes, and not its routines or conversation; tell the copy in its chat what to run. At the agent limit the desktop says only that it couldn't duplicate the agent.
-- Images in the chat and the agent's own computer are not available.
+- The agent's own computer is not available.
 
 An agent's owner sets a monthly budget and a tool policy in the agent's settings in the desktop. The server enforces both.
 
@@ -267,10 +267,33 @@ The tool policy works as follows:
 - Publish again after you add an MCP backend. An owner cannot block a backend as a whole when it was added after the last publish. Its tools can still be blocked one by one.
 - A `Never:` line in the agent's job description blocks a whole connector when the first word of an entry is that connector's name.
 
+Skill switches work as follows:
+
+- The agent's tools panel also lists every organization skill, each with a switch. The list is empty unless workspaces and MCP tools are both on, as for [organization skills on desktops](#desktop-users).
+- The owner or a manager turns a skill off or on for the agent. The change applies at once, a manager's too. It does not wait for the owner.
+- Every skill starts on. A skill added to the repository later is on for every agent. Duplicating an agent copies its switches.
+- A switch reaches the agent's next reply in every person's chat. It reaches a routine within 10 minutes. A run that starts before then still has the old setting.
+- With a skill off, the agent does not find it when it lists or searches skills, and a request to read it is refused with a note that the skill is turned off for this agent.
+- A switch guides the agent. It protects no secret. Every member can read every organization skill anyway, so never put a secret in a skill.
+- A routine can run shell commands, so a routine that goes looking can still get the text of a skill that is off. A chat has no shell.
+- A routine can still see the name of a skill that is off in the tools server's raw list of resources.
+
+Images in the chat work as follows:
+
+- Anyone who chats with an agent can add images to a message: at most four per message, each at most 5 MiB, as PNG, JPEG, GIF or WebP. The server judges the type by the file's first bytes and refuses anything else. A message can be images alone.
+- Routines take no images. Neither does a routine that a manager or collaborator runs in their chat.
+- The default model set in Org config must accept images. If it does not, the reply to a message with an image says "I couldn't use an image in this chat. The model I run on may not accept images. Send your message again and I'll answer without it." Text the agent wrote before that is kept. The chat keeps working: later messages are answered without the images until the person sends a new image, which gets a fresh try.
+- An image the agent cannot open gets "I couldn't open that image. It may be damaged. Try another copy."
+- Images are kept in the server's database, so they are in its backups. Allow up to 20 MiB for one message.
+- A person's images stay with their own chat. Nobody else sees them in the app, the owner included. They stay after that person's access ends, as the chat does.
+- The server deletes a message's images once the chat has 50 newer messages. The message stays. Images that were attached and never sent are kept up to the newest 12 per chat. An administrator who removes the agent for good removes every image with it.
+- For a reply, the images pass through Secrets in the automations namespace, in pieces of at most 1 MB, so one message can make up to 24 Secrets. They belong to the reply's job and go when the server has read the reply and deleted the job, normally a little after the reply ends. If the server never does, the cluster deletes the finished job and its Secrets after one day. Anyone who can read Secrets in that namespace can read the images in that time.
+- A reply with images has a memory limit of 1536Mi, against 1Gi for other replies. A memory quota on the automations namespace must leave room for that, and a quota on the number of Secrets for the pieces.
+
 An agent's owner shares it with other members from the agent's panel in the desktop, each as a manager or a collaborator. Sharing works as follows:
 
 - The owner changes everything about the agent. Only the owner sets the budget, deletes the agent, chooses a routine's model, and adds, changes or removes a manager.
-- A manager chats with the agent, renames it, edits its memory notes, and adds or removes collaborators. A manager's change to the job description, the tool settings or a routine waits for the owner, who approves or denies it.
+- A manager chats with the agent, renames it, edits its memory notes, switches its skills, and adds or removes collaborators. A manager's change to the job description, the tool settings or a routine waits for the owner, who approves or denies it.
 - A collaborator chats with the agent and reads its settings and memory notes. A collaborator changes nothing.
 - An agent is shared with at most 50 people. A member appears in the list of people to share with only when they have a name in Pocket ID. To fill that list, the server sends every member's name and email address to any signed-in member whenever personal agents are on. The desktop shows only the names.
 - Each person has a private chat with the agent. The app shows it to nobody else, the owner included. Someone with access to the server's database or its backups can read it.
