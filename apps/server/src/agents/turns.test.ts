@@ -39,8 +39,16 @@ const tool = (id: string) =>
       },
     },
   });
-const errorLine = (m: string) =>
-  JSON.stringify({ type: "error", error: { message: m } });
+const errorLine = (m: string, type?: string) =>
+  JSON.stringify({ type: "error", error: { type, message: m } });
+const REFUSED = errorLine(
+  "this model does not support image input",
+  "provider.invalid-request",
+);
+const REFUSED_REPLY =
+  "I couldn't use an image in this chat. The model I run on may not accept images. Send your message again and I'll answer without it.";
+const UNREADABLE_REPLY =
+  "I couldn't open that image. It may be damaged. Try another copy.";
 
 const conditionOn = (j: V1Job | undefined, type: string, reason?: string) => {
   if (j === undefined) throw new Error("no such Job");
@@ -120,6 +128,25 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
             : write();
         });
     };
+    /** Finishes a sent turn's Job with this log and reads it; the next turn is a second later. */
+    const finish = async (
+      { turn, started }: Awaited<ReturnType<typeof send>>,
+      log: string,
+      type: "Complete" | "Failed" = "Failed",
+      reason?: string,
+    ) => {
+      await started;
+      const name = `turn-${turn.id}`;
+      conditionOn(cluster.jobs.get(name), type, reason);
+      cluster.logs.set(name, log);
+      await turns.pass();
+      cluster.reap(name);
+      clock.advance(1000);
+      return row(turn.id);
+    };
+    /** The running turn's model entry, which is `{}` unless the turn is text-only. */
+    const modelEntry = () =>
+      JSON.parse(configText()).provider["ocw-llms"].models.m1;
     const imageRows = () =>
       db.kysely
         .selectFrom("app.agent_images")
@@ -210,6 +237,8 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       imageRows,
       turnRows,
       over,
+      finish,
+      modelEntry,
       shareWithU2,
       secretOf,
       row,
@@ -1750,6 +1779,153 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect((await s.row(turn.id)).status).toBe("running");
     expect(s.createdJobs()).toHaveLength(1);
     expect(s.imageSecrets()).toHaveLength(2);
+  });
+
+  const TEXT_ONLY = { modalities: { input: ["text"], output: ["text"] } };
+
+  test("a_refused_image_gets_a_readable_reply", async () => {
+    const s = await setup();
+    const sent = await s.sendImages([await s.image()]);
+    const log = [text("Let me look."), REFUSED].join("\n");
+    expect(await s.finish(sent, log)).toMatchObject({
+      status: "failed",
+      error: "image_refused",
+      reply: `Let me look.\n\n${REFUSED_REPLY}`,
+      parts: [{ type: "text", text: "Let me look." }],
+      text_only: false,
+    });
+    const bare = await s.sendImages([await s.image()], "c-2");
+    expect(await s.finish(bare, REFUSED)).toMatchObject({
+      error: "image_refused",
+      reply: REFUSED_REPLY,
+    });
+    expect(s.lines.join("\n")).not.toMatch(/image input|look/);
+  });
+
+  test("an_unreadable_image_gets_a_readable_reply", async () => {
+    const s = await setup();
+    const sent = await s.sendImages([await s.image()]);
+    const log = errorLine("Image could not be decoded: image-0", "unknown");
+    expect(await s.finish(sent, log)).toMatchObject({
+      status: "failed",
+      error: "image_unreadable",
+      reply: UNREADABLE_REPLY,
+    });
+    // It never entered the session, so nothing is held back.
+    await (await s.send("c-2")).started;
+    expect(s.modelEntry()).toEqual({});
+  });
+
+  test("the_turn_after_a_refused_image_is_text_only", async () => {
+    const s = await setup();
+    await s.finish(await s.sendImages([await s.image()]), REFUSED);
+    const plain = async (id: string) => {
+      const sent = await s.send(id);
+      await sent.started;
+      return { sent, entry: s.modelEntry() };
+    };
+    const second = await plain("c-2");
+    expect(second.entry).toEqual(TEXT_ONLY);
+    expect((await s.row(second.sent.turn.id)).text_only).toBe(true);
+    // A Stop in between changes nothing.
+    await s.over(second.sent.turn.id);
+    clock.advance(1000);
+    const third = await plain("c-3");
+    expect(third.entry).toEqual(TEXT_ONLY);
+    await s.finish(third.sent, text("Hello."), "Complete");
+
+    const again = await s.sendImages([await s.image()], "c-4");
+    await again.started;
+    expect(s.modelEntry()).toEqual({});
+    // An image turn that was stopped says nothing about the model.
+    await s.over(again.turn.id);
+    clock.advance(1000);
+    const fifth = await plain("c-5");
+    expect(fifth.entry).toEqual(TEXT_ONLY);
+    await s.finish(fifth.sent, text("Hello."), "Complete");
+
+    const good = await s.sendImages([await s.image()], "c-6");
+    await s.finish(good, text("A cat."), "Complete");
+    const last = await plain("c-7");
+    expect(last.entry).toEqual({});
+    expect((await s.row(last.sent.turn.id)).text_only).toBe(false);
+  });
+
+  test("a_refused_image_in_one_thread_leaves_the_others_alone", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    await s.finish(await s.sendImages([await s.image()]), REFUSED);
+    const theirs = await s.send("c-1", "hello", access);
+    await theirs.started;
+    expect(
+      JSON.parse(s.secretOf(shareId, "OPENCODE_CONFIG_CONTENT")).provider[
+        "ocw-llms"
+      ].models.m1,
+    ).toEqual({});
+    expect(await s.finish(theirs, REFUSED)).toMatchObject({
+      error: "this model does not support image input",
+    });
+  });
+
+  test.each(["stored", "deleted"])(
+    "a_text_turn_refused_for_an_old_image_recovers (image %s)",
+    async (image) => {
+      const s = await setup();
+      const first = await s.sendImages([await s.image()]);
+      await s.finish(first, text("A cat."), "Complete");
+      if (image === "deleted")
+        await db.kysely.deleteFrom("app.agent_images").execute();
+      // The administrator chose a model without vision.
+      expect(await s.finish(await s.send("c-2"), REFUSED)).toMatchObject({
+        error: "image_refused",
+        reply: REFUSED_REPLY,
+        text_only: false,
+      });
+      const third = await s.send("c-3");
+      await third.started;
+      expect(s.modelEntry()).toEqual(TEXT_ONLY);
+      expect(await s.finish(third, text("Hello."), "Complete")).toMatchObject({
+        status: "succeeded",
+        reply: "Hello.",
+      });
+    },
+  );
+
+  test("a_provider_error_in_a_thread_with_no_image_is_unchanged", async () => {
+    const s = await setup();
+    expect(await s.finish(await s.send(), REFUSED)).toMatchObject({
+      status: "failed",
+      error: "this model does not support image input",
+      reply: null,
+    });
+    await (await s.send("c-2")).started;
+    expect(s.modelEntry()).toEqual({});
+  });
+
+  test("a_provider_error_in_a_text_only_turn_is_unchanged", async () => {
+    const s = await setup();
+    await s.finish(await s.sendImages([await s.image()]), REFUSED);
+    const log = errorLine("context too long", "provider.invalid-request");
+    expect(await s.finish(await s.send("c-2"), log)).toMatchObject({
+      error: "context too long",
+      reply: null,
+      text_only: true,
+    });
+  });
+
+  test("a_403_or_a_deadline_is_not_a_refused_image", async () => {
+    const s = await setup();
+    const auth = errorLine("no", "provider.auth");
+    expect(
+      await s.finish(await s.sendImages([await s.image()]), auth),
+    ).toMatchObject({ error: "no", reply: null });
+    const late = await s.sendImages([await s.image()], "c-2");
+    expect(
+      await s.finish(late, REFUSED, "Failed", "DeadlineExceeded"),
+    ).toMatchObject({
+      error: "this model does not support image input",
+      reply: null,
+    });
   });
 
   test("an_image_alone_is_sent_with_a_line_of_text", async () => {

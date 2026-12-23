@@ -1,7 +1,7 @@
 // Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.6.4 binary.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -52,6 +52,8 @@ const textOf = (m: Msg) =>
 const seen: Seen[] = [];
 let stub: Server;
 let dir: string;
+/** Set: the model answers 400 to any request with an image. */
+let refuseImages = false;
 /** Set: the tools server answers as our helper with these skills, instead of `echo`. */
 let catalog: SkillCatalog | undefined;
 
@@ -108,6 +110,18 @@ function startStub() {
       tools,
       messages,
     });
+    if (refuseImages && JSON.stringify(messages).includes('"image_url"')) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: {
+            message: "this model does not support image input",
+            type: "invalid_request_error",
+          },
+        }),
+      );
+      return;
+    }
     // Decide on the last message only: the session carries earlier tests' tool results.
     const toolResult = messages.at(-1)?.role === "tool";
     const last = textOf(
@@ -571,6 +585,43 @@ test.skipIf(!BIN)(
       expect(
         Buffer.from(data ?? "", "base64").equals(images[n] as Buffer),
       ).toBe(true);
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!BIN)(
+  "a_chat_works_again_after_a_refused_image",
+  async () => {
+    const image = paddedPng(10);
+    const thread = { id: "66666666-7777-4888-8999-aaaaaaaaaaaa" };
+    for (const f of await readdir(join(dir, "images")))
+      await rm(join(dir, "images", f));
+    await writeFile(join(dir, "images", "0.0"), image);
+    refuseImages = true;
+    try {
+      const failed = await runTurn("What is in it?", {
+        thread,
+        images: [{ id: "fl_a", size: image.length }],
+      }).then(
+        () => undefined,
+        (e: { code: number; stdout: string }) => e,
+      );
+      expect(failed?.code).toBe(1);
+      expect(parseTurnOutput(failed?.stdout ?? "")).toMatchObject({
+        reply: null,
+        errorType: "provider.invalid-request",
+      });
+      const { stdout } = await runTurn("hello again", {
+        thread,
+        textOnly: true,
+      });
+      expect(parseTurnOutput(stdout)).toMatchObject({
+        reply: "Hello.",
+        error: null,
+      });
+    } finally {
+      refuseImages = false;
     }
   },
   120_000,

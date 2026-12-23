@@ -38,6 +38,7 @@ import { agentBlockScopes } from "./tool-scopes.js";
 import {
   parseTurnOutput,
   type ToolCall,
+  type TurnOutput,
   type TurnPart,
 } from "./turn-output.js";
 import {
@@ -86,6 +87,10 @@ const REFUSALS = {
     "I've reached my monthly budget. I'll be back on the 1st, or raise my budget in Settings.",
   storage_quota:
     "I can't reply yet. This server has no room for another agent's conversation. Ask an administrator to remove deleted agents.",
+  image_refused:
+    "I couldn't use an image in this chat. The model I run on may not accept images. Send your message again and I'll answer without it.",
+  image_unreadable:
+    "I couldn't open that image. It may be damaged. Try another copy.",
 } as const;
 
 type End = {
@@ -293,9 +298,10 @@ export class TurnRunner {
         { kind: "automation", userId: thread.userId, automationId: agent.id },
         now,
       );
+      const textOnly = await this.#textOnly(thread.id, t);
       const r = await db.kysely
         .updateTable("app.agent_turns")
-        .set({ token_id: minted.tokenId })
+        .set({ token_id: minted.tokenId, text_only: textOnly })
         .where("id", "=", t.id)
         .where("status", "=", "running")
         .executeTakeFirst();
@@ -327,6 +333,7 @@ export class TurnRunner {
         memoryChars: stored.length,
         skillsOff: agent.skills_off,
         images: (await imagesOfTurns(db, [t.id])).get(t.id),
+        textOnly,
       };
       const input = { ...full, memory: fitMemory(full, config, blocks) };
       // Never the notes.
@@ -385,6 +392,42 @@ export class TurnRunner {
         );
       }
     }
+  }
+
+  /** A refused image stays in the session and would fail every later turn. A new image gets a real try. */
+  async #textOnly(threadId: string, t: TurnRow): Promise<boolean> {
+    if (t.image_count > 0) return false;
+    const newest = await this.#ofThread(threadId)
+      .where((eb) =>
+        eb.or([
+          eb("error", "=", "image_refused"),
+          eb.and([eb("status", "=", "succeeded"), eb("image_count", ">", 0)]),
+        ]),
+      )
+      .orderBy("created_at", "desc")
+      .orderBy("id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    return newest?.error === "image_refused";
+  }
+
+  /** What a failed turn's output says about an image. By the error's type: the message differs by provider. */
+  async #imageError(
+    t: TurnRow,
+    out: TurnOutput,
+  ): Promise<"image_refused" | "image_unreadable" | null> {
+    if (
+      t.image_count > 0 &&
+      out.error?.startsWith("Image could not be decoded")
+    )
+      return "image_unreadable";
+    if (out.errorType !== "provider.invalid-request" || t.text_only)
+      return null;
+    const withImage = await this.#ofThread(t.share_id ?? t.agent_id)
+      .where("image_count", ">", 0)
+      .limit(1)
+      .executeTakeFirst();
+    return withImage === undefined ? null : "image_refused";
   }
 
   /** The budget is the owner's, so it never ends anyone else's turn. */
@@ -540,6 +583,13 @@ export class TurnRunner {
       } catch (e) {
         this.deps.log(`error: agents requests ${t.id} ${errName(e)}`);
       }
+    // D46: the text written so far stays, with the refusal after it.
+    const refusal = (error: keyof typeof REFUSALS) => ({
+      error,
+      reply: ["reply" in kept ? out.reply : t.reply, REFUSALS[error]]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
     const view = runView(job);
     if (view.status === "running") {
       if (age > OVERDUE_MS)
@@ -551,20 +601,17 @@ export class TurnRunner {
           job.metadata?.name ?? "",
         );
         if (now !== null && runView(now).status !== "running") return false;
-        // D46: the text written so far stays, with the refusal after it.
-        const soFar = "reply" in kept ? out.reply : t.reply;
-        return this.#end(
-          t.id,
-          {
-            error: "over_budget",
-            reply: [soFar, REFUSALS.over_budget].filter(Boolean).join("\n\n"),
-          },
-          true,
-        );
+        return this.#end(t.id, refusal("over_budget"), true);
       }
       return false;
     }
     const failed = view.status !== "succeeded" || out.error !== null;
+    const imageError =
+      failed && view.status !== "deadline_exceeded"
+        ? await this.#imageError(t, out)
+        : null;
+    if (imageError !== null)
+      return this.#end(t.id, { ...kept, ...refusal(imageError) }, true);
     return this.#end(
       t.id,
       {

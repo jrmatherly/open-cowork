@@ -267,6 +267,8 @@ export type TurnRow = {
   message: string;
   /** How many images it was sent with; outlives them. */
   image_count: number;
+  /** Its model entry said the model takes no images. */
+  text_only: boolean;
   /** Not a column: the images still stored. */
   attachments?: AgentImage[];
   status: "running" | "succeeded" | "failed";
