@@ -48,6 +48,7 @@ import {
   SVG_LOGO_CSP,
 } from "./routes/public.js";
 import { quietRoutes } from "./routes/quiet.js";
+import { isUnsized, SMALL_BODY_MAX, unsizedLimit } from "./unsized.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -57,6 +58,9 @@ const JSON_TYPE = /^application\/json\s*(;|$)/i;
 
 // new code: Better Auth checks its own routes' origin; /v1 and /oauth clients send a bearer and no Origin.
 const ORIGIN_EXEMPT = /^\/(api\/auth|v1|oauth)(\/|$)/;
+
+// new code: the paths that read a body before they know who sent it.
+const SIGN_IN = /^\/(api\/auth|v1\/auth|device)(\/|$)/;
 
 // new code: tokens and keys pass through these. Set after the handler, so an error answer carries it too.
 const NO_STORE = /^\/(api|v1|mcp|oauth)(\/|$)/;
@@ -162,21 +166,27 @@ export function createApp(
     await next();
   });
 
-  const appLimit = bodyLimit({
-    maxSize: 8 * 1024 * 1024,
-    onError: () => {
-      throw new HttpError(
-        413,
-        "payload_too_large",
-        "The request body is too large",
-      );
-    },
-  });
-  // new code: D62's cloud send has its own limit, checked after sign-in (remote-sessions/routes.ts).
+  const upTo = (maxSize: number) =>
+    bodyLimit({
+      maxSize,
+      onError: () => {
+        throw new HttpError(
+          413,
+          "payload_too_large",
+          "The request body is too large",
+        );
+      },
+    });
+  const appLimit = upTo(8 * 1024 * 1024);
+  // new code: these read a small form or JSON from anyone.
+  const signInLimit = upTo(SMALL_BODY_MAX);
+  // new code: D62's cloud send has its own limit, checked after sign-in (remote-sessions/routes.ts); a body that states no size gets a small one.
   app.use((c, next) =>
     c.req.method === "POST" && c.req.path === "/v1/remote-sessions/send"
       ? next()
-      : appLimit(c, next),
+      : isUnsized(c)
+        ? unsizedLimit(c, next)
+        : (SIGN_IN.test(c.req.path) ? signInLimit : appLimit)(c, next),
   );
 
   // new code: ahead of the desktop handoff's GET /, which must not answer the admin host.

@@ -47,6 +47,76 @@ forEachServerEngine("app", (ctx) => {
     expect(await r.json()).toEqual({ error: "not_found" });
   });
 
+  /** A POST of `chunks` 16 KiB pieces with no Content-Length, unless `headers` states one. */
+  const unsized = (
+    path: string,
+    chunks: number,
+    headers: Record<string, string> = {},
+  ) =>
+    new Request(new URL(path, testConfig.publicUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: new ReadableStream<Uint8Array>({
+        start(ctl) {
+          for (let i = 0; i < chunks; i++)
+            ctl.enqueue(new Uint8Array(16 * 1024).fill(0x20 + i));
+          ctl.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+
+  test("an_anonymous_body_over_64_kib_without_a_length_is_411", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    const cases: Record<string, string>[] = [
+      {},
+      { "transfer-encoding": "chunked" },
+      // The encoding decides: a length beside it says nothing about the body.
+      { "transfer-encoding": "chunked", "content-length": "1" },
+    ];
+    // 5 pieces, and more than a refusal reads.
+    for (const headers of cases)
+      for (const chunks of [5, 600]) {
+        const r = await app.request(
+          unsized("/v1/personal-agents", chunks, headers),
+        );
+        expect(r.status).toBe(411);
+        expect(await r.json()).toMatchObject({ error: "length_required" });
+      }
+  });
+
+  test("a_sign_in_path_takes_no_body_over_64_kib", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    for (const path of [
+      "/api/auth/device/code",
+      "/api/auth/device/token",
+      "/api/auth/sign-in/social",
+      "/v1/auth/desktop-handoff/exchange",
+      "/device",
+    ]) {
+      const post = (bytes: number) =>
+        request(app, "POST", path, { body: "x".repeat(bytes - 2) });
+      const big = await post(64 * 1024 + 1);
+      expect([path, big.status]).toEqual([path, 413]);
+      expect(await big.json()).toMatchObject({ error: "payload_too_large" });
+      expect([path, (await post(64 * 1024)).status]).not.toEqual([path, 413]);
+    }
+  });
+
+  test("a_small_body_without_a_length_reaches_its_route_whole", async () => {
+    const app = createApp(makeTestDeps(ctx));
+    app.post("/v1/probe", async (c) => {
+      const b = new Uint8Array(await c.req.arrayBuffer());
+      return c.json({ bytes: b.length, pieces: [...new Set(b)] });
+    });
+    const r = await app.request(unsized("/v1/probe", 4));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({
+      bytes: 64 * 1024,
+      pieces: [0x20, 0x21, 0x22, 0x23],
+    });
+  });
+
   test("a NUL that reaches Postgres is 400 invalid_request, not 500", async () => {
     const app = createApp(makeTestDeps(ctx));
     app.get("/probe/:id", async (c) => {

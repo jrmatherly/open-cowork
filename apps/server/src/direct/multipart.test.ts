@@ -618,13 +618,17 @@ forEachServerEngine("direct Google multipart", ({ db, config }) => {
     };
     try {
       for (const chunked of [false, true]) {
+        // An upload of this size must state it.
+        const unsized = { status: 411, error: "length_required" };
         for (let i = 0; i < 50; i++)
           expect(
             await post(draftForm({}, [sized(MIB)]), "", chunked),
-          ).toMatchObject({ status: 401, error: "invalid_token" });
+          ).toMatchObject(
+            chunked ? unsized : { status: 401, error: "invalid_token" },
+          );
         expect(
           await post(draftForm({}, [sized(5 * MIB)]), bearer, chunked),
-        ).toEqual(tooLarge);
+        ).toMatchObject(chunked ? unsized : tooLarge);
         expect(await post(draftForm(), bearer, chunked)).toMatchObject({
           status: 200,
           ok: true,

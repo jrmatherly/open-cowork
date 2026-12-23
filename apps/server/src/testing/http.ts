@@ -43,6 +43,15 @@ export function request(
     // A bodiless write too, as the portal's client sends it: /api/admin/* refuses any other type.
     headers["content-type"] = "application/json";
   }
+  const body =
+    init.form !== undefined
+      ? new URLSearchParams(init.form).toString()
+      : init.body === undefined
+        ? undefined
+        : JSON.stringify(init.body);
+  // As every HTTP client sends it; an in-process Request has none.
+  if (body !== undefined)
+    headers["content-length"] = String(Buffer.byteLength(body));
   Object.assign(headers, init.headers);
   return Promise.resolve(
     app.request(
@@ -51,10 +60,7 @@ export function request(
         method,
         headers,
         signal: init.signal,
-        ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
-        ...(init.form !== undefined && {
-          body: new URLSearchParams(init.form).toString(),
-        }),
+        ...(body !== undefined && { body }),
       },
       init.env,
     ),

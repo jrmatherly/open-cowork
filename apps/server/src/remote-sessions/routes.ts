@@ -7,6 +7,7 @@ import { storable } from "../agents/view.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
+import { isUnsized, lengthRequired } from "../http/unsized.js";
 import { FILES_UNSUPPORTED, GATE_MIN, type RemoteSessions } from "./service.js";
 import { type RemoteSessionRow, threadOf, unknownThread } from "./view.js";
 
@@ -150,17 +151,8 @@ export function remoteSessionRoutes(
 
   // F1: signed in, then sized, before any of the body is read.
   app.use("/v1/remote-sessions/send", ...guard, async (c, next) => {
-    const h = c.req.raw.headers;
     // bodyLimit buffers a body without a length before it can refuse it.
-    if (
-      c.req.raw.body !== null &&
-      (!h.has("content-length") || h.has("transfer-encoding"))
-    )
-      throw new HttpError(
-        411,
-        "length_required",
-        "Send the request with a Content-Length",
-      );
+    if (isUnsized(c)) throw lengthRequired();
     const release = holdsGate(c) ? svc().fileGate.tryTake() : () => {};
     if (release === null) return c.json(SERVER_BUSY);
     // F3: a body that trickles in cannot hold the gate past the client's own deadline.

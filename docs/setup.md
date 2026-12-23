@@ -172,7 +172,7 @@ The server checks each request against the policy published on the **MCP Grants*
 - Uploads through the server, and Gmail attachments, take up to 4 MiB per request. The desktop sends a larger Drive upload straight to Google.
 - Each request to Google has 90 seconds. On a link slower than about 1 Mbit/s, one part of a pull (8 MiB) or a large export can run out of time.
 - Pushing over an existing Drive file needs full Drive access. Members who connected Google before the server asked for it must reconnect once. Until then, saving into a Drive folder that the organization's Google app did not create may be refused too; everything else works. If an admin has changed the Google scopes in the portal, add `https://www.googleapis.com/auth/drive` there first.
-- A web application firewall in front of the server must let multipart POST bodies up to 4.5 MiB through on `/v1/direct-uploads/google-workspace/drive-files` and `/v1/direct-uploads/google-workspace/gmail-drafts`.
+- A web application firewall in front of the server must let multipart POST bodies up to 4.5 MiB through on `/v1/direct-uploads/google-workspace/drive-files` and `/v1/direct-uploads/google-workspace/gmail-drafts`, and must keep the `content-length` header.
 
 The desktop asks the member before it sends a file. The member can allow that one send. For files in the workspace folder, they can also allow the same tool and Google account for the chat, or always. "Always" lasts until the member removes it in Settings, and the desktop offers it only when the agent names the Google account. Once the desktop has read this setting, it refuses to send whenever it cannot read it again.
 
@@ -360,7 +360,7 @@ While cloud chats are on, OpenWork 0.18.82 also lets an HTML page previewed in t
 
 ## Cloud chat files
 
-A member can attach up to 20 files, 20 MiB in all, to a cloud chat message from the desktop app. Files attached as a folder arrive under their own names, without the folder, so two files with the same name look alike to the model. Any proxy or web application firewall in front of the server must allow request bodies up to 29 MiB on `POST /v1/remote-sessions/send`, and must keep the `content-length` header. The server answers 413 to a larger body and 411 to a body without a length. A large send has 120 seconds to arrive, so set the proxy's request timeout no lower.
+A member can attach up to 20 files, 20 MiB in all, to a cloud chat message from the desktop app. Files attached as a folder arrive under their own names, without the folder, so two files with the same name look alike to the model. Any proxy or web application firewall in front of the server must allow request bodies up to 29 MiB on `POST /v1/remote-sessions/send`, and must keep the `content-length` header. The server answers 413 to a larger body and 411 to a body without a length. On every other path it answers 411 only when a body without a length is over 64 KiB. A large send has 120 seconds to arrive, so set the proxy's request timeout no lower.
 
 The server handles one transfer over 8 MiB, or one download, at a time. Another member's large send or download is told to try again in a moment. Give the server container at least 512 MiB of memory: one 20 MiB send has been measured at up to 390 MiB.
 
