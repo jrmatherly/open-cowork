@@ -7,6 +7,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { adminRoutes } from "../admin/router.js";
 import { agentChatRoutes } from "../agents/chat-routes.js";
+import { IMAGE_CSP } from "../agents/images.js";
 import { agentRequestRoutes } from "../agents/request-routes.js";
 import { agentRoutes } from "../agents/routes.js";
 import { agentRoutineRoutes } from "../agents/routine-routes.js";
@@ -88,13 +89,14 @@ export function createApp(
   app.use(async (c, next) => {
     await next();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-      // new code: a route may set its own referrer policy (/device's form needs a real Origin). Any other CSP is replaced by ours, except the logo route's exact one, which allows inline SVG styles and nothing else.
+      // new code: a route may set its own referrer policy (/device's form needs a real Origin). Any other CSP is replaced by ours, except two exact ones: the logo route's, which allows inline SVG styles and nothing else, and an agent image's, which allows nothing.
       const kept =
         name === "referrer-policy"
           ? c.res.headers.has(name)
           : name === "content-security-policy" &&
-            c.req.path === BRAND_LOGO_PATH &&
-            c.res.headers.get(name) === SVG_LOGO_CSP;
+            (c.res.headers.get(name) === IMAGE_CSP ||
+              (c.req.path === BRAND_LOGO_PATH &&
+                c.res.headers.get(name) === SVG_LOGO_CSP));
       if (!kept) c.header(name, value);
     }
   });
