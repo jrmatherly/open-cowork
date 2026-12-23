@@ -84,6 +84,7 @@ const denies = (blocks: string[]) =>
  * `extra.agentId` loads the tag plugin, so the agent's model requests are billed to it.
  * `extra.blocks` are the agent's block scopes (`agentBlockScopes`).
  * `extra.skillsOff` loads the skills plugin, which steers the agent away from the skills named.
+ * `extra.textOnly` says the model takes no images, so OpenCode sends a line of text for each one in the session.
  * `extra.allow` are the only permission actions the run may use; without it, every tool is on but the blocked ones and
  * OpenCode's cross-session tools.
  */
@@ -96,6 +97,7 @@ export function renderOpencodeConfig(
     agentId?: string;
     blocks?: string[];
     skillsOff?: string[];
+    textOnly?: boolean;
     allow?: string[];
   } = {},
 ): string {
@@ -106,19 +108,29 @@ export function renderOpencodeConfig(
     mcpUrl,
     token: { env: "COWORK_MCP_TOKEN" },
   });
+  const remote = renderRemoteConfig({
+    baseURL: new URL(OCW_LLM_PUBLIC_PATH, origin).href,
+    apiKey: "{env:TOKEN}",
+    models: [a.model],
+    published: null,
+    tools: { url: mcpUrl, token: "{env:COWORK_MCP_TOKEN}" },
+  });
+  if (extra.textOnly) {
+    const provider = remote.provider as Record<
+      typeof OCW_PROVIDER_ID,
+      { models: Record<string, object> }
+    >;
+    provider[OCW_PROVIDER_ID].models[a.model] = {
+      modalities: { input: ["text"], output: ["text"] },
+    };
+  }
   return JSON.stringify({
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
     share: "disabled",
     model: `${OCW_PROVIDER_ID}/${a.model}`,
     // The admin's published desktop config stays out of automations.
-    ...renderRemoteConfig({
-      baseURL: new URL(OCW_LLM_PUBLIC_PATH, origin).href,
-      apiKey: "{env:TOKEN}",
-      models: [a.model],
-      published: null,
-      tools: { url: mcpUrl, token: "{env:COWORK_MCP_TOKEN}" },
-    }),
+    ...remote,
     // A configured provider never fails over to a built-in one, so no policy is needed here.
     ...websearch,
     plugins: [

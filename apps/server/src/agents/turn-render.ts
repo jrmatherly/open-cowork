@@ -51,6 +51,8 @@ export type TurnInput = {
   skillsOff?: string[];
   /** The message's images, in order. */
   images?: { id: string; size: number }[];
+  /** The session holds an image that the model refused. */
+  textOnly?: boolean;
 };
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
@@ -194,6 +196,7 @@ const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
     agentId: i.agent.id,
     blocks,
     skillsOff: i.skillsOff,
+    textOnly: i.textOnly,
     allow: CHAT_TOOLS,
   });
 

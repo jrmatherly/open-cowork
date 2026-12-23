@@ -11,6 +11,11 @@ const RETRY =
   '{"type":"retry","timestamp":1797367100683,"sessionID":"ses_1b4e28ba2fa1411d8a0d3f6f0b9c7e55","messageID":"msg_27b6d7502001Y26qR2IS1lbwKX","attempt":2,"nextRetryAt":1797367103015,"error":{"type":"provider.internal","message":"stub boom","status":500,"response":{"body":"{\\"error\\":{\\"message\\":\\"stub boom\\",\\"type\\":\\"server_error\\"}}"}}}';
 const ERROR =
   '{"type":"error","timestamp":1797367180197,"sessionID":"ses_1b4e28ba2fa1411d8a0d3f6f0b9c7e55","error":{"type":"provider.internal","message":"stub boom","status":500,"response":{"body":"{\\"error\\":{\\"message\\":\\"stub boom\\",\\"type\\":\\"server_error\\"}}"}}}';
+// Measured on OpenCode 2.6.4.
+const REFUSED =
+  '{"type":"error","timestamp":1797994914925,"sessionID":"ses_c02a3d81e813685573bafec3a960edfc","error":{"type":"provider.invalid-request","message":"this model does not support image input","status":400,"response":{"body":"{\\"error\\":{\\"message\\":\\"this model does not support image input\\",\\"type\\":\\"invalid_request_error\\"}}"}}}';
+const UNREADABLE =
+  '{"type":"error","timestamp":1797994914504,"sessionID":"ses_9cfb65c1ee965a8aa1bbf49be4303a8a","error":{"type":"unknown","message":"Image could not be decoded: broken.png"}}';
 const PROPOSE =
   '{"type":"tool_use","timestamp":1797371913940,"sessionID":"ses_plug3","part":{"partID":"prt_27bb6e6d1001VqsAXGKDf5f08n","sessionID":"ses_plug3","messageID":"msg_27bb6e6c8001el3v5AXK8pZwqj","type":"tool","id":"call_1","tool":"agent_propose_routine","state":{"status":"completed","input":{"name":"Morning digest","instructions":"Summarise my inbox.","schedule":{"kind":"daily","hour":9,"minute":0,"timezone":"America/Chicago"}},"output":"Sent to the owner to approve.","title":"agent_propose_routine","metadata":{"metadata":{"truncated":false},"content":[{"type":"text","text":"Sent to the owner to approve."}],"providerCall":{"executed":false},"providerResult":{"executed":false},"rawInput":"{\\"name\\":\\"Morning digest\\",\\"instructions\\":\\"Summarise my inbox.\\",\\"schedule\\":{\\"kind\\":\\"daily\\",\\"hour\\":9,\\"minute\\":0,\\"timezone\\":\\"America/Chicago\\"}}"},"time":{"start":1797371913937,"end":1797371913940}}}}';
 const PROPOSE_INPUT = {
@@ -75,6 +80,7 @@ describe("parseTurnOutput", () => {
       parts: [{ type: "text", text: "Hello" }],
       calls: [],
       error: null,
+      errorType: null,
     });
   });
 
@@ -121,6 +127,24 @@ describe("parseTurnOutput", () => {
     expect(out.reply).toBeNull();
   });
 
+  it("the_error_type_is_read_from_the_output", () => {
+    expect(parseTurnOutput(REFUSED)).toMatchObject({
+      error: "this model does not support image input",
+      errorType: "provider.invalid-request",
+    });
+    expect(parseTurnOutput(UNREADABLE)).toMatchObject({
+      error: "Image could not be decoded: broken.png",
+      errorType: "unknown",
+    });
+    // A 403 with the same message.
+    const auth = REFUSED.replace("provider.invalid-request", "provider.auth");
+    expect(parseTurnOutput(auth).errorType).toBe("provider.auth");
+    // The type goes with the last error, and may be missing.
+    const untyped = JSON.stringify({ type: "error", error: { message: "x" } });
+    expect(parseTurnOutput(`${REFUSED}\n${untyped}`).errorType).toBeNull();
+    expect(parseTurnOutput(text("Hello")).errorType).toBeNull();
+  });
+
   it("an_error_message_is_cut_to_500_characters", () => {
     const out = parseTurnOutput(
       JSON.stringify({ type: "error", error: { message: "e".repeat(900) } }),
@@ -138,6 +162,7 @@ describe("parseTurnOutput", () => {
       ],
       calls: [],
       error: null,
+      errorType: null,
     });
   });
 
