@@ -48,6 +48,7 @@ RUN mkdir -p /usr/local/share/opencode2/config /usr/local/share/opencode1/openco
 COPY --chmod=0755 opencode1.sh /usr/local/bin/opencode1
 
 COPY --chmod=0755 entrypoint.sh v2-backup.sh /usr/local/bin/
+COPY --chmod=0755 ocw-repo.mjs /usr/local/bin/ocw-repo
 COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_NOTICES
 
 # ENGINE_V2_PREVIEW=chat routes chat to the bundled v2 engine (v1 still runs beside it). AUTO_UPGRADE=0 is a

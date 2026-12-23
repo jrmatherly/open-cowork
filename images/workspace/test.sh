@@ -84,6 +84,11 @@ sh_in -v "$bk:/data" "$image" -c '
   printf v2-db >$D/opencode.db && rm $D/.v2-started
   v2-backup.sh'
 [ "$(cat "$bk/.local/share/opencode/opencode.v1-backup.db")" = v1-db ]
+# The coding skill's helper runs as uid 1000 on the read-only root.
+out=$(sh_in "$image" -c 'cd /tmp && ocw-repo start r && ocw-repo put r a.txt first text hi%20 &&
+  ocw-repo put r --tree first text "%5B%5D" && ocw-repo seal r && ocw-repo changes r')
+[ "$(tail -1 <<<"$out")" = '{"files":[],"deletes":[],"refused":[]}' ] || { echo "$out" >&2; exit 1; }
+
 # No room for the copy: the start stops before openwork-server, with no partial backup.
 if out=$(sh_in --mount type=tmpfs,destination=/data,tmpfs-size=1m,tmpfs-mode=1777 "$image" -c '
   D=/data/.local/share/opencode && mkdir -p $D
