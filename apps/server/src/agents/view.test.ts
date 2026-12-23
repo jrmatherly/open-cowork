@@ -173,6 +173,7 @@ const turnRow = (over: Partial<TurnRow> = {}): TurnRow => ({
   routine_id: null,
   client_message_id: "c-1",
   message: "hello",
+  image_count: 0,
   status: "running",
   reply: null,
   parts: null,

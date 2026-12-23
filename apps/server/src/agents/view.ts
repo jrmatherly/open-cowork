@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ClientSchedule } from "../automations/member-schedule.js";
 import type { Detail } from "../automations/member-view.js";
 import { hashOf } from "../automations/render.js";
+import type { AgentImage } from "./images.js";
 import type { Role, ShareRow } from "./shares.js";
 import { type AgentSpend, isOverBudget } from "./spend.js";
 import { refuses } from "./tool-scopes.js";
@@ -264,6 +265,10 @@ export type TurnRow = {
   routine_id: string | null;
   client_message_id: string;
   message: string;
+  /** How many images it was sent with; outlives them. */
+  image_count: number;
+  /** Not a column: the images still stored. */
+  attachments?: AgentImage[];
   status: "running" | "succeeded" | "failed";
   reply: string | null;
   parts: TurnPart[] | null;
@@ -279,6 +284,7 @@ export function turnOf(t: TurnRow) {
     id: t.id,
     clientMessageId: t.client_message_id,
     message: t.message,
+    ...(t.attachments?.length ? { attachments: t.attachments } : {}),
     status: t.status,
     reply: t.reply,
     error: t.error,

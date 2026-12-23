@@ -1,11 +1,13 @@
 // Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.6.4 binary.
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { json } from "node:stream/consumers";
 import { promisify } from "node:util";
+import { crc32 } from "node:zlib";
 import type { V1Container, V1Secret } from "@kubernetes/client-node";
 import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
@@ -20,6 +22,7 @@ import {
   skillUrl,
 } from "../skills/catalog.js";
 import { testSkill } from "../testing/agents.js";
+import { IMAGE_PIECE_BYTES } from "./images.js";
 import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
 import { changeOf } from "./requests.js";
 import { AGENT_SKILLS_PLUGIN_JS } from "./skills-plugin.js";
@@ -274,11 +277,21 @@ async function runPod(
     XDG_CACHE_HOME: join(dir, "xdg", "cache"),
     XDG_STATE_HOME: join(dir, "xdg", "state"),
   };
-  const { stdout } = await promisify(execFile)(BIN as string, args, {
-    env,
-    cwd: join(dir, "work"),
-    timeout: 60_000,
-  });
+  // The pod's folders, as this run's own.
+  const own = (s: string) =>
+    s.replace(/\/(images|tmp)\//g, (_, d: string) => `${join(dir, d)}/`);
+  const [sh, ...command] = (c?.command ?? []).map((a) =>
+    a === "opencode" ? (BIN as string) : own(a),
+  );
+  const { stdout } = await promisify(execFile)(
+    sh ?? (BIN as string),
+    [...command, ...(sh ? args.map(own) : args)],
+    {
+      env,
+      cwd: join(dir, "work"),
+      timeout: 60_000,
+    },
+  );
   const lines = stdout.split("\n").flatMap((l) => {
     try {
       return [JSON.parse(l)];
@@ -292,7 +305,7 @@ async function runPod(
 beforeAll(async () => {
   if (!BIN) return;
   dir = await mkdtemp(join(tmpdir(), "turn-smoke-"));
-  for (const d of ["agent", "skills", "state", "home", "work"])
+  for (const d of ["agent", "skills", "state", "home", "work", "images", "tmp"])
     await mkdir(join(dir, d), { recursive: true });
   await writeFile(join(dir, "agent", "server.js"), AGENT_PLUGIN_JS);
   await writeFile(join(dir, "skills", "server.js"), AGENT_SKILLS_PLUGIN_JS);
@@ -490,6 +503,67 @@ test.skipIf(!BIN)(
     expect(JSON.stringify(sent).includes("canary")).toBe(false);
   },
   240_000,
+);
+
+/** A 1x1 PNG with `padding` random bytes in a chunk that decoders skip. */
+function paddedPng(padding: number) {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const chunk = Buffer.concat([Buffer.from("ocWd"), randomBytes(padding)]);
+  const u32 = (n: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32BE(n);
+    return b;
+  };
+  return Buffer.concat([
+    png.subarray(0, -12),
+    u32(padding),
+    chunk,
+    u32(crc32(chunk)),
+    png.subarray(-12),
+  ]);
+}
+
+test.skipIf(!BIN)(
+  "an_image_reaches_the_model",
+  async () => {
+    const bytes = paddedPng(1_100_000);
+    const over = {
+      thread: { id: "55555555-6666-4777-8888-999999999999" },
+      images: [{ id: "fl_a", size: bytes.length }],
+    };
+    const sources =
+      renderTurnJob(
+        { ...input(""), ...over },
+        config,
+      ).spec?.template.spec?.volumes?.find((v) => v.name === "images")
+        ?.projected?.sources ?? [];
+    expect(sources).toHaveLength(2);
+    for (const [n, s] of sources.entries())
+      await writeFile(
+        join(dir, "images", s.secret?.items?.[0]?.path ?? ""),
+        bytes.subarray(n * IMAGE_PIECE_BYTES, (n + 1) * IMAGE_PIECE_BYTES),
+      );
+    const before = seen.length;
+    const { stdout } = await runTurn("What is in it?", over);
+    expect(parseTurnOutput(stdout)).toMatchObject({
+      reply: "Hello.",
+      error: null,
+    });
+    expect(seen).toHaveLength(before + 1);
+    const last = seen.at(-1)?.messages.at(-1);
+    expect(textOf(last as Msg)).toBe("What is in it?");
+    const urls = (
+      (last?.content ?? []) as { type: string; image_url?: { url: string } }[]
+    ).flatMap((p) => p.image_url?.url ?? []);
+    expect(urls).toHaveLength(1);
+    const [head, data] = urls[0]?.split(",") ?? [];
+    expect(head).toBe("data:image/png;base64");
+    expect(Buffer.from(data ?? "", "base64").equals(bytes)).toBe(true);
+  },
+  120_000,
 );
 
 const skill = (name: string) => ({

@@ -14,7 +14,12 @@ import {
   U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
-import { IMAGE_ID, IMAGE_MAX_BYTES, saveImage } from "./images.js";
+import {
+  attachImages,
+  IMAGE_ID,
+  IMAGE_MAX_BYTES,
+  saveImage,
+} from "./images.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -352,13 +357,9 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
     const s = await setup();
     const ids = await s.saveMany(12);
     const oldest = ids[0] as string;
-    const turn_id = await s.newTurn();
+    const turnId = await s.newTurn();
     const { saving } = await withTx(db, async (trx) => {
-      await trx
-        .updateTable("app.agent_images")
-        .set({ turn_id, idx: 0 })
-        .where("id", "=", oldest)
-        .execute();
+      await attachImages(trx, s.agentId, turnId, [oldest]);
       const saving = s.save();
       await expect
         .poll(

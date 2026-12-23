@@ -11,7 +11,9 @@ import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
 import {
   agentObjectName,
   fitMemory,
+  IMAGE_START,
   renderAgentClaim,
+  renderImageSecret,
   renderTurnJob,
   renderTurnSecret,
   sessionIdOf,
@@ -321,6 +323,316 @@ test("the_job_is_c1s_pod_with_the_turn_changes", () => {
     ttlSecondsAfterFinished: 86400,
   });
   expect(pod?.initContainers).toBeUndefined();
+});
+
+test("a_turn_without_images_is_the_job_it_was", () => {
+  const j = structuredClone(job());
+  // Their plugins have tests of their own, and change on their own.
+  const annotations = j.spec?.template.metadata?.annotations ?? {};
+  for (const k of Object.keys(annotations)) annotations[k] = "";
+  expect(j).toMatchInlineSnapshot(`
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "open-cowork",
+          "open-cowork.dev/agent-id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "open-cowork.dev/thread-id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "open-cowork.dev/turn-id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        },
+        "name": "turn-9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "namespace": "automations",
+      },
+      "spec": {
+        "activeDeadlineSeconds": 900,
+        "backoffLimit": 0,
+        "template": {
+          "metadata": {
+            "annotations": {
+              "open-cowork.dev/agent-plugin-js": "",
+              "open-cowork.dev/agent-skills-server-js": "",
+              "open-cowork.dev/agent-tag-server-js": "",
+              "open-cowork.dev/opencode-gitignore": "",
+              "open-cowork.dev/websearch-server-js": "",
+            },
+            "labels": {
+              "app.kubernetes.io/managed-by": "open-cowork",
+              "open-cowork.dev/agent-id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+              "open-cowork.dev/thread-id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+              "open-cowork.dev/turn-id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+            },
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "args": [
+                  "run",
+                  "--standalone",
+                  "--agent",
+                  "personal",
+                  "--session",
+                  "ses_0f1e2d3c4b5a49688776655443322110",
+                  "--title=$(OCW_TITLE)",
+                  "--format",
+                  "json",
+                  "--",
+                  "$(OCW_PROMPT)",
+                ],
+                "env": [
+                  {
+                    "name": "HOME",
+                    "value": "/data",
+                  },
+                  {
+                    "name": "OPENCODE_DISABLE_MODELS_FETCH",
+                    "value": "1",
+                  },
+                  {
+                    "name": "OPENCODE_DISABLE_AUTOUPDATE",
+                    "value": "1",
+                  },
+                  {
+                    "name": "OPENCODE_DISABLE_PROJECT_CONFIG",
+                    "value": "1",
+                  },
+                  {
+                    "name": "OPENCODE_LOG_LEVEL",
+                    "value": "WARN",
+                  },
+                  {
+                    "name": "OPENCODE_DISABLE_FILEWATCHER",
+                    "value": "1",
+                  },
+                  {
+                    "name": "OPENCODE_DB",
+                    "value": "/state/opencode.db",
+                  },
+                ],
+                "envFrom": [
+                  {
+                    "secretRef": {
+                      "name": "agt-0f1e2d3c-4b5a-4968-8776-655443322110",
+                    },
+                  },
+                ],
+                "image": "ghcr.io/anomalyco/opencode:1.18.33@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "name": "opencode",
+                "resources": {
+                  "limits": {
+                    "memory": "1Gi",
+                  },
+                  "requests": {
+                    "cpu": "250m",
+                    "memory": "640Mi",
+                  },
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL",
+                    ],
+                  },
+                  "readOnlyRootFilesystem": true,
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/data",
+                    "name": "data",
+                  },
+                  {
+                    "mountPath": "/work",
+                    "name": "work",
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "tmp",
+                  },
+                  {
+                    "mountPath": "/data/.config",
+                    "name": "config",
+                  },
+                  {
+                    "mountPath": "/data/.config/opencode",
+                    "name": "opencode-config",
+                    "readOnly": true,
+                  },
+                  {
+                    "mountPath": "/state",
+                    "name": "state",
+                  },
+                ],
+                "workingDir": "/work",
+              },
+            ],
+            "enableServiceLinks": false,
+            "nodeSelector": {
+              "open-cowork.dev/workspace-node": "true",
+            },
+            "restartPolicy": "Never",
+            "runtimeClassName": "gvisor",
+            "securityContext": {
+              "fsGroup": 1000,
+              "fsGroupChangePolicy": "OnRootMismatch",
+              "runAsGroup": 1000,
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault",
+              },
+            },
+            "volumes": [
+              {
+                "emptyDir": {
+                  "sizeLimit": "2Gi",
+                },
+                "name": "data",
+              },
+              {
+                "emptyDir": {
+                  "sizeLimit": "1Gi",
+                },
+                "name": "work",
+              },
+              {
+                "emptyDir": {
+                  "sizeLimit": "1Gi",
+                },
+                "name": "tmp",
+              },
+              {
+                "emptyDir": {
+                  "sizeLimit": "256Mi",
+                },
+                "name": "config",
+              },
+              {
+                "downwardAPI": {
+                  "items": [
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['open-cowork.dev/opencode-gitignore']",
+                      },
+                      "path": ".gitignore",
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['open-cowork.dev/websearch-server-js']",
+                      },
+                      "path": "websearch/server.js",
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['open-cowork.dev/agent-tag-server-js']",
+                      },
+                      "path": "tag/server.js",
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['open-cowork.dev/agent-skills-server-js']",
+                      },
+                      "path": "skills/server.js",
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['open-cowork.dev/agent-plugin-js']",
+                      },
+                      "path": "agent/server.js",
+                    },
+                  ],
+                },
+                "name": "opencode-config",
+              },
+              {
+                "name": "state",
+                "persistentVolumeClaim": {
+                  "claimName": "agt-0f1e2d3c-4b5a-4968-8776-655443322110",
+                },
+              },
+            ],
+          },
+        },
+        "ttlSecondsAfterFinished": 86400,
+      },
+    }
+  `);
+});
+
+test("a_turn_with_images_differs_in_four_ways", () => {
+  const images = [
+    { id: "fl_a", size: 5_242_880 },
+    { id: "fl_b", size: 1_000_000 },
+    { id: "fl_c", size: 1_000_001 },
+  ];
+  const expected = structuredClone(job());
+  const pod = expected.spec?.template.spec;
+  const c = pod?.containers[0];
+  if (!c?.args || !c.resources || !pod?.volumes) throw new Error("no pod");
+  const source = (image: number, piece: number) => ({
+    secret: {
+      name: `turn-${TURN}-img-${image}-${piece}`,
+      items: [{ key: "b", path: `${image}.${piece}` }],
+    },
+  });
+  pod.volumes.push({
+    name: "images",
+    projected: {
+      sources: [
+        ...[0, 1, 2, 3, 4, 5].map((p) => source(0, p)),
+        source(1, 0),
+        source(2, 0),
+        source(2, 1),
+      ],
+    },
+  });
+  c.volumeMounts?.push({
+    name: "images",
+    mountPath: "/images",
+    readOnly: true,
+  });
+  c.resources.limits = { memory: "1536Mi" };
+  c.args.splice(
+    c.args.indexOf("--"),
+    0,
+    ...["--file", "/tmp/image-0", "--file", "/tmp/image-1"],
+    ...["--file", "/tmp/image-2"],
+  );
+  c.command = ["/bin/sh", "-c", IMAGE_START, "opencode"];
+  expect(renderTurnJob(input({ images }), config)).toEqual(expected);
+  expect(renderTurnJob(input({ images: [] }), config)).toEqual(job());
+  // Kubernetes would expand it.
+  expect(IMAGE_START).not.toContain("$(");
+});
+
+test("an_image_secret_belongs_to_its_job", () => {
+  const j = job();
+  j.metadata = { ...j.metadata, uid: "u-1" };
+  const data = Buffer.from([0, 255, 10]);
+  expect(renderImageSecret(j, { image: 1, piece: 2, data })).toEqual({
+    apiVersion: "v1",
+    kind: "Secret",
+    type: "Opaque",
+    metadata: {
+      name: `turn-${TURN}-img-1-2`,
+      namespace: testAutomationsConfig.namespace,
+      labels: j.metadata.labels,
+      ownerReferences: [
+        {
+          apiVersion: "batch/v1",
+          kind: "Job",
+          name: `turn-${TURN}`,
+          uid: "u-1",
+        },
+      ],
+    },
+    data: { b: data.toString("base64") },
+  });
+  // The API server would refuse it, and nothing would ever collect it.
+  expect(() => renderImageSecret(job(), { image: 0, piece: 0, data })).toThrow(
+    "no uid",
+  );
 });
 
 test("the_turn_pod_is_pinned_to_the_workspace_node", () => {

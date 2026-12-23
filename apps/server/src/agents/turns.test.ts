@@ -1,5 +1,9 @@
-import { randomUUID } from "node:crypto";
-import type { V1Job } from "@kubernetes/client-node";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  ApiException,
+  type V1Job,
+  type V1Secret,
+} from "@kubernetes/client-node";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { runView } from "../automations/service.js";
 import { HttpError } from "../http/errors.js";
@@ -8,6 +12,7 @@ import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
 import { publishModel, testAgents } from "../testing/agents.js";
 import { seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
+import { IMAGE_PIECE_BYTES, saveImage } from "./images.js";
 import { accessTo, asOwner, removeShare, setShare } from "./shares.js";
 import { TURN_CONFIG_MAX_BYTES } from "./turn-render.js";
 import { stopTurnsOnAccessEnd, TurnRunner } from "./turns.js";
@@ -78,6 +83,61 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     const owner = asOwner(agent);
     const send = (clientMessageId = "c-1", message = "hello", a = owner) =>
       turns.send(a, { clientMessageId, message });
+    /** An image uploaded to a thread and not sent; "holiday" is only ever in its name. */
+    const image = async (
+      bytes = randomBytes(10),
+      shareId: string | null = null,
+    ) =>
+      (
+        await saveImage(
+          db,
+          { agentId: agent.id, shareId },
+          { name: "holiday.png", mediaType: "image/png", bytes },
+        )
+      ).id;
+    const sendImages = (
+      imageIds: string[],
+      clientMessageId = "c-1",
+      a = owner,
+      message = "look",
+    ) => turns.send(a, { clientMessageId, message, imageIds });
+    /** The names of the stored image Secrets, sorted. */
+    const imageSecrets = () =>
+      [...cluster.secrets.keys()].filter((n) => n.includes("-img-")).sort();
+    /** Runs `at` in place of the nth image Secret's write, which it may do through `write`. */
+    const atImageSecret = (
+      nth: number,
+      at: (write: () => Promise<void>) => Promise<void>,
+    ) => {
+      const apply = cluster.applySecret.bind(cluster);
+      let n = 0;
+      return vi
+        .spyOn(cluster, "applySecret")
+        .mockImplementation((x: V1Secret) => {
+          const write = () => apply(x);
+          return x.metadata?.name?.includes("-img-") && ++n === nth
+            ? at(write)
+            : write();
+        });
+    };
+    const imageRows = () =>
+      db.kysely
+        .selectFrom("app.agent_images")
+        .select(["id", "turn_id", "idx"])
+        .where("agent_id", "=", agent.id)
+        .orderBy("idx")
+        .execute();
+    const turnRows = () =>
+      db.kysely
+        .selectFrom("app.agent_turns")
+        .selectAll()
+        .where("agent_id", "=", agent.id)
+        .execute();
+    /** Ends the running turn and its pod, so the next one can start. */
+    const over = async (turnId: string) => {
+      await turns.stop(agent.id);
+      cluster.reap(`turn-${turnId}`);
+    };
     /** U2's access as a collaborator, and their share's id, which is their thread's. */
     const shareWithU2 = async () => {
       await setShare(deps, owner, U2, "collaborator", { userId: U1 });
@@ -143,6 +203,13 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
       newAgent,
       turns,
       send,
+      image,
+      sendImages,
+      imageSecrets,
+      atImageSecret,
+      imageRows,
+      turnRows,
+      over,
       shareWithU2,
       secretOf,
       row,
@@ -1384,6 +1451,339 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     expect(s.createdJobs()).toEqual([`createJob turn-${turn.id}`]);
     await s.turns.pass();
     expect((await s.row(turn.id)).status).toBe("running");
+  });
+
+  const ATTACH_AGAIN = {
+    status: 400,
+    code: "invalid_request",
+    message: "Attach the image again.",
+  };
+
+  test("a_turn_with_images_mounts_every_piece", async () => {
+    const s = await setup();
+    const stored = [randomBytes(5_242_880), randomBytes(10)];
+    const ids = [await s.image(stored[0]), await s.image(stored[1])];
+    const { turn, started } = await s.sendImages(ids);
+    await started;
+    const name = `turn-${turn.id}`;
+    const job = s.cluster.jobs.get(name);
+    const pieces = [0, 1, 2, 3, 4, 5].map((p) => `${name}-img-0-${p}`);
+    const names = [...pieces, `${name}-img-1-0`];
+    // The Job first: a Secret names its uid.
+    expect(s.cluster.ops.slice(-8)).toEqual([
+      `createJob ${name}`,
+      ...names.map((n) => `applySecret ${n}`),
+    ]);
+    const secrets = names.map((n) => s.cluster.secrets.get(n));
+    for (const x of secrets)
+      expect(x?.metadata?.ownerReferences).toEqual([
+        { apiVersion: "batch/v1", kind: "Job", name, uid: job?.metadata?.uid },
+      ]);
+    const bytes = secrets.map((x) => Buffer.from(x?.data?.b ?? "", "base64"));
+    for (const b of bytes) expect(b.length).toBeLessThanOrEqual(1_000_000);
+    expect(Buffer.concat(bytes.slice(0, 6)).equals(stored[0] as Buffer)).toBe(
+      true,
+    );
+    expect(bytes[6]?.equals(stored[1] as Buffer)).toBe(true);
+    const pod = job?.spec?.template.spec;
+    expect(
+      pod?.volumes
+        ?.find((v) => v.name === "images")
+        ?.projected?.sources?.map((x) => x.secret?.name),
+    ).toEqual(names);
+    expect(pod?.containers[0]?.resources?.limits?.memory).toBe("1536Mi");
+    expect((await s.row(turn.id)).image_count).toBe(2);
+    const objects = JSON.stringify([
+      ...s.cluster.secrets.values(),
+      ...s.cluster.jobs.values(),
+    ]);
+    expect(objects).not.toContain("holiday");
+    expect(s.lines.join("\n")).not.toMatch(/holiday|look/);
+    const audit = await db.kysely
+      .selectFrom("app.audit_log")
+      .selectAll()
+      .execute();
+    expect(JSON.stringify(audit)).not.toContain("holiday");
+  });
+
+  test("a_job_that_was_already_created_still_gets_its_images", async () => {
+    const s = await setup();
+    const create = s.cluster.createJob.bind(s.cluster);
+    vi.spyOn(s.cluster, "createJob").mockImplementationOnce(async (j) => {
+      await create(j);
+      throw new ApiException(409, "AlreadyExists", "", {});
+    });
+    const { turn, started } = await s.sendImages([await s.image()]);
+    await started;
+    expect(s.imageSecrets()).toEqual([`turn-${turn.id}-img-0-0`]);
+    expect((await s.row(turn.id)).status).toBe("running");
+  });
+
+  test("a_resend_returns_the_same_turn_and_images", async () => {
+    const s = await setup();
+    const [a, b] = [await s.image(), await s.image()];
+    const first = await s.sendImages([b, a]);
+    await first.started;
+    expect(first.turn.attachments).toEqual(
+      [b, a].map((id) => ({
+        id,
+        name: "holiday.png",
+        mediaType: "image/png",
+        size: 10,
+      })),
+    );
+    const resend = async () => {
+      const again = await s.sendImages([b, a]);
+      await again.started;
+      expect(again.created).toBe(false);
+      expect(again.turn.id).toBe(first.turn.id);
+      expect(again.turn.attachments).toEqual(first.turn.attachments);
+    };
+    await resend();
+    await s.over(first.turn.id);
+    await resend();
+    expect(s.createdJobs()).toHaveLength(1);
+    expect(await s.turnRows()).toHaveLength(1);
+  });
+
+  test("two_sends_of_one_message_with_images_racing", async () => {
+    const s = await setup();
+    const ids = [await s.image(), await s.image()];
+    const [x, y] = await Promise.all([s.sendImages(ids), s.sendImages(ids)]);
+    await Promise.all([x.started, y.started]);
+    expect([x.created, y.created].sort()).toEqual([false, true]);
+    expect(x.turn.id).toBe(y.turn.id);
+    expect(x.turn.attachments).toEqual(y.turn.attachments);
+    expect(x.turn.attachments?.map((i) => i.id)).toEqual(ids);
+  });
+
+  test("another_threads_image_cannot_be_sent", async () => {
+    const s = await setup();
+    const { access, shareId } = await s.shareWithU2();
+    const owners = await s.image();
+    const theirs = await s.image(undefined, shareId);
+    await expect(s.sendImages([owners], "c-1", access)).rejects.toMatchObject(
+      ATTACH_AGAIN,
+    );
+    await expect(s.sendImages([theirs])).rejects.toMatchObject(ATTACH_AGAIN);
+    expect(await s.turnRows()).toEqual([]);
+    expect((await s.imageRows()).map((r) => r.turn_id)).toEqual([null, null]);
+    const { turn, started } = await s.sendImages([theirs], "c-1", access);
+    await started;
+    expect(turn.attachments?.map((i) => i.id)).toEqual([theirs]);
+  });
+
+  test("an_image_cannot_be_sent_twice", async () => {
+    const s = await setup();
+    const id = await s.image();
+    const { turn, started } = await s.sendImages([id]);
+    await started;
+    await s.over(turn.id);
+    await expect(s.sendImages([id], "c-2")).rejects.toMatchObject(ATTACH_AGAIN);
+    expect(await s.imageRows()).toEqual([{ id, turn_id: turn.id, idx: 0 }]);
+  });
+
+  test("a_failed_attach_leaves_no_turn", async () => {
+    const s = await setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push(await s.image());
+    const [id = ""] = ids;
+    for (const bad of [[id, `fl_${"0".repeat(32)}`], [id, id], ids])
+      await expect(s.sendImages(bad)).rejects.toMatchObject(ATTACH_AGAIN);
+    expect(await s.turnRows()).toEqual([]);
+    expect((await s.imageRows()).every((r) => r.turn_id === null)).toBe(true);
+    expect(s.cluster.ops).toEqual([]);
+    // The same message goes through once its images are right.
+    const { created, started } = await s.sendImages([id]);
+    await started;
+    expect(created).toBe(true);
+  });
+
+  test("a_send_and_an_upload_at_once_never_deadlock", async () => {
+    const s = await setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i++) ids.push(await s.image());
+    for (let n = 0; n < 8; n++) {
+      const oldest = (await s.imageRows()).filter((r) => r.turn_id === null);
+      const send = s.sendImages(
+        oldest.slice(0, 4).map((r) => r.id),
+        `c-${n}`,
+      );
+      const [sent, ...saved] = await Promise.allSettled([
+        send,
+        ...Array.from({ length: 4 }, () => s.image()),
+      ]);
+      expect(saved.map((r) => r.status)).toEqual(Array(4).fill("fulfilled"));
+      // A trim that came first has deleted one of them.
+      if (sent.status === "rejected")
+        expect(sent.reason).toMatchObject(ATTACH_AGAIN);
+      else {
+        await sent.value.started;
+        await s.over(sent.value.turn.id);
+      }
+    }
+  });
+
+  test("a_stop_while_the_image_secrets_are_written_leaves_none", async () => {
+    const s = await setup();
+    const stop = () => s.turns.stop(s.agent.id);
+    const steps: [string, () => { mockRestore(): void } | undefined][] = [
+      [
+        "before the Job",
+        () => {
+          s.cluster.beforeCreateJob = async () => {
+            s.cluster.beforeCreateJob = undefined;
+            await stop();
+          };
+          return undefined;
+        },
+      ],
+      ...[1, 2, 3].map((nth): (typeof steps)[number] => [
+        `before Secret ${nth}`,
+        () =>
+          s.atImageSecret(nth, async (write) => {
+            await stop();
+            await write();
+          }),
+      ]),
+      [
+        "after the last Secret",
+        () =>
+          s.atImageSecret(3, async (write) => {
+            await write();
+            expect(s.imageSecrets()).toHaveLength(3);
+            await stop();
+          }),
+      ],
+    ];
+    for (const [step, arm] of steps) {
+      const ids = [
+        await s.image(randomBytes(IMAGE_PIECE_BYTES + 1)),
+        await s.image(),
+      ];
+      const spy = arm();
+      const { turn, started } = await s.sendImages(
+        ids,
+        step.replace(/ /g, "-"),
+      );
+      await started;
+      spy?.mockRestore();
+      expect([step, s.imageSecrets()]).toEqual([step, []]);
+      expect(await s.row(turn.id)).toMatchObject({ error: "stopped" });
+      expect(
+        s.cluster.jobs.get(`turn-${turn.id}`)?.metadata?.deletionTimestamp,
+      ).toBeDefined();
+      expect(await s.liveTokens()).toEqual([]);
+      s.cluster.reap(`turn-${turn.id}`);
+    }
+  });
+
+  test("a_secret_write_that_fails_ends_the_turn_and_its_job", async () => {
+    const s = await setup();
+    const ids = [await s.image(), await s.image()];
+    const spy = s.atImageSecret(2, async () => {
+      expect(s.imageSecrets()).toHaveLength(1);
+      throw new Error("holiday.png: apiserver 500");
+    });
+    const { turn, started } = await s.sendImages(ids);
+    await started;
+    spy.mockRestore();
+    expect(await s.row(turn.id)).toMatchObject({
+      status: "failed",
+      error: "start_failed",
+    });
+    expect(
+      s.cluster.jobs.get(`turn-${turn.id}`)?.metadata?.deletionTimestamp,
+    ).toBeDefined();
+    expect(s.imageSecrets()).toEqual([]);
+    expect(await s.liveTokens()).toEqual([]);
+    expect(s.lines).toContain(`error: agents start ${turn.id} Error`);
+    expect(s.lines.join("\n")).not.toContain("holiday");
+  });
+
+  test("an_image_deleted_during_the_start_is_never_mounted_cut", async () => {
+    const s = await setup();
+    const id = await s.image(randomBytes(IMAGE_PIECE_BYTES + 1));
+    const spy = s.atImageSecret(1, async (write) => {
+      await write();
+      await db.kysely
+        .deleteFrom("app.agent_images")
+        .where("id", "=", id)
+        .execute();
+    });
+    const { turn, started } = await s.sendImages([id]);
+    await started;
+    spy.mockRestore();
+    expect(await s.row(turn.id)).toMatchObject({ error: "start_failed" });
+    expect(s.imageSecrets()).toEqual([]);
+  });
+
+  test("a_pass_while_the_image_secrets_are_written_leaves_the_turn_alone", async () => {
+    const s = await setup();
+    const ids = [await s.image(), await s.image()];
+    let passed: number | undefined;
+    const spy = s.atImageSecret(2, async (write) => {
+      clock.advance(61_000);
+      passed = await s.turns.pass();
+      await write();
+    });
+    const { turn, started } = await s.sendImages(ids);
+    await started;
+    spy.mockRestore();
+    expect(passed).toBe(0);
+    expect((await s.row(turn.id)).status).toBe("running");
+    expect(s.createdJobs()).toHaveLength(1);
+    expect(s.imageSecrets()).toHaveLength(2);
+  });
+
+  test("an_image_alone_is_sent_with_a_line_of_text", async () => {
+    const s = await setup();
+    const { turn, started } = await s.sendImages(
+      [await s.image()],
+      "c-1",
+      s.owner,
+      "",
+    );
+    await started;
+    expect(s.secretOf(s.agent.id, "OCW_PROMPT")).toBe(
+      "The person sent an image without a message.",
+    );
+    expect((await s.row(turn.id)).message).toBe("");
+    expect(turn.message).toBe("");
+  });
+
+  test("images_of_turns_past_the_newest_50_are_deleted", async () => {
+    const s = await setup();
+    const { shareId } = await s.shareWithU2();
+    const sent = await s.image();
+    const first = await s.sendImages([sent], "first");
+    await first.started;
+    await s.over(first.turn.id);
+    const kept = [await s.image(), await s.image(undefined, shareId)];
+    clock.advance(1000);
+    await db.kysely
+      .insertInto("app.agent_turns")
+      .values(
+        Array.from({ length: 48 }, (_, n) => ({
+          agent_id: s.agent.id,
+          client_message_id: `old-${n}`,
+          message: "hi",
+          status: "succeeded" as const,
+          created_at: new Date(clock.now()),
+          finished_at: new Date(clock.now()),
+        })),
+      )
+      .execute();
+    const ids = async () => (await s.imageRows()).map((r) => r.id).sort();
+    clock.advance(1000);
+    const fiftieth = await s.send("fiftieth");
+    await fiftieth.started;
+    await s.over(fiftieth.turn.id);
+    expect(await ids()).toEqual([sent, ...kept].sort());
+    clock.advance(1000);
+    await (await s.send("fifty-first")).started;
+    expect(await ids()).toEqual(kept.sort());
+    expect((await s.row(first.turn.id)).image_count).toBe(1);
   });
 
   test("two_people_get_two_jobs_secrets_and_claims", async () => {
