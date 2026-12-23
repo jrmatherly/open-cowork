@@ -18,7 +18,8 @@ import {
   U4,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
-import { accessTo, liveAccess } from "./shares.js";
+import { askOwner } from "./requests.js";
+import { accessTo, liveAccess, setShare } from "./shares.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -545,6 +546,49 @@ forEachServerEngine("agent shares", ({ db, config, clock }) => {
       expect(job === undefined || job.metadata?.deletionTimestamp).toBeTruthy();
       s.cluster.reap(`turn-${id}`);
     }
+  });
+
+  test("a_manager_removed_while_their_call_waits_changes_nothing", async () => {
+    const s = await setup();
+    await s.share(U1, U2, "manager");
+    // Read before the removal, as a call that then waits for the agent's lock.
+    const stale = await accessTo(s.deps, s.id, U2);
+    await s.unshare(U1, U2);
+    const before = await everything();
+    const gone = { status: 404, code: "not_found" };
+    await expect(
+      setShare(s.deps, stale, U3, "collaborator", { userId: U2 }),
+    ).rejects.toMatchObject(gone);
+    await expect(
+      askOwner(s.deps, stale, "Change the brief.", { brief: "b" }),
+    ).rejects.toMatchObject(gone);
+    expect(await everything()).toEqual(before);
+  });
+
+  test("sharing_again_waits_for_the_removal_to_finish", async () => {
+    const s = await setup();
+    await s.share(U1, U2, "collaborator");
+    let release = () => {};
+    const held = new Promise<void>((ok) => {
+      release = ok;
+    });
+    const spy = vi
+      .spyOn(s.cluster, "deleteSecret")
+      .mockImplementationOnce(() => held);
+    const removed = s.unshare(U1, U2);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    let answered = false;
+    const again = s.share(U1, U2, "collaborator").finally(() => {
+      answered = true;
+    });
+    // Long enough for a share that does not wait to answer.
+    await new Promise((ok) => setTimeout(ok, 100));
+    expect(answered).toBe(false);
+    expect((await shareRows())[0]?.removed_at).toBeInstanceOf(Date);
+    release();
+    expect((await removed).status).toBe(200);
+    expect((await again).status).toBe(200);
+    expect((await shareRows())[0]?.removed_at).toBeNull();
   });
 
   test("a_removal_that_could_not_delete_the_secret_is_finished_by_a_repeat", async () => {
