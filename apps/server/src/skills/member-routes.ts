@@ -14,7 +14,7 @@ import {
   ownSkill,
   restoreSkill,
   saveSkill,
-  type Writer,
+  writerOf,
 } from "./service.js";
 
 const WRITES_PER_HOUR = 60;
@@ -42,14 +42,13 @@ export function memberSkillRoutes(deps: ServerDeps): Hono<AppEnv> {
   const on: MiddlewareHandler<AppEnv> = async (c, next) =>
     memberSkillsOn(deps) ? next() : c.notFound();
   const userId = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
-  const writer = (c: Context<AppEnv>): Writer => ({
-    userId: userId(c),
-    ip: clientIp(c, deps.config),
-  });
+  const writer = (c: Context<AppEnv>) =>
+    writerOf(c.var.principal as Principal, clientIp(c, deps.config));
   // shortcut: in memory, per replica; two replicas allow twice the rate. Count from a table before running a second replica.
   const writes = slidingWindow(deps.now, WRITES_PER_HOUR, 3_600_000);
   const limited: MiddlewareHandler<AppEnv> = async (c, next) => {
-    if (writes(userId(c)) > 0)
+    // `writer` first: a refused session must not use up the member's writes.
+    if (writes(writer(c).userId) > 0)
       throw new HttpError(
         429,
         "rate_limited",

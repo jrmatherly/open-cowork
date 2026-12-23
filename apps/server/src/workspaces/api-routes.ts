@@ -12,6 +12,8 @@ export const WORKSPACE_ROUTES: readonly {
 }[] = [
   { method: "POST", path: "/v1/auth/desktop-handoff/exchange" },
   { method: "POST", path: "/v1/me/active-organization" },
+  // Refused there, with a message that says where to create a skill (`writerOf`).
+  { method: "POST", path: "/v1/plugins" },
   ...[
     "/v1/me",
     "/v1/me/orgs",
