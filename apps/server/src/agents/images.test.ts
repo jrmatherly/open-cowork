@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { sql, withTx } from "@open-cowork/core";
+import type { Hono } from "hono";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import type { AppEnv } from "../deps.js";
 import { createApp } from "../http/app.js";
 import { testAgents } from "../testing/agents.js";
 import {
@@ -120,6 +122,7 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
         role: "collaborator",
       });
     return {
+      app,
       call,
       agentId,
       newAgent,
@@ -260,6 +263,87 @@ forEachServerEngine("agent images", ({ db, config, clock }) => {
     const all = await Promise.all(Array.from({ length: 10 }, () => s.upload()));
     expect(all.map((r) => r.status)).toEqual(Array(10).fill(201));
     expect(await s.stored()).toHaveLength(12);
+  });
+
+  /** An upload whose body arrives only on `release`; `started` tells when the server first reads it. */
+  function heldUpload(app: Hono<AppEnv>, path: string, bearer: string) {
+    const body = Buffer.from(
+      JSON.stringify({
+        name: "a.png",
+        mediaType: "image/png",
+        data: PNG.toString("base64"),
+      }),
+    );
+    let started = false;
+    let release = () => {};
+    const released = new Promise<void>((r) => {
+      release = r;
+    });
+    const stream = new ReadableStream(
+      {
+        async pull(c) {
+          started = true;
+          await released;
+          c.enqueue(new Uint8Array(body));
+          c.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const answer = Promise.resolve(
+      app.request(`https://${PUBLIC}${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bearer}`,
+          "content-type": "application/json",
+          "content-length": String(body.length),
+        },
+        body: stream,
+        duplex: "half",
+      } as globalThis.RequestInit),
+    );
+    return { answer, release, started: () => started };
+  }
+
+  test("a_members_uploads_are_read_one_at_a_time", async () => {
+    const s = await setup();
+    await s.share();
+    const path = `${s.chat()}/images`;
+    const first = heldUpload(s.app, path, u1);
+    await expect.poll(first.started).toBe(true);
+    const second = heldUpload(s.app, path, u1);
+    second.release();
+    // Another member's upload starts later and is done while the first still waits for its body.
+    expect((await s.upload({}, u2)).status).toBe(201);
+    expect(second.started()).toBe(false);
+    first.release();
+    expect((await first.answer).status).toBe(201);
+    expect((await second.answer).status).toBe(201);
+    expect(second.started()).toBe(true);
+  });
+
+  test("access_lost_while_an_upload_waits_stores_nothing", async () => {
+    for (const [bearer, lost, status] of [
+      [u2, `/shares/${U2}`, 404],
+      [u1, "", 409],
+    ] as const) {
+      const s = await setup();
+      await s.share();
+      const path = `${s.chat()}/images`;
+      const first = heldUpload(s.app, path, bearer);
+      await expect.poll(first.started).toBe(true);
+      const second = heldUpload(s.app, path, bearer);
+      second.release();
+      const gone = await s.call(
+        "DELETE",
+        `/v1/personal-agents/${s.agentId}${lost}`,
+      );
+      expect(gone.status).toBeLessThan(300);
+      first.release();
+      expect((await first.answer).status).toBe(201);
+      expect((await second.answer).status).toBe(status);
+      expect(await s.stored()).toHaveLength(1);
+    }
   });
 
   test("an_image_being_sent_is_not_trimmed", async (ctx) => {
