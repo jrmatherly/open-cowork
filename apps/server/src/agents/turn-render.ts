@@ -41,6 +41,8 @@ export type TurnInput = {
   memory: string;
   /** The stored notes' length. */
   memoryChars: number;
+  /** The agent's skills that are switched off. */
+  skillsOff?: string[];
 };
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
@@ -173,6 +175,7 @@ const turnConfigOf = (i: TurnInput, config: Config, blocks: string[]) =>
     },
     agentId: i.agent.id,
     blocks,
+    skillsOff: i.skillsOff,
     allow: CHAT_TOOLS,
   });
 

@@ -440,6 +440,24 @@ test("turn_config_loads_agent_tag_plugin", () => {
   ).toContain("tag/server.js");
 });
 
+test("nothing_changes_while_every_skill_is_on", () => {
+  expect(renderTurnSecret(input({ skillsOff: [] }), config, "k", "t")).toEqual(
+    renderTurnSecret(input(), config, "k", "t"),
+  );
+});
+
+test("the_skills_that_are_off_count_toward_the_config_limit", () => {
+  const notes = Array.from({ length: 200 }, () => "n".repeat(99)).join("\n");
+  const full = input({ memory: notes, memoryChars: notes.length });
+  expect(fitMemory(full, config, [])).toBe(notes);
+  const skillsOff = Array.from({ length: 1700 }, (_, i) =>
+    String(i).padStart(64, "s"),
+  );
+  expect(fitMemory({ ...full, skillsOff }, config, []).length).toBeLessThan(
+    notes.length,
+  );
+});
+
 test("a_chat_reply_may_use_only_these_tools", () => {
   // Entries, not an object: OpenCode takes the last match, so the order is the rule.
   const permission = (thread: string, blocks?: string[]) =>

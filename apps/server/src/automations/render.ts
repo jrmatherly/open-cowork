@@ -9,6 +9,7 @@ import {
   OCW_TOOLS_MCP_ID,
   renderRemoteConfig,
 } from "@open-cowork/core";
+import { AGENT_SKILLS_PLUGIN_JS } from "../agents/skills-plugin.js";
 import { AGENT_TAG_PLUGIN_JS } from "../agents/tag-plugin.js";
 import { BLOCK_BACKEND_SCOPE } from "../mcp/cedar/compile.js";
 import { MCP_TOOLS_URL } from "../mcp/tokens.js";
@@ -51,6 +52,7 @@ const GITIGNORE =
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
 const WEBSEARCH_KEY = "open-cowork.dev/websearch-server-js";
 const AGENT_TAG_KEY = "open-cowork.dev/agent-tag-server-js";
+const AGENT_SKILLS_KEY = "open-cowork.dev/agent-skills-server-js";
 export const OPENCODE_CONFIG_DIR = "/data/.config/opencode";
 // M10: hosted engines can't start or prompt other sessions; only this entry removes OpenCode 2.6's tools.
 const NO_CROSS_SESSION = "-opencode.tool.cross-session";
@@ -81,6 +83,7 @@ const denies = (blocks: string[]) =>
  * `extra.plugins` are appended to the web-search plugin; `extra.agent` becomes the `agent` key.
  * `extra.agentId` loads the tag plugin, so the agent's model requests are billed to it.
  * `extra.blocks` are the agent's block scopes (`agentBlockScopes`).
+ * `extra.skillsOff` loads the skills plugin, which steers the agent away from the skills named.
  * `extra.allow` are the only permission actions the run may use; without it, every tool is on but the blocked ones and
  * OpenCode's cross-session tools.
  */
@@ -92,6 +95,7 @@ export function renderOpencodeConfig(
     agent?: Record<string, unknown>;
     agentId?: string;
     blocks?: string[];
+    skillsOff?: string[];
     allow?: string[];
   } = {},
 ): string {
@@ -128,6 +132,14 @@ export function renderOpencodeConfig(
               options: { agentId: extra.agentId },
             },
           ]),
+      ...(extra.skillsOff?.length
+        ? [
+            {
+              package: `${OPENCODE_CONFIG_DIR}/skills`,
+              options: { off: extra.skillsOff },
+            },
+          ]
+        : []),
       NO_CROSS_SESSION,
     ],
     // OpenCode takes the last match, so the blocks come last.
@@ -151,11 +163,13 @@ export function renderSecret(
   modelKey: string,
   mcpToken: string,
   blocks: string[] = [],
+  skillsOff: string[] = [],
 ): V1Secret {
   return opaqueSecret(metadataOf(a, config), {
     OPENCODE_CONFIG_CONTENT: renderOpencodeConfig(a, config, {
       agentId: a.agent_id ?? undefined,
       blocks,
+      skillsOff,
     }),
     OCW_PROMPT: a.prompt,
     TOKEN: modelKey,
@@ -223,6 +237,7 @@ export function podTemplate(
         [GITIGNORE_KEY]: GITIGNORE,
         [WEBSEARCH_KEY]: WEBSEARCH_PLUGIN_JS,
         [AGENT_TAG_KEY]: AGENT_TAG_PLUGIN_JS,
+        [AGENT_SKILLS_KEY]: AGENT_SKILLS_PLUGIN_JS,
       },
     },
     spec: {
@@ -311,6 +326,12 @@ export function podTemplate(
                   fieldPath: `metadata.annotations['${AGENT_TAG_KEY}']`,
                 },
               },
+              {
+                path: "skills/server.js",
+                fieldRef: {
+                  fieldPath: `metadata.annotations['${AGENT_SKILLS_KEY}']`,
+                },
+              },
             ],
           },
         },
@@ -332,6 +353,7 @@ export const secretInputsHash = (
   config: Config,
   modelKey: string,
   blocks: string[] = [],
+  skillsOff: string[] = [],
 ) =>
   hashOf(
     renderSecret(
@@ -340,5 +362,6 @@ export const secretInputsHash = (
       `sha256:${sha256(modelKey)}`,
       `id:${a.mcp_token_id}`,
       blocks,
+      skillsOff,
     ),
   );

@@ -204,6 +204,20 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     await db.kysely.deleteFrom("app.mcp_backends").execute();
   });
 
+  test("a_turn_carries_the_agents_skills_that_are_off", async () => {
+    const s = await setup();
+    await db.kysely
+      .updateTable("app.personal_agents")
+      .set({ skills_off: ["beta"] })
+      .where("id", "=", s.agent.id)
+      .execute();
+    await (await s.send()).started;
+    expect(JSON.parse(s.configText()).plugins).toContainEqual({
+      package: "/data/.config/opencode/skills",
+      options: { off: ["beta"] },
+    });
+  });
+
   test("a_turn_starts_with_the_agents_notes", async () => {
     const s = await setup();
     await s.seedMemory("The person prefers mornings.");
