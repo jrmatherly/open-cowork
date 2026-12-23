@@ -281,12 +281,16 @@ Skill switches work as follows:
 Images in the chat work as follows:
 
 - Anyone who chats with an agent can add images to a message: at most four per message, each at most 5 MiB, as PNG, JPEG, GIF or WebP. The server judges the type by the file's first bytes and refuses anything else. A message can be images alone.
-- Routines take no images. Neither does a routine that a manager or collaborator runs in their chat.
-- The default model set in Org config must accept images. If it does not, the reply to a message with an image says "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it." Text the agent wrote before that is kept. The chat keeps working: later messages are answered without the images until the person sends a new image, which gets a fresh try.
+- One person can send at most 20 messages with images in 10 minutes, over all their chats. The next one is refused with "You've sent a lot of images. Wait a few minutes and send it again." Its images stay unsent, so the person can send them later.
+- Routines take no images. When a manager or collaborator uses Run now, the routine runs in their own chat. No image is attached to that run, but the chat's earlier images go to the model with it.
+- A copy of each sent image also stays in the agent's session on the chat's volume. The agent stores a large image at a smaller size.
+- The agent sees up to 16 of the chat's newest images with every later message. They are sent to the model again each time and count toward usage.
+- Older images leave the session at the next reply, together with the other images of the same message. The message's text stays, and the agent is told how many images were removed. The person still sees them in the chat.
+- The default model set in Org config must accept images. If it does not, the reply to a message with an image says "I couldn't use an image in this chat. The model I run on may not accept images. Try again and I'll answer without it." Text the agent wrote before that is kept. The chat keeps working: later messages are answered without the images until the person sends a new image, which gets a fresh try. After you change the default model to one that takes no images, the next message in a chat that already has an image gets that reply once.
 - An image the agent cannot open gets "I couldn't open that image. It may be damaged. Try another copy."
-- Images are kept in the server's database, so they are in its backups. Allow up to 20 MiB for one message.
+- Images are kept in the server's database, so they are in its backups. Allow up to 20 MiB for one message and about 1 GiB for one chat (212 images of 5 MiB: 50 messages of four, and 12 that were not sent).
 - A person's images stay with their own chat. Nobody else sees them in the app, the owner included. They stay after that person's access ends, as the chat does.
-- The server deletes a message's images once the chat has 50 newer messages. The message stays. Images that were attached and never sent are kept up to the newest 12 per chat. An administrator who removes the agent for good removes every image with it.
+- The server deletes a message's images from its database once the chat has 50 newer messages. The message stays. Images that were attached and never sent are kept up to the newest 12 per chat. An administrator who removes the agent for good removes every image with it.
 - For a reply, the images pass through Secrets in the automations namespace, in pieces of at most 1 MB, so one message can make up to 24 Secrets. They belong to the reply's job and go when the server has read the reply and deleted the job, normally a little after the reply ends. If the server never does, the cluster deletes the finished job and its Secrets after one day. Anyone who can read Secrets in that namespace can read the images in that time.
 - A reply with images has a memory limit of 1536Mi, against 1Gi for other replies. A memory quota on the automations namespace must leave room for that, and a quota on the number of Secrets for the pieces.
 
