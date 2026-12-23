@@ -48,6 +48,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
 
   test("tables and pinned types", async () => {
     expect(await tablesIn(db, "app")).toEqual([
+      "agent_images",
       "agent_memory",
       "agent_requests",
       "agent_shares",
@@ -674,5 +675,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0027_cloud_chat_runs");
+  expect(latestMigration).toBe("0028_agent_skills_images");
 });
