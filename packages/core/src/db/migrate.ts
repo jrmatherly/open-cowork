@@ -27,6 +27,7 @@ import * as notifications from "./migrations/0023_notifications.js";
 import * as artifacts from "./migrations/0024_artifacts.js";
 import * as agentShares from "./migrations/0025_agent_shares.js";
 import * as cloudChatRuns from "./migrations/0027_cloud_chat_runs.js";
+import * as agentSkillsImages from "./migrations/0028_agent_skills_images.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -79,6 +80,7 @@ export const migrations: readonly Migration[] = [
   ["0025_agent_shares", agentShares.up],
   // new code: Wave 2 cloud chat files and runs (D62).
   ["0027_cloud_chat_runs", cloudChatRuns.up],
+  ["0028_agent_skills_images", agentSkillsImages.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

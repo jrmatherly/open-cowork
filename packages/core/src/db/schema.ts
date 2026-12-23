@@ -377,6 +377,7 @@ export type PersonalAgentsTable = {
   name: string;
   brief: string;
   tool_policy: DefaultedJson;
+  skills_off: Generated<string[]>;
   /** PostgreSQL returns `bigint` as a string; read it with `Number()`. */
   monthly_budget_micros: ColumnType<
     string | number | null,
@@ -414,8 +415,27 @@ export type AgentTurnsTable = {
   parts: ColumnType<unknown, string | null | undefined, string | null>;
   error: string | null;
   token_id: string | null;
+  /** Outlives the images themselves. */
+  image_count: Generated<number>;
+  /** What the turn's model entry said. */
+  text_only: Generated<boolean>;
   created_at: CreatedAt;
   finished_at: NullableTimestamp;
+};
+
+export type AgentImagesTable = {
+  id: string;
+  agent_id: string;
+  /** Null in the owner's own thread. */
+  share_id: string | null;
+  /** Null, like `idx`, until the image is sent. */
+  turn_id: string | null;
+  idx: number | null;
+  name: string;
+  media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  size: number;
+  data: Buffer;
+  created_at: CreatedAt;
 };
 
 /** Inserted `pending`; moves once to `approved` or `denied` with `decided_by` and `decided_at` set. */
@@ -608,6 +628,7 @@ export type Database = {
   "app.personal_agents": PersonalAgentsTable;
   "app.agent_shares": AgentSharesTable;
   "app.agent_turns": AgentTurnsTable;
+  "app.agent_images": AgentImagesTable;
   "app.agent_requests": AgentRequestsTable;
   "app.agent_memory": AgentMemoryTable;
   "app.remote_sessions": RemoteSessionsTable;

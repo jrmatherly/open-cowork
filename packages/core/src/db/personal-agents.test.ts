@@ -5,7 +5,7 @@ import { forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
 test("0027 is the latest migration", () => {
-  expect(latestMigration).toBe("0027_cloud_chat_runs");
+  expect(latestMigration).toBe("0028_agent_skills_images");
 });
 
 forEachEngine("schema 0017 personal agents", ({ db }) => {
