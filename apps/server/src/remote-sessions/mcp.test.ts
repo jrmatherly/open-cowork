@@ -452,22 +452,24 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     engine.set(id, [
       { id: "per_1", action, resources: ["*"] },
       { id: "per_2", action, resources: ["*"] },
+      // With no recorded action, it could be an organization tool.
+      { id: "per_3", action: "", resources: ["*"] },
     ]);
     const answer = { sessionId: id, kind: "permission" };
-    for (const requestId of ["per_1", "per_2"])
+    for (const requestId of ["per_1", "per_2", "per_3"])
       expect(
         await refused("answer", { ...answer, requestId, decision: "once" }, t),
       ).toBe(
         "Only you can approve this. Open the cloud task in OpenWork and answer it there.",
       );
-    expect(engine.get(id)).toHaveLength(2);
+    expect(engine.get(id)).toHaveLength(3);
 
     await ok(
       "answer",
       { ...answer, requestId: "per_1", decision: "reject" },
       t,
     );
-    expect(engine.get(id)).toHaveLength(1);
+    expect(engine.get(id)).toHaveLength(2);
   });
 
   test("foreign_session_tool_call_is_an_error_result", async () => {

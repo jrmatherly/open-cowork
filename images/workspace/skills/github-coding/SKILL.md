@@ -31,6 +31,13 @@ const put = async (path, kind, s) => {
     if (s.length === 0) break;
   }
 };
+const paged = async (...a) => {
+  for (let s = ""; ; ) {
+    const [n, part] = await run(...a, s.length);
+    s += part;
+    if (s.length >= n) return s;
+  }
+};
 let t = await gh.github_get_repository_tree({ owner, repo, tree_sha: ref, recursive: true });
 if (typeof t === "string") t = JSON.parse(t);
 if (t.truncated) return "GitHub cannot list this whole repository, so it cannot be loaded.";
@@ -38,9 +45,16 @@ const wanted = t.tree.filter((e) => e.type !== "tree" && (only === "" || e.path.
 const blobs = wanted.filter((e) => e.type === "blob" && e.mode !== "120000");
 if (blobs.length > 1000) return `${blobs.length} files. Set \`only\` to a folder with at most 1000.`;
 await run("start", dir);
+let readError;
 const one = async (e) => {
   if ((e.size ?? 0) >= 1000000) return;
-  const r = await gh.github_get_file_contents({ owner, repo, path: e.path, ref: "refs/heads/" + ref });
+  let r;
+  try {
+    r = await gh.github_get_file_contents({ owner, repo, path: e.path, ref: "refs/heads/" + ref });
+  } catch (err) {
+    readError ??= String(err).slice(0, 300);
+    return; // seal names the file in notLoaded
+  }
   const res = typeof r === "object" && r !== null ? r.content?.find((c) => c.resource)?.resource : undefined;
   if (res?.blob) return put(e.path, "base64", res.blob);
   if (res) return put(e.path, "text", res.text ?? "");
@@ -48,14 +62,14 @@ const one = async (e) => {
 };
 for (let i = 0; i < blobs.length; i += 10) await Promise.all(blobs.slice(i, i + 10).map(one));
 await put("--tree", "text", JSON.stringify(blobs.map((e) => [e.path, e.mode, e.sha])));
-return { ...(await run("seal", dir)), links: wanted.filter((e) => !blobs.includes(e)).map((e) => e.path) };
+return { ...JSON.parse(await paged("seal", dir)), links: wanted.filter((e) => !blobs.includes(e)).map((e) => e.path), readError };
 ```
 
-Tell the person which files are in `notLoaded` and `links`. They are not in the folder. Do not create files with those names.
+Tell the person which files are in `notLoaded` and `links`. They are not in the folder. `readError` is the first error from GitHub, if a file could not be read. Do not create files with those names. If the script fails, run it again with a new `DIR`.
 
 ## 2. Make the change
 
-Work in the folder with your normal tools. Run the project's own checks. Read `git diff refs/ocw/base` in the folder before you push.
+Work in the folder with your normal tools. Run the project's own checks. Before you push, run `git add -A && git diff --cached refs/ocw/base` in the folder and read it. It shows new files too. Everything it shows is pushed or refused.
 
 ## 3. Push and open a pull request
 
@@ -72,38 +86,51 @@ const run = async (...a) => {
   if (r.exitCode !== 0) throw new Error(r.output);
   return JSON.parse(r.output);
 };
-const c = await run("changes", dir);
+const paged = async (...a) => {
+  for (let s = ""; ; ) {
+    const [n, part] = await run(...a, s.length);
+    s += part;
+    if (s.length >= n) return s;
+  }
+};
+const c = JSON.parse(await paged("changes", dir));
 if (c.refused.length > 0) return { pushed: false, refused: c.refused };
 if (newBranch) await gh.github_create_branch({ owner, repo, branch, from_branch: base });
 let t = await gh.github_get_repository_tree({ owner, repo, tree_sha: branch, recursive: true });
 if (typeof t === "string") t = JSON.parse(t);
-const now = new Map(t.tree.map((e) => [e.path, e.sha]));
-const has = (path) => now.get(path) ?? null;
+if (t.truncated) return "GitHub cannot list this whole repository, so nothing was pushed.";
+const now = new Map(t.tree.map((e) => [e.path, e]));
+const has = (path) => now.get(path)?.sha ?? null;
 // A file that already matches was pushed by an earlier run that stopped partway.
 const edits = c.files.filter((f) => has(f.path) !== f.sha), deletes = c.deletes.filter((f) => has(f.path) !== null);
-const moved = [...edits, ...deletes].filter((f) => has(f.path) !== f.base).map((f) => f.path);
-if (t.truncated || moved.length > 0) return { pushed: false, changedOnGitHub: moved };
+const type = (p) => now.get(p)?.type ?? "tree";
+const clash = (p) => now.get(p)?.type === "tree" || p.split("/").some((_, i, s) => i > 0 && type(s.slice(0, i).join("/")) !== "tree");
+const refused = edits.filter((f) => clash(f.path)).map((f) => ({ path: f.path, why: "GitHub has a folder at this path, or a file, link or submodule where it needs a folder" }));
+if (refused.length > 0) return { pushed: false, refused };
+// Every listed edit was loaded with mode 100644, and `push_files` would put that mode back.
+const remoded = (f) => edits.includes(f) && f.base !== null && now.get(f.path)?.mode !== "100644";
+const moved = [...edits, ...deletes].filter((f) => has(f.path) !== f.base || remoded(f)).map((f) => f.path);
+if (moved.length > 0) return { pushed: false, changedOnGitHub: moved };
 const files = [];
-for (const f of edits) {
-  let content = "";
-  for (;;) {
-    const [n, part] = await run("cat", dir, f.path, content.length);
-    content += part;
-    if (content.length >= n) break;
-  }
-  files.push({ path: f.path, content });
-}
+const read = async (f) => ({ path: f.path, content: await paged("cat", dir, f.sha) });
+for (let i = 0; i < edits.length; i += 10) files.push(...(await Promise.all(edits.slice(i, i + 10).map(read))));
 if (files.length > 0) await gh.github_push_files({ owner, repo, branch, message, files });
-for (const f of deletes) await gh.github_delete_file({ owner, repo, branch, path: f.path, message: "Delete " + f.path });
-await run("pushed", dir);
+// Each write is recorded as soon as GitHub has it, so a retry starts from what is really there.
+for (let i = 0; i < c.files.length; i += 50) await run("pushed", dir, ...c.files.slice(i, i + 50).flatMap((f) => [f.sha, f.path]));
+for (const f of c.deletes) {
+  if (deletes.includes(f)) await gh.github_delete_file({ owner, repo, branch, path: f.path, message: "Delete " + f.path });
+  await run("pushed", dir, "-", f.path);
+}
 return openPullRequest ? await gh.github_create_pull_request({ owner, repo, head: branch, base, title, body }) : { pushed: true };
 ```
 
 ## What a push can answer
 
 - **A pull request.** Give the person its link.
-- **`refused`.** GitHub's tool cannot store these files. Nothing was pushed. Tell the person which files and why. Do not work around it.
-- **`changedOnGitHub`.** Someone changed these files after you loaded them. Nothing was pushed. Load the repository again into another new folder, make the change there, and push to another new branch name.
-- **An error or a refused prompt partway.** Tell the person. If they want to go on, run the same script with `newBranch = false` if the branch was created. It skips what is already pushed.
+- **`refused`.** These files cannot be pushed safely. This run pushed nothing. Tell the person which files and why. Do not work around it.
+- **`changedOnGitHub`.** These files on the branch differ from what you loaded. This run pushed nothing. Tell the person which files. Someone changed them on GitHub, or you created a file that `notLoaded` or `links` named. For such a file, choose another name. Otherwise load the repository again into another new folder, make the change there, and push to another new branch name.
+- **An error or a refused prompt partway.** Tell the person. If they want to go on, run the same script with `newBranch = false` if the branch was created. It skips what is already pushed, and it also pushes what you edit or undo in between. If you put back a file that `.gitignore` covers, run `git add -f` on it. Only if `push_files` or `delete_file` itself ended in an error, edit nothing before that run, because GitHub may have made the change.
 
-To add commits to a pull request you opened from this folder, run the script with `newBranch = false` and `openPullRequest = false`.
+A run that pushed nothing may still have created the new branch, with no change in it. Use another branch name next time, and tell the person about the empty one.
+
+To add commits to a pull request you opened from this folder, run the script with `newBranch = false` and `openPullRequest = false`. The check for changes on GitHub runs before the person is asked. A commit that someone else makes to that branch while the question waits can be overwritten, so tell the person if others work on the branch.

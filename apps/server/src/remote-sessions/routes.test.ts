@@ -393,6 +393,32 @@ forEachServerEngine(
       });
     });
 
+    test("the_member_can_approve_an_organization_tool", async () => {
+      ws.set(U1, "ready");
+      const action = "tools_github_push_files";
+      const w = await open({
+        state: "waiting",
+        waiting_for: "permission",
+        pending: [
+          { kind: "permission", id: "per_1", title: action, detail: "*" },
+        ],
+      });
+      pod().permissions.set(w.id, [
+        { id: "per_1", action, resources: ["*"] },
+      ] as never);
+      const answered = await call(act("answer"), {
+        sessionId: w.id,
+        kind: "permission",
+        requestId: "per_1",
+        decision: "once",
+      });
+      expect(await json(answered)).toEqual({
+        requestId: "per_1",
+        alreadyAnswered: false,
+      });
+      expect(pod().permissions.get(w.id)).toEqual([]);
+    });
+
     // The client drops a cloud read without these (cloud-chat-open.ts:44-46).
     test("a_cloud_read_names_its_target_and_session", async () => {
       ws.set(U1, "ready");

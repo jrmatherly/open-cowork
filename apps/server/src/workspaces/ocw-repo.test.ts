@@ -1,8 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -34,6 +36,22 @@ const sha = (s: string) =>
   }).trim();
 const put = (path: string, s: string) =>
   run("put", dir, path, "first", "text", encodeURIComponent(s));
+const paged = (...a: string[]) => {
+  let got = "";
+  for (;;) {
+    const [n, part] = run(...a, String(got.length));
+    got += part;
+    if (got.length >= n) return got;
+  }
+};
+const seal = () => JSON.parse(paged("seal", dir));
+const changes = () => JSON.parse(paged("changes", dir));
+/** Records everything the last `changes` listed. */
+const pushed = () => {
+  const { files, deletes } = changes();
+  for (const f of files) run("pushed", dir, f.sha, f.path);
+  for (const d of deletes) run("pushed", dir, "-", d.path);
+};
 function load(
   files: Record<string, string>,
   mode: Record<string, string> = {},
@@ -46,7 +64,7 @@ function load(
       Object.entries(files).map(([p, s]) => [p, mode[p] ?? "100644", sha(s)]),
     ),
   );
-  return run("seal", dir);
+  return seal();
 }
 
 test("a load keeps the bytes and the executable bit", () => {
@@ -59,7 +77,7 @@ test("a load keeps the bytes and the executable bit", () => {
   ).toEqual({ loaded: 2, notLoaded: [] });
   expect(readFileSync(join(dir, "a b/it's.txt"), "utf8")).toBe(text);
   expect(statSync(join(dir, "run.sh")).mode & 0o111).not.toBe(0);
-  expect(run("changes", dir)).toEqual({ files: [], deletes: [], refused: [] });
+  expect(changes()).toEqual({ files: [], deletes: [], refused: [] });
 });
 
 test("a file that differs from GitHub's hash is left out and named", () => {
@@ -72,12 +90,12 @@ test("a file that differs from GitHub's hash is left out and named", () => {
       ["big.bin", "100644", sha("x")],
     ]),
   );
-  expect(run("seal", dir)).toEqual({
+  expect(seal()).toEqual({
     loaded: 0,
     notLoaded: ["a.txt", "big.bin"],
   });
   expect(existsSync(join(dir, "a.txt"))).toBe(false);
-  expect(run("changes", dir).deletes).toEqual([]);
+  expect(changes().deletes).toEqual([]);
 });
 
 test.each([
@@ -111,7 +129,7 @@ test("changes lists edits, new files and deletes, and leaves ignored files out",
   writeFileSync(join(dir, "new.txt"), "n");
   writeFileSync(join(dir, "out"), "ignored");
   execFileSync("rm", [join(dir, "old.txt")]);
-  expect(run("changes", dir)).toEqual({
+  expect(changes()).toEqual({
     files: [
       { path: "a.txt", base: sha("a"), sha: sha("b") },
       { path: "new.txt", base: null, sha: sha("n") },
@@ -119,8 +137,8 @@ test("changes lists edits, new files and deletes, and leaves ignored files out",
     deletes: [{ path: "old.txt", base: sha("old") }],
     refused: [],
   });
-  run("pushed", dir);
-  expect(run("changes", dir)).toEqual({ files: [], deletes: [], refused: [] });
+  pushed();
+  expect(changes()).toEqual({ files: [], deletes: [], refused: [] });
 });
 
 test("changes refuses what GitHub's tool cannot store", () => {
@@ -129,7 +147,7 @@ test("changes refuses what GitHub's tool cannot store", () => {
   writeFileSync(join(dir, "bin"), Buffer.from([0xff, 0xfe, 0]));
   writeFileSync(join(dir, "big"), "x".repeat(1_000_001));
   execFileSync("ln", ["-s", "a.txt", join(dir, "link")]);
-  const c = run("changes", dir);
+  const c = changes();
   expect(c.files).toEqual([]);
   expect(c.refused.map((r: { path: string }) => r.path)).toEqual([
     "big",
@@ -143,14 +161,130 @@ test("cat returns a long file in chunks that join to the same text", () => {
   const text = '漢字 😀 "q"\n'.repeat(3000);
   load({ "a.txt": "a" });
   writeFileSync(join(dir, "a.txt"), text);
-  run("changes", dir);
-  let got = "";
-  for (;;) {
-    const [n, part] = run("cat", dir, "a.txt", String(got.length));
-    got += part;
-    if (got.length >= n) break;
+  changes();
+  expect(paged("cat", dir, sha(text))).toBe(text);
+});
+
+test("changes lists 600 files completely", () => {
+  load({ "a.txt": "a" });
+  const names = Array.from(
+    { length: 600 },
+    (_, i) => `src/some/folder/file-${String(i).padStart(3, "0")}.txt`,
+  );
+  mkdirSync(join(dir, "src/some/folder"), { recursive: true });
+  for (const n of names) writeFileSync(join(dir, n), n);
+  expect(changes().files.map((f: { path: string }) => f.path)).toEqual(names);
+  // A shell result holds 50 KiB.
+  expect(raw("changes", dir, "0").stdout.length).toBeLessThan(50 * 1024);
+});
+
+test("an edit staged after changes is not pushed, and the next changes lists it", () => {
+  load({ "a.txt": "a" });
+  writeFileSync(join(dir, "a.txt"), "b");
+  const [listed] = changes().files;
+  writeFileSync(join(dir, "a.txt"), "c");
+  writeFileSync(join(dir, "late.txt"), "late");
+  execFileSync("git", ["-C", dir, "add", "-A"]);
+  expect(paged("cat", dir, listed.sha)).toBe("b");
+  // Another chat lists the folder while the push waits.
+  changes();
+  run("pushed", dir, listed.sha, listed.path);
+  expect(changes().files).toEqual([
+    { path: "a.txt", base: sha("b"), sha: sha("c") },
+    { path: "late.txt", base: null, sha: sha("late") },
+  ]);
+});
+
+test("each write is recorded on its own, so a later revert is a change again", () => {
+  load({ "a.txt": "a", "x.txt": "x", "y.txt": "y" });
+  writeFileSync(join(dir, "a.txt"), "b");
+  writeFileSync(join(dir, "new.txt"), "n");
+  rmSync(join(dir, "x.txt"));
+  rmSync(join(dir, "y.txt"));
+  changes();
+  run("pushed", dir, sha("b"), "a.txt", sha("n"), "new.txt");
+  run("pushed", dir, "-", "x.txt");
+  // GitHub has b, new.txt and y.txt now, and no x.txt.
+  writeFileSync(join(dir, "a.txt"), "a");
+  writeFileSync(join(dir, "x.txt"), "x");
+  rmSync(join(dir, "new.txt"));
+  expect(changes()).toEqual({
+    files: [
+      { path: "a.txt", base: sha("b"), sha: sha("a") },
+      { path: "x.txt", base: null, sha: sha("x") },
+    ],
+    deletes: [
+      { path: "new.txt", base: sha("n") },
+      { path: "y.txt", base: sha("y") },
+    ],
+    refused: [],
+  });
+});
+
+test("a file deleted in Git but still in the folder is refused until someone decides", () => {
+  load({ ".gitignore": "*.log\n", "kept.log": "k", "a.txt": "a" });
+  rmSync(join(dir, "kept.log"));
+  expect(changes().deletes).toEqual([{ path: "kept.log", base: sha("k") }]);
+  writeFileSync(join(dir, "kept.log"), "k");
+  expect(changes()).toEqual({
+    files: [],
+    deletes: [],
+    refused: [
+      { path: "kept.log", why: expect.stringContaining("still in the folder") },
+    ],
+  });
+  execFileSync("git", ["-C", dir, "add", "-f", "kept.log"]);
+  expect(changes()).toEqual({ files: [], deletes: [], refused: [] });
+});
+
+test("a tracked file that became a folder is a delete and an add", () => {
+  load({ a: "a" });
+  rmSync(join(dir, "a"));
+  mkdirSync(join(dir, "a"));
+  writeFileSync(join(dir, "a/b"), "b");
+  const want = {
+    files: [{ path: "a/b", base: null, sha: sha("b") }],
+    deletes: [{ path: "a", base: sha("a") }],
+    refused: [],
+  };
+  expect(changes()).toEqual(want);
+  expect(changes()).toEqual(want);
+});
+
+test("a load names every file it left out, however many", () => {
+  run("start", dir);
+  const names = Array.from(
+    { length: 1000 },
+    (_, i) => `packages/some-package/src/components/folder/file-${i}.tsx`,
+  );
+  const missing = sha("x");
+  const tree = encodeURIComponent(
+    JSON.stringify(names.map((n) => [n, "100644", missing])),
+  );
+  run("put", dir, "--tree", "first", "text", tree);
+  const first = raw("seal", dir, "0").stdout;
+  expect(first.length).toBeLessThan(50 * 1024);
+  let [n, got] = JSON.parse(first);
+  while (got.length < n) got += run("seal", dir, String(got.length))[1];
+  expect(JSON.parse(got)).toEqual({ loaded: 0, notLoaded: names });
+});
+
+test("a folder that never loaded does not touch the repository above it", () => {
+  const git = (...a: string[]) =>
+    execFileSync("git", ["-C", work, ...a], { encoding: "utf8" });
+  git("init", "-q");
+  run("start", dir);
+  put("a.txt", "a");
+  for (const a of [
+    ["changes", dir, "0"],
+    ["cat", dir, sha("a"), "0"],
+    ["pushed", dir, "-", "a.txt"],
+  ]) {
+    const r = raw(...a);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("not a loaded repository");
   }
-  expect(got).toBe(text);
+  expect(git("ls-files")).toBe("");
 });
 
 test("a repository's .gitattributes changes neither the bytes nor the hash", () => {
@@ -159,12 +293,12 @@ test("a repository's .gitattributes changes neither the bytes nor the hash", () 
     "a.txt": "a\r\n$Id$\r\n",
   };
   load(files);
-  expect(run("changes", dir)).toEqual({ files: [], deletes: [], refused: [] });
+  expect(changes()).toEqual({ files: [], deletes: [], refused: [] });
   writeFileSync(join(dir, "a.txt"), "b\r\n");
-  expect(run("changes", dir).files).toEqual([
+  expect(changes().files).toEqual([
     { path: "a.txt", base: sha(files["a.txt"]), sha: sha("b\r\n") },
   ]);
-  expect(run("cat", dir, "a.txt", "0")).toEqual([3, "b\r\n"]);
+  expect(run("cat", dir, sha("b\r\n"), "0")).toEqual([3, "b\r\n"]);
 });
 
 test("the repository's own hooks never run", () => {
@@ -174,7 +308,7 @@ test("the repository's own hooks never run", () => {
     mode: 0o755,
   });
   writeFileSync(join(dir, "a.txt"), "b");
-  run("changes", dir);
-  run("pushed", dir);
+  changes();
+  pushed();
   expect(existsSync(join(work, "ran"))).toBe(false);
 });

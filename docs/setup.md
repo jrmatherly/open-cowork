@@ -369,7 +369,8 @@ What it does not do:
 - A loaded repository has no Git history, submodules, symbolic links or Git LFS content. A public repository can also be cloned with `git clone`.
 - One load takes at most 1,000 files. A larger repository can be loaded one folder at a time, unless it is so large that GitHub cannot list it whole.
 - It pushes UTF-8 text files up to 1 MB. It refuses new or changed executable, binary and linked files, and says which.
-- It refuses to push over a file that changed on GitHub after the load.
+- It refuses to push over a file that changed on GitHub after the load. The check runs before the member is asked. When the agent adds commits to an existing pull request, a commit that someone else makes to that branch while the question waits can be overwritten.
+- It refuses a new file under a path where GitHub has a file, link or submodule, and a file in place of a folder. Changing a file into a folder, or the reverse, takes two pull requests.
 - Edits arrive as one commit, and each deleted file as one more.
 - A change under `.github/workflows` needs the App's Workflows permission.
 - In a cloud chat or cloud task, a request nobody answers is declined after 30 minutes.

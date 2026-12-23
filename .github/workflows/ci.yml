@@ -65,7 +65,7 @@ jobs:
           OPENCODE_BIN="$(mise which opencode)"
           test -x "$OPENCODE_BIN"
           export OPENCODE_BIN
-          pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts
+          pnpm --filter @open-cowork/server exec vitest run src/agents/turn-smoke.test.ts src/workspaces/coding-smoke.test.ts
 
   # new code: the workflow and shell linters lefthook runs locally, so a skipped hook cannot land a failure.
   lint-meta:
