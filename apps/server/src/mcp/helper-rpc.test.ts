@@ -239,9 +239,37 @@ test("get_skill_unknown_name_points_at_list_skills", () => {
   const r = call("get_skill", { name: "nope" }, CATALOG);
   expect(r.isError).toBe(true);
   expect(text(r)).toBe(
-    'No organization skill named "nope". Call list_skills to see the names.',
+    'No skill named "nope". Call list_skills to see the names.',
   );
   expect(call("get_skill", {}, CATALOG).isError).toBe(true);
+});
+
+test("get_skill_for_a_skill_creator_says_where_skills_are_created", () => {
+  const where =
+    "Skills can't be created through this server. If your organization lets members create skills, create one in the OpenWork desktop app, under Library, Add, Skill.";
+  for (const name of [
+    "create-skill",
+    "skill-creator",
+    "skill:skill-creator",
+    "plugin:openwork:create-skill",
+  ]) {
+    for (const catalog of [CATALOG, undefined]) {
+      const r = call("get_skill", { name }, catalog);
+      expect(r.isError, name).toBe(true);
+      expect(text(r), name).toBe(where);
+    }
+  }
+  // The organization's own skill of that name still answers.
+  const own = skill("skill-creator", "Ours.");
+  expect(
+    text(
+      call(
+        "get_skill",
+        { name: "skill-creator" },
+        { ...CATALOG, skills: [own] },
+      ),
+    ),
+  ).toBe(own.markdown);
 });
 
 test("get_skill_with_no_catalog_says_none_are_available", () => {
@@ -304,7 +332,7 @@ test("search_capabilities_adds_matching_skills", () => {
   expect(hit).not.toContain("unslop");
   for (const args of [{ query: "<no value>" }, {}, { query: "zzz" }]) {
     expect(text(call("search_capabilities", args, CATALOG))).toContain(
-      "Organization skills are listed by list_skills.",
+      "Skills are listed by list_skills.",
     );
   }
   expect(text(call("search_capabilities", { query: "tdd" }))).toBe(
