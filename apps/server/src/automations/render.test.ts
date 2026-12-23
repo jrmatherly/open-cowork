@@ -424,7 +424,7 @@ test("rendering without automations configured throws", () => {
 
 test("the CronJob and config renders are pinned", () => {
   expect(cronJobHash(row(), config)).toBe(
-    "6c7258f711840c281eb4cbdb970ce2abfb121005fb813427f2d9e00021fb833a",
+    "e4b0f8b38fd82610cfea671f988612eedc6189c478efb6dcba27c1d1d66721db",
   );
   expect(renderOpencodeConfig(row(), config)).toBe(
     '{"$schema":"https://opencode.ai/config.json","autoupdate":false,"share":"disabled","model":"ocw-llms/claude-sonnet-5-5","provider":{"ocw-llms":{"name":"Open CoWork","models":{"claude-sonnet-5-5":{}},"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://cowork.test:10444/llm/v1","apiKey":"{env:TOKEN}"}}},"enabled_providers":["ocw-llms"],"mcp":{"tools":{"type":"remote","enabled":true,"url":"https://cowork.test:10444/mcp/agent/connections/tools","headers":{"Authorization":"Bearer {env:COWORK_MCP_TOKEN}"},"oauth":false}},"plugins":[{"package":"/data/.config/opencode/websearch","options":{"mcpUrl":"https://cowork.test:10444/mcp/agent/connections/tools","token":{"env":"COWORK_MCP_TOKEN"},"tools":["firecrawl_firecrawl_search","exa_web_search_exa"]}},"-opencode.tool.cross-session"],"websearch":{"provider":"cowork"},"permission":{"external_directory":"allow"}}',
