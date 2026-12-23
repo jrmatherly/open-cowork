@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, when } from "../api/admin";
 import { api, post } from "../api/client";
 import { ScrollTable } from "./ScrollTable";
+import { SkillRequests } from "./SkillRequests";
 
 // The server's `AdminRequest` (`requests/usage-reset.ts`).
 type AdminRequest = {
@@ -197,6 +198,7 @@ export function Requests() {
           )}
         </>
       )}
+      <SkillRequests />
     </main>
   );
 }
