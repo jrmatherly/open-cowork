@@ -92,7 +92,6 @@ forEachServerEngine(
         ["POST", "/v1/mcp/token"],
         ["GET", "/v1/org"],
         ["POST", "/v1/mcp-connections"],
-        ["POST", "/v1/plugins"],
         ["GET", "/v1/resolved-plugins"],
         ["GET", "/v1/me/prompts"],
         ["GET", "/v1/llm-providers/lpr_ocw_llms/connect"],
@@ -113,6 +112,99 @@ forEachServerEngine(
           headers: { origin: `https://${host}` },
           ...(method !== "GET" && { body: {} }),
         });
+        expect([method, path, r.status]).toEqual([method, path, 404]);
+        expect(await r.json()).toEqual({ error: "not_found" });
+      }
+    });
+
+    const skill = (name: string) => ({
+      name: "My notes",
+      components: [
+        {
+          type: "skill",
+          input: {
+            rawSourceText: `---\nname: ${name}\ndescription: d\n---\nDo it.\n`,
+            metadata: { name },
+          },
+        },
+      ],
+    });
+
+    test("with member skills off, a create answers as on the desktop", async () => {
+      const r = await den("POST", "/v1/plugins", {
+        bearer,
+        body: skill("notes"),
+        headers: { origin: `https://${host}` },
+      });
+      expect(r.status).toBe(404);
+      expect(await r.json()).toMatchObject({ error: "feature_disabled" });
+    });
+
+    test("a workspace neither lists nor changes the member's private skills", async () => {
+      const on = createApp({
+        ...deps,
+        config: {
+          ...deps.config,
+          mcp: {
+            introspection: { clientId: "vmcp-tools", clientSecret: "i" },
+            namespace: "mcp",
+            policyName: "mcp-policy",
+            vmcpName: "tools",
+            exchangeClientSecret: "x",
+            internalPort: 0,
+            memberSkills: true,
+          },
+        },
+      });
+      const desktop = await createDesktopSessionRow(db, owner);
+      const onDesktop = (method: string, path: string, body?: object) =>
+        request(on, method, path, {
+          host: PUBLIC,
+          bearer: desktop,
+          ...(body && { body }),
+        });
+      const inWorkspace = (method: string, path: string, body?: object) =>
+        request(on, method, `/api/den${path}`, {
+          host,
+          bearer,
+          ...(body && { body, headers: { origin: `https://${host}` } }),
+        });
+
+      // More refusals than the hourly limit: they must not use up the member's own writes.
+      for (let i = 0; i < 61; i++) {
+        const r = await inWorkspace("POST", "/v1/plugins", skill("Not Valid"));
+        expect(r.status).toBe(403);
+        expect(await r.json()).toEqual({
+          error: "desktop_only",
+          message:
+            "Create skills in the OpenWork desktop app. Your agent here can read them with get_skill.",
+        });
+      }
+      const made = await onDesktop("POST", "/v1/plugins", skill("notes"));
+      expect(made.status).toBe(200);
+      const { id } = ((await made.json()) as { item: { id: string } }).item;
+      const files = (await (
+        await onDesktop("GET", `/v1/plugins/${id}/config-objects`)
+      ).json()) as { items: { configObjectId: string }[] };
+      const objectId = files.items[0]?.configObjectId;
+
+      const library = await inWorkspace("GET", "/v1/me/library");
+      expect(await library.json()).toEqual({ items: [] });
+      for (const [method, path] of [
+        ["GET", "/v1/plugins"],
+        ["GET", `/v1/resolved-plugins?pluginIds=${id}`],
+        ["GET", `/v1/plugins/${id}/access`],
+        ["POST", `/v1/plugins/${id}/access`],
+        ["GET", `/v1/plugins/${id}/config-objects`],
+        ["POST", `/v1/config-objects/${objectId}/versions`],
+        ["POST", `/v1/plugins/${id}/archive`],
+        ["POST", `/v1/plugins/${id}/restore`],
+      ] as const) {
+        const r = await inWorkspace(
+          method,
+          path,
+          method === "POST" ? {} : undefined,
+        );
         expect([method, path, r.status]).toEqual([method, path, 404]);
         expect(await r.json()).toEqual({ error: "not_found" });
       }

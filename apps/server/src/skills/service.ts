@@ -4,6 +4,7 @@ import { auditedWrite } from "../admin/audit-write.js";
 import { storable } from "../agents/view.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
+import type { Principal } from "../http/principal.js";
 import {
   descriptionOf,
   digestOf,
@@ -15,6 +16,23 @@ import { orgSkills } from "./current.js";
 /** A member's private skills (D85): one skill each, readable by its owner alone. */
 
 export type Writer = { userId: string; ip: AuditEvent["ip"] };
+
+/**
+ * Who writes a skill; never a workspace session. A script in agent-made content on the pod's
+ * page holds that bearer, and a skill it wrote would load into the member's desktop agent.
+ */
+export function writerOf(
+  { userId, via }: Pick<Principal, "userId" | "via">,
+  ip: Writer["ip"],
+): Writer {
+  if (via === "workspace")
+    throw new HttpError(
+      403,
+      "desktop_only",
+      "Create skills in the OpenWork desktop app. Your agent here can read them with get_skill.",
+    );
+  return { userId, ip };
+}
 
 const MAX_BYTES = 64 * 1024;
 const MAX_ACTIVE = 50;
