@@ -1,4 +1,9 @@
-import type { V1Job, V1Secret } from "@kubernetes/client-node";
+import type {
+  V1Container,
+  V1Job,
+  V1PodSpec,
+  V1Secret,
+} from "@kubernetes/client-node";
 import { type Config, OCW_TOOLS_MCP_ID } from "@open-cowork/core";
 import {
   automationsOf,
@@ -11,6 +16,7 @@ import {
   WORKSPACE_NODE,
   WORKSPACE_STORAGE_CLASS,
 } from "../workspaces/render.js";
+import { IMAGE_PIECE_BYTES } from "./images.js";
 import { MEMORY_MAX } from "./memory.js";
 import { AGENT_PLUGIN_JS } from "./plugin.js";
 
@@ -43,11 +49,23 @@ export type TurnInput = {
   memoryChars: number;
   /** The agent's skills that are switched off. */
   skillsOff?: string[];
+  /** The message's images, in order. */
+  images?: { id: string; size: number }[];
 };
 
 // An annotation, not a Secret key: envFrom would turn a Secret key into an env var.
 const AGENT_PLUGIN_KEY = "open-cowork.dev/agent-plugin-js";
 const STATE_DIR = "/state";
+
+/** Joins each image's pieces, then runs OpenCode. No `$(`: Kubernetes would expand it. */
+export const IMAGE_START =
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell expands these.
+  'for f in /images/*.0; do n=${f##*/}; n=${n%.0}; cat /images/$n.* > /tmp/image-$n || exit 1; done; exec "$0" "$@"';
+
+export const imagePieces = (size: number) =>
+  Math.ceil(size / IMAGE_PIECE_BYTES);
+const imageSecretName = (jobName: string, image: number, piece: number) =>
+  `${jobName}-img-${image}-${piece}`;
 
 const agentLabels = (agentId: string) => ({
   "app.kubernetes.io/managed-by": "open-cowork",
@@ -222,7 +240,7 @@ export function renderTurnSecret(
 
 /** C1's run pod, continuing the thread's one session from the database on its own claim. */
 export function renderTurnJob(
-  i: Ids & Pick<TurnInput, "turnId">,
+  i: Ids & Pick<TurnInput, "turnId" | "images">,
   config: Config,
 ): V1Job {
   const id = i.thread.id;
@@ -292,6 +310,7 @@ export function renderTurnJob(
     ...pod.securityContext,
     fsGroupChangePolicy: "OnRootMismatch",
   };
+  if (i.images?.length) addImages(pod, c, turnJobName(i.turnId), i.images);
   return {
     apiVersion: "batch/v1",
     kind: "Job",
@@ -307,5 +326,64 @@ export function renderTurnJob(
       ttlSecondsAfterFinished: 86400,
       template,
     },
+  };
+}
+
+function addImages(
+  pod: V1PodSpec,
+  c: V1Container,
+  jobName: string,
+  images: { size: number }[],
+) {
+  c.command = ["/bin/sh", "-c", IMAGE_START, "opencode"];
+  c.args?.splice(
+    c.args.indexOf("--"),
+    0,
+    ...images.flatMap((_, n) => ["--file", `/tmp/image-${n}`]),
+  );
+  // Measured: four large photos take OpenCode up to 700Mi more than a turn without one.
+  c.resources = {
+    ...c.resources,
+    limits: { ...c.resources?.limits, memory: "1536Mi" },
+  };
+  c.volumeMounts?.push({
+    name: "images",
+    mountPath: "/images",
+    readOnly: true,
+  });
+  pod.volumes?.push({
+    name: "images",
+    projected: {
+      sources: images.flatMap(({ size }, image) =>
+        Array.from({ length: imagePieces(size) }, (_, piece) => ({
+          secret: {
+            name: imageSecretName(jobName, image, piece),
+            items: [{ key: "b", path: `${image}.${piece}` }],
+          },
+        })),
+      ),
+    },
+  });
+}
+
+/** One piece of a turn's image, for the Job as the API server stored it: Kubernetes deletes the Secret with that Job. */
+export function renderImageSecret(
+  job: V1Job,
+  i: { image: number; piece: number; data: Buffer },
+): V1Secret {
+  const { name, namespace, labels, uid } = job.metadata ?? {};
+  if (name === undefined || uid === undefined)
+    throw new Error("the Job has no uid");
+  return {
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: {
+      name: imageSecretName(name, i.image, i.piece),
+      namespace,
+      labels,
+      ownerReferences: [{ apiVersion: "batch/v1", kind: "Job", name, uid }],
+    },
+    type: "Opaque",
+    data: { b: i.data.toString("base64") },
   };
 }

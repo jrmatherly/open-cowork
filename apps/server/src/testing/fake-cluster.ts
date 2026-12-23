@@ -32,6 +32,19 @@ export class FakeAutomationCluster implements AutomationCluster {
   async applySecret(s: V1Secret) {
     this.ops.push(`applySecret ${nameOf(s)}`);
     this.secrets.set(nameOf(s), structuredClone(s));
+    this.#collect();
+  }
+
+  /** The garbage collector: a Secret goes once the Job that owns it is gone, or going. */
+  #collect() {
+    const live = new Set(
+      [...this.jobs.values()]
+        .filter((j) => j.metadata?.deletionTimestamp === undefined)
+        .map((j) => j.metadata?.uid),
+    );
+    for (const [n, s] of this.secrets)
+      if (s.metadata?.ownerReferences?.some((o) => !live.has(o.uid)))
+        this.secrets.delete(n);
   }
 
   /** Keeps the uid across re-applies, as the API server does. */
@@ -73,8 +86,10 @@ export class FakeAutomationCluster implements AutomationCluster {
   async createJob(j: V1Job) {
     await this.beforeCreateJob?.();
     this.ops.push(`createJob ${nameOf(j)}`);
-    this.jobs.set(nameOf(j), structuredClone(j));
-    return structuredClone(j);
+    const stored = structuredClone(j);
+    stored.metadata = { ...stored.metadata, uid: randomUUID() };
+    this.jobs.set(nameOf(j), stored);
+    return structuredClone(stored);
   }
 
   async getJob(name: string) {
@@ -112,6 +127,7 @@ export class FakeAutomationCluster implements AutomationCluster {
     )
       j.metadata.deletionTimestamp = new Date();
     else this.jobs.delete(name);
+    this.#collect();
   }
 
   /** The garbage collector finishing a Foreground delete: the pod is gone, and so is the Job. */
@@ -174,6 +190,7 @@ export class FakeAutomationCluster implements AutomationCluster {
       metadata: {
         name: `${cronJobName}-${++this.#runs}`,
         namespace: cj.metadata?.namespace,
+        uid: randomUUID(),
         labels: { ...t?.metadata?.labels },
         annotations: { ...t?.metadata?.annotations },
         ownerReferences: [

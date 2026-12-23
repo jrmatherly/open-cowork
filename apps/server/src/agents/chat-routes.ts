@@ -9,6 +9,7 @@ import {
   IMAGE_ID,
   IMAGE_MAX_BYTES,
   IMAGE_TYPES,
+  IMAGES_MAX,
   imageTypeOf,
   readImage,
   saveImage,
@@ -17,6 +18,14 @@ import { agentsOn } from "./routes.js";
 import { accessTo, liveAccess, threadOf } from "./shares.js";
 import { storable, turnOf } from "./view.js";
 
+// The client sends back what the upload answered; only the id is used.
+const Image = z.strictObject({
+  id: z.string().regex(IMAGE_ID),
+  name: z.string(),
+  mediaType: z.string(),
+  size: z.number(),
+});
+
 // The client's sendPersonalAgentChatMessageSchema (personal-agents.ts), with our own limits.
 const Send = z.strictObject({
   clientMessageId: z
@@ -24,7 +33,7 @@ const Send = z.strictObject({
     .regex(/^[A-Za-z0-9_-]{1,128}$/)
     .transform((s) => s.toLowerCase()),
   message: z.string().trim().max(16_000).refine(storable),
-  attachments: z.array(z.unknown()).optional(),
+  attachments: z.array(Image).max(IMAGES_MAX).optional(),
   // Accepted and ignored (S9).
   references: z.unknown().optional(),
   handBack: z.boolean().optional(),
@@ -59,15 +68,14 @@ export function agentChatRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.post(BASE, ...guard, async (c) => {
     const a = await liveAccess(deps, c.req.param("id"), caller(c));
     const body = await readBody(c, Send);
-    if (body.attachments?.length)
-      throw new HttpError(
-        400,
-        "invalid_request",
-        "Images aren't available on this server.",
-      );
-    if (body.message === "")
+    const imageIds = body.attachments?.map((i) => i.id) ?? [];
+    if (body.message === "" && imageIds.length === 0)
       throw new HttpError(400, "invalid_request", "A message is required.");
-    const { turn, created } = await agents().turns.send(a, body);
+    const { turn, created } = await agents().turns.send(a, {
+      clientMessageId: body.clientMessageId,
+      message: body.message,
+      imageIds,
+    });
     return c.json({ turn: turnOf(turn) }, created ? 201 : 200);
   });
 

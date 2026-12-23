@@ -10,9 +10,15 @@ import {
   U2,
 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
+import { type AgentImage, imagesOfTurns } from "./images.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(8),
+]).toString("base64");
 
 const text = (t: string) => JSON.stringify({ type: "text", part: { text: t } });
 
@@ -58,6 +64,24 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       turns.start(turnId);
     const thread = (bearer = u1) =>
       call("GET", `${base}/standing-chat`, undefined, bearer);
+    const upload = async (name: string): Promise<AgentImage> =>
+      json(
+        await call("POST", `${base}/standing-chat/images`, {
+          name,
+          mediaType: "image/png",
+          data: PNG,
+        }),
+      );
+    const sendImages = (
+      attachments: unknown[],
+      clientMessageId = "c-1",
+      message = "look",
+    ) =>
+      call("POST", `${base}/standing-chat`, {
+        clientMessageId,
+        message,
+        attachments,
+      });
     const turnRows = () =>
       db.kysely.selectFrom("app.agent_turns").selectAll().execute();
     return {
@@ -70,6 +94,8 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       shareWithU2,
       settled,
       thread,
+      upload,
+      sendImages,
       turnRows,
     };
   }
@@ -163,12 +189,16 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       [{ clientMessageId: "c-1", message: "a\u0000b" }, undefined],
       [{ clientMessageId: "c-1", message: "a\uD800b" }, undefined],
       [
+        { clientMessageId: "c-1", message: " ", attachments: [] },
+        "A message is required.",
+      ],
+      [
         {
           clientMessageId: "c-1",
           message: "hi",
           attachments: [{ imageId: "i1" }],
         },
-        "Images aren't available on this server.",
+        undefined,
       ],
     ] as const) {
       const r = await s.call("POST", `${s.base}/standing-chat`, body);
@@ -179,6 +209,94 @@ forEachServerEngine("standing chat routes", ({ db, config, clock }) => {
       if (message !== undefined) expect(b.message).toBe(message);
     }
     expect(await s.turnRows()).toEqual([]);
+  });
+
+  test("bad_images_are_refused", async () => {
+    const s = await setup();
+    const five: AgentImage[] = [];
+    for (let i = 0; i < 5; i++) five.push(await s.upload(`${i}.png`));
+    const [a] = five as [AgentImage];
+    for (const [images, message] of [
+      [five, "The input is not valid: attachments"],
+      [[a, a], "Attach the image again."],
+      [[{ ...a, id: `fl_${"0".repeat(32)}` }], "Attach the image again."],
+      [[{ ...a, id: "a\u0000" }], "The input is not valid: attachments"],
+    ] as const) {
+      const r = await s.sendImages([...images]);
+      expect(r.status).toBe(400);
+      expect(await json(r)).toEqual({ error: "invalid_request", message });
+    }
+    expect(await s.turnRows()).toEqual([]);
+  });
+
+  test("a_resent_message_with_images_is_answered_with_its_turn", async () => {
+    const s = await setup();
+    const images = [await s.upload("b.png"), await s.upload("a.png")];
+    const r = await s.sendImages(images);
+    expect(r.status).toBe(201);
+    const body = await json(r);
+    expect(accepts.personalAgentTurn(body)).toBe(true);
+    expect(body.turn.attachments).toEqual(images);
+    await s.settled(body.turn.id);
+    const again = await s.sendImages(images);
+    expect(again.status).toBe(200);
+    expect(await json(again)).toEqual(body);
+  });
+
+  test("an_images_name_type_and_size_are_the_stored_ones", async () => {
+    const s = await setup();
+    const image = await s.upload("a.png");
+    const { turn } = await json(
+      await s.sendImages(
+        [{ ...image, name: "other", mediaType: "image/gif", size: 1 }],
+        "c-1",
+        "",
+      ),
+    );
+    expect(turn).toMatchObject({ message: "", attachments: [image] });
+    await s.settled(turn.id);
+  });
+
+  test("the_chat_lists_each_turns_images_in_order", async () => {
+    const s = await setup();
+    const [a, b, c] = [
+      await s.upload("a.png"),
+      await s.upload("b.png"),
+      await s.upload("c.png"),
+    ];
+    const say = async (id: string, images: AgentImage[]) => {
+      const { turn } = await json(await s.sendImages(images, id));
+      await s.settled(turn.id);
+      await s.call("POST", `${s.base}/standing-chat/stop`);
+      s.cluster.reap(`turn-${turn.id}`);
+      clock.advance(1000);
+      return turn.id as string;
+    };
+    const ids = [
+      await say("c-1", [c, a]),
+      await say("c-2", []),
+      await say("c-3", [b]),
+    ];
+    const body = await json(await s.thread());
+    expect(accepts.personalAgentStandingChat(body)).toBe(true);
+    expect(
+      body.turns.map((t: { attachments?: unknown }) => t.attachments),
+    ).toEqual([[c, a], undefined, [b]]);
+    // The chat is polled every 1.5 s, so the bytes stay in the database.
+    const read: string[] = [];
+    const kysely = db.kysely.withPlugin({
+      transformQuery: ({ node }) => {
+        read.push(JSON.stringify(node));
+        return node;
+      },
+      transformResult: async ({ result }) => result,
+    });
+    expect([...(await imagesOfTurns({ ...db, kysely }, ids)).keys()]).toEqual(
+      expect.arrayContaining([ids[0], ids[2]]),
+    );
+    expect(read).toHaveLength(1);
+    expect(read[0]).toContain('"media_type"');
+    expect(read[0]).not.toMatch(/"data"|SelectAllNode/);
   });
 
   test("references_and_handback_are_ignored", async () => {

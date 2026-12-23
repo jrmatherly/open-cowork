@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { type Db, sql, withTx } from "@open-cowork/core";
+import { type Db, sql, type Tx, withTx } from "@open-cowork/core";
+import { HttpError } from "../http/errors.js";
 
 export const IMAGES_MAX = 4;
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** A Secret holds at most 1 MiB. */
+export const IMAGE_PIECE_BYTES = 1_000_000;
 export const IMAGE_TYPES = [
   "image/png",
   "image/jpeg",
@@ -24,6 +27,18 @@ export type AgentImage = {
   size: number;
 };
 
+const imageOf = (r: {
+  id: string;
+  name: string;
+  media_type: string;
+  size: number;
+}): AgentImage => ({
+  id: r.id,
+  name: r.name,
+  mediaType: r.media_type,
+  size: r.size,
+});
+
 /** The type the first bytes say, or null for anything we don't take. */
 export function imageTypeOf(bytes: Uint8Array): ImageType | null {
   const head = Buffer.from(bytes.subarray(0, 12)).toString("latin1");
@@ -35,6 +50,12 @@ export function imageTypeOf(bytes: Uint8Array): ImageType | null {
   return null;
 }
 
+/** Until the transaction ends. A send and an upload each lock several of the thread's images, so side by side they could deadlock. */
+const lockImages = (trx: Tx, threadId: string) =>
+  sql`select pg_advisory_xact_lock(hashtext('agent_images.save'), hashtext(${threadId}))`.execute(
+    trx,
+  );
+
 /** Stores an image in one person's thread, and keeps only the thread's newest unsent ones. */
 export function saveImage(
   db: Db,
@@ -45,10 +66,8 @@ export function saveImage(
   const size = i.bytes.length;
   const threadId = thread.shareId ?? thread.agentId;
   return withTx(db, async (trx) => {
-    // Two uploads at once would each miss the other's image, or deadlock on the rows both delete.
-    await sql`select pg_advisory_xact_lock(hashtext('agent_images.save'), hashtext(${threadId}))`.execute(
-      trx,
-    );
+    // Also, two uploads at once would each miss the other's image.
+    await lockImages(trx, threadId);
     await trx
       .insertInto("app.agent_images")
       .values({
@@ -61,8 +80,7 @@ export function saveImage(
         data: i.bytes,
       })
       .execute();
-    // The outer `turn_id is null` is read again after a wait on a send, so an image it took stays.
-    await sql`delete from app.agent_images where turn_id is null and id in (
+    await sql`delete from app.agent_images where id in (
       select id from app.agent_images
       where coalesce(share_id, agent_id) = ${threadId} and turn_id is null
       order by created_at desc, id offset ${UNSENT_KEPT})`.execute(trx);
@@ -85,4 +103,85 @@ export async function readImage(
   return row === undefined
     ? null
     : { mediaType: row.media_type, data: row.data };
+}
+
+/** Gives a turn its images, in the order of `ids`; 400 unless every one is an unsent image of the thread. */
+export async function attachImages(
+  trx: Tx,
+  threadId: string,
+  turnId: string,
+  ids: string[],
+): Promise<AgentImage[]> {
+  await lockImages(trx, threadId);
+  const images: AgentImage[] = [];
+  for (const [idx, id] of ids.entries()) {
+    const row =
+      idx < IMAGES_MAX
+        ? await trx
+            .updateTable("app.agent_images")
+            .set({ turn_id: turnId, idx })
+            .where("id", "=", id)
+            .where(sql<boolean>`coalesce(share_id, agent_id) = ${threadId}`)
+            .where("turn_id", "is", null)
+            .returning(["id", "name", "media_type", "size"])
+            .executeTakeFirst()
+        : undefined;
+    if (row === undefined)
+      throw new HttpError(400, "invalid_request", "Attach the image again.");
+    images.push(imageOf(row));
+  }
+  await trx
+    .updateTable("app.agent_turns")
+    .set({ image_count: images.length })
+    .where("id", "=", turnId)
+    .execute();
+  return images;
+}
+
+/** Deletes the images of the thread's turns past its newest `turns`. */
+export async function deleteOldImages(
+  trx: Tx,
+  threadId: string,
+  turns: number,
+): Promise<void> {
+  await sql`delete from app.agent_images where turn_id in (
+    select id from app.agent_turns
+    where coalesce(share_id, agent_id) = ${threadId}
+    order by created_at desc, id desc offset ${turns})`.execute(trx);
+}
+
+/** Each turn's images in their order, never their bytes; a turn with none has no entry. */
+export async function imagesOfTurns(
+  db: Db,
+  turnIds: string[],
+): Promise<Map<string, AgentImage[]>> {
+  if (turnIds.length === 0) return new Map();
+  const rows = await db.kysely
+    .selectFrom("app.agent_images")
+    .select(["turn_id", "id", "name", "media_type", "size"])
+    .where("turn_id", "in", turnIds)
+    .orderBy("idx")
+    .execute();
+  const byTurn = Map.groupBy(rows, (r) => r.turn_id as string);
+  return new Map([...byTurn].map(([id, own]) => [id, own.map(imageOf)]));
+}
+
+/** One piece of the image's bytes. Throws when the image is gone, so no pod gets a cut one. */
+export async function imagePiece(
+  db: Db,
+  id: string,
+  piece: number,
+): Promise<Buffer> {
+  const row = await db.kysely
+    .selectFrom("app.agent_images")
+    .select(
+      sql<Uint8Array>`substring(data from ${piece * IMAGE_PIECE_BYTES + 1}::int for ${IMAGE_PIECE_BYTES}::int)`.as(
+        "bytes",
+      ),
+    )
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (row === undefined) throw new Error("the image is gone");
+  // PGlite gives a plain Uint8Array.
+  return Buffer.from(row.bytes);
 }

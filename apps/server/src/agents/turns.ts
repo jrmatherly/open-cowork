@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { V1Job } from "@kubernetes/client-node";
-import type { Db } from "@open-cowork/core";
+import { type Db, withTx } from "@open-cowork/core";
 import { orgDefaultModel } from "../automations/default-model.js";
 import { ClaimQuotaExceeded } from "../automations/k8s.js";
 import { detailOf } from "../automations/member-view.js";
@@ -18,6 +18,12 @@ import { startPassLoop } from "../pass-loop.js";
 import { unless } from "../workspaces/kube.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { agentById } from "./agent-row.js";
+import {
+  attachImages,
+  deleteOldImages,
+  imagePiece,
+  imagesOfTurns,
+} from "./images.js";
 import { readMemory } from "./memory.js";
 import { type AgentDeps, liveRoutines, personOf } from "./service.js";
 import {
@@ -37,7 +43,9 @@ import {
 import {
   agentObjectName,
   fitMemory,
+  imagePieces,
   renderAgentClaim,
+  renderImageSecret,
   renderTurnJob,
   renderTurnSecret,
   TURN_CONFIG_MAX_BYTES,
@@ -61,6 +69,10 @@ export type TurnDeps = AgentDeps & {
 const GRACE_MS = 60_000;
 /** The Job's own deadline plus room for the pass to see its final condition. */
 const OVERDUE_MS = (TURN_DEADLINE_SECONDS + 120) * 1000;
+/** How many turns the chat shows. Older ones lose their images. */
+const THREAD_TURNS = 50;
+/** OpenCode refuses an empty message. */
+const IMAGE_ONLY_PROMPT = "The person sent an image without a message.";
 const AGENT_LABEL = "open-cowork.dev/agent-id";
 const THREAD_LABEL = "open-cowork.dev/thread-id";
 const TURN_LABEL = "open-cowork.dev/turn-id";
@@ -115,27 +127,51 @@ export class TurnRunner {
       | undefined;
   }
 
+  async #withImages(turns: TurnRow[]): Promise<TurnRow[]> {
+    const images = await imagesOfTurns(
+      this.deps.db,
+      turns.flatMap((t) => (t.image_count > 0 ? t.id : [])),
+    );
+    return turns.map((t) => ({ ...t, attachments: images.get(t.id) }));
+  }
+
   /** Idempotent on (thread, clientMessageId). `started` settles when the background start has; it never rejects. */
   async send(
     a: AgentAccess,
-    input: { clientMessageId: string; message: string; routineId?: string },
+    input: {
+      clientMessageId: string;
+      message: string;
+      routineId?: string;
+      imageIds?: string[];
+    },
   ): Promise<{ turn: TurnRow; created: boolean; started: Promise<void> }> {
     const { db, log } = this.deps;
     const thread = threadOf(a);
     let turn: TurnRow;
     try {
-      turn = (await db.kysely
-        .insertInto("app.agent_turns")
-        .values({
-          agent_id: a.agent.id,
-          share_id: thread.shareId,
-          routine_id: input.routineId ?? null,
-          client_message_id: input.clientMessageId,
-          message: input.message,
-          created_at: new Date(this.deps.now()),
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow()) as TurnRow;
+      turn = await withTx(db, async (trx) => {
+        const row = (await trx
+          .insertInto("app.agent_turns")
+          .values({
+            agent_id: a.agent.id,
+            share_id: thread.shareId,
+            routine_id: input.routineId ?? null,
+            client_message_id: input.clientMessageId,
+            message: input.message,
+            created_at: new Date(this.deps.now()),
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow()) as TurnRow;
+        await deleteOldImages(trx, thread.id, THREAD_TURNS);
+        if (!input.imageIds?.length) return row;
+        const attachments = await attachImages(
+          trx,
+          thread.id,
+          row.id,
+          input.imageIds,
+        );
+        return { ...row, image_count: attachments.length, attachments };
+      });
     } catch (e) {
       if (!isUniqueViolation(e)) throw e;
       // Either the resend's own row, or the one-running index refused a second turn.
@@ -148,7 +184,8 @@ export class TurnRunner {
           "personal_agent_chat_busy",
           "This agent is still replying.",
         );
-      return { turn: again, created: false, started: Promise.resolve() };
+      const [turn = again] = await this.#withImages([again]);
+      return { turn, created: false, started: Promise.resolve() };
     }
     const started = this.start(turn.id).catch((e: unknown) =>
       log(`error: agents start ${turn.id} ${errName(e)}`),
@@ -284,11 +321,12 @@ export class TurnRunner {
             : [{ id: r.id, name: r.name, state: d.automation.state }];
         }),
         turnId: t.id,
-        message: routine?.prompt ?? t.message,
+        message: routine?.prompt ?? (t.message || IMAGE_ONLY_PROMPT),
         model,
         memory: stored,
         memoryChars: stored.length,
         skillsOff: agent.skills_off,
+        images: (await imagesOfTurns(db, [t.id])).get(t.id),
       };
       const input = { ...full, memory: fitMemory(full, config, blocks) };
       // Never the notes.
@@ -306,7 +344,15 @@ export class TurnRunner {
         log(`agents turn ${t.id} config_too_large ${bytes}`);
       await cluster.applySecret(secret);
       // AlreadyExists is this turn's own Job: the name is the turn's.
-      await unless(409, cluster.createJob(renderTurnJob(input, config)));
+      const created = await unless(
+        409,
+        cluster.createJob(renderTurnJob(input, config)),
+      );
+      if (input.images !== undefined)
+        await this.#writeImages(
+          created ?? (await cluster.getJob(mine)),
+          input.images,
+        );
       // A Stop, an archive or an access end that landed outside this lock: nothing else would remove this Job.
       if ((await this.#turn(t.id))?.status !== "running") {
         await this.#deleteJob(mine);
@@ -320,6 +366,21 @@ export class TurnRunner {
       // Even when a Stop ended the turn first: a Job created before the throw may have a pod on the session.
       await this.#deleteJob(mine);
     }
+  }
+
+  /** The Job's pod waits for these. One piece at a time, so a message's images are never all in memory. */
+  async #writeImages(
+    job: V1Job | null,
+    images: { id: string; size: number }[],
+  ): Promise<void> {
+    if (job === null) throw new Error("the turn's Job is gone");
+    for (const [image, { id, size }] of images.entries())
+      for (let piece = 0; piece < imagePieces(size); piece++) {
+        const data = await imagePiece(this.deps.db, id, piece);
+        await this.deps.automations.cluster.applySecret(
+          renderImageSecret(job, { image, piece, data }),
+        );
+      }
   }
 
   /** The budget is the owner's, so it never ends anyone else's turn. */
@@ -567,14 +628,14 @@ export class TurnRunner {
     );
   }
 
-  /** The thread's newest 50 turns, oldest first. */
+  /** The thread's newest turns, oldest first. */
   async thread(threadId: string): Promise<TurnRow[]> {
     const rows = (await this.#ofThread(threadId)
       .orderBy("created_at", "desc")
       .orderBy("id", "desc")
-      .limit(50)
+      .limit(THREAD_TURNS)
       .execute()) as TurnRow[];
-    return rows.reverse();
+    return this.#withImages(rows.reverse());
   }
 }
 
