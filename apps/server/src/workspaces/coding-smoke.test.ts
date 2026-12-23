@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text as bodyText } from "node:stream/consumers";
@@ -12,7 +13,6 @@ import { expect, test } from "vitest";
 import { buildWorkspaceOpenCodeConfig } from "./opencode-config.js";
 
 const BIN = process.env.OPENCODE_BIN;
-const PORT = 10444; // the workload port the workspace config puts on publicUrl's host
 const IMAGE = join(import.meta.dirname, "../../../../images/workspace");
 
 type File = { bytes: Buffer; mode: string };
@@ -255,7 +255,8 @@ async function chat(
     chunk({}, step ? "tool_calls" : "stop");
     res.end("data: [DONE]\n\n");
   });
-  await new Promise<void>((ok) => stub.listen(PORT, "127.0.0.1", ok));
+  await new Promise<void>((ok) => stub.listen(0, "127.0.0.1", ok));
+  const { port } = stub.address() as AddressInfo;
 
   const dir = await mkdtemp(join(tmpdir(), "coding-smoke-"));
   try {
@@ -276,7 +277,9 @@ async function chat(
         ),
       )
         .replace(/\{file:[^}]*\}/g, "stub")
-        .replaceAll("/data/workspace", join(dir, "work")),
+        .replaceAll("/data/workspace", join(dir, "work"))
+        // The workload port the config puts on publicUrl's host.
+        .replaceAll(":10444/", `:${port}/`),
     );
     // The web search plugin's file is only in a pod.
     delete config.websearch;
