@@ -5,7 +5,7 @@ import { forEachEngine, insert, tablesIn } from "../testing/index.js";
 import { latestMigration, migrate } from "./migrate.js";
 
 test("0028_stays_the_latest_migration", () => {
-  expect(latestMigration).toBe("0028_agent_skills_images");
+  expect(latestMigration).toBe("0030_member_skills");
 });
 
 forEachEngine("schema 0022 agent memory", ({ db }) => {

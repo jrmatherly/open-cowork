@@ -45,6 +45,8 @@ export type Config = {
     internalPort: number;
     /** The MCP App pages the desktop may load, each from one vetted backend. `loadConfig` always sets it. */
     appResources?: { backend: string; uri: string }[];
+    /** MEMBER_SKILLS: members' private skills (D84). `loadConfig` always sets it, and only with `exchangeClientSecret`. */
+    memberSkills?: boolean;
   };
   /** One block per provider whose client id and secret are both set. */
   upstream?: UpstreamClients;
@@ -350,6 +352,10 @@ const schema = z
       .enum(["1", "true", "0", "false"])
       .optional()
       .transform((f) => f === "1" || f === "true"),
+    MEMBER_SKILLS: z
+      .enum(["1", "true", "0", "false"])
+      .optional()
+      .transform((f) => f === "1" || f === "true"),
     // https only, with no credentials, port, query or fragment; it cannot start with a dash.
     WORKSPACE_SKILLS_REPO: z
       .string()
@@ -430,6 +436,18 @@ const schema = z
           path: [name],
           message: "not admitted by the connect fence",
         });
+    // Without the exchange the helper never learns who calls, so no member would see their own skills.
+    if (v.MEMBER_SKILLS)
+      for (const name of [
+        "MCP_INTROSPECTION_CLIENT_SECRET",
+        "MCP_EXCHANGE_CLIENT_SECRET",
+      ] as const)
+        if (v[name] === undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: [name],
+            message: "required by MEMBER_SKILLS",
+          });
     const repo = v.WORKSPACE_SKILLS_REPO;
     if ((repo === undefined) !== (v.WORKSPACE_SKILLS_COMMIT === undefined))
       ctx.addIssue({
@@ -571,6 +589,7 @@ export function loadConfig(
           exchangeClientSecret: v.MCP_EXCHANGE_CLIENT_SECRET,
           internalPort: v.INTERNAL_PORT,
           appResources: v.MCP_APP_RESOURCES,
+          memberSkills: v.MEMBER_SKILLS,
         }
       : undefined,
     upstream: upstreamOf(v),

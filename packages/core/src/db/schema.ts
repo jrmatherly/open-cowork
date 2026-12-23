@@ -579,6 +579,45 @@ export type ArtifactsTable = {
   updated_at: DefaultedTimestamp;
 };
 
+/** A member's private skill. Its text is in its versions; archiving frees the name. */
+export type MemberSkillsTable = {
+  id: string;
+  object_id: string;
+  owner_id: string;
+  name: string;
+  title: string;
+  created_at: CreatedAt;
+  updated_at: DefaultedTimestamp;
+  /** The last create or restore. */
+  listed_at: DefaultedTimestamp;
+  archived_at: NullableTimestamp;
+};
+
+/** Never updated. The highest `seq` of a skill is its current text. */
+export type MemberSkillVersionsTable = {
+  id: string;
+  seq: GeneratedAlways<number>;
+  skill_id: string;
+  markdown: string;
+  description: string;
+  /** Hex, over the bytes of `markdown`. */
+  sha256: string;
+  size: number;
+  created_at: CreatedAt;
+};
+
+/** One version offered to the whole organization; at most one pending per skill. */
+export type SkillShareRequestsTable = {
+  id: string;
+  skill_id: string;
+  version_id: string;
+  reason: string | null;
+  status: "pending" | "approved" | "denied" | "withdrawn";
+  created_at: CreatedAt;
+  reviewed_by: string | null;
+  reviewed_at: NullableTimestamp;
+};
+
 /** One accepted cloud chat send. `status` is set only once a newer run exists; the newest run's status is read from its session row. */
 export type CloudChatRunsTable = {
   id: string;
@@ -637,6 +676,9 @@ export type Database = {
   "app.notifications": NotificationsTable;
   "app.member_requests": MemberRequestsTable;
   "app.artifacts": ArtifactsTable;
+  "app.member_skills": MemberSkillsTable;
+  "app.member_skill_versions": MemberSkillVersionsTable;
+  "app.skill_share_requests": SkillShareRequestsTable;
   "app.org_config_versions": OrgConfigVersionsTable;
   "app.audit_log": AuditLogTable;
 };

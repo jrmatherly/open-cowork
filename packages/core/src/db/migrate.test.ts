@@ -94,7 +94,7 @@ forEachEngine(
 
 forEachEngine("schema 0019 agent spend", ({ db }) => {
   test("migration_0019_adds_agent_spend", async () => {
-    expect(latestMigration).toBe("0028_agent_skills_images");
+    expect(latestMigration).toBe("0030_member_skills");
     const u = randomUUID();
     await insert(db, "app.users", { id: u, email: `${u}@x.test`, name: u });
     const o = `org-${randomUUID()}`;

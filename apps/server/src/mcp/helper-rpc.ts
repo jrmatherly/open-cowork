@@ -197,23 +197,25 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function skillIndex(catalog: SkillCatalog): string {
   return JSON.stringify({
     $schema: INDEX_SCHEMA,
-    skills: catalog.skills.map((s) => ({
-      name: s.name,
-      type: "skill-md",
-      description: s.description,
-      url: s.url,
-      capability: s.capability,
-      digest: s.digest,
-      size: s.size,
-      pluginName: catalog.pluginName,
-      ...(s.files.length > 0 && {
-        files: s.files.map(({ path, digest, size }) => ({
-          path,
-          digest,
-          size,
-        })),
-      }),
-    })),
+    skills: catalog.skills
+      .filter((s) => s.indexed !== false)
+      .map((s) => ({
+        name: s.name,
+        type: "skill-md",
+        description: s.description,
+        url: s.url,
+        capability: s.capability,
+        digest: s.digest,
+        size: s.size,
+        pluginName: s.pluginName ?? catalog.pluginName,
+        ...(s.files.length > 0 && {
+          files: s.files.map(({ path, digest, size }) => ({
+            path,
+            digest,
+            size,
+          })),
+        }),
+      })),
   });
 }
 
@@ -238,7 +240,7 @@ function listResources(catalog: SkillCatalog): object[] {
     // Always listed: vMCP routes a read only to a backend that lists the URI.
     { uri: AGENT_INDEX_URI, name: "agents.json", mimeType: "application/json" },
     ...catalog.skills.flatMap((s) => [
-      { uri: s.url, name: s.name, mimeType: "text/markdown" },
+      { uri: s.url, name: s.resourceName ?? s.name, mimeType: "text/markdown" },
       ...s.files.map((f) => ({ uri: f.url, name: f.path })),
     ]),
   ];

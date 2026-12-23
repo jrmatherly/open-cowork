@@ -8,10 +8,11 @@ import {
   remoteSessionCaller,
   remoteSessionRpc,
 } from "../remote-sessions/mcp.js";
+import { catalogFor } from "../skills/private.js";
 import { stsRoute } from "../upstream/sts-route.js";
 // new code: Wave 3 workspace tools.
 import { workspaceTools } from "../workspace-tools/tools.js";
-import { helperRpc, type Reply } from "./helper-rpc.js";
+import { helperRpc, isRecord, type Reply } from "./helper-rpc.js";
 
 const bodyOf = (c: Context<AppEnv>): Promise<unknown> =>
   c.req.json().catch(() => undefined);
@@ -21,6 +22,12 @@ const answer = (c: Context<AppEnv>, reply: Reply) =>
     : c.json(reply.body, reply.status);
 const bearerOf = (c: Context<AppEnv>) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+/** vMCP also sends an initialize and a ping around each call; those need no catalogue. */
+const READS_CATALOG = new Set<unknown>([
+  "resources/list",
+  "resources/read",
+  "tools/call",
+]);
 const notAllowed = (c: Context<AppEnv>) =>
   c.json({ error: "method_not_allowed" }, 405);
 
@@ -31,9 +38,14 @@ const notAllowed = (c: Context<AppEnv>) =>
 export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.post("/mcp/helper", async (c) =>
-    answer(c, helperRpc(await bodyOf(c), deps.skills?.current())),
-  );
+  app.post("/mcp/helper", async (c) => {
+    const body = await bodyOf(c);
+    const catalog =
+      isRecord(body) && READS_CATALOG.has(body.method)
+        ? await catalogFor(deps, bearerOf(c))
+        : undefined;
+    return answer(c, helperRpc(body, catalog));
+  });
   app.on(["GET", "DELETE"], "/mcp/helper", notAllowed);
   // The STS exists only with Part C's secret; the helper runs without it.
   if (deps.config.mcp?.exchangeClientSecret !== undefined) {
