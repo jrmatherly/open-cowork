@@ -82,7 +82,7 @@ const DESCRIPTION: Record<Name, string> = {
   send: "Send a follow-up message to one cloud task.",
   stop: "Stop the work one cloud task is doing.",
   answer:
-    'Answer a cloud task\'s waiting request: kind "permission" with decision "once" or "reject"; kind "question" with answers, one list of chosen option labels or typed text per question; or kind "dismiss" to decline it.',
+    'Answer a cloud task\'s waiting request: kind "permission" with decision "once" or "reject"; kind "question" with answers, one list of chosen option labels or typed text per question; or kind "dismiss" to decline it. A permission for one of the organization\'s tools can only be rejected here: the member approves it in OpenWork.',
 };
 
 const TOOLS = (Object.keys(INPUT) as Name[]).map((name) => {
@@ -210,7 +210,7 @@ async function callTool(
       if (row === null) return refusal(NO_SUCH);
       const a = answerOf(p.data);
       if ("error" in a) return result(a);
-      const r = await svc.answer(row, a);
+      const r = await svc.answer(row, a, { byAgent: true });
       return result(
         "error" in r
           ? r

@@ -4,7 +4,7 @@ import type {
   RemoteSessionReadResult as ReadResult,
   RemoteSessionAnswerInput as RemoteSessionAnswer,
 } from "@open-cowork/contract";
-import { appendAudit, sql, withTx } from "@open-cowork/core";
+import { appendAudit, OCW_TOOLS_MCP_ID, sql, withTx } from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
 import { orgDefaultModel } from "../automations/default-model.js";
 import type { ServerDeps } from "../deps.js";
@@ -103,6 +103,11 @@ const MODEL_GONE: Refusal = {
 const UNKNOWN: Refusal = {
   error: "unknown_session",
   message: "No such cloud task.",
+};
+const MEMBER_ONLY: Refusal = {
+  error: "member_only",
+  message:
+    "Only you can approve this. Open the cloud task in OpenWork and answer it there.",
 };
 const STALE: Refusal = {
   error: "stale_request",
@@ -527,6 +532,7 @@ export class RemoteSessions {
   async answer(
     row: RemoteSessionRow,
     a: RemoteSessionAnswer,
+    { byAgent = false } = {},
   ): Promise<ActionResult<{ requestId: string; alreadyAnswered: boolean }>> {
     return withUserLock(rowLock(row.id), async () => {
       const cur = await this.owned(row.user_id, row.id);
@@ -546,6 +552,17 @@ export class RemoteSessions {
             (x) => x.id === a.requestId,
           );
         if (p === undefined) return;
+        // An organization tool's prompt is there for the member; an agent may only turn it down.
+        if (
+          byAgent &&
+          p.kind === "permission" &&
+          a.kind === "permission" &&
+          a.decision !== "reject" &&
+          (p.title === "" || p.title.startsWith(`${OCW_TOOLS_MCP_ID}_`))
+        ) {
+          result = MEMBER_ONLY;
+          return;
+        }
         const reply = await replyTo(e, p.sid ?? cur.id, p, a).catch(
           (err: unknown) => {
             // Only the root's session going away ends the row.

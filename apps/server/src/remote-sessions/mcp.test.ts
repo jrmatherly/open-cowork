@@ -436,6 +436,40 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     });
   });
 
+  test("the_answer_tool_cannot_approve_an_organization_tool", async () => {
+    const t = await token(U1);
+    ws.set(U1, "ready");
+    const action = "tools_github_push_files";
+    const id = await open(U1, {
+      state: "waiting",
+      waiting_for: "permission",
+      pending: [
+        { kind: "permission", id: "per_1", title: action, detail: "*" },
+      ],
+    });
+    const engine = fake.pod(SLUG).permissions;
+    // per_2 is not in the row yet, so only the pod knows what it asks for.
+    engine.set(id, [
+      { id: "per_1", action, resources: ["*"] },
+      { id: "per_2", action, resources: ["*"] },
+    ]);
+    const answer = { sessionId: id, kind: "permission" };
+    for (const requestId of ["per_1", "per_2"])
+      expect(
+        await refused("answer", { ...answer, requestId, decision: "once" }, t),
+      ).toBe(
+        "Only you can approve this. Open the cloud task in OpenWork and answer it there.",
+      );
+    expect(engine.get(id)).toHaveLength(2);
+
+    await ok(
+      "answer",
+      { ...answer, requestId: "per_1", decision: "reject" },
+      t,
+    );
+    expect(engine.get(id)).toHaveLength(1);
+  });
+
   test("foreign_session_tool_call_is_an_error_result", async () => {
     const t = await token(U1);
     ws.set(U1, "ready");
