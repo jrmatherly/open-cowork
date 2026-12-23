@@ -80,6 +80,7 @@ export const migrations: readonly Migration[] = [
   ["0025_agent_shares", agentShares.up],
   // new code: Wave 2 cloud chat files and runs (D62).
   ["0027_cloud_chat_runs", cloudChatRuns.up],
+  // new code: Wave 2 agent skills and images (D68).
   ["0028_agent_skills_images", agentSkillsImages.up],
 ];
 
