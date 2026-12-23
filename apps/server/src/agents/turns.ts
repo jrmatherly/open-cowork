@@ -350,6 +350,7 @@ export class TurnRunner {
       );
       if (input.images !== undefined)
         await this.#writeImages(
+          t.id,
           created ?? (await cluster.getJob(mine)),
           input.images,
         );
@@ -368,19 +369,22 @@ export class TurnRunner {
     }
   }
 
-  /** The Job's pod waits for these. One piece at a time, so a message's images are never all in memory. */
+  /** The Job's pod waits for these. One piece at a time, so a message's images are never all in memory. Leaves early once the turn has ended, since the thread's next message waits for the lock. */
   async #writeImages(
+    turnId: string,
     job: V1Job | null,
     images: { id: string; size: number }[],
   ): Promise<void> {
     if (job === null) throw new Error("the turn's Job is gone");
-    for (const [image, { id, size }] of images.entries())
+    for (const [image, { id, size }] of images.entries()) {
+      if ((await this.#turn(turnId))?.status !== "running") return;
       for (let piece = 0; piece < imagePieces(size); piece++) {
         const data = await imagePiece(this.deps.db, id, piece);
         await this.deps.automations.cluster.applySecret(
           renderImageSecret(job, { image, piece, data }),
         );
       }
+    }
   }
 
   /** The budget is the owner's, so it never ends anyone else's turn. */

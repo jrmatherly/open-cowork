@@ -529,10 +529,10 @@ function paddedPng(padding: number) {
 test.skipIf(!BIN)(
   "an_image_reaches_the_model",
   async () => {
-    const bytes = paddedPng(1_100_000);
+    const images = [paddedPng(1_100_000), paddedPng(10)];
     const over = {
       thread: { id: "55555555-6666-4777-8888-999999999999" },
-      images: [{ id: "fl_a", size: bytes.length }],
+      images: images.map((b, n) => ({ id: `fl_${n}`, size: b.length })),
     };
     const sources =
       renderTurnJob(
@@ -540,11 +540,17 @@ test.skipIf(!BIN)(
         config,
       ).spec?.template.spec?.volumes?.find((v) => v.name === "images")
         ?.projected?.sources ?? [];
-    expect(sources).toHaveLength(2);
-    for (const [n, s] of sources.entries())
+    const [big, small] = images as [Buffer, Buffer];
+    const pieces = [
+      big.subarray(0, IMAGE_PIECE_BYTES),
+      big.subarray(IMAGE_PIECE_BYTES),
+      small,
+    ];
+    expect(sources).toHaveLength(pieces.length);
+    for (const [n, piece] of pieces.entries())
       await writeFile(
-        join(dir, "images", s.secret?.items?.[0]?.path ?? ""),
-        bytes.subarray(n * IMAGE_PIECE_BYTES, (n + 1) * IMAGE_PIECE_BYTES),
+        join(dir, "images", sources[n]?.secret?.items?.[0]?.path ?? ""),
+        piece,
       );
     const before = seen.length;
     const { stdout } = await runTurn("What is in it?", over);
@@ -558,10 +564,14 @@ test.skipIf(!BIN)(
     const urls = (
       (last?.content ?? []) as { type: string; image_url?: { url: string } }[]
     ).flatMap((p) => p.image_url?.url ?? []);
-    expect(urls).toHaveLength(1);
-    const [head, data] = urls[0]?.split(",") ?? [];
-    expect(head).toBe("data:image/png;base64");
-    expect(Buffer.from(data ?? "", "base64").equals(bytes)).toBe(true);
+    expect(urls).toHaveLength(2);
+    for (const [n, url] of urls.entries()) {
+      const [head, data] = url.split(",");
+      expect(head).toBe("data:image/png;base64");
+      expect(
+        Buffer.from(data ?? "", "base64").equals(images[n] as Buffer),
+      ).toBe(true);
+    }
   },
   120_000,
 );

@@ -1678,6 +1678,22 @@ forEachServerEngine("turn runner", ({ db, config, clock }) => {
     }
   });
 
+  test("a_stop_skips_the_images_that_are_not_written_yet", async () => {
+    const s = await setup();
+    const ids = [await s.image(), await s.image(), await s.image()];
+    const spy = s.atImageSecret(1, async (write) => {
+      await s.turns.stop(s.agent.id);
+      await write();
+    });
+    const { started } = await s.sendImages(ids);
+    await started;
+    expect(
+      spy.mock.calls.filter(([x]) => x.metadata?.name?.includes("-img-")),
+    ).toHaveLength(1);
+    spy.mockRestore();
+    expect(s.imageSecrets()).toEqual([]);
+  });
+
   test("a_secret_write_that_fails_ends_the_turn_and_its_job", async () => {
     const s = await setup();
     const ids = [await s.image(), await s.image()];
