@@ -128,6 +128,20 @@ forEachServerEngine(
       return { cluster, service, get, call, inWorkspace, anon, row };
     }
 
+    const seedAgent = async () => {
+      const id = randomUUID();
+      await db.kysely
+        .insertInto("app.personal_agents")
+        .values({
+          id,
+          org_id: kitDeps.config.org.id,
+          user_id: U1,
+          name: "A",
+          brief: "B",
+        })
+        .execute();
+      return id;
+    };
     const rowCount = async () =>
       (await db.kysely.selectFrom("app.automations").select("id").execute())
         .length;
@@ -473,17 +487,7 @@ forEachServerEngine(
 
     test("a_workspace_cannot_change_an_agents_routine", async () => {
       const s = setup();
-      const agentId = randomUUID();
-      await db.kysely
-        .insertInto("app.personal_agents")
-        .values({
-          id: agentId,
-          org_id: kitDeps.config.org.id,
-          user_id: U1,
-          name: "A",
-          brief: "B",
-        })
-        .execute();
+      const agentId = await seedAgent();
       const { id } = await s.service.create(
         input({ agentId, enabled: false }),
         admin,
@@ -521,17 +525,7 @@ forEachServerEngine(
 
     test("a_routine_of_an_archived_agent_cannot_be_revived", async () => {
       const s = setup();
-      const agentId = randomUUID();
-      await db.kysely
-        .insertInto("app.personal_agents")
-        .values({
-          id: agentId,
-          org_id: kitDeps.config.org.id,
-          user_id: U1,
-          name: "A",
-          brief: "B",
-        })
-        .execute();
+      const agentId = await seedAgent();
       const routine = await s.service.create(input({ agentId }), admin);
       const other = await s.service.create(input(), admin);
       await s.service.archive(routine.id, admin);

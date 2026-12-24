@@ -102,7 +102,7 @@ export function instructionsOf(text: string): string {
   return text;
 }
 
-// The browser workspace's editor always sends the cloud default model (see automation-runners); D42 maps it to the org default.
+// D42: the cloud default model maps to the org default.
 export function modelOf(
   deps: ServerDeps,
   m: z.infer<typeof Model>,
@@ -306,7 +306,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (body.name !== undefined) patch.title = body.name;
     if (body.instructions !== undefined)
       patch.prompt = instructionsOf(body.instructions);
-    // The browser's editor has no model control and sends the default on every save.
+    // The browser's editor sends the default on every save (see automation-runners), so it is no choice of a model.
     if (
       body.model !== undefined &&
       !(isWorkspace(c) && body.model.providerId === "openwork-cloud")
