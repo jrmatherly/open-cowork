@@ -4,7 +4,7 @@ import { isWorkspace, type Principal, requireUser } from "../principal.js";
 
 /**
  * Client-only features, audited at v0.18.82: none calls an org route we don't serve,
- * except the fire-and-forget usage ping (POST /v1/org/feature-usage), which `quiet.ts` answers 204 (D77).
+ * except the fire-and-forget usage ping (POST /v1/org/feature-usage): `quiet.ts` answers it 204 (D77), a workspace host 404, and the client ignores both.
  * v0.18.82 no longer reads `sideQuestions`, `sideChatActions` and `singleSlotSidePane`; older desktops still do.
  * `artifactWindows` opens an artifact in its own window; without it a Mac member is told to ask an administrator.
  * Never add `organizationSetting`: that page needs an org id in the client's own format.
@@ -61,7 +61,7 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         ...((c.var.principal as Principal).via === "desktop" &&
           deps.remoteSessions !== undefined && { cloudChats: true }),
       },
-      // A script on the pod's page holds a workspace bearer, and nothing there needs the names.
+      // A script on the pod's page holds a workspace bearer. Only the share picker reads the names, and sharing is refused there.
       ...(deps.agents !== undefined &&
         !isWorkspace(c) &&
         c.req.query("view") !== "settings" && {

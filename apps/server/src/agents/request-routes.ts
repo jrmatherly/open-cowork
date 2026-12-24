@@ -4,7 +4,12 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { isWorkspace, type Principal, requireUser } from "../http/principal.js";
-import { decideRequest, listRequests, requestViews } from "./requests.js";
+import {
+  decideRequest,
+  listRequests,
+  MAX_SUMMARY,
+  requestViews,
+} from "./requests.js";
 import { agentsOn } from "./routes.js";
 import { accessTo, liveAccess } from "./shares.js";
 
@@ -19,6 +24,8 @@ const Decision = z.strictObject({
   ]),
 });
 
+const ON_DESKTOP = " Approve or deny it in the OpenWork desktop app.";
+
 /** D41: the change requests the caller may see, and their answer to one. */
 export function agentRequestRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -31,10 +38,18 @@ export function agentRequestRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get(BASE, ...guard, async (c) => {
     const a = await accessTo(deps, c.req.param("id"), caller(c));
     const items = await requestViews(deps.db, a, await listRequests(deps, a));
-    // The page draws Approve and Deny from `canDecide`; a workspace has no decision route.
+    // The page draws Approve and Deny from `canDecide`; a workspace has no decision route, so the summary says where to answer.
     return c.json({
       items: isWorkspace(c)
-        ? items.map((r) => ({ ...r, canDecide: [] }))
+        ? items.map((r) => ({
+            ...r,
+            canDecide: [],
+            summary:
+              r.canDecide.length > 0
+                ? r.summary.slice(0, MAX_SUMMARY - ON_DESKTOP.length) +
+                  ON_DESKTOP
+                : r.summary,
+          }))
         : items,
     });
   });

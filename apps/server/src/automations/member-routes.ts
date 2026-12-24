@@ -307,13 +307,14 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (body.instructions !== undefined)
       patch.prompt = instructionsOf(body.instructions);
     // The browser's editor sends the default on every save (see automation-runners), so it is no choice of a model.
-    // It has no other way to replace a model that is no longer offered.
+    // It has no other way to replace a model that is no longer offered; the status can lag the offered list by a reconcile pass.
     if (
       body.model !== undefined &&
       !(
         isWorkspace(c) &&
         body.model.providerId === "openwork-cloud" &&
-        a.status !== "invalid_model"
+        (a.status !== "invalid_model" ||
+          (await service.offered()).includes(a.model))
       )
     )
       patch.model = await modelOf(deps, body.model);
@@ -343,7 +344,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     return fresh(c, a.id);
   });
 
-  // S6: the desktop's Restore calls deactivate.
+  // S6: the client's Restore calls deactivate.
   app.post("/v1/automations/:id/deactivate", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
@@ -440,7 +441,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     }),
   );
 
-  // The desktop falls back to this create when it gets no runner answer.
+  // The client falls back to this create when it gets no runner answer.
   app.post("/v1/automations", ...guard, () => {
     throw new HttpError(
       409,

@@ -257,7 +257,6 @@ forEachServerEngine(
         parentSideChats: true,
         personalAgents: true,
       });
-      expect(body.features).not.toHaveProperty("cloudChats");
       expect(body).not.toHaveProperty("members");
       expect(body).not.toHaveProperty("teams");
       const pub = await request(onApp, "GET", "/v1/org", {

@@ -108,6 +108,9 @@ forEachServerEngine(
     test("unlisted routes are 404", async () => {
       for (const [method, path] of [
         ["POST", "/v1/mcp/token"],
+        ["DELETE", "/v1/plugins/x"],
+        ["POST", "/v1/remote-sessions/send"],
+        ["POST", "/v1/shared-automations/x/copy"],
         ["POST", "/v1/mcp-connections"],
         ["GET", "/v1/resolved-plugins"],
         ["GET", "/v1/me/prompts"],
@@ -323,6 +326,7 @@ forEachServerEngine(
 
     test("a workspace manages the member's automations", async () => {
       const { on, inWorkspace } = withAgents();
+      await publishModel(on, "ocw-llms/m1");
       // biome-ignore lint/suspicious/noExplicitAny: reads any body shape.
       const ok = async (status: number, r: Response): Promise<any> => {
         const body = await r.json();
@@ -337,11 +341,17 @@ forEachServerEngine(
           action: {
             kind: "agent",
             instructions: "Summarise my inbox",
-            model: { providerId: "lpr_ocw_llms", modelId: "m1", variant: null },
+            // What the browser's form sends: it has no model control.
+            model: {
+              providerId: "openwork-cloud",
+              modelId: "default",
+              variant: null,
+            },
           },
         }),
       );
       const { id } = made.automation;
+      expect((await on.automations?.service.row(id))?.model).toBe("m1");
       const path = `/v1/automations/${id}`;
       const listed = await ok(200, await inWorkspace("GET", "/v1/automations"));
       expect(accepts.automationList(listed)).toBe(true);
@@ -448,7 +458,7 @@ forEachServerEngine(
       expect((await inWorkspace("GET", `${base}/standing-chat`)).status).toBe(
         200,
       );
-      // The image is the one body that is not JSON, both ways.
+      // The image download is the one answer that is not JSON.
       const png = Buffer.concat([
         Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         Buffer.alloc(41, 0xfb),
@@ -478,8 +488,10 @@ forEachServerEngine(
         expect((await inWorkspace("GET", `${base}/${path}`)).status).toBe(200);
       const stop = await inWorkspace("POST", `${base}/standing-chat/stop`);
       expect(stop.status).toBe(200);
-      // It reached the route: the agent has no routine.
-      expect((await inWorkspace("POST", `${base}/run`)).status).toBe(400);
+      const run = await inWorkspace("POST", `${base}/run`);
+      expect(await run.json()).toMatchObject({
+        message: "This agent has no routine to run.",
+      });
 
       const requests = async (r: Response) => {
         expect(r.status).toBe(200);
@@ -492,7 +504,12 @@ forEachServerEngine(
         return body.items[0]!;
       };
       const seen = await requests(await inWorkspace("GET", `${base}/requests`));
-      expect(seen).toMatchObject({ status: "pending", canDecide: [] });
+      const onDesktopNote = " Approve or deny it in the OpenWork desktop app.";
+      expect(seen).toMatchObject({
+        status: "pending",
+        canDecide: [],
+        summary: `Remember a note.${onDesktopNote}`,
+      });
       const notes = await inWorkspace("GET", `${base}/memory`);
       expect(notes.status).toBe(200);
       const notesBody = await notes.json();
@@ -509,8 +526,22 @@ forEachServerEngine(
       const onDesktop = (path: string) =>
         request(onApp, "GET", path, { host: PUBLIC, bearer: desktop });
       expect(await requests(await onDesktop(`${base}/requests`))).toMatchObject(
-        { status: "pending", canDecide: ["approve", "deny"] },
+        {
+          status: "pending",
+          canDecide: ["approve", "deny"],
+          summary: "Remember a note.",
+        },
       );
+      // The client refuses the whole list when one summary is over 500 characters.
+      await db.kysely
+        .updateTable("app.agent_requests")
+        .set({ summary: "x".repeat(500) })
+        .where("id", "=", seen.id)
+        .execute();
+      const long = await requests(await inWorkspace("GET", `${base}/requests`));
+      expect(long).toMatchObject({
+        summary: expect.stringMatching(/desktop app\.$/),
+      });
       expect(await (await onDesktop(`${base}/memory`)).json()).toMatchObject({
         canEdit: true,
       });
