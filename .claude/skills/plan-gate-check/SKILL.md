@@ -17,11 +17,11 @@ A gate marks a task written before its inputs existed. Settle the gate first, th
    | Gate | Check against |
    |---|---|
    | G2 | The real files P0 created: paths, exported names, table columns (`git ls-files`, `grep -n "export"`, the migration files). |
-   | G3 | The stock OpenWork desktop app at the pinned version. Use the results in `docs/superpowers/results/p2-desktop-signin.md`, plus contract drift (`OPENWORK_SRC=… pnpm --filter @open-cowork/contract test drift`). |
+   | G3 | The stock OpenWork desktop app at the pinned version. Use the newest desktop check in `docs/superpowers/results/` for that version, plus contract drift (`OPENWORK_SRC=… pnpm --filter @open-cowork/contract test drift`). |
    | G4, G5, G7 | The upstream release at execution time: its CRD types, plugin routes or API version. Read the tagged source, not blog posts. Never read OpenWork `ee/`. |
    | G6, G9 | A measured result in `docs/superpowers/results/`. If there isn't one, the gate is open: run the measurement task first. |
    | G8 | The D7 decision recorded in the spec's decision table. |
-   | G10 | `git -C ~/dev/home-cluster diff --stat 7074238c HEAD -- template/`. Re-read every cited line in the files it lists. |
+   | G10 | `git -C ~/dev/home-cluster diff --stat <plan baseline> HEAD -- template/`. Re-read every cited line in the files it lists. |
 
 4. **Decide per assumption:** *holds*, *changed* (state the new fact and its source) or *unknown* (say what would settle it).
 5. **Update the plan in place.**

@@ -12,7 +12,7 @@ This page covers what an Open CoWork deployment is made of, every environment va
 | Pocket ID | The OIDC provider. Users sign in through it, its groups decide who has access, and the server syncs its directory. | Yes |
 | ToolHive vMCP | Serves the MCP tools, with per-user and per-group Cedar policies the server writes. | For MCP tools |
 | CLIProxyAPI with the `cpa-key-billing` plugin | Serves the models. The server gives each user a model key there, and the plugin enforces budgets. | For models |
-| gVisor workspaces | A per-user sandbox in Kubernetes running `openwork-server web`, built from `images/workspace`. The cluster needs the agent-sandbox controller and its `Sandbox` CRD, a `gvisor` RuntimeClass, Gateway API, and Envoy Gateway. Each workspace's `HTTPRoute` attaches to the Gateways `envoy-internal` and `envoy-external` in namespace `network`, and an Envoy Gateway `SecurityPolicy` guards it. | Optional |
+| gVisor workspaces | A per-user sandbox in Kubernetes running `openwork-server web`, built from `images/workspace`. The cluster needs the agent-sandbox controller and its `Sandbox` CRD, a `gvisor` RuntimeClass, a node labelled `open-cowork.dev/workspace-node=true`, a `local-path-workspaces` storage class, Gateway API, and Envoy Gateway. Each workspace's `HTTPRoute` attaches to the Gateways `envoy-internal` and `envoy-external` in namespace `network`, and an Envoy Gateway `SecurityPolicy` guards it. | Optional |
 | Automations | Kubernetes CronJobs that run `opencode run` on a schedule. | Optional |
 
 The server image is built from `deploy/Dockerfile` and listens on port 8080. With MCP on, it also listens on 8081 for vMCP. That second port is never routed from outside the cluster; protect it with a NetworkPolicy.
@@ -27,7 +27,7 @@ The server reaches Kubernetes (ToolHive policies, workspaces, automations) only 
 
 Both URLs, and `POCKET_ID_ISSUER`, must be `https`, except on `localhost`.
 
-The server's own pages (sign-in, device approval, connected accounts and the workspace wait page) share one stylesheet, served at `/_cowork/pages.css` on the public host, the admin host and every workspace host. It needs no session, because signed-out visitors see these pages too. A proxy or firewall in front of the server must let that path through. The pages follow the browser's light or dark setting.
+The server's own pages share one stylesheet, served at `/_cowork/pages.css` on the public host, the admin host and every workspace host. It needs no session, because signed-out visitors see these pages too. A proxy or firewall in front of the server must let that path through. The pages follow the browser's light or dark setting.
 
 ## Pocket ID
 
@@ -38,7 +38,7 @@ Create one OIDC client for the server, with these callback URLs:
 
 Make the client confidential. The server sends its secret with basic client authentication. The server asks for the scopes `openid`, `profile`, `email` and `groups`, and uses PKCE. It also needs a Pocket ID API key, for the directory sync and for the groups the admin portal edits.
 
-Members of `POCKET_ID_USERS_GROUP` can sign in. Members of `POCKET_ID_ADMINS_GROUP` can use the admin portal. The portal edits only the groups whose names start with `POCKET_ID_GROUP_PREFIX`, plus those two.
+Members of `POCKET_ID_USERS_GROUP` can sign in. Those who are also in `POCKET_ID_ADMINS_GROUP` can use the admin portal. The portal edits only the groups whose names start with `POCKET_ID_GROUP_PREFIX`, plus those two.
 
 ### A second client for workspaces
 
@@ -67,7 +67,7 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `POCKET_ID_CLIENT_SECRET` | Yes | | The server's OIDC client secret. |
 | `POCKET_ID_API_KEY` | Yes | | Pocket ID API key. |
 | `POCKET_ID_USERS_GROUP` | No | `cowork_users` | Group whose members can sign in. |
-| `POCKET_ID_ADMINS_GROUP` | No | `cowork_admins` | Group whose members are admins. |
+| `POCKET_ID_ADMINS_GROUP` | No | `cowork_admins` | Group whose members are admins, if they are in the users group too. |
 | `POCKET_ID_GROUP_PREFIX` | No | `cowork_` | Prefix of the groups the admin portal may edit. |
 | `POCKET_ID_SYNC_SECONDS` | No | `300` | Directory sync interval, 60 to 3600. |
 | `COWORK_ORG_ID` | No | `org_cowork` | Organization id, `[a-z0-9_-]{1,64}`. Keep it fixed once users exist. |
@@ -75,7 +75,7 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `COWORK_ORG_NAME` | No | `CoWork` | Display name, 1 to 100 characters. |
 | `PORT` | No | `8080` | Main listener. |
 | `CLIENT_IP_HEADER` | No | `x-forwarded-for` | Header that carries the client address. |
-| `CLIENT_IP_TRUSTED_PROXIES` | No | empty | Comma-separated addresses or CIDRs of the proxies allowed to set that header. |
+| `CLIENT_IP_TRUSTED_PROXIES` | No | empty | Comma-separated addresses or CIDRs of your proxies. The client address is the rightmost one in that header that is not in this list. |
 
 ### MCP tools (ToolHive vMCP)
 
@@ -87,19 +87,19 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `MCP_POLICY_NAME` | No | `mcp-policy` | Name of the policy resource the server writes. |
 | `MCP_VMCP_NAME` | No | `tools` | Name of the `VirtualMCPServer`. |
 | `MCP_EXCHANGE_CLIENT_SECRET` | No | | Turns on the token exchange endpoint on the internal port, which vMCP uses to reach upstream services as the user. |
-| `MEMBER_SKILLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets members keep [skills of their own](#members-own-skills). Needs `MCP_EXCHANGE_CLIENT_SECRET`; without it the server refuses to start. |
+| `MEMBER_SKILLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets members keep [skills of their own](#members-own-skills). Needs `MCP_INTROSPECTION_CLIENT_SECRET` and `MCP_EXCHANGE_CLIENT_SECRET`; without both the server refuses to start. |
 | `INTERNAL_PORT` | No | `8081` | The internal listener for vMCP. |
 | `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets the desktop load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member's desktop; only its tools need a grant. |
 
 MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
 
-The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call its tools only when an admin adds each tool to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
+The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin adds each tool to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
 `member-tools_notify` lets a member's agent send the member a notice in the OpenWork desktop app. The notice appears as an in-app toast and in the notification bell. It appears as an operating-system notification only when the member has turned on desktop notifications in the app's settings. A member gets at most 10 notices a minute and 30 a day. Notices are kept 30 days.
 
-`member-tools_publish_artifact` saves a self-contained HTML page to the member's Artifacts page in the OpenWork desktop app. The member can also read their pages, and the pinned ones, in their browser workspace. The browser workspace cannot pin or delete one. Publishing a title the member already has replaces that page. `member-tools_read_artifact` returns the member's own page and its data. `member-tools_delete_artifact` deletes one of the member's pages by its title. A page is private to its member. An administrator can pin their own pages for everyone. If the owner is no longer an administrator when they replace a pinned page, the new page is no longer pinned. A page holds at most 512 KiB of HTML and 256 KiB of data, a member keeps at most 50 pages, and a member can publish at most 10 times a minute and 300 times a day. A page cannot fetch or load anything from outside. Its frame can still navigate to another address and take what the page holds with it. This holds for every page, a member's own included, so pin only pages you trust. A deleted page is removed for good after 30 days, or at once when the member already has 50 deleted pages. When a member's access ends, their pages are deleted the same way. Viewing a page in the desktop app needs a connected workspace.
+`member-tools_publish_artifact` saves a self-contained HTML page to the member's Artifacts page in the OpenWork desktop app. The member can also read their pages, and the pinned ones, in their browser workspace. The Artifacts page there cannot pin or delete one. Publishing a title the member already has replaces that page. `member-tools_read_artifact` returns the member's own page and its data. `member-tools_delete_artifact` deletes one of the member's pages by its title. A page is private to its member. An administrator can pin their own pages for everyone. If the owner is no longer an administrator when they replace a pinned page, the new page is no longer pinned. A page holds at most 512 KiB of HTML and 256 KiB of data, a member keeps at most 50 pages, and a member can publish at most 10 times a minute and 300 times a day. A page cannot fetch or load anything from outside. Its frame can still navigate to another address and take what the page holds with it. This holds for every page, a member's own included, so pin only pages you trust. A deleted page is removed for good after 30 days, or sooner once the member has deleted 50 more. When a member's access ends, their pages are deleted the same way. Viewing a page in the desktop app needs a connected workspace.
 
-With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `workspace_read_file`, `workspace_list_files`, `workspace_find_files` and `workspace_write_file`. They work only from the OpenWork desktop app and only on the calling member's own workspace. A call starts a suspended workspace and waits up to a minute for it. A command runs for at most 120 seconds. Commands run through these tools are not checked by the workspace's own permission rules. So `workspace_shell` and `workspace_write_file` refuse to run until two things are true: the published org config sets `tools_member-tools_workspace_shell` and `tools_member-tools_workspace_write_file` (or `tools_member-tools_*`) to `ask`, and the member's desktop app has restarted since and loaded that rule. A grant for the whole `member-tools` backend ("all tools") never includes these five tools. Grant each one by name, on the **MCP Grants** page, to the members who should have it; the change takes effect when you publish the policy. Every call is recorded in the audit log with the tool, the member and the path or a hash of the command, never the command text, its output or file content. A member can make at most 60 of these calls a minute and 3,000 a day.
+With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `workspace_read_file`, `workspace_list_files`, `workspace_find_files` and `workspace_write_file`. They work only from the OpenWork desktop app and only on the calling member's own workspace. A call starts a suspended workspace and waits up to a minute for it. A command runs for at most 120 seconds. Commands run through these tools are not checked by the workspace's own permission rules. So `workspace_shell` and `workspace_write_file` refuse to run until two things are true: the published org config sets `tools_member-tools_workspace_shell` and `tools_member-tools_workspace_write_file` (or `tools_member-tools_*`) to `ask`, and the member's desktop app has restarted since and loaded that rule. A grant for the whole `member-tools` backend ("all tools") never includes these five tools. Grant each one by name, on the **MCP Grants** page, to the members who should have it; the change takes effect when you publish the policy. Every accepted call is recorded in the audit log with the tool, the member and the path, the search text or a hash of the command, never the command text, its output or file content. A member can make at most 60 of these calls a minute and 3,000 a day.
 
 ### Upstream connections
 
@@ -142,7 +142,7 @@ While vendors answer, one pass holds up to 5 database connections, and passes ca
 
 A leaver who becomes a member again connects their accounts again. Each new connection starts from the provider's default for automations.
 
-Each directory sync also ends again any non-member who still holds a live desktop session, MCP token or model key. So a step that failed is finished by the next sync, and each time is recorded as `identity.access_ended`.
+Each directory sync also ends again any non-member who still holds a live desktop session, MCP token, model key or agent share. So a step that failed is finished by the next sync, and each time is recorded as `identity.access_ended`.
 
 #### Refresh errors
 
@@ -214,7 +214,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_IMAGE` | With workspaces | | The workspace image. |
 | `WORKSPACE_OIDC_CLIENT_ID` | With workspaces | | The second Pocket ID client, which guards workspace hosts. |
 | `WORKSPACE_NAMESPACE` | No | `workspaces` | Namespace of the workspace pods. |
-| `WORKSPACE_IDLE_MINUTES` | No | `30` | Default idle time before a workspace is suspended, 5 to 1440. |
+| `WORKSPACE_IDLE_MINUTES` | No | `30` | Default idle time before a workspace is suspended, 5 to 1440. An open browser tab makes it four times as long. |
 | `WORKSPACE_MAX_RUNNING` | No | `3` | Workspaces running at once, at least 1. |
 | `WORKSPACE_STORAGE` | No | `10Gi` | Size of a new workspace's volume (`Mi`, `Gi` or `Ti`). |
 | `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
@@ -240,7 +240,7 @@ To turn automations off, pause every automation in the admin portal first, then 
 
 Personal agents are on whenever automations are. The desktop shows its Agents section only then. A member creates an agent, chats with it, and gives it routines. A routine is one of the member's automations, linked to the agent.
 
-- Each chat reply runs as a short job in the automations namespace. It counts toward the same three concurrent runs as automations. A reply that has not finished within 15 minutes fails.
+- Each chat reply runs as a short job in the automations namespace. A reply that has not finished within 15 minutes fails.
 - The messages and replies of each person's chat with an agent are kept in the server's database. The agent's own session for that chat, which is what it remembers, is on a small volume in the automations namespace. The volume needs the workspace storage class, and the server's role there must be allowed to create, read and delete volume claims.
 - An agent cannot change itself. It proposes a new routine, a paused routine or a new job description, and its owner approves or denies each proposal in the chat.
 - In its chat, an agent can use the organization tools that automations of the person it chats with can use, web search, web pages, and its own tools for proposing changes. It can also run short scripts that call those same tools and make web requests. It has no shell, no files and no subagents there. It reads organization skills through the organization tools, and has none of OpenCode's own skills. A scheduled run, and the owner's own Run now, keep the tools that every automation has, the shell and files included.
@@ -255,7 +255,7 @@ The monthly budget works as follows:
 
 - The server counts an agent's spend from the model requests that its routines and its replies to its owner make. The month is the calendar month in UTC.
 - An agent at or over its budget answers each of its owner's messages with a note that it has reached its monthly budget. The server stops a reply that is still running, keeps what the agent had written, and adds the budget note after it. A reply that finished as the agent crossed the budget is kept.
-- The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due in that gap is skipped.
+- The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due more than 5 minutes before that is skipped.
 - Only the owner sets the budget. There is no administrator or organization cap on an agent in this version, and the portal has no view of agent spend. The member's own model budget still applies as a second limit.
 - A request to a model that has no price adds nothing to the agent's spend.
 - A routine run that is already running when the agent reaches its budget finishes, up to its deadline, and its spend still counts. A run that is due before the next check can still start.
@@ -306,7 +306,7 @@ An agent's owner shares it with other members from the agent's panel in the desk
 - A reply in a person's chat runs on that person's own connections, model key and model budget, with the tools that person's automations can reach, less the ones the agent's tool policy blocks. Its spend does not count toward the agent's monthly budget, and that budget never stops it. Only the owner sees the agent's spend and budget.
 - What the agent proposes in a manager's or collaborator's chat goes to that person first. If they approve it, it goes to the owner, who decides. Until then the owner does not see it. One person can have 10 open changes per agent, counting the ones that still wait for their own approval.
 - Routines stay with the owner. A scheduled run uses the owner's connections, model key and budget.
-- When a manager or collaborator presses Run on a routine, the routine's instructions run as a message in their own chat, on their own accounts, with the default model and only the tools a chat has. It does not appear among the routine's runs, and it counts toward the same three concurrent runs.
+- When a manager or collaborator presses Run on a routine, the routine's instructions run as a message in their own chat, on their own accounts, with the default model and only the tools a chat has. It does not appear among the routine's runs, and it is refused while three automation runs or chat replies are running.
 - A manager or collaborator sees the results of the scheduled runs that started after they got access. They do not see earlier runs, runs the owner started by hand, or the output of a failed run. A result is the end of what the run printed, at most 500 lines and 20,000 characters, so it can hold anything the routine read from the owner's accounts. The cluster keeps each routine's last three successful runs.
 - Everyone the agent is shared with reads its memory notes. Keep out of the notes what not all of them should read.
 - Use an agent only from people you trust. Its owner writes or approves the job description and the routines, its owner and managers write the notes, and all of that text steers replies that run on your accounts. A reply can act through your connections and can send what it reads to the web.
@@ -342,12 +342,12 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |
-| Workspace tools from the desktop | `WORKSPACE_TOOLS` | Workspaces on, MCP on, the vMCP `member-tools` entry, a grant for each tool by name, and an `ask` rule in the org config for the two write tools. |
-| Models and budgets | `CPA_MANAGEMENT_KEY` | |
+| Workspace tools from the desktop | `WORKSPACE_TOOLS` | Workspaces on, MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, the vMCP `member-tools` entry, a grant for each tool by name, and an `ask` rule in the org config for the two write tools. |
+| Models and budgets | `CPA_MANAGEMENT_KEY` | A default budget, or one for each member who should have a model key. |
 | Usage reset requests | Models and budgets on | A default budget or a member's override, so members have limits that can run out. It has no switch of its own. |
-| Workspaces | `WORKSPACES_ENABLED=true` | `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
+| Workspaces | `WORKSPACES_ENABLED=true` | Models on, `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Members start chats in the desktop app and find earlier ones in their browser workspace. See [Cloud chats](#cloud-chats). |
-| Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, and the server running in the cluster. |
+| Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, a `gvisor` RuntimeClass, and the server running in the cluster. |
 | Personal agents | Automations on | The workspace storage class and the volume claim permissions in [Personal agents](#personal-agents). |
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
@@ -483,7 +483,7 @@ Review the diff. List the bugs first, then the missing tests.
 - **Expanded text is skipped.** OpenCode expands `{env:…}` and `{file:…}` in an agent's text on the member's machine or workspace, so `{file:~/.ssh/id_rsa}` would send that file to the model. The server skips an agent whose description or instructions contain `{env:` or `{file:`, an Open CoWork token (`ocw_` followed by a token), a key in the `sk-` style, or a NUL character. The key rule matches any word that starts `sk-` and goes on for 20 or more letters, digits, hyphens or underscores, so an ordinary hyphenated phrase that starts `sk-` trips it too. Avoid such strings. `${HOME}` and `${{ … }}` stay as written, so they are allowed.
 - **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`. Every other `.md` file in `agents/` becomes an agent, so keep a `readme.md` elsewhere.
 
-Every signed-in member gets every organization agent on the desktop, in their workspace and in the OpenCode CLI. Cloud runs, automations and personal agents don't get them.
+Every signed-in member gets every organization agent on the desktop, in their workspace and in the OpenCode CLI. Automations and personal agents don't get them.
 
 The id differs by surface. Workspaces and the CLI use the file name, such as `code-review`, so `opencode run --agent code-review` picks it. Desktops use a longer id, such as `openwork-cloud-agent-plg_orgagents-cob_codereview`.
 
@@ -492,7 +492,7 @@ When each surface sees a change to the repository or the pin:
 - The server loads the catalogue once per process, so a new `WORKSPACE_SKILLS_COMMIT` needs a server restart.
 - The CLI reads it within about 10 minutes, or at once after `opencode service restart`.
 - A workspace reads it at its next start or token cycle, up to about 72 hours.
-- A desktop reads it when it restarts.
+- A desktop reads it about every 5 minutes, and when the app lists its agents.
 
 Until the first load after a server start succeeds, the catalogue is empty, and a failed load retries after 5 minutes. A workspace that starts or cycles in that window has no organization agents until its next cycle.
 
