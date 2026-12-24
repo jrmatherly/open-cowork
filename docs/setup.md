@@ -87,6 +87,7 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `MCP_POLICY_NAME` | No | `mcp-policy` | Name of the policy resource the server writes. |
 | `MCP_VMCP_NAME` | No | `tools` | Name of the `VirtualMCPServer`. |
 | `MCP_EXCHANGE_CLIENT_SECRET` | No | | Turns on the token exchange endpoint on the internal port, which vMCP uses to reach upstream services as the user. |
+| `MEMBER_SKILLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets members keep [skills of their own](#members-own-skills). Needs `MCP_EXCHANGE_CLIENT_SECRET`; without it the server refuses to start. |
 | `INTERNAL_PORT` | No | `8081` | The internal listener for vMCP. |
 | `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets the desktop load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member's desktop; only its tools need a grant. |
 
@@ -340,6 +341,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
+| Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |
 | Workspace tools from the desktop | `WORKSPACE_TOOLS` | Workspaces on, MCP on, the vMCP `member-tools` entry, a grant for each tool by name, and an `ask` rule in the org config for the two write tools. |
 | Models and budgets | `CPA_MANAGEMENT_KEY` | |
 | Usage reset requests | Models and budgets on | A default budget or a member's override, so members have limits that can run out. It has no switch of its own. |
@@ -421,6 +423,36 @@ Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMI
 - The repository must be on a host that serves `<repo>/archive/<commit>.tar.gz`, such as GitHub or Gitea. GitLab is not supported.
 - The server pod must reach that host on port 443, and also the download host the archive URL redirects to.
 - Desktops get the skills only when workspaces and MCP tools are both on. The pin is part of the workspace settings, and the desktop reads skills only through the cloud tools. With MCP off, the desktop Library lists no organization skills.
+
+### Members' own skills
+
+With `MEMBER_SKILLS` on, a member can create a skill in the desktop app, under Library, Add, Skill. Only that member can see it. Their agent on the desktop, in the OpenCode CLI and in their browser workspace can use it. Automations and personal agents cannot, because their results can reach other people.
+
+**Turn it on in this order:**
+
+1. Run a server version that has this setting, with `MEMBER_SKILLS` off.
+2. Restart vMCP. A vMCP session opened before the server upgrade cannot read a skill created after the session opened.
+3. Give vMCP's `0-openwork-helper` entry a token exchange for the audience `urn:open-cowork:helper`. Never do this before step 1. An older server refuses that audience, and every desktop then loses `search_capabilities`, `execute_capability`, `get_skill` and `list_skills`.
+4. Set `MEMBER_SKILLS=true`.
+
+To turn it off, set `MEMBER_SKILLS=false` first and only then remove the token exchange. Members' skills stay in the database and come back when the setting is on again.
+
+**Create, edit and delete.** A new skill can be used at once when the member names it or picks it. The agent finds it unprompted after the desktop's next check, about 5 minutes later. Four limits apply: 50 skills a member, 64 KiB a skill, 60 creates, edits and deletes an hour, and one skill at a time. A skill keeps its name: the desktop's editor does not send a rename. A member cannot use a name that an organization skill already has. When an organization skill with the same name is published later, it takes over, and the member's copy stays in their Library.
+
+The browser workspace's Library does not list a member's own skills, and creating one there is refused with a message that points to the desktop app.
+
+**Share a skill with everyone.** Sharing is with the whole organization only, and an administrator decides:
+
+1. The member opens `/skills` on the public host, which `/home` links to, and asks. The request covers the text as it is at that moment. A later edit needs a new request.
+2. An administrator opens **Requests** in the admin portal and reviews the exact text. The page names any characters that do not show, because they can hide instructions. An approved text reaches every member's agent.
+3. The administrator downloads `SKILL.md` and commits it, unchanged, to the skills repository at the path the page shows. The server has no write access to that repository.
+4. Move `WORKSPACE_SKILLS_COMMIT` to the new commit. The request reads "published" once the server has loaded a skill with that name and exactly that text. An editor or a Git setting that changes line endings or the last newline keeps it at "waiting to be published".
+
+An administrator can read a member's skill only while a request for it is waiting or after it was approved. Without a skills repository, `/skills` offers no sharing.
+
+**Backup.** Members' skills exist only in the server's database, so its backup is the only copy. When a user is deleted from the database, their skills go too.
+
+**Audit actions:** `member_skill.create`, `member_skill.save`, `member_skill.archive`, `member_skill.restore`, `member_skill.ask`, `member_skill.withdraw`, `member_skill.approve` and `member_skill.decline`. They record ids, sizes and SHA-256 digests, never a skill's name or text.
 
 ### Organization agents
 
