@@ -273,11 +273,11 @@ export async function archiveSkill(
       .where("skill_id", "=", id)
       .where("status", "=", "pending")
       .execute();
-    // A skill with a reviewed request stays, so an approved text can still be published.
+    // A skill with an approved request stays, so its text can still be published.
     await sql`delete from app.member_skills where id in (
       select s.id from app.member_skills s
       where s.owner_id = ${by.userId} and s.archived_at is not null
-        and not exists (select 1 from app.skill_share_requests r where r.skill_id = s.id)
+        and not exists (select 1 from app.skill_share_requests r where r.skill_id = s.id and r.status = 'approved')
       order by s.archived_at desc, s.id offset ${ARCHIVED_KEPT})`.execute(trx);
   });
 }

@@ -612,7 +612,8 @@ export type SkillShareRequestsTable = {
   skill_id: string;
   version_id: string;
   reason: string | null;
-  status: "pending" | "approved" | "denied" | "withdrawn";
+  /** The table also allows `withdrawn`, which nothing writes: a withdrawal deletes the row. */
+  status: "pending" | "approved" | "denied";
   created_at: CreatedAt;
   reviewed_by: string | null;
   reviewed_at: NullableTimestamp;

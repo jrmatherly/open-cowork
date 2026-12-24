@@ -414,7 +414,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     }
   });
 
-  test("only_the_newest_50_archived_skills_are_kept_and_a_requested_one_stays", async () => {
+  test("only_the_newest_50_archived_skills_are_kept_and_an_approved_one_stays", async () => {
     const { clock, signIn } = setup();
     const call = await signIn(U1);
     const hex = (n: number) => n.toString(16).padStart(32, "0");
@@ -429,27 +429,33 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     });
     const rows = Array.from({ length: 52 }, (_, i) => row(i + 1));
     await db.kysely.insertInto("app.member_skills").values(rows).execute();
-    const requested = `plg_${hex(52)}`;
-    await db.kysely
-      .insertInto("app.member_skill_versions")
-      .values({
-        id: U2,
-        skill_id: requested,
-        markdown: "x",
-        description: "",
-        sha256: sha("x"),
-        size: 1,
-      })
-      .execute();
-    await db.kysely
-      .insertInto("app.skill_share_requests")
-      .values({
-        id: U1,
-        skill_id: requested,
-        version_id: U2,
-        status: "withdrawn",
-      })
-      .execute();
+    const approved = `plg_${hex(52)}`;
+    for (const [id, skill_id, status] of [
+      [U1, approved, "approved"],
+      [U2, `plg_${hex(51)}`, "denied"],
+    ] as const) {
+      await db.kysely
+        .insertInto("app.member_skill_versions")
+        .values({
+          id,
+          skill_id,
+          markdown: "x",
+          description: "",
+          sha256: sha("x"),
+          size: 1,
+        })
+        .execute();
+      await db.kysely
+        .insertInto("app.skill_share_requests")
+        .values({
+          id,
+          skill_id,
+          version_id: id,
+          status,
+          reviewed_at: new Date(clock.now()),
+        })
+        .execute();
+    }
     const id = await create(call, "notes");
     await call("POST", `/v1/plugins/${id}/archive`, {});
     const kept = await db.kysely
@@ -457,7 +463,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
       .select("id")
       .execute();
     expect(new Set(kept.map((s) => s.id))).toEqual(
-      new Set([id, requested, ...rows.slice(0, 49).map((s) => s.id)]),
+      new Set([id, approved, ...rows.slice(0, 49).map((s) => s.id)]),
     );
   });
 
