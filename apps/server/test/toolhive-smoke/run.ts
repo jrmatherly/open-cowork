@@ -280,17 +280,22 @@ async function applyAndWait(policies: string[]): Promise<string | true> {
   return "no completed rollout within 180 s";
 }
 
+/** `ok` may answer what it saw instead of false; a timeout names that, or the last error. */
 async function waitFor(
   what: string,
-  ok: () => Promise<boolean>,
+  ok: () => Promise<boolean | string>,
   ms = 180_000,
 ): Promise<void> {
   const deadline = Date.now() + ms;
+  let seen: boolean | string = false;
   while (Date.now() < deadline) {
-    if (await ok().catch(() => false)) return;
+    seen = await ok().catch((e: unknown) =>
+      e instanceof Error ? e.message : String(e),
+    );
+    if (seen === true) return;
     await sleep(2_000);
   }
-  throw new Error(`timed out waiting for ${what}`);
+  throw new Error(`timed out waiting for ${what}${seen ? `: ${seen}` : ""}`);
 }
 
 function backendStatus(name: string): string {
@@ -306,7 +311,11 @@ function backendHealthy(name: string): boolean {
   const status = backendStatus(name);
   return /healthy|ready|running/i.test(status) && !/unhealthy/i.test(status);
 }
-const helperHealthy = () => backendHealthy("0-openwork-helper");
+const waitForHelper = (wanted: "ready" | "unavailable") =>
+  waitFor(`0-openwork-helper to be ${wanted}`, async () => {
+    const status = backendStatus("0-openwork-helper");
+    return status === wanted || status;
+  });
 
 // Adds backends while the test runs, each as "<entry>:<service>".
 const applyEntries = (...pairs: string[]) =>
@@ -512,11 +521,8 @@ try {
       if (!maps.includes(needle)) return `rendered config lacks ${needle}`;
     }
     // The policy apply above restarted vMCP, which publishes backend health at start and then only every 30 s.
-    return waitFor("the helper", async () => helperHealthy()).then(
-      () => true,
-      () =>
-        `0-openwork-helper is "${backendStatus("0-openwork-helper")}" in VirtualMCPServer status`,
-    );
+    await waitForHelper("ready");
+    return true;
   });
 
   await check("desktop_probe_names", async () => {
@@ -1132,17 +1138,17 @@ try {
   }
 
   await check("helper_down_hides_composites", async () => {
-    // The apply before this restarted vMCP too, and a status it has yet to update would pass for the helper being down.
-    await waitFor("0-openwork-helper healthy", async () => helperHealthy());
+    // The apply before this restarted vMCP too, so start from a settled status.
+    await waitForHelper("ready");
     kubectl("scale", "deploy/smoke-helper", "--replicas=0");
-    await waitFor("0-openwork-helper unhealthy", async () => !helperHealthy());
+    await waitForHelper("unavailable");
     const down = await replayDesktopProbe(
       `http://${HOST}${AGENT}`,
       "t-allow",
       gatewayFetch,
     );
     kubectl("scale", "deploy/smoke-helper", "--replicas=1");
-    await waitFor("0-openwork-helper healthy", async () => helperHealthy());
+    await waitForHelper("ready");
     const up = await replayDesktopProbe(
       `http://${HOST}${AGENT}`,
       "t-allow",
