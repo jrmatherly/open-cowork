@@ -34,6 +34,23 @@ The patched-only checks do not block a ToolHive pin on their own. The pin-blocki
 
 The app checks add one permit per probed page for the test user `u-other`. Its reads show that vMCP routes the page to the named backend, so a 403 for `u-allow` under the same policy comes from the compiled permit. `apps_ui_shadow` prints a `RECORD` line with what answered while `0-apps-decoy` served the vetted page's URI, and after it was deleted.
 
+## Private skills
+
+`exchange/member-server.mjs` runs the real built server behind the helper entry, with its skill service and an in-memory database. `setup.sh` mounts the checkout's `node_modules`, `packages` and `apps/server` into the node for it, read-only. Run both setup scripts from the repo root, and on macOS keep the checkout where Docker may read it. After a change to the server, build it and restart the `smoke-helper` Deployment in `xchg`.
+
+vMCP exchanges the caller's token for the helper, and the stub token service echoes it. `exchange/run.ts` then checks, in both modes:
+
+| Check                               | What must hold                                                                                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `private_skill_open_session`        | A private skill saved after the session opened is in the owner's index, list, search, `get_skill` and native read                |
+| `org_skill_open_session`            | The same for the index and native read of an organization skill                                                                  |
+| `private_skill_owner_only`          | Another member gets none of these, and a real id answers like an unknown one                                                     |
+| `private_skill_not_shared_by_cache` | Within vMCP's 30 s view cache, two members each get only their own, and one member's automation gets neither                     |
+| `automation_sees_no_private_name`   | An automation learns nothing of its member's skill, whether it or the desktop reads first, and the desktop still gets everything |
+| `canary_with_exchange`              | The canary's token is exchanged too, and it still reads the organization's list alone                                            |
+
+`all_backends_fail` and `composites_beside_exchange_backends` also fail when the helper's exchange takes the composite tools away.
+
 In the workflow, pull requests and pushes run both modes; a manual run with the `vmcp` input runs only the mode it names.
 
 ## Notes

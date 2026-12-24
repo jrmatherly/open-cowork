@@ -23,11 +23,14 @@ on:
       - apps/server/src/mcp/cedar/**
       - apps/server/src/mcp/policy/**
       - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/src/mcp/internal-app.ts
       - apps/server/src/mcp/introspect-route.ts
       - apps/server/src/mcp/session.ts
       - apps/server/src/mcp/skill-canary.ts
       - apps/server/src/mcp/tokens.ts
       - apps/server/src/k8s/client.ts
+      - apps/server/src/skills/**
+      - apps/server/src/upstream/sts-route.ts
       - apps/server/test/toolhive-smoke/**
       - images/vmcp/**
       - .github/workflows/toolhive-smoke.yaml
@@ -39,11 +42,14 @@ on:
       - apps/server/src/mcp/cedar/**
       - apps/server/src/mcp/policy/**
       - apps/server/src/mcp/helper-rpc.ts
+      - apps/server/src/mcp/internal-app.ts
       - apps/server/src/mcp/introspect-route.ts
       - apps/server/src/mcp/session.ts
       - apps/server/src/mcp/skill-canary.ts
       - apps/server/src/mcp/tokens.ts
       - apps/server/src/k8s/client.ts
+      - apps/server/src/skills/**
+      - apps/server/src/upstream/sts-route.ts
       - apps/server/test/toolhive-smoke/**
       - images/vmcp/**
       - .github/workflows/toolhive-smoke.yaml

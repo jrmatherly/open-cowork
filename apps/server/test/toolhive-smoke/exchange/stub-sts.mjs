@@ -49,7 +49,11 @@ createServer((req, res) => {
         expires_in: 60,
       });
     }
-    const token = ANSWERS[form.subject_token]?.[form.audience];
+    // As sts-route.ts does for the helper: a refusal would hide the composite tools.
+    const token =
+      form.audience === "urn:open-cowork:helper"
+        ? form.subject_token
+        : ANSWERS[form.subject_token]?.[form.audience];
     if (token === undefined) return send(400, { error: "invalid_grant" });
     send(200, {
       access_token: token,

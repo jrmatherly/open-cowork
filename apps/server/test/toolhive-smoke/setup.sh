@@ -8,7 +8,17 @@ version=${1:-0.80.0}
 here=apps/server/test/toolhive-smoke
 
 # kind copies the host's proxy settings into the node; a proxy on the host's loopback is unreachable there.
-env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy kind create cluster --name thv-smoke
+# exchange/ runs the built server from this checkout, so the node sees what that needs, and no more.
+env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy kind create cluster --name thv-smoke --config - <<EOF
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraMounts:
+      - { hostPath: "$PWD/node_modules", containerPath: /repo/node_modules, readOnly: true }
+      - { hostPath: "$PWD/packages", containerPath: /repo/packages, readOnly: true }
+      - { hostPath: "$PWD/apps/server", containerPath: /repo/apps/server, readOnly: true }
+EOF
 if [ -n "${VMCP_IMAGE:-}" ]; then kind load docker-image "$VMCP_IMAGE" --name thv-smoke; fi
 # The operator's namespaced RBAC lands in these at install time, so they exist first.
 kubectl create ns smoke

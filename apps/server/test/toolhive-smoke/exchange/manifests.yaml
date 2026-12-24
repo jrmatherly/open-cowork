@@ -1,6 +1,6 @@
-# Token-exchange spike (P4 Task 15). Namespace `xchg` must exist, with ConfigMaps
-# `xchg-stubs` (stub-introspect.mjs, stub-sts.mjs, echo-mcp.mjs) and `smoke-helper`
-# (helper-rpc.js, helper-entry.mjs); see ../README.md.
+# Token-exchange spike (P4 Task 15). Namespace `xchg` must exist, with ConfigMap
+# `xchg-stubs` (stub-introspect.mjs, stub-sts.mjs, echo-mcp.mjs). The helper runs the
+# built server from the checkout that ../setup.sh mounts into the node; see ../README.md.
 apiVersion: v1
 kind: Secret
 metadata: { name: mcp-introspection, namespace: xchg }
@@ -86,10 +86,15 @@ spec:
       containers:
         - name: helper
           image: docker.io/library/node:24-slim
-          command: [node, /helper/helper-entry.mjs]
+          command:
+            [
+              node,
+              /repo/apps/server/test/toolhive-smoke/exchange/member-server.mjs,
+            ]
           ports: [{ containerPort: 8081 }]
-          volumeMounts: [{ name: helper, mountPath: /helper }]
-      volumes: [{ name: helper, configMap: { name: smoke-helper } }]
+          readinessProbe: { tcpSocket: { port: 8081 } }
+          volumeMounts: [{ name: repo, mountPath: /repo, readOnly: true }]
+      volumes: [{ name: repo, hostPath: { path: /repo, type: Directory } }]
 ---
 apiVersion: v1
 kind: Service
@@ -125,6 +130,18 @@ spec:
     clientId: vmcp-tools
     clientSecretRef: { name: mcp-introspection, key: exchange-client-secret }
     audience: urn:open-cowork:upstream:b
+    subjectTokenType: access_token
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPExternalAuthConfig
+metadata: { name: helper-exchange, namespace: xchg }
+spec:
+  type: tokenExchange
+  tokenExchange:
+    tokenUrl: http://stub-sts.xchg.svc.cluster.local:8081/oauth/token
+    clientId: vmcp-tools
+    clientSecretRef: { name: mcp-introspection, key: exchange-client-secret }
+    audience: urn:open-cowork:helper
     subjectTokenType: access_token
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
@@ -165,6 +182,7 @@ spec:
   transport: streamable-http
   remoteUrl: http://smoke-helper.xchg.svc.cluster.local:8081/mcp/helper
   allowPrivateEndpoint: true
+  externalAuthConfigRef: { name: helper-exchange }
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPOIDCConfig
@@ -226,6 +244,23 @@ spec:
                 name: "{{.params.name}}",
                 arguments: "{{json .params.arguments}}",
               }
+      - name: get_skill
+        description: Read one skill's full instructions by name or capability, your organization's or your own.
+        parameters:
+          type: object
+          properties: { name: { type: string } }
+          required: [name]
+        steps:
+          - id: g
+            tool: 0-openwork-helper.get_skill
+            arguments: { name: "{{.params.name}}" }
+      - name: list_skills
+        description: List the skills you can use, your organization's and your own.
+        parameters: { type: object, properties: {} }
+        steps:
+          - id: l
+            tool: 0-openwork-helper.list_skills
+            arguments: {}
   incomingAuth:
     type: oidc
     oidcConfigRef:

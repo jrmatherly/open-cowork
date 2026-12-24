@@ -5,6 +5,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { KubeConfig } from "@kubernetes/client-node";
 import { compilePolicy, type Grant } from "../../../dist/mcp/cedar/compile.js";
 import { k8sPolicyCluster } from "../../../dist/mcp/policy/k8s.js";
+import {
+  judgeAgents,
+  judgeIndex,
+  readSkillIndex,
+} from "../../../dist/mcp/skill-canary.js";
+import { HELPER_AUDIENCE } from "../../../dist/skills/private.js";
 import { replayDesktopProbe } from "../probe-replay.ts";
 
 const NS = "xchg";
@@ -39,18 +45,23 @@ type Logged = {
   secretOk: boolean;
   form: Record<string, string>;
 };
-const stsLog = (): Logged[] =>
-  JSON.parse(
+/** One request to a stub's own routes: a GET, or a POST of `body`. */
+const ask = (service: string, path: string, body?: object) => {
+  const raw = `/api/v1/namespaces/${NS}/services/${service}:8081/proxy/${path}`;
+  return JSON.parse(
     execFileSync(
       "kubectl",
-      [
-        "get",
-        "--raw",
-        `/api/v1/namespaces/${NS}/services/stub-sts:8081/proxy/requests`,
-      ],
-      { encoding: "utf8" },
+      body ? ["create", "--raw", raw, "-f", "-"] : ["get", "--raw", raw],
+      {
+        encoding: "utf8",
+        input: body && JSON.stringify(body),
+        // The token service's log passes the 1 MiB default on a cluster used for a few runs.
+        maxBuffer: 64 * 1024 * 1024,
+      },
     ),
   );
+};
+const stsLog = (): Logged[] => ask("stub-sts", "requests");
 const exchanges = (since: number) =>
   stsLog()
     .slice(since)
@@ -119,10 +130,21 @@ class Session {
       (r.body?.result as { tools?: { name: string }[] })?.tools ?? []
     ).map((t) => t.name);
   }
+  async read(uri: string): Promise<string> {
+    const r = await this.call("resources/read", { uri });
+    const result = r.body?.result as
+      | { contents?: { text?: string }[] }
+      | undefined;
+    return (
+      result?.contents?.[0]?.text ??
+      `refused ${r.status} ${JSON.stringify(r.body?.error)}`
+    );
+  }
   async text(
     tool: string,
+    args: object = {},
   ): Promise<{ status: number; text: string; isError: boolean }> {
-    const r = await this.call("tools/call", { name: tool, arguments: {} });
+    const r = await this.call("tools/call", { name: tool, arguments: args });
     const result = r.body?.result as
       | { content?: { text?: string }[]; isError?: boolean }
       | undefined;
@@ -134,6 +156,92 @@ class Session {
     };
   }
 }
+
+type Secret = {
+  id: string;
+  capability: string;
+  name: string;
+  mark: string;
+  url: string;
+};
+
+const run = Date.now().toString(36);
+let members = 0;
+/** A member no check has used, so vMCP's per-member cache holds nothing about them. */
+function newMember() {
+  const who = `${run}${members++}`;
+  const sub = `u-${who}`;
+  const token = (kind: string) => `ocw_m_${`${who}-${kind}-`.padEnd(43, "0")}`;
+  const tokens = { desktop: token("desktop"), automation: token("automation") };
+  ask("smoke-helper", "smoke/member", { sub, tokens });
+  return {
+    async open(kind: keyof typeof tokens): Promise<Session> {
+      const s = new Session(tokens[kind]);
+      const status = await s.open();
+      if (status !== 200) throw new Error(`initialize ${status}`);
+      return s;
+    },
+    /** Saves a private skill. `mark` is in its text and description and nowhere else. */
+    save(name: string): Secret {
+      const mark = `PRIVATE-${who}`;
+      const markdown = `---\nname: ${name}\ndescription: ${mark}\n---\n${mark}\n`;
+      const saved = ask("smoke-helper", "smoke/skill", { sub, name, markdown });
+      return {
+        ...saved,
+        name,
+        mark,
+        url: `skill://private-${saved.id}/SKILL.md`,
+      };
+    },
+  };
+}
+
+const indexed = async (
+  s: Session,
+  name: string,
+): Promise<{ url: string } | undefined> =>
+  JSON.parse(await s.read("skill://index.json")).skills.find(
+    (e: { name: string }) => e.name === name,
+  );
+
+/** What an owner's own agent gets. The resource list is not in it: vMCP shares that with the member's automations. */
+const ALL_WAYS =
+  "index list_skills search_capabilities read get_skill:capability get_skill:name";
+
+/** The ways `s` learns of `x`. Throws unless `s` gets the organization's skill, so a dead helper is no pass. */
+async function waysTo(s: Session, x: Secret): Promise<string> {
+  const told: Record<string, string> = {
+    index: await s.read("skill://index.json"),
+    list_skills: (await s.text("list_skills")).text,
+    search_capabilities: (
+      await s.text("search_capabilities", { query: x.name })
+    ).text,
+    "resources/list": (await s.call("resources/list")).text,
+    "resources/templates/list": (await s.call("resources/templates/list")).text,
+  };
+  for (const k of ["index", "list_skills", "resources/list"])
+    if (!told[k]?.includes("smoke-org"))
+      throw new Error(`${k} has no organization skill: ${told[k]}`);
+  // A refusal of these repeats what was asked for, so only the skill's own text counts.
+  const asked: Record<string, string> = {
+    read: await s.read(x.url),
+    "get_skill:capability": (await s.text("get_skill", { name: x.capability }))
+      .text,
+    "get_skill:name": (await s.text("get_skill", { name: x.name })).text,
+  };
+  return [
+    ...Object.keys(told).filter((k) =>
+      [x.name, x.id, x.mark].some((part) => told[k]?.includes(part)),
+    ),
+    ...Object.keys(asked).filter((k) => asked[k]?.includes(x.mark)),
+  ].join(" ");
+}
+
+/** vMCP keeps a member's view for 30 s. A slower run would not test it. */
+const inCacheWindow = (since: number): string | true =>
+  Date.now() - since < 30_000
+    ? true
+    : `took ${Date.now() - since} ms, longer than vMCP's cache`;
 
 const grant = (id: string, backend: string): Grant => ({
   id,
@@ -239,9 +347,11 @@ try {
       return `echo-plain saw: ${r.text}`;
     const extra = exchanges(mark).filter(
       (x) =>
-        !["urn:open-cowork:upstream:a", "urn:open-cowork:upstream:b"].includes(
-          x.form.audience ?? "",
-        ),
+        ![
+          "urn:open-cowork:upstream:a",
+          "urn:open-cowork:upstream:b",
+          HELPER_AUDIENCE,
+        ].includes(x.form.audience ?? ""),
     );
     return extra.length === 0
       ? true
@@ -279,12 +389,9 @@ try {
     const composites =
       names.includes("search_capabilities") &&
       names.includes("execute_capability");
-    line(
-      "composites_when_all_exchange_backends_fail",
-      "INFO",
-      composites ? "composites survive" : "composites missing",
-    );
-    return true;
+    return composites
+      ? true
+      : "the helper's exchange answers t-bob, but the composites are missing";
   });
 
   await check("composites_beside_exchange_backends", async () => {
@@ -295,14 +402,105 @@ try {
       return `tools ${aliceNames.join(",")}`;
     const probe = await replayDesktopProbe(URL_, "t-alice");
     if (!probe.ok) return `probe ${probe.failure}`;
-    const helperExchange = stsLog().some(
+    return exchanges(0).some((r) => r.form.audience === HELPER_AUDIENCE)
+      ? true
+      : "no exchange for the helper's audience";
+  });
+
+  await check("private_skill_open_session", async () => {
+    const m = newMember();
+    const s = await m.open("desktop");
+    await indexed(s, "smoke-org");
+    const ways = await waysTo(s, m.save("made-later"));
+    return ways === ALL_WAYS ? true : `the owner's open session has: ${ways}`;
+  });
+
+  await check("org_skill_open_session", async () => {
+    const s = await newMember().open("desktop");
+    await indexed(s, "smoke-org");
+    const name = `org-${run}`;
+    ask("smoke-helper", "smoke/org", { name });
+    const entry = await indexed(s, name);
+    if (entry === undefined) return `${name} is not in the index`;
+    const text = await s.read(entry.url);
+    return text.includes(`ORG-BODY-${name}`) ? true : text;
+  });
+
+  await check("private_skill_owner_only", async () => {
+    const owner = newMember();
+    const secret = owner.save("owner-only");
+    const own = await waysTo(await owner.open("desktop"), secret);
+    if (own !== ALL_WAYS) return `the owner has: ${own}`;
+    const other = await newMember().open("desktop");
+    const ways = await waysTo(other, secret);
+    if (ways !== "") return `another member has: ${ways}`;
+    const unknown = `plg_${"0".repeat(32)}`;
+    const foreign = await other.read(secret.url);
+    const absent = await other.read(secret.url.replace(secret.id, unknown));
+    return foreign.replaceAll(secret.id, unknown) === absent
+      ? true
+      : `a real id answers ${foreign}, an unknown one ${absent}`;
+  });
+
+  await check("private_skill_not_shared_by_cache", async () => {
+    const [a, b] = [newMember(), newMember()];
+    const [ofA, ofB] = [a.save("only-a"), b.save("only-b")];
+    const since = Date.now();
+    const sessions = {
+      "a's desktop": await a.open("desktop"),
+      "b's desktop": await b.open("desktop"),
+      "a's automation": await a.open("automation"),
+    };
+    const got: string[] = [];
+    for (const [who, s] of Object.entries(sessions))
+      for (const x of [ofA, ofB]) {
+        const ways = await waysTo(s, x);
+        if (ways !== "") got.push(`${who} has ${x.name}: ${ways}`);
+      }
+    const want = [
+      `a's desktop has only-a: ${ALL_WAYS}`,
+      `b's desktop has only-b: ${ALL_WAYS}`,
+    ];
+    return got.join("; ") === want.join("; ")
+      ? inCacheWindow(since)
+      : got.join("; ");
+  });
+
+  await check("automation_sees_no_private_name", async () => {
+    for (const order of [
+      ["desktop", "automation"],
+      ["automation", "desktop"],
+    ] as const) {
+      const m = newMember();
+      const secret = m.save("not-for-automations");
+      const since = Date.now();
+      for (const kind of order) {
+        const ways = await waysTo(await m.open(kind), secret);
+        if (ways !== (kind === "desktop" ? ALL_WAYS : ""))
+          return `${order[0]} first: the ${kind} has: ${ways}`;
+      }
+      const timely = inCacheWindow(since);
+      if (timely !== true) return timely;
+    }
+    return true;
+  });
+
+  // After the checks above, so there are private skills to leak.
+  await check("canary_with_exchange", async () => {
+    const mark = stsLog().length;
+    const read = await readSkillIndex(URL_, "t-canary", fetch);
+    const ours = ask("smoke-helper", "smoke/catalog");
+    const { index, absent } = judgeIndex(ours, read);
+    const { agents } = judgeAgents(ours, read.agents);
+    if (index !== "ours" || absent !== "missing" || agents !== "ours")
+      return `index ${index}, absent skill ${absent}, agents ${agents}`;
+    return exchanges(mark).some(
       (r) =>
-        r.form.grant_type === EXCHANGE &&
-        !String(r.form.audience).startsWith("urn:open-cowork:upstream:"),
-    );
-    return helperExchange
-      ? "an exchange with an unknown audience (the helper?)"
-      : true;
+        r.form.audience === HELPER_AUDIENCE &&
+        r.form.subject_token === "t-canary",
+    )
+      ? true
+      : "the canary's token was not exchanged for the helper";
   });
 
   await check("http_token_url", async () => {
