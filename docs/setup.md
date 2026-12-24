@@ -41,9 +41,12 @@ Clients call models at CLIProxyAPI and tools at vMCP, not at the server. Your ga
 
 - **Port 10444.** Workspaces, automations and personal agents call the public host on this port, which cannot be changed. The gateway needs a second listener there with the same certificate, and the first and third rows routed to it too.
 - **Inside the cluster.** The public host must resolve to that gateway for those pods. The server's own calls use the normal port of `PUBLIC_URL`, so its pod must reach that too.
-- **Timeouts.** Turn off the request timeout on the chat route, because a reply can stream for minutes. On the two vMCP routes, set it above vMCP's longest tool timeout. Envoy's default of 15 seconds would cut both.
-- **Model keys.** On the first row, let a request through only when its `Authorization` header is `Bearer ocw_k_` and exactly 43 letters, digits, `-` or `_`. Remove the `X-Api-Key` and `X-Goog-Api-Key` headers, and refuse any query string. CLIProxyAPI also accepts keys in those places, so without this its other keys would work through the public host.
-- **Network fence.** Workspaces, automations and personal agents run commands that a model writes. With a NetworkPolicy, limit what they can reach to DNS, the public internet and the gateway on port 10444. Let only the gateway and the server reach CLIProxyAPI. A pod that reaches it directly skips the key checks above.
+- **Timeouts.** Turn off the request timeout on the chat route, because a reply can stream for minutes. On the two vMCP routes, set it above vMCP's longest tool timeout. On the route to the server, allow at least 120 seconds, which [cloud chat files](#cloud-chat-files) need. Envoy's default of 15 seconds would cut all of these.
+- **Model keys.** On the first row, let a request through only when its `Authorization` header is `Bearer ocw_k_` and exactly 43 letters, digits, `-` or `_`. Remove the `X-Api-Key` and `X-Goog-Api-Key` headers, and refuse any query string. CLIProxyAPI also accepts keys in those places, so without this its other keys would work through the public host. Set these checks up before the route can be reached from the internet.
+- **Network fence.** Workspaces, automations and personal agents run commands or scripts that a model writes. Fence their pods with NetworkPolicies:
+  - Let them reach DNS, the gateway on port 10444, and public addresses on ports 80 and 443. Exclude private, link-local and cluster address ranges from that last rule. If `WORKSPACE_SKILLS_REPO` is on a private address, let workspaces reach that host on port 443 too.
+  - Let only the gateway and the server reach workspace pods, on port 8787. Nothing needs to reach automation or personal agent pods.
+  - Never let these pods reach CLIProxyAPI directly, because that skips the key checks above. The gateway, the server and any other service of yours that uses it still need to.
 - **vMCP's audience.** Set it to `${PUBLIC_URL}/mcp/agent/connections/tools` for every client, without port 10444. The server's introspection answers with that audience.
 
 ## Pocket ID
