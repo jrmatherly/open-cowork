@@ -8,6 +8,7 @@ import {
   remoteSessionCaller,
   remoteSessionRpc,
 } from "../remote-sessions/mcp.js";
+import { memberSkillsOn } from "../skills/current.js";
 import { catalogFor } from "../skills/private.js";
 import { stsRoute } from "../upstream/sts-route.js";
 // new code: Wave 3 workspace tools.
@@ -37,13 +38,20 @@ const notAllowed = (c: Context<AppEnv>) =>
 export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
+  let warned = false;
   app.post("/mcp/helper", async (c) => {
     const body = await bodyOf(c);
-    const catalog =
-      isRecord(body) && OWN_CATALOG.has(body.method)
-        ? await catalogFor(deps, bearerOf(c))
-        : deps.skills?.current();
-    return answer(c, helperRpc(body, catalog));
+    if (!isRecord(body) || !OWN_CATALOG.has(body.method))
+      return answer(c, helperRpc(body, deps.skills?.current()));
+    const bearer = bearerOf(c);
+    // Without the exchange every private skill is missing and nothing else says why. Once: each index read comes here.
+    if (bearer === undefined && memberSkillsOn(deps) && !warned) {
+      warned = true;
+      deps.log(
+        "warn: helper called without a member token; members' own skills need the token exchange on vMCP's helper entry",
+      );
+    }
+    return answer(c, helperRpc(body, await catalogFor(deps, bearer)));
   });
   app.on(["GET", "DELETE"], "/mcp/helper", notAllowed);
   // The STS exists only with Part C's secret; the helper runs without it.
