@@ -17,5 +17,5 @@ paths:
   - node or host names, or vault, item or field names;
   - tokens or keys, even as examples beyond the documented prefix format;
   - how upstream model accounts are provisioned or shared.
-- **The scrub test** in `packages/core/src/repo-rules.test.ts` checks every tracked `docs/` file. It uses a committed generic set plus owner patterns from the local, ignored `docs/superpowers/scrub-patterns.txt`.
+- **The scrub test** in `packages/core/src/repo-rules.test.ts` checks every Markdown file in the repo and everything under `docs/`. It uses a committed generic set plus owner patterns from the local, ignored `docs/superpowers/scrub-patterns.txt`. A failure names the file and line, never the text.
 - Write in plain English, with short declarative sentences. Each page opens with what it covers.
