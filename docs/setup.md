@@ -113,11 +113,26 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 
 MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
 
+Before you add a page, read what it does:
+
+1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`. That value is the `ui://` address.
+2. Read the page's HTML. It runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`. It can also ask the desktop to open any web address, and that address can carry data out.
+3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any backend's tool that names no page and whose `_meta.ui.visibility` includes `app`. Each backend sets these marks itself, so check every backend, not only the page's own.
+4. Know how writes are approved. The desktop shows no prompt. A call that is not marked read-only runs when the member has just clicked in the page, and is refused otherwise. Add pages only from a vendor you trust.
+
+The pair fixes the address, not the content: the vendor can change the page later.
+
+The desktop loads app pages only over HTTPS. If `PUBLIC_URL` resolves to a private address, it also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused.
+
+App pages open in the desktop chat only, not in a browser workspace.
+
+Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, and a page that calls its tool by the vendor's own name may be told that the tool was not found.
+
 The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin also adds each tool, or the whole backend, to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
 `member-tools_notify` lets a member's agent send the member a notice in the OpenWork desktop app. The notice appears as an in-app toast and in the notification bell. It appears as an operating-system notification only when the member has turned on desktop notifications in the app's settings. A member gets at most 10 notices a minute and 30 a day. Notices are kept 30 days.
 
-`member-tools_publish_artifact` saves a self-contained HTML page to the member's Artifacts page in the OpenWork desktop app. The member can also read their pages, and the pinned ones, in their browser workspace. The Artifacts page there cannot pin or delete one. Publishing a title the member already has replaces that page. `member-tools_read_artifact` returns the member's own page and its data. `member-tools_delete_artifact` deletes one of the member's pages by its title. A page is private to its member. An administrator can pin their own pages for everyone. If the owner is no longer an administrator when they replace a pinned page, the new page is no longer pinned. A page holds at most 512 KiB of HTML and 256 KiB of data, a member keeps at most 50 pages, and a member can publish at most 10 times a minute and 300 times a day. A page cannot fetch or load anything from outside. Its frame can still navigate to another address and take what the page holds with it. This holds for every page, a member's own included, so pin only pages you trust. A deleted page is removed for good after 30 days, or sooner once the member has deleted 50 more. When a member's access ends, their pages are deleted the same way. Viewing a page in the desktop app needs a connected workspace.
+`member-tools_publish_artifact` saves a self-contained HTML page to the member's Artifacts page in the OpenWork desktop app. The member can also read their pages, and the pinned ones, in their browser workspace. The Artifacts page there cannot pin or delete one. Publishing a title the member already has replaces that page. `member-tools_read_artifact` returns the member's own page and its data. `member-tools_delete_artifact` deletes one of the member's pages by its title. A page is private to its member. An administrator can pin their own pages for everyone. If the owner is no longer an administrator when they replace a pinned page, the new page is no longer pinned. A page holds at most 512 KiB of HTML and 256 KiB of data, a member keeps at most 50 pages, and a member can publish at most 10 times a minute and 300 times a day. A page cannot fetch or load anything from outside. Its frame can still navigate to another address and take what the page holds with it. This holds for every page, a member's own included, so pin only pages you trust. A deleted page is removed for good after 30 days, or sooner once the member has deleted 50 more. When a member's access ends, their pages are deleted the same way. Viewing a page in the desktop app needs a connected workspace. On a Mac, a member can also open a page in its own window.
 
 With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `workspace_read_file`, `workspace_list_files`, `workspace_find_files` and `workspace_write_file`. They work only from the OpenWork desktop app and only on the calling member's own workspace. A call starts a suspended workspace and waits up to a minute for it. A command runs for at most 120 seconds. Commands run through these tools are not checked by the workspace's own permission rules. So `workspace_shell` and `workspace_write_file` refuse to run until two things are true: the published org config sets `tools_member-tools_workspace_shell` and `tools_member-tools_workspace_write_file` (or `tools_member-tools_*`) to `ask`, and the member's desktop app has restarted since and loaded that rule. A grant for the whole `member-tools` backend ("all tools") never includes these five tools. Grant each one by name, on the **MCP Grants** page, to the members who should have it; the change takes effect when you publish the policy. Every accepted call is recorded in the audit log with the tool, the member and the path, the search text or a hash of the command, never the command text, its output or file content. A member can make at most 60 of these calls a minute and 3,000 a day.
 
@@ -361,6 +376,8 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
+| App pages in the desktop chat | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
+| Connect card in the desktop chat | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, a token exchange on the vMCP helper entry, and a grant for the service. See [Desktop users](#desktop-users). |
 | Organization skills | `WORKSPACE_SKILLS_REPO` and `WORKSPACE_SKILLS_COMMIT` | Workspaces on. Desktops also need MCP on. See [Desktop users](#desktop-users). |
 | Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |
 | Workspace tools from the desktop | `WORKSPACE_TOOLS` | Workspaces on, MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, the vMCP `member-tools` entry, a grant for each tool by name, and an `ask` rule in the org config for the two write tools. |
@@ -438,6 +455,14 @@ The server holds every desktop on OpenWork's newer chat engine (v2).
 Members use only the organization's models. Admins may also add their own providers and local models. Desktops update in-app only to the version this server was tested with. A desktop on the alpha channel may go one patch past it.
 
 Connectors are enabled in the admin portal. In the desktop, "Add connector" answers with a message that says where connectors are managed.
+
+When a member asks their agent in the desktop chat to connect a service, the chat can show a card with a Connect or Reconnect button. The card appears when all of these are true:
+
+- the agent calls `search_capabilities` with `intent` set to `connect`;
+- the request names exactly one service, by its provider id, such as `github`;
+- the member has a grant for that service, and has not connected it or must reconnect.
+
+Otherwise the member gets a text answer. The agent decides whether to send the intent, so tell it to in the description of `search_capabilities` in your vMCP configuration. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. Follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
 
 Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMIT`. Workspaces fetch them at start, and the desktop agent reads the same pinned skills through the organization's cloud tools (`list_skills` and `get_skill`). Three limits apply:
 
