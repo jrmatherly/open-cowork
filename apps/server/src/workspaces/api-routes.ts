@@ -18,6 +18,7 @@ export const WORKSPACE_ROUTES: readonly {
     "/v1/me",
     "/v1/me/orgs",
     "/v1/me/desktop-config",
+    "/v1/org",
     "/v1/features",
     "/v1/llm-providers",
     "/v1/mcp-connections",

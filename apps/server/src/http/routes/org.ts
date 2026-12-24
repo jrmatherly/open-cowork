@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
-import { type Principal, requireUser } from "../principal.js";
+import { isWorkspace, type Principal, requireUser } from "../principal.js";
 
 /**
  * Client-only desktop features, audited at v0.18.82: none calls an org route we don't serve,
@@ -44,7 +44,7 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
   // The client keeps only boolean values; its agents UI opens on `personalAgents === true` (S2: only with agents).
   // The simple review card creates cloud automations; with no runner answer it tries a desktop one, which we refuse with a message.
   // At v0.18.82 `pluginAgents` only calls the desktop's local `openwork.plugin-agents/refresh`, which reads `agent://index.json`; without MCP there is nothing to read.
-  // The share picker reads `members`. The web UI's feature poll asks for `?view=settings` and gets no names;
+  // The share picker reads `members`. From v0.18.82 the web UI's feature poll asks for `?view=settings` and gets no names;
   // the desktop's local server reads its feature flags from the full view and drops the names.
   // Never add `currentMember` (it shows Share on every automation, whose save we refuse) or `organization`.
   app.get("/v1/org", requireUser(deps), async (c) =>
@@ -61,7 +61,9 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         ...((c.var.principal as Principal).via === "desktop" &&
           deps.remoteSessions !== undefined && { cloudChats: true }),
       },
+      // A script on the pod's page holds a workspace bearer, and nothing there needs the names.
       ...(deps.agents !== undefined &&
+        !isWorkspace(c) &&
         c.req.query("view") !== "settings" && {
           members: await membersOf(deps),
           teams: [],
