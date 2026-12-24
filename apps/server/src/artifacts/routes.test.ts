@@ -120,6 +120,8 @@ forEachServerEngine("artifact routes", ({ db, deps, app }) => {
 
   test("owner_retires_and_the_list_drops_it", async () => {
     const { id } = await publish(U1, "Sales");
+    // The desktop offers Delete only on an item that says so.
+    expect(await listed(U1)).toMatchObject([{ view: { id }, canManage: true }]);
     const r = await as(U1).post(retire(id));
     expect(r.status).toBe(204);
     expect(await r.text()).toBe("");

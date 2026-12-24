@@ -16,7 +16,7 @@ import { detailOf, summaryOf } from "./view.js";
 
 const Pin = z.object({ added: z.boolean() });
 
-/** The desktop's saved-app routes (A9). */
+/** The desktop's saved-app routes (A9). The browser workspace gets the two reads. */
 export function artifactRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const user = requireUser(deps);
