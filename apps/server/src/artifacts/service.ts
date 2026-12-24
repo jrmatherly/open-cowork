@@ -17,7 +17,13 @@ const RETIRED_KEPT = 50;
 
 export const PIN_FORBIDDEN = "Only administrators can pin artifacts.";
 
-export type ArtifactViewer = { userId: string; isAdmin: boolean; ip?: string };
+export type ArtifactViewer = {
+  userId: string;
+  isAdmin: boolean;
+  ip?: string;
+  /** The browser workspace serves no artifact writes; this keeps Delete from being offered there. */
+  readOnly?: boolean;
+};
 
 type Deps = Pick<ServerDeps, "db" | "now" | "log">;
 

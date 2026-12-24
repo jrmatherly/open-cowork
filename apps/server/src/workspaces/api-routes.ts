@@ -4,7 +4,7 @@ import type { AppEnv } from "../deps.js";
 /**
  * The slice of our API a workspace's web UI may call on its own `ws-` host, as
  * `/api/den/<path>`. Default deny: a route added later is not reachable here
- * until it is listed.
+ * until it is listed. `:id` is one segment of letters, digits, `_` and `-`.
  */
 export const WORKSPACE_ROUTES: readonly {
   method: "GET" | "POST";
@@ -31,10 +31,15 @@ export const WORKSPACE_ROUTES: readonly {
     "/v1/resources/marketplace-capabilities",
     "/v1/me/library",
     "/v1/remote-devices",
+    // Read only: a script on the pod's page holds the owner's bearer, and an admin's could pin content for everyone.
+    "/v1/apps",
+    "/v1/apps/:id",
   ].map((path) => ({ method: "GET" as const, path })),
 ];
 
-const ALLOWED = new Set(WORKSPACE_ROUTES.map((r) => `${r.method} ${r.path}`));
+const ALLOWED = new RegExp(
+  `^(?:${WORKSPACE_ROUTES.map((r) => `${r.method} ${r.path.replaceAll(":id", "[A-Za-z0-9_-]+")}`).join("|")})$`,
+);
 
 // Encoded dots and slashes, and doubled or back slashes, could reach another route after decoding.
 const UNSAFE = /%2e|%2f|%5c|\/\/|\\/i;
@@ -60,7 +65,7 @@ export async function workspaceApi(
   const inner = signOut ? rawPath : rawPath.slice("/api/den".length);
   // Joined as a string: resolved against the origin, `//host/...` would change the host.
   const target = new URL(`${url.origin}${inner}${url.search}`);
-  if (!signOut && !ALLOWED.has(`${method} ${target.pathname}`)) {
+  if (!signOut && !ALLOWED.test(`${method} ${target.pathname}`)) {
     return notFound(c);
   }
   const headers = new Headers(c.req.raw.headers);
