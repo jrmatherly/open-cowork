@@ -12,6 +12,7 @@ paths:
   - `linux/amd64`. The server image (`deploy/Dockerfile`) builds from `docker.io/library/node:24-slim@sha256:<digest>`, the workspace image (`images/workspace/Dockerfile`) from `docker.io/library/node:<version>-bookworm-slim@sha256:<digest>`. Every base image is pinned by digest, and Renovate bumps it.
   - The server's final stage has no `RUN` and runs `USER 1000:1000`, `EXPOSE 8080`, `CMD ["node","--max-old-space-size=192","dist/main.js"]`.
   - It must start with `--read-only --tmpfs /tmp`. `pnpm deploy --prod` needs no flags on pnpm ≥12.2. Strip `src`, tests, tsconfigs and `dist/testing` from the server and from the deployed core.
+  - The workspace image's `web` stage builds the web UI from OpenWork's MIT source at the pinned tag and commit (`OPENWORK_VERSION`, `OPENWORK_COMMIT`), never fetches the enterprise directory, and stops on a file from outside the MIT tree, npm or our replacements in `images/workspace/web-ui/`.
   - The vMCP image (`images/vmcp/Dockerfile`) builds ToolHive's `cmd/vmcp` from the pinned tag plus `images/vmcp/ocw-mcp-apps.patch`, onto `cgr.dev/chainguard/static` by digest; `images/vmcp/image-check.sh` checks it; it publishes from `vmcp-v<toolhive>-ocw.<n>` tags.
 - **Image check:** for the server, `deploy/image-check.sh <image>` asserts the user, the arch, the 8080 port, `/healthz` 200 on a read-only root, and that sources are stripped. Run it in CI before publishing. The workspace image is checked by `images/workspace/test.sh` (port 8787).
 - **GitHub Actions:**

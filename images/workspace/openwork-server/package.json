@@ -2,6 +2,6 @@
   "name": "open-cowork-workspace-server",
   "private": true,
   "dependencies": {
-    "openwork-server": "0.18.79"
+    "openwork-server": "0.18.82"
   }
 }

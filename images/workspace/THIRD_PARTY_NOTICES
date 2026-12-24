@@ -1,14 +1,26 @@
 Third-party software in the open-cowork-workspace image
 
-openwork-server 0.18.79 (npm), built from different-ai/openwork apps/server,
-which that repository's LICENSE places under the MIT License (its enterprise
-edition directory is excluded and is not used).
+openwork-server 0.18.82 (npm), without the web UI that package bundles. It is
+built from different-ai/openwork apps/server, which that repository's LICENSE
+places under the MIT License.
 Copyright (c) 2026 Different AI
 
-Modified in this image: the build changes the web UI that openwork-server
-bundles (web/assets/app-*.js and web/index.html) and the server itself
-(dist/openwork-server.mjs), using patch-web-ui.mjs from the open-cowork
-repository.
+The web UI (web/ in the openwork-server package) is built by the open-cowork
+repository from different-ai/openwork apps/app and packages, tag v0.18.82,
+commit 144f8bc4c8e115fd073e73d18ddad40b633d1c5d, under the same MIT License.
+That source imports two packages of the enterprise edition,
+@openwork-ee/organization-settings and @openwork-ee/telemetry-contracts. Both
+are replaced by open-cowork's own code. The enterprise edition is not in this
+image.
+
+The npm packages compiled into the web UI, with their licences, are listed in
+/opt/openwork-server/node_modules/openwork-server/web/third-party-licenses.txt.
+Most are under MIT, ISC, BSD or Apache-2.0. @novnc/novnc is under MPL-2.0 and
+the Geist and IBM Plex Sans fonts are under OFL-1.1; all three are unmodified.
+
+Modified in this image: the build changes the web UI (web/assets/app-*.js and
+web/index.html) and the server itself (dist/openwork-server.mjs), using
+patch-web-ui.mjs from the open-cowork repository.
 1. A failed or skipped "OpenWork Connect" check shows no status in the
    account menu.
 2. Settings > Advanced > Diagnostics shows a different sentence for that case.
@@ -22,7 +34,7 @@ repository.
    address, where the organization's server signs the member in.
 7. Removing a skill the organization provides (in /.claude/skills) answers
    that it can't be removed here, instead of a server error.
-Nothing else in openwork-server is changed.
+Nothing else in the web UI or in openwork-server is changed.
 
 jsonc-parser 3.3.1 (npm), openwork-server's one dependency, is installed
 unmodified.
@@ -34,7 +46,8 @@ binaries, linux-x64-baseline) are installed unmodified.
 MIT License.
 Copyright (c) 2025 opencode
 
-All are distributed under this license:
+Except for the npm packages compiled into the web UI, all are distributed
+under this license:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -51,6 +51,19 @@ case $rc in
   0) echo "an upstream telemetry target is in the image: $out" >&2; exit 1 ;;
   *) echo "the telemetry scan did not run (exit $rc): $out" >&2; exit 1 ;;
 esac
+# The web UI (Dockerfile stage `web`) is built from the tag of the npm server.
+srcver=$(sed -n 's/^ARG OPENWORK_VERSION=v//p' Dockerfile)
+npmver=$(sh_in "$image" -c 'node -p "require(\"/opt/openwork-server/node_modules/openwork-server/package.json\").version"')
+[ -n "$srcver" ] && [ "$srcver" = "$npmver" ] || { echo "web UI source v$srcver, openwork-server $npmver" >&2; exit 1; }
+srccommit=$(sed -n 's/^ARG OPENWORK_COMMIT=//p' Dockerfile)
+for t in "openwork-server $npmver (npm)" "tag v$srcver," "commit $srccommit,"; do
+  grep -qF "$t" THIRD_PARTY_NOTICES || { echo "THIRD_PARTY_NOTICES does not say: $t" >&2; exit 1; }
+done
+sh_in -e V="$npmver" "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web && grep -qF "\"$V\"" assets/app-*.js'
+# Its licence file covers a package only the CSS imports, code copied into a package
+# (noVNC's pako) and a notice in a source comment (noVNC's des.js).
+sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web &&
+  for t in "^@fontsource-variable/geist " "Vitaly Puzrin" "Widget Workshop"; do grep -q "$t" third-party-licenses.txt || { echo "missing: $t"; exit 1; }; done'
 sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web &&
   [ "$(ls assets/app-*.js | wc -l)" = 1 ] &&
   grep -q "__OCW_ANALYTICS__?.key??\"\"" assets/app-*.js && grep -q "__OCW_ANALYTICS__?.host??\"\"" assets/app-*.js &&
@@ -66,10 +79,10 @@ sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web &&
   grep -qF "docsButton" assets/app-*.js &&
   grep -qF "feedbackButton" assets/app-*.js &&
   grep -qF "openwork.openworkModelsPromo.hidden" assets/app-*.js'
-# A second run on the patched package stops at the stock pin: no silent double patch.
+# A second run on the patched package finds no anchor and stops: no silent double patch.
 out=$(sh_in -v "$PWD/patch-web-ui.mjs:/p.mjs:ro" "$image" -c '
   cp -r /opt/openwork-server/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)
-{ grep -q 'stock sha256' <<<"$out" && grep -qx 'exit 1' <<<"$out"; } || { echo "$out" >&2; exit 1; }
+{ grep -q 'connect-status: expected 1 match' <<<"$out" && grep -qx 'exit 1' <<<"$out"; } || { echo "$out" >&2; exit 1; }
 
 # The v1 history backup, before any v2 start: made once, never overwritten.
 sh_in -v "$bk:/data" "$image" -c '
@@ -456,7 +469,7 @@ envs=$(docker exec ws env)
 grep -qx 'OPENWORK_ENGINE_AUTO_UPGRADE=0' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_FREE_INFERENCE=1' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_HOSTED_MODELS=1' <<<"$envs"
-# openwork-server 0.18.79 keeps its state in $HOME/.config/openwork (measured).
+# openwork-server 0.18.82 keeps its state in $HOME/.config/openwork (measured).
 [ -d "$tmp/.config/openwork" ]
 
 # A start whose fetch failed (no repo directory): the engine starts with the member's ws-skill.

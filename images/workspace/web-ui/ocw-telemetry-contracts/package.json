@@ -1,0 +1,10 @@
+{
+  "name": "@openwork-ee/telemetry-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js"
+  }
+}

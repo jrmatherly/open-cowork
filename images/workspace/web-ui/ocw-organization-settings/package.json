@@ -1,0 +1,11 @@
+{
+  "name": "@openwork-ee/organization-settings",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./workspace": "./workspace.js",
+    "./access": "./access.js"
+  }
+}

@@ -6,7 +6,7 @@
     "helpers:pinGitHubActionDigests",
     ":semanticCommits"
   ],
-  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself and the workspace image's openwork-server. Security alerts come from Dependabot alerts, a repository setting.",
+  "description": "Scope: what CI and the image build pull. Images are pinned by digest and actions by commit SHA. npm packages stay out, except pnpm itself and the workspace image's openwork-server, which moves with the OpenWork source its web UI is built from. Security alerts come from Dependabot alerts, a repository setting.",
   "enabledManagers": ["dockerfile", "github-actions", "mise", "npm", "custom.regex"],
   "timezone": "America/New_York",
   "schedule": ["before 7am on monday"],
@@ -56,6 +56,17 @@
       ],
       "depNameTemplate": "stacklok/toolhive",
       "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The OpenWork tag the workspace web UI is built from, with the commit it points at",
+      "managerFilePatterns": ["/^images/workspace/Dockerfile$/"],
+      "matchStrings": [
+        "ARG OPENWORK_VERSION=(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\nARG OPENWORK_COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "depNameTemplate": "different-ai/openwork",
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
@@ -157,9 +168,13 @@
       ]
     },
     {
-      "description": "openwork-server waits for approval: a bump changes the engine pins it expects and the anchors images/workspace/patch-web-ui.mjs edits",
-      "matchPackageNames": ["openwork-server"],
-      "dependencyDashboardApproval": true
+      "description": "The workspace web UI and its server move together and wait for approval: a bump changes the engine pins, the anchors images/workspace/patch-web-ui.mjs edits and the licences in the bundle",
+      "matchPackageNames": ["openwork-server", "different-ai/openwork"],
+      "groupName": "OpenWork web UI and server",
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": [
+        "Before merging: move the tag and commit in `images/workspace/THIRD_PARTY_NOTICES`, and read `web/third-party-licenses.txt` in the built image for a new kind of licence."
+      ]
     },
     {
       "description": "Workflow actions: one PR, each pinned to a commit with its tag in a comment",
