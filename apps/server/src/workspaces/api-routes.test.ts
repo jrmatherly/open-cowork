@@ -95,7 +95,6 @@ forEachServerEngine(
     test("unlisted routes are 404", async () => {
       for (const [method, path] of [
         ["POST", "/v1/mcp/token"],
-        ["GET", "/v1/org"],
         ["POST", "/v1/mcp-connections"],
         ["GET", "/v1/resolved-plugins"],
         ["GET", "/v1/me/prompts"],

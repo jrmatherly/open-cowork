@@ -231,7 +231,7 @@ forEachServerEngine(
       expect((await read(app)).features).not.toHaveProperty("notify");
     });
 
-    test("a workspace session cannot read the flag: 404 on its host, 401 on the public host", async () => {
+    test("a workspace session reads the flags and no names; the public host still refuses it", async () => {
       const { deps: on, models } = testAgents({
         db,
         config: { ...config, workspaces: testWorkspacesConfig },
@@ -250,7 +250,16 @@ forEachServerEngine(
         host: `ws-${slugFor(U1)}.test`,
         bearer,
       });
-      expect(ws.status).toBe(404);
+      expect(ws.status).toBe(200);
+      const body = await json(ws);
+      expect(accepts.orgFeatures(body)).toBe(true);
+      expect(body.features).toMatchObject({
+        parentSideChats: true,
+        personalAgents: true,
+      });
+      expect(body.features).not.toHaveProperty("cloudChats");
+      expect(body).not.toHaveProperty("members");
+      expect(body).not.toHaveProperty("teams");
       const pub = await request(onApp, "GET", "/v1/org", {
         host: PUBLIC,
         bearer,
