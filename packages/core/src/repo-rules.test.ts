@@ -40,11 +40,12 @@ function noticeRows(notice: string): NoticeRow[] {
 const takesHeader = (path: string) =>
   !path.endsWith(".json") && basename(path) !== "mise.toml";
 
+// The place only: a failure must not copy an address or a name into a public CI log.
 function matchLines(path: string, patterns: RegExp[]): string[] {
   return read(path)
     .split("\n")
     .flatMap((line, i) =>
-      patterns.some((p) => p.test(line)) ? [`${path}:${i + 1}: ${line}`] : [],
+      patterns.some((p) => p.test(line)) ? [`${path}:${i + 1}`] : [],
     );
 }
 
@@ -122,7 +123,7 @@ test("public docs pass the scrub", () => {
     ...localScrubPatterns(),
   ];
   const hits = trackedFiles()
-    .filter((f) => f.startsWith("docs/"))
+    .filter((f) => f.startsWith("docs/") || f.endsWith(".md"))
     .flatMap((f) => matchLines(f, patterns));
   expect(hits).toEqual([]);
 });

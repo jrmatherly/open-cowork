@@ -32,7 +32,7 @@ Each rule names what enforces it. A rule that is only written down is a candidat
 
    *Enforced by: `.gitignore`, `guard.sh` (`git add -f`), and the repo-rules scrub test.*
 6. **Outward-facing actions need the owner's go:** `git push`, creating repos and PRs, merging, publishing images, and anything that deploys. *Enforced by: `settings.json` ask rules.*
-7. **Work in the right repo.** Tasks that change `home-cluster` run in a session opened in `~/dev/home-cluster`, so its own hooks and rules apply. Sessions here write only inside this repo. *Enforced by: `guard.sh`.*
+7. **Work in the right repo.** Tasks that change `home-cluster` run in a session opened in `~/dev/home-cluster`, so its own hooks and rules apply. Sessions here write only inside this repo. *Enforced by: `guard.sh`, for the file tools only. Keep shell commands to it by hand.*
 
 ## Where the plan is (local only)
 
