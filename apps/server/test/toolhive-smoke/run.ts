@@ -293,18 +293,18 @@ async function waitFor(
   throw new Error(`timed out waiting for ${what}`);
 }
 
-function backendHealthy(name: string): boolean {
+function backendStatus(name: string): string {
   const vmcp = kjson("get", "virtualmcpserver", "tools");
   const backends: { name?: string; status?: string; health?: string }[] =
     vmcp.status?.discoveredBackends ?? vmcp.status?.backends ?? [];
   const backend = backends.find((b) => b.name === name);
-  return (
-    backend !== undefined &&
-    /healthy|ready|running/i.test(
-      `${backend.status ?? ""}${backend.health ?? ""}`,
-    ) &&
-    !/unhealthy/i.test(`${backend.status ?? ""}${backend.health ?? ""}`)
-  );
+  return backend === undefined
+    ? "missing"
+    : `${backend.status ?? ""}${backend.health ?? ""}`;
+}
+function backendHealthy(name: string): boolean {
+  const status = backendStatus(name);
+  return /healthy|ready|running/i.test(status) && !/unhealthy/i.test(status);
 }
 const helperHealthy = () => backendHealthy("0-openwork-helper");
 
@@ -511,9 +511,12 @@ try {
     ]) {
       if (!maps.includes(needle)) return `rendered config lacks ${needle}`;
     }
-    return helperHealthy()
-      ? true
-      : "0-openwork-helper not healthy in VirtualMCPServer status";
+    // The policy apply above restarted vMCP, which publishes backend health at start and then only every 30 s.
+    return waitFor("the helper", async () => helperHealthy()).then(
+      () => true,
+      () =>
+        `0-openwork-helper is "${backendStatus("0-openwork-helper")}" in VirtualMCPServer status`,
+    );
   });
 
   await check("desktop_probe_names", async () => {
@@ -1129,6 +1132,8 @@ try {
   }
 
   await check("helper_down_hides_composites", async () => {
+    // The apply before this restarted vMCP too, and a status it has yet to update would pass for the helper being down.
+    await waitFor("0-openwork-helper healthy", async () => helperHealthy());
     kubectl("scale", "deploy/smoke-helper", "--replicas=0");
     await waitFor("0-openwork-helper unhealthy", async () => !helperHealthy());
     const down = await replayDesktopProbe(
