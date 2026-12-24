@@ -7,7 +7,7 @@ import type { AppEnv } from "../deps.js";
  * until it is listed. `:id` is one segment of letters, digits, `_` and `-`.
  */
 export const WORKSPACE_ROUTES: readonly {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
 }[] = [
   { method: "POST", path: "/v1/auth/desktop-handoff/exchange" },
@@ -34,7 +34,27 @@ export const WORKSPACE_ROUTES: readonly {
     // Read only: a script on the pod's page holds the owner's bearer, and an admin's could pin content for everyone.
     "/v1/apps",
     "/v1/apps/:id",
+    "/v1/automations",
+    "/v1/automations/:id",
+    "/v1/automations/:id/runs",
+    "/v1/automations/:id/sharing",
+    "/v1/automation-runs/:id",
+    "/v1/automation-runners",
+    "/v1/shared-automations",
   ].map((path) => ({ method: "GET" as const, path })),
+  ...[
+    "/v1/cloud-automations",
+    // Refused there, with a message that says why nothing was created.
+    "/v1/automations",
+    "/v1/automations/:id/activate",
+    "/v1/automations/:id/deactivate",
+    "/v1/automations/:id/run",
+    "/v1/automation-runs/:id/cancel",
+  ].map((path) => ({ method: "POST" as const, path })),
+  { method: "PATCH", path: "/v1/automations/:id" },
+  { method: "DELETE", path: "/v1/automations/:id" },
+  // Refused there, with a message that says sharing is off.
+  { method: "PUT", path: "/v1/automations/:id/sharing" },
 ];
 
 const ALLOWED = new RegExp(

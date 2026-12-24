@@ -933,7 +933,7 @@ forEachServerEngine(
         );
         expect(on.automationsEnabled).toBe(true);
         expect(off).not.toHaveProperty("automationsEnabled");
-        expect(pod).not.toHaveProperty("automationsEnabled");
+        expect(pod.automationsEnabled).toBe(true);
         for (const body of [off, on, pod]) {
           expect(body.desktopAutomationsEnabled).toBe(false);
           expect(accepts.desktopConfigFields(body)).toBe(true);
