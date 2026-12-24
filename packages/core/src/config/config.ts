@@ -45,7 +45,7 @@ export type Config = {
     internalPort: number;
     /** The MCP App pages the desktop may load, each from one vetted backend. `loadConfig` always sets it. */
     appResources?: { backend: string; uri: string }[];
-    /** MEMBER_SKILLS: members' private skills (D84). `loadConfig` always sets it, and only with `exchangeClientSecret`. */
+    /** MEMBER_SKILLS: members' private skills (D84). `loadConfig` always sets it, to true only with `exchangeClientSecret`. */
     memberSkills?: boolean;
   };
   /** One block per provider whose client id and secret are both set. */

@@ -275,7 +275,7 @@ ${
 const sharingText = {
   open: "Ask to share a skill with everyone in your organization. An administrator reads its current text and decides.",
   loading:
-    "The organization's skills are still loading, so what is published is not known yet. Reload this page in a few minutes to ask.",
+    "The organization's skills are still loading, so what is published is not known yet. Reload this page in a few minutes to ask. If this lasts, tell your administrator.",
   none: "Sharing is not available: your organization has no skills repository.",
 };
 
