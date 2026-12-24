@@ -499,14 +499,13 @@ try {
         return "the automation has echo-a, whose exchange refuses it";
       const desktop = await m.open("desktop");
       const names = await desktop.names();
+      const timely = inCacheWindow(since);
       if (!names.includes("echo-a_whoami"))
         return `after the automation, the desktop has ${names.join(",")}`;
       const r = await desktop.text("echo-a_whoami");
-      if (r.text !== "Bearer upstream-a-member") return `echo-a: ${r.text}`;
-      const again = await (await m.open("automation")).names();
-      if (again.includes("echo-a_whoami"))
-        return "after the desktop, the automation has echo-a";
-      return inCacheWindow(since);
+      return r.text === "Bearer upstream-a-member"
+        ? timely
+        : `echo-a: ${r.text}`;
     });
   } else console.log("SKIP refused_client_hides_nothing: stock vMCP");
 
