@@ -115,16 +115,16 @@ MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that
 
 Before you add a page, read what it does:
 
-1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`. That value is the `ui://` address.
+1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`, or the older `_meta["ui/resourceUri"]`. That value is the `ui://` address.
 2. Read the page's HTML. It runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`. It can also ask the desktop to open any web address, and that address can carry data out.
 3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any backend's tool that names no page and whose `_meta.ui.visibility` includes `app`. Each backend sets these marks itself, so check every backend, not only the page's own.
-4. Know how writes are approved. The desktop shows no prompt. A call that is not marked read-only runs when the member has just clicked in the page, and is refused otherwise. Add pages only from a vendor you trust.
+4. Know how writes are approved. The desktop shows no prompt. A call marked read-only runs at any time, without a click. Any other call runs when the member has just clicked in the page, and is refused otherwise. The backend sets the read-only mark too. Add pages only from a vendor you trust.
 
 The pair fixes the address, not the content: the vendor can change the page later.
 
 The desktop loads app pages only over HTTPS. If `PUBLIC_URL` resolves to a private address, it also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused.
 
-App pages open in the desktop chat only, not in a browser workspace.
+App pages open in the desktop app, not in a browser workspace.
 
 Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, and a page that calls its tool by the vendor's own name may be told that the tool was not found.
 
@@ -376,7 +376,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
-| App pages in the desktop chat | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
+| App pages in the desktop app | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
 | Connect card in the desktop chat | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, a token exchange on the vMCP helper entry, and a grant for the service. See [Desktop users](#desktop-users). |
 | Organization skills | `WORKSPACE_SKILLS_REPO` and `WORKSPACE_SKILLS_COMMIT` | Workspaces on. Desktops also need MCP on. See [Desktop users](#desktop-users). |
 | Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |
@@ -460,7 +460,8 @@ When a member asks their agent in the desktop chat to connect a service, the cha
 
 - the agent calls `search_capabilities` with `intent` set to `connect`;
 - the request names exactly one service, by its provider id, such as `github`;
-- the member has a grant for that service, and has not connected it or must reconnect.
+- an admin has enabled that service;
+- the member has a grant for it, and has not connected it or must reconnect.
 
 Otherwise the member gets a text answer. The agent decides whether to send the intent, so tell it to in the description of `search_capabilities` in your vMCP configuration. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. Follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
 
