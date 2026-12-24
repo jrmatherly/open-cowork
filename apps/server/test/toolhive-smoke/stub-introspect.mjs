@@ -46,6 +46,17 @@ const TOKENS = {
   },
 };
 
+/** A token exchange/run.ts made up, in the form our server parses: `ocw_m_<who>-<kind>-000…`. */
+function memberClaims(token) {
+  const m = /^ocw_m_([a-z0-9]+)-(desktop|automation)-0+$/.exec(token);
+  if (m === null) return undefined;
+  return {
+    sub: `u-${m[1]}`,
+    client_id: m[2] === "desktop" ? "openwork-desktop" : "automation:a1",
+    groups: member,
+  };
+}
+
 const expected = `Basic ${Buffer.from(`vmcp-tools:${SECRET}`).toString("base64")}`;
 
 createServer((req, res) => {
@@ -65,7 +76,7 @@ createServer((req, res) => {
   });
   req.on("end", () => {
     const token = new URLSearchParams(raw).get("token") ?? "";
-    const claims = TOKENS[token];
+    const claims = TOKENS[token] ?? memberClaims(token);
     if (claims === undefined) return send(200, { active: false });
     const now = Math.floor(Date.now() / 1000);
     send(200, {

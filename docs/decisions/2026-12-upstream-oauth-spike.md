@@ -32,6 +32,10 @@ vMCP keeps each member's aggregated tool list for a short time (about 30 seconds
 
 Every call still runs its own exchange, so a refused client never reaches the backend. The exchange for our own backends, such as `remote-session` and `cowork-files`, accepts every live member token. Each backend checks the client kind itself and answers an error result to a client kind it refuses. So a CLI or workspace session no longer hides them from the same member's desktop. A third-party backend whose exchange refuses one client kind, such as an automation the member has not allowed, can also be hidden this way; that case is inferred, not measured.
 
+## Later change (2026-12-23)
+
+The helper now gets an exchange too, for the audience `urn:open-cowork:helper`, so that it knows whose private skills to serve. Our token service answers that audience for every token, because a refusal would hide the composite tools. `composites_beside_exchange_backends` and `all_backends_fail` now check that they stay.
+
 ## Fallbacks taken
 
 None. Every item that had a fallback passed, so the token service answers `invalid_grant` for a user who has not connected, uses plain HTTP, and needs no shared-credential backend.
