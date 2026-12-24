@@ -430,9 +430,9 @@ With `MEMBER_SKILLS` on, a member can create a skill in the desktop app, under L
 
 **Turn it on in this order:**
 
-1. Run a server version that has this setting, with `MEMBER_SKILLS` off.
+1. Run a server version that has this setting, with `MCP_EXCHANGE_CLIENT_SECRET` set and `MEMBER_SKILLS` off.
 2. Restart vMCP. A vMCP session opened before the server upgrade cannot read a skill created after the session opened.
-3. Give vMCP's `0-openwork-helper` entry a token exchange for the audience `urn:open-cowork:helper`. Never do this before step 1. An older server refuses that audience, and every desktop then loses `search_capabilities`, `execute_capability`, `get_skill` and `list_skills`.
+3. Give vMCP's `0-openwork-helper` entry a token exchange for the audience `urn:open-cowork:helper`. Never do this before step 1. An older server, or one without that secret, refuses the exchange, and every desktop then loses `search_capabilities`, `execute_capability`, `get_skill` and `list_skills`.
 4. Set `MEMBER_SKILLS=true`.
 
 To turn it off, set `MEMBER_SKILLS=false` first and only then remove the token exchange. Members' skills stay in the database and come back when the setting is on again.
@@ -450,7 +450,11 @@ The browser workspace's Library does not list a member's own skills, and creatin
 
 An administrator can read a member's skill only while a request for it is waiting or after it was approved. Without a skills repository, `/skills` offers no sharing.
 
-**Backup.** Members' skills exist only in the server's database, so its backup is the only copy. When a user is deleted from the database, their skills go too.
+**Backup.** Members' skills exist only in the server's database, so its backup is the only copy.
+
+**When a member leaves.** Their skills stay in the database, where nobody can read them, and they are there again if the member comes back. Their waiting and approved requests disappear from the admin portal, so download an approved `SKILL.md` before then.
+
+**Deleting.** A deleted skill can be restored with Undo in the desktop app. The server keeps a member's 50 most recently deleted skills, and any whose text was approved for sharing. Older ones are removed for good.
 
 **Audit actions:** `member_skill.create`, `member_skill.save`, `member_skill.archive`, `member_skill.restore`, `member_skill.ask`, `member_skill.withdraw`, `member_skill.approve` and `member_skill.decline`. They record ids, sizes and SHA-256 digests, never a skill's name or text.
 
