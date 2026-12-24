@@ -49,7 +49,7 @@ const WORKSPACE_DIR = "/data/workspace";
 /** Skills the workspace image ships; they call the org's tools. */
 const IMAGE_SKILLS_DIR = "/usr/local/share/open-cowork/skills";
 
-/** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.79; re-check on a bump). */
+/** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.82; re-check on a bump). */
 const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
 
 /**
