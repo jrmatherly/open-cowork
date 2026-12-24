@@ -50,3 +50,20 @@ export function makeTestDeps(
     ...overrides,
   };
 }
+
+/** MCP and its token exchange on, with members' own skills on or off. */
+export const withMemberSkills = (
+  config: Config,
+  memberSkills: boolean,
+): Config => ({
+  ...config,
+  mcp: {
+    introspection: { clientId: "vmcp-tools", clientSecret: "i" },
+    namespace: "mcp",
+    policyName: "mcp-policy",
+    vmcpName: "tools",
+    exchangeClientSecret: "x",
+    internalPort: 0,
+    memberSkills,
+  },
+});

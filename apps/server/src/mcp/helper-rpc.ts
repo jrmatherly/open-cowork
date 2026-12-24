@@ -1,4 +1,5 @@
 // Type-only imports: the built file also runs alone in the ToolHive smoke test's stub.
+import type { ConnectionActionPayload } from "@open-cowork/contract";
 import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
 
 /**
@@ -22,6 +23,7 @@ export type Id = string | number | null;
 export type Reply = { status: 200 | 202 | 400; body: object | null };
 type ToolResult = {
   content: { type: "text"; text: string }[];
+  structuredContent?: object;
   isError?: true;
 };
 
@@ -173,6 +175,19 @@ function searchCapabilities(
   return text(`${SEARCH_HEAD}.\n\n${skills}`);
 }
 
+/** A composite passes on only the structured object, so today's text goes inside it. */
+function withCard(
+  r: ToolResult,
+  card: ConnectionActionPayload | undefined,
+): ToolResult {
+  if (card === undefined) return r;
+  const structuredContent = {
+    text: r.content[0]?.text ?? "",
+    connectionStatus: card,
+  };
+  return { ...text(JSON.stringify(structuredContent)), structuredContent };
+}
+
 function executeCapability(
   rawArgs: unknown,
   catalog: SkillCatalog,
@@ -298,7 +313,11 @@ export const fail = (
   body: { jsonrpc: "2.0", id, error: { code, message } },
 });
 
-export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
+export function helperRpc(
+  body: unknown,
+  catalog: SkillCatalog = EMPTY,
+  card?: ConnectionActionPayload,
+): Reply {
   if (
     !isRecord(body) ||
     body.jsonrpc !== "2.0" ||
@@ -336,7 +355,10 @@ export function helperRpc(body: unknown, catalog: SkillCatalog = EMPTY): Reply {
     case "tools/call":
       switch (params.name) {
         case "search_capabilities":
-          return ok(id, searchCapabilities(params.arguments, catalog));
+          return ok(
+            id,
+            withCard(searchCapabilities(params.arguments, catalog), card),
+          );
         case "execute_capability":
           return ok(id, executeCapability(params.arguments, catalog));
         case "get_skill":

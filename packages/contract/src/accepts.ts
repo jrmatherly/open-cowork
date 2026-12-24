@@ -25,6 +25,7 @@ import {
   parseProviderConnection,
   parseProviderList,
 } from "./openwork-client/cloud-provider-sync.js";
+import { connectionActionPayloadSchema } from "./openwork-client/connection-action.js";
 import { parseDenLibraryOrgDirectory } from "./openwork-client/den-library.js";
 import { getDenOrgLlmProviders } from "./openwork-client/den-llm-providers.js";
 import {
@@ -345,6 +346,8 @@ export const accepts = {
     gatewayUsageResetRequestSchema.safeParse(body).success,
   gatewayMemberUsage: (body: unknown) =>
     gatewayMemberUsageResponseSchema.safeParse(body).success,
+  /** `connectionStatus` in a capability tool's result: the native connect card. */
+  connectionStatus: parses(connectionActionPayloadSchema),
   memberPrompts: (body: unknown) => memberPromptsSchema.safeParse(body).success,
   // remoteDeviceListResponseSchema imports two other @openwork/types modules, so like desktopConfig it isn't copied.
   remoteDevices: (body: unknown) =>

@@ -1386,6 +1386,21 @@ const COPIES = [
     279,
     "buildMcpAppCsp, escapeAttribute, secureMcpAppHtml",
   ],
+  // Wave 3 MCP Apps surfaces, Task 4: the native connect card.
+  [
+    "connection-action.ts",
+    "packages/types/src/connection-action-app.ts",
+    1,
+    5,
+    "zod import, idSchema, connectionActionAppSchemaVersion",
+  ],
+  [
+    "connection-action.ts",
+    "packages/types/src/connection-action-app.ts",
+    8,
+    50,
+    "connectionActionPayloadSchema, ConnectionActionPayload",
+  ],
 ];
 
 const indentOf = (line) => line.length - line.trimStart().length;

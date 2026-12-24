@@ -226,7 +226,7 @@ export function browserRoutes(deps: ServerDeps): Hono<AppEnv> {
     const items = await usableConnections(deps, {
       userId: m.access.user.id,
       groups: m.access.groups,
-    } as Principal);
+    });
     const mine = await deps.db.kysely
       .selectFrom("app.upstream_connections as c")
       .innerJoin("app.upstream_providers as p", "p.id", "c.provider")
