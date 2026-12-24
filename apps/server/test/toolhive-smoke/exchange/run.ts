@@ -1,5 +1,6 @@
 // Token-exchange spike (P4 Task 15) and the ToolHive-upgrade guard for it. After ../setup.sh and exchange/setup.sh:
 //   node --experimental-strip-types apps/server/test/toolhive-smoke/exchange/run.ts
+// VMCP_IMAGE as in ../run.ts: set, it adds the check that only the patched vMCP passes.
 // Prints one `ITEM=<name> PASS|FAIL|INFO <detail>` line per item; exits 1 if any fails.
 import { execFileSync, spawn } from "node:child_process";
 import { KubeConfig } from "@kubernetes/client-node";
@@ -14,6 +15,7 @@ import { HELPER_AUDIENCE } from "../../../dist/skills/private.js";
 import { replayDesktopProbe } from "../probe-replay.ts";
 
 const NS = "xchg";
+const PATCHED = (process.env.VMCP_IMAGE ?? "") !== "";
 const PORT = Number(process.env.XCHG_PORT ?? 18483);
 const URL_ = `http://127.0.0.1:${PORT}/mcp`;
 const EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
@@ -204,7 +206,7 @@ const indexed = async (
     (e: { name: string }) => e.name === name,
   );
 
-/** What an owner's own agent gets. The resource list is not in it: vMCP shares that with the member's automations. */
+/** What an owner's own agent gets. The resource list is not in it: stock vMCP shares that with the member's automations. */
 const ALL_WAYS =
   "index list_skills search_capabilities read get_skill:capability get_skill:name";
 
@@ -484,6 +486,29 @@ try {
     }
     return true;
   });
+
+  // Part 7 of images/vmcp's patch. Stock vMCP serves the automation's view to the desktop, whose session then keeps it.
+  if (PATCHED) {
+    await check("refused_client_hides_nothing", async () => {
+      const m = newMember();
+      const since = Date.now();
+      const automation = await (await m.open("automation")).names();
+      if (!automation.includes("echo-plain_whoami"))
+        return `the automation has ${automation.join(",")}`;
+      if (automation.includes("echo-a_whoami"))
+        return "the automation has echo-a, whose exchange refuses it";
+      const desktop = await m.open("desktop");
+      const names = await desktop.names();
+      if (!names.includes("echo-a_whoami"))
+        return `after the automation, the desktop has ${names.join(",")}`;
+      const r = await desktop.text("echo-a_whoami");
+      if (r.text !== "Bearer upstream-a-member") return `echo-a: ${r.text}`;
+      const again = await (await m.open("automation")).names();
+      if (again.includes("echo-a_whoami"))
+        return "after the desktop, the automation has echo-a";
+      return inCacheWindow(since);
+    });
+  } else console.log("SKIP refused_client_hides_nothing: stock vMCP");
 
   await check("connect_card_through_composite", async () => {
     const m = newMember();

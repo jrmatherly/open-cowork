@@ -160,6 +160,148 @@ index cfa0cae..9bea151 100644
  	// ConflictResolutionApplied indicates which strategy was used.
  	ConflictResolutionApplied vmcp.ConflictResolutionStrategy
  
+diff --git a/pkg/vmcp/aggregator/caching_aggregator.go b/pkg/vmcp/aggregator/caching_aggregator.go
+index 531dbb0..de6ce24 100644
+--- a/pkg/vmcp/aggregator/caching_aggregator.go
++++ b/pkg/vmcp/aggregator/caching_aggregator.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): capability cache keyed by client. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package aggregator
+ 
+@@ -58,11 +59,13 @@ const capabilityCacheMaxEntries = 1024
+ // the credential presented to it — so the cache key includes the caller's identity and the
+ // forwarded headers, not just the backend set. Both the cache and singleflight use the
+ // session binding (which includes the delegated route, client and optional actor), platform
+-// user ID, direct admission status and provider, forwarded headers and backend IDs. Requests
+-// whose identity cannot be bound bypass both rather than sharing a subject-only key. The key
+-// does not include the identity's own tokens (its bearer token and upstream tokens): two
+-// requests with the same binding, platform user ID, and direct-admission inputs share a view
+-// for up to the TTL even if they present different tokens to a backend. The key is a SHA-256
++// user ID, client_id claim, direct admission status and provider, forwarded headers and
++// backend IDs. The client is in the key for every route because an outgoing token exchange
++// may accept one client of a subject and refuse another. Requests whose identity cannot be
++// bound bypass both rather than sharing a subject-only key. The key does not include the
++// identity's own tokens (its bearer token and upstream tokens): two requests with the same
++// binding, platform user ID, client and direct-admission inputs share a view for up to the TTL
++// even if they present different tokens to a backend. The key is a SHA-256
+ // digest, so raw header values are not retained as map keys. The cache is node-local and
+ // never persisted.
+ type cachingAggregator struct {
+@@ -112,7 +115,7 @@ func (e *leaderContextError) Unwrap() error { return e.err }
+ // with it. Embedders that build the core with core.New and serve it themselves must wrap
+ // their aggregator with NewCachingAggregator to get caching and burst deduplication, and
+ // must only do so if their aggregator's result depends on nothing in the context beyond the
+-// cache key inputs (the session binding, platform user ID, direct admission status and
++// cache key inputs (the session binding, platform user ID, client_id claim, direct admission status and
+ // provider, forwarded headers and backend IDs). The cache and the shared sweep hand one
+ // caller's result to every other caller with the same key. That rules out three kinds of aggregator:
+ //   - one whose result varies with the identity's tokens, which are not in the key;
+@@ -359,28 +362,31 @@ func flightKey(gen uint64, key string) string {
+ }
+ 
+ // cacheKey derives a collision-resistant key from the caller's session binding, platform
+-// user ID, direct admission status and provider, forwarded headers (passthrough
++// user ID, client_id claim, direct admission status and provider, forwarded headers (passthrough
+ // credentials/scopes), and backend ID set. Direct identities do not share a key
+ // with non-direct identities or with identities admitted for a different provider.
+ // A binding error is returned and makes the request uncacheable. A nil identity binds to
+-// the anonymous sentinel, so requests without an identity can still share a key.
++// the anonymous sentinel, so requests without an identity can still share a key. A missing
++// client_id claim is an empty field.
+ func cacheKey(ctx context.Context, backends []vmcp.Backend) (string, error) {
+ 	id, _ := auth.IdentityFromContext(ctx)
+ 	binding, err := sessionbinding.FromIdentity(id)
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	var platformUserID, directProvider string
++	var platformUserID, clientID, directProvider string
+ 	var isDirect bool
+ 	if id != nil {
+ 		platformUserID = id.PlatformUserID
++		clientID, _ = id.Claims["client_id"].(string)
+ 		directProvider, isDirect = id.DirectProvider()
+ 	}
+ 
+ 	h := sha256.New()
+ 	// Length framing keeps the fields unambiguous even when the binding contains NULs.
+-	_, _ = fmt.Fprintf(h, "%d:%s%d:%s%t:%d:%s",
+-		len(binding), binding, len(platformUserID), platformUserID, isDirect, len(directProvider), directProvider)
++	_, _ = fmt.Fprintf(h, "%d:%s%d:%s%d:%s%t:%d:%s",
++		len(binding), binding, len(platformUserID), platformUserID, len(clientID), clientID,
++		isDirect, len(directProvider), directProvider)
+ 	_, _ = h.Write([]byte{0})
+ 
+ 	fwd := headerforward.ForwardedHeadersFromContext(ctx)
+diff --git a/pkg/vmcp/aggregator/caching_aggregator_test.go b/pkg/vmcp/aggregator/caching_aggregator_test.go
+index 3656dbb..a607ff9 100644
+--- a/pkg/vmcp/aggregator/caching_aggregator_test.go
++++ b/pkg/vmcp/aggregator/caching_aggregator_test.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): capability cache keyed by client. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package aggregator_test
+ 
+@@ -111,6 +112,12 @@ func TestCachingAggregator_IdentityBinding(t *testing.T) {
+ 		{"other client", base, cacheTestIdentity(delegated, cacheTestIssuer, "user-1", "client-2", "actor-1")},
+ 		{"other platform user", base, cacheTestIdentity(delegated, cacheTestIssuer, "user-2", "client-1", "actor-1")},
+ 		{"foreign delegated issuer", base, cacheTestIdentity(delegated, foreign, "user-1", "client-1", "actor-1")},
++		{
++			"other interactive client",
++			cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "client-1", ""),
++			cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "client-2", ""),
++		},
++		{"interactive with vs without a client", local, cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "client-1", "")},
+ 		{"foreign interactive issuer", local, cacheTestIdentity(interactive, foreign, "user-1", "", "")},
+ 	} {
+ 		t.Run(tc.name, func(t *testing.T) {
+@@ -223,6 +230,11 @@ func TestCachingAggregator_CacheKey(t *testing.T) {
+ 			cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "", ""),
+ 		},
+ 		{"binding and platform user ID boundary", shifted("alice", "bob"), shifted("alicebob", "")},
++		{
++			"platform user ID and client boundary",
++			cacheTestIdentity(interactive, cacheTestIssuer, "user1", "2", ""),
++			cacheTestIdentity(interactive, cacheTestIssuer, "user", "12", ""),
++		},
+ 	} {
+ 		t.Run("differ: "+tc.name, func(t *testing.T) {
+ 			t.Parallel()
+@@ -234,6 +246,29 @@ func TestCachingAggregator_CacheKey(t *testing.T) {
+ 		})
+ 	}
+ 
++	t.Run("share: same client in another token", func(t *testing.T) {
++		t.Parallel()
++		first := cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "client-1", "")
++		second := cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "client-1", "")
++		first.Token, second.Token = "token-1", "token-2"
++		a, err := keyOf(first)
++		require.NoError(t, err)
++		b, err := keyOf(second)
++		require.NoError(t, err)
++		assert.Equal(t, a, b)
++	})
++
++	t.Run("a client claim that is not a string counts as missing", func(t *testing.T) {
++		t.Parallel()
++		odd := cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "", "")
++		odd.Claims["client_id"] = 7
++		a, err := keyOf(odd)
++		require.NoError(t, err)
++		b, err := keyOf(cacheTestIdentity(interactive, cacheTestIssuer, "user-1", "", ""))
++		require.NoError(t, err)
++		assert.Equal(t, a, b)
++	})
++
+ 	t.Run("nil identity is cacheable", func(t *testing.T) {
+ 		t.Parallel()
+ 		key, err := aggregator.CacheKeyForTest(t.Context(), testBackends)
 diff --git a/pkg/vmcp/aggregator/default_aggregator.go b/pkg/vmcp/aggregator/default_aggregator.go
 index 98f4aec..5ab281d 100644
 --- a/pkg/vmcp/aggregator/default_aggregator.go
@@ -1163,6 +1305,28 @@ index ab70c90..b8d9d6a 100644
 +	}, wire.Meta.AdditionalFields)
 +	require.Nil(t, wire.Meta.ProgressToken)
 +}
+diff --git a/pkg/vmcp/server/server.go b/pkg/vmcp/server/server.go
+index a5a79e8..5328bf0 100644
+--- a/pkg/vmcp/server/server.go
++++ b/pkg/vmcp/server/server.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): capability cache keyed by client. See images/vmcp/README.md in the open-cowork repository.
+ 
+ // Package server implements the Virtual MCP Server that aggregates
+ // multiple backend MCP servers into a unified interface.
+@@ -577,8 +578,8 @@ func New(
+ 	// Wrap the aggregator in a per-identity caching decorator: the core re-derives the
+ 	// advertised view on every call, so without this the Serve path re-sweeps every backend's
+ 	// tools/list per tool call. The cache is keyed on the session binding, platform user ID,
+-	// forwarded headers and backend IDs, so it does not serve one caller's view to a caller with
+-	// a different issuer, subject or delegated client. It does not key on the caller's tokens.
++	// client_id claim, forwarded headers and backend IDs, so it does not serve one caller's view to
++	// a caller with a different issuer, subject or client. It does not key on the caller's tokens.
+ 	cachedAgg := aggregator.NewCachingAggregator(cfg.Aggregator, cfg.cacheTTL())
+ 
+ 	if err := cfg.validateScopeExecution(); err != nil {
 diff --git a/pkg/vmcp/server/sign_in_marker_test.go b/pkg/vmcp/server/sign_in_marker_test.go
 index f4407e6..9ba3d29 100644
 --- a/pkg/vmcp/server/sign_in_marker_test.go

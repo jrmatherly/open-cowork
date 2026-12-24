@@ -9,6 +9,13 @@ const ANSWERS = {
   "t-alice": { "urn:open-cowork:upstream:a": "upstream-a-alice" },
   "t-bob": {},
 };
+// A member run.ts made up: upstream a takes the desktop and refuses the member's automation.
+const answer = (token, audience) =>
+  ANSWERS[token]?.[audience] ??
+  (audience === "urn:open-cowork:upstream:a" &&
+  /^ocw_m_[a-z0-9]+-desktop-0+$/.test(token)
+    ? "upstream-a-member"
+    : undefined);
 
 createServer((req, res) => {
   const send = (status, body) => {
@@ -53,7 +60,7 @@ createServer((req, res) => {
     const token =
       form.audience === "urn:open-cowork:helper"
         ? form.subject_token
-        : ANSWERS[form.subject_token]?.[form.audience];
+        : answer(form.subject_token, form.audience);
     if (token === undefined) return send(400, { error: "invalid_grant" });
     send(200, {
       access_token: token,

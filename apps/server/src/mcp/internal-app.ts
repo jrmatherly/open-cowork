@@ -25,8 +25,8 @@ const answer = (c: Context<AppEnv>, reply: Reply) =>
 const bearerOf = (c: Context<AppEnv>) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 /**
- * What needs the caller's own catalogue. `resources/list` must stay out: vMCP caches it
- * per member, not per token, so a private address there would reach their automations.
+ * What needs the caller's own catalogue. `resources/list` must stay out: stock vMCP
+ * caches it per member, not per client, so a private address there would reach their automations.
  */
 const OWN_CATALOG = new Set<unknown>(["resources/read", "tools/call"]);
 const notAllowed = (c: Context<AppEnv>) =>
