@@ -41,31 +41,38 @@ export async function sharedView(
   ownerId: string,
 ): Promise<SkillRow[]> {
   const skills = await activeSkills(deps.db, ownerId);
+  if (skills.length === 0) return [];
+  const standing = await standingApprovals(
+    deps,
+    deps.db.kysely,
+    skills.map((s) => s.name),
+  );
   const requests = await deps.db.kysely
     .selectFrom("app.skill_share_requests as r")
     .innerJoin("app.member_skills as s", "s.id", "r.skill_id")
     .innerJoin("app.member_skill_versions as v", "v.id", "r.version_id")
     .select(["r.skill_id", "r.status", "r.reason", "v.sha256"])
     .where("s.owner_id", "=", ownerId)
+    .orderBy("r.reviewed_at")
     .execute();
   return skills.map(({ id, name, title, sha256 }) => {
     const all = requests.filter((r) => r.skill_id === id);
     // By digest: a decision covers these bytes, also after an edit and its undo.
-    const newest = new Set(
-      all.filter((r) => r.sha256 === sha256).map((r) => r.status),
+    const decided = all.findLast(
+      (r) => r.sha256 === sha256 && r.status !== "pending",
     );
     const pending = all.find((r) => r.status === "pending");
     const org = inOrg(deps, name, sha256);
     const state =
       org === "same"
         ? "published"
-        : newest.has("approved")
+        : stands(standing, id, sha256)
           ? org === "different"
             ? "differs"
             : "approved"
-          : newest.has("pending")
+          : pending?.sha256 === sha256
             ? "pending"
-            : newest.has("denied")
+            : decided?.status === "denied"
               ? "denied"
               : "private";
     return {
@@ -103,18 +110,15 @@ async function versionToAsk(
     .executeTakeFirst();
   if (newest === undefined) throw notFound();
   if (inOrg(deps, newest.name, newest.sha256) === "same") return null;
-  const requests = await q
+  const pending = await q
     .selectFrom("app.skill_share_requests as r")
-    .innerJoin("app.member_skill_versions as v", "v.id", "r.version_id")
-    .select(["r.status", "v.sha256"])
+    .select("r.id")
     .where("r.skill_id", "=", id)
-    .execute();
-  const covered = requests.some(
-    (r) =>
-      r.status === "pending" ||
-      (r.status === "approved" && r.sha256 === newest.sha256),
-  );
-  return covered ? null : newest;
+    .where("r.status", "=", "pending")
+    .executeTakeFirst();
+  if (pending !== undefined) return null;
+  const standing = await standingApprovals(deps, q, [newest.name]);
+  return stands(standing, id, newest.sha256) ? null : newest;
 }
 
 /** Asks for the newest version. Harmless when a request is waiting or this text is already approved. */
@@ -234,6 +238,21 @@ const requestRows = (deps: ServerDeps, q: Kysely) =>
       "a.email as reviewer",
     ]);
 
+/**
+ * The latest approval of each name, whoever asked: all go to the same file, so an
+ * earlier one no longer counts. The portal's list says the same of it.
+ */
+const standingApprovals = (deps: ServerDeps, q: Kysely, names: string[]) =>
+  requestRows(deps, q)
+    .distinctOn("s.name")
+    .where("r.status", "=", "approved")
+    .where("s.name", "in", names)
+    .orderBy("s.name")
+    .orderBy("r.reviewed_at", "desc")
+    .execute();
+const stands = (standing: RequestRow[], skillId: string, sha256: string) =>
+  standing.some((r) => r.skill_id === skillId && r.sha256 === sha256);
+
 export const shareRequest = (deps: ServerDeps, q: Kysely, id: string) =>
   requestRows(deps, q).where("r.id", "=", id).executeTakeFirst();
 type RequestRow = NonNullable<Awaited<ReturnType<typeof shareRequest>>>;
@@ -254,7 +273,7 @@ const viewOf = (deps: ServerDeps, r: RequestRow) => ({
   reviewedAt: r.reviewed_at === null ? null : iso(r.reviewed_at),
 });
 
-/** The portal's list: every pending request, oldest first, then the 50 newest others. */
+/** The portal's list: every pending request, oldest first, then the 50 latest reviewed. */
 export async function listShareRequests(deps: ServerDeps) {
   const base = requestRows(deps, deps.db.kysely);
   const rows = [
@@ -264,7 +283,7 @@ export async function listShareRequests(deps: ServerDeps) {
       .execute()),
     ...(await base
       .where("r.status", "in", ["approved", "denied"])
-      .orderBy("r.created_at", "desc")
+      .orderBy("r.reviewed_at", "desc")
       .limit(50)
       .execute()),
   ];
