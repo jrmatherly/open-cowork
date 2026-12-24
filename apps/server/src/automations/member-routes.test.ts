@@ -69,11 +69,13 @@ forEachServerEngine(
   ({ db, deps: kitDeps, clock }) => {
     let u1: string;
     let u2: string;
+    let ws1: string;
     beforeAll(async () => {
       await seedUser(db, U1);
       await seedUser(db, U2);
       u1 = await createDesktopSessionRow(db, U1);
       u2 = await createDesktopSessionRow(db, U2);
+      ws1 = await createDesktopSessionRow(db, U1, "workspace");
     });
     beforeEach(async () => {
       await db.kysely.deleteFrom("app.automations").execute();
@@ -107,6 +109,14 @@ forEachServerEngine(
         body?: unknown,
         bearer = u1,
       ) => request(app, method, path, { host: PUBLIC, bearer, body });
+      /** As U1's browser workspace, whose host binds the owner. */
+      const inWorkspace = (method: string, path: string, body?: unknown) =>
+        request(app, method, path, {
+          host: PUBLIC,
+          bearer: ws1,
+          body,
+          env: { wsOwner: U1 },
+        });
       const row = (id: string) =>
         db.kysely
           .selectFrom("app.automations")
@@ -115,7 +125,7 @@ forEachServerEngine(
           .executeTakeFirstOrThrow();
       const anon = (method: string, path: string, body?: unknown) =>
         request(app, method, path, { host: PUBLIC, body });
-      return { cluster, service, get, call, anon, row };
+      return { cluster, service, get, call, inWorkspace, anon, row };
     }
 
     const rowCount = async () =>
@@ -278,6 +288,24 @@ forEachServerEngine(
       });
     });
 
+    test("a_workspaces_editor_uses_the_default_model", async () => {
+      const s = setup();
+      const r = await s.inWorkspace("GET", "/v1/automation-runners");
+      expect(r.status).toBe(200);
+      const body = await json(r);
+      expect(accepts.automationRunners(body)).toBe(true);
+      expect(body).toEqual({
+        items: [
+          {
+            kind: "cloud",
+            available: true,
+            runtime: "headless",
+            cloudComputer: false,
+          },
+        ],
+      });
+    });
+
     test("sharing_reads_are_empty_and_writes_are_refused", async () => {
       const s = setup();
       const v = await s.service.create(input(), admin);
@@ -419,6 +447,76 @@ forEachServerEngine(
       });
       expect(p.status).toBe(200);
       expect((await s.row(id)).model).toBe("m2");
+    });
+
+    test("an_edit_from_a_workspace_keeps_the_model", async () => {
+      const s = setup(true, 10, ["m1", "m2"]);
+      const id = await createdId(s);
+      const edit = { instructions: "New.", model: CLOUD_DEFAULT };
+      // With no organization default there is nothing to look up, so nothing to refuse.
+      const unset = await s.inWorkspace("PATCH", `/v1/automations/${id}`, edit);
+      expect(unset.status).toBe(200);
+      expect(await s.row(id)).toMatchObject({ prompt: "New.", model: "m1" });
+
+      await publishModel({ db, config: kitDeps.config }, "ocw-llms/m2");
+      const r = await s.inWorkspace("PATCH", `/v1/automations/${id}`, {
+        ...edit,
+        instructions: "Newer.",
+      });
+      expect(r.status).toBe(200);
+      expect(await s.row(id)).toMatchObject({ prompt: "Newer.", model: "m1" });
+
+      const desktop = await s.call("PATCH", `/v1/automations/${id}`, edit);
+      expect(desktop.status).toBe(200);
+      expect((await s.row(id)).model).toBe("m2");
+    });
+
+    test("a_workspace_cannot_change_an_agents_routine", async () => {
+      const s = setup();
+      const agentId = randomUUID();
+      await db.kysely
+        .insertInto("app.personal_agents")
+        .values({
+          id: agentId,
+          org_id: kitDeps.config.org.id,
+          user_id: U1,
+          name: "A",
+          brief: "B",
+        })
+        .execute();
+      const { id } = await s.service.create(
+        input({ agentId, enabled: false }),
+        admin,
+      );
+      const before = await s.row(id);
+      for (const [method, path, body] of [
+        ["PATCH", `/v1/automations/${id}`, { instructions: "New." }],
+        ["POST", `/v1/automations/${id}/activate`, {}],
+        ["DELETE", `/v1/automations/${id}`, undefined],
+      ] as const) {
+        const r = await s.inWorkspace(method, path, body);
+        expect([method, path, r.status]).toEqual([method, path, 409]);
+        expect(await json(r)).toEqual({
+          error: "desktop_only",
+          message: "Change an agent's routines in the OpenWork desktop app.",
+        });
+      }
+      expect(await s.row(id)).toEqual(before);
+      const run = await s.inWorkspace("POST", `/v1/automations/${id}/run`, {});
+      expect(run.status).toBe(202);
+      // Pausing is allowed; restoring an archived one is not.
+      const pause = `/v1/automations/${id}/deactivate`;
+      expect((await s.inWorkspace("POST", pause, {})).status).toBe(200);
+      await s.service.archive(id, admin);
+      const restore = await s.inWorkspace("POST", pause, {});
+      expect(restore.status).toBe(409);
+      expect((await json(restore)).error).toBe("desktop_only");
+      expect((await s.row(id)).archived_at).not.toBeNull();
+      // The desktop still changes it.
+      expect((await s.call("POST", pause, {})).status).toBe(200);
+      const on = await s.call("POST", `/v1/automations/${id}/activate`, {});
+      expect(on.status).toBe(200);
+      expect((await s.row(id)).enabled).toBe(true);
     });
 
     test("a_routine_of_an_archived_agent_cannot_be_revived", async () => {

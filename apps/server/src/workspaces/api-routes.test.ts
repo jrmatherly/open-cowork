@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, expect, test } from "vitest";
 import { publishArtifact, setArtifactPinned } from "../artifacts/service.js";
 import { mintGrant } from "../desktop/handoff.js";
 import { createApp } from "../http/app.js";
+import { testAgents } from "../testing/agents.js";
 import {
   createDesktopSessionRow,
   lastAudit,
@@ -296,6 +297,112 @@ forEachServerEngine(
         expect([method, path, r.status]).toEqual([method, path, 404]);
         expect(await r.json()).toEqual({ error: "not_found" });
       }
+    });
+
+    /** The same host, with automations and agents on. */
+    const withAgents = () => {
+      const { deps: on } = testAgents({
+        db,
+        config: deps.config,
+        now: clock.now,
+      });
+      on.workspaces = deps.workspaces;
+      const onApp = createApp(on);
+      const inWorkspace = (
+        method: string,
+        path: string,
+        body?: unknown,
+        as = bearer,
+      ) =>
+        request(onApp, method, `/api/den${path}`, {
+          host,
+          bearer: as,
+          ...(method !== "GET" && {
+            body: body ?? {},
+            headers: { origin: `https://${host}` },
+          }),
+        });
+      return { on, onApp, inWorkspace };
+    };
+
+    test("a workspace reaches the member's automations", async () => {
+      const { on, inWorkspace } = withAgents();
+      const made = await on.automations?.service.create(
+        {
+          name: "digest",
+          schedule: "0 9 * * *",
+          timeZone: "UTC",
+          prompt: "Summarise my inbox",
+          model: "m1",
+          enabled: true,
+          activeDeadlineSeconds: 900,
+          ownerUserId: owner,
+        },
+        { userId: owner },
+      );
+      const list = await inWorkspace("GET", "/v1/automations");
+      expect(list.status).toBe(200);
+      const listed = await list.json();
+      expect(accepts.automationList(listed)).toBe(true);
+      expect(listed).toMatchObject({
+        items: [{ automation: { id: made?.id } }],
+      });
+
+      const path = `/v1/automations/${made?.id}`;
+      const edit = await inWorkspace("PATCH", path, { instructions: "New." });
+      expect(edit.status).toBe(200);
+      expect((await on.automations?.service.row(made?.id ?? ""))?.prompt).toBe(
+        "New.",
+      );
+      const other = await createDesktopSessionRow(db, U2, "workspace");
+      expect(
+        (await inWorkspace("GET", "/v1/automations", undefined, other)).status,
+      ).toBe(401);
+      const gone = await inWorkspace("DELETE", path);
+      expect(gone.status).toBe(200);
+    });
+
+    test("a workspace creates, runs, cancels and pauses an automation", async () => {
+      const { inWorkspace } = withAgents();
+      // biome-ignore lint/suspicious/noExplicitAny: reads any body shape.
+      const ok = async (status: number, r: Response): Promise<any> => {
+        const body = await r.json();
+        expect([r.status, body]).toEqual([status, body]);
+        return body;
+      };
+      const made = await ok(
+        201,
+        await inWorkspace("POST", "/v1/cloud-automations", {
+          name: "Morning brief",
+          schedule: { kind: "daily", timezone: "UTC", hour: 9, minute: 0 },
+          action: {
+            kind: "agent",
+            instructions: "Summarise my inbox",
+            model: { providerId: "lpr_ocw_llms", modelId: "m1", variant: null },
+          },
+        }),
+      );
+      const path = `/v1/automations/${made.automation.id}`;
+      await ok(200, await inWorkspace("GET", path));
+      const { run } = await ok(202, await inWorkspace("POST", `${path}/run`));
+      const runs = await ok(200, await inWorkspace("GET", `${path}/runs`));
+      expect(runs.items).toHaveLength(1);
+      await ok(200, await inWorkspace("GET", `/v1/automation-runs/${run.id}`));
+      await ok(
+        200,
+        await inWorkspace("POST", `/v1/automation-runs/${run.id}/cancel`),
+      );
+      await ok(200, await inWorkspace("POST", `${path}/deactivate`));
+      await ok(200, await inWorkspace("POST", `${path}/activate`));
+      await ok(200, await inWorkspace("GET", "/v1/automation-runners"));
+      await ok(200, await inWorkspace("GET", "/v1/shared-automations"));
+      await ok(200, await inWorkspace("GET", `${path}/sharing`));
+      expect(
+        await ok(404, await inWorkspace("PUT", `${path}/sharing`)),
+      ).toMatchObject({ error: "feature_disabled" });
+      expect(
+        await ok(409, await inWorkspace("POST", "/v1/automations")),
+      ).toMatchObject({ error: "automation_desktop_disabled" });
     });
 
     test("rejects encoded and traversal paths", async () => {

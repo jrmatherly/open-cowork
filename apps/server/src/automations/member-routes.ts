@@ -6,7 +6,7 @@ import { agentById } from "../agents/agent-row.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
-import { type Principal, requireUser } from "../http/principal.js";
+import { isWorkspace, type Principal, requireUser } from "../http/principal.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { automationsOn } from "./admin-routes.js";
 import { orgDefaultModel } from "./default-model.js";
@@ -102,7 +102,7 @@ export function instructionsOf(text: string): string {
   return text;
 }
 
-// S9: the editor forces the cloud default model when it believes the runner is headless; D42 maps it to the org default.
+// The browser workspace's editor always sends the cloud default model (see automation-runners); D42 maps it to the org default.
 export function modelOf(
   deps: ServerDeps,
   m: z.infer<typeof Model>,
@@ -220,7 +220,18 @@ async function agentLive(deps: ServerDeps, a: MemberRow): Promise<void> {
     );
 }
 
-/** The desktop's Automations page (D37): each route answers only for the caller's own rows. */
+/** An agent's routine can be shown to everyone the agent is shared with, and a script on the pod's page holds a workspace bearer. */
+function refuseInWorkspace(c: Context<AppEnv>, a: MemberRow): void {
+  if (a.agent_id !== null && isWorkspace(c))
+    // Not 403: the Automations page shows every 403 as "Sign in".
+    throw new HttpError(
+      409,
+      "desktop_only",
+      "Change an agent's routines in the OpenWork desktop app.",
+    );
+}
+
+/** The Automations page of the desktop and the browser workspace (D37, D104): each route answers only for the caller's own rows. */
 export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
@@ -283,6 +294,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.patch("/v1/automations/:id", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
+    refuseInWorkspace(c, a);
     await agentLive(deps, a);
     const body = await readBody(c, Patch);
     if (
@@ -294,7 +306,12 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (body.name !== undefined) patch.title = body.name;
     if (body.instructions !== undefined)
       patch.prompt = instructionsOf(body.instructions);
-    if (body.model !== undefined) patch.model = await modelOf(deps, body.model);
+    // The browser's editor has no model control and sends the default on every save.
+    if (
+      body.model !== undefined &&
+      !(isWorkspace(c) && body.model.providerId === "openwork-cloud")
+    )
+      patch.model = await modelOf(deps, body.model);
     if (body.action !== undefined)
       Object.assign(patch, await agentOf(deps, body.action));
     if (body.schedule !== undefined)
@@ -313,6 +330,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.post("/v1/automations/:id/activate", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
+    refuseInWorkspace(c, a);
     await agentLive(deps, a);
     await service.update(a.id, { enabled: true }, actor(c), {
       refuseArchived: true,
@@ -326,6 +344,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await service.owned(c.req.param("id"), caller(c));
     // D38: a restored row counts toward the limit again.
     if (a.archived_at !== null) {
+      refuseInWorkspace(c, a);
       const restore = async () => {
         await agentLive(deps, a);
         await underLimit(deps, caller(c), "restore", () =>
@@ -345,6 +364,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.delete("/v1/automations/:id", ...guard, async (c) => {
     const { service } = on();
     const a = await service.owned(c.req.param("id"), caller(c));
+    refuseInWorkspace(c, a);
     await service.archive(a.id, actor(c));
     return fresh(c, a.id);
   });
@@ -400,12 +420,17 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ run: runOf(a, read) });
   });
 
-  // S9: `runtime: "headless"` would make the editor force the cloud default model.
-  // cloudComputer gives the agent's proposal card its one cloud choice; without it the card creates a desktop automation, which is refused.
+  // The browser lists no models: `headless` without `cloudComputer` leaves its editor and proposal card one choice, the cloud default model.
+  // A desktop keeps its model choice, so it gets `cloudComputer` and no runtime; with neither, the card would create a desktop automation, which is refused.
   app.get("/v1/automation-runners", ...guard, (c) =>
     c.json({
       items: [
-        { kind: "cloud", available: true, runtime: null, cloudComputer: true },
+        {
+          kind: "cloud",
+          available: true,
+          runtime: isWorkspace(c) ? "headless" : null,
+          cloudComputer: !isWorkspace(c),
+        },
       ],
     }),
   );

@@ -18,6 +18,10 @@ export type Principal = {
   sessionId: string;
 };
 
+/** Whether the caller is the page of a member's browser workspace; set behind `requireUser`. */
+export const isWorkspace = (c: Context<AppEnv>): boolean =>
+  (c.var.principal as Principal).via === "workspace";
+
 /** The four 401 codes the server sends; each one signs the client out. */
 export const SESSION_CODES = {
   unauthorized: "unauthorized",
