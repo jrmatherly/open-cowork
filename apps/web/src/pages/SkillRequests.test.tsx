@@ -27,7 +27,7 @@ const WAITING = {
   title: "Meeting notes",
   reason: "The whole team writes these",
   status: "pending",
-  published: false,
+  inOrg: "absent",
   sha256: "a".repeat(64),
   size: 1234,
   createdAt: "2026-12-19T09:00:00.000Z",
@@ -111,9 +111,9 @@ it("lists_waiting_and_reviewed_requests", async () => {
     WAITING,
     OTHER,
     { ...APPROVED, id: "r3", name: "one" },
-    { ...APPROVED, id: "r4", name: "two", published: true },
+    { ...APPROVED, id: "r4", name: "two", inOrg: "same" },
     // Declined, though someone else published the same text.
-    { ...APPROVED, id: "r5", name: "three", status: "denied", published: true },
+    { ...APPROVED, id: "r5", name: "three", status: "denied", inOrg: "same" },
   ]);
   expect(cells(row(c, "bea@x.test"))).toEqual([
     "bea@x.test",
@@ -160,6 +160,62 @@ it("an_approval_replaced_by_a_later_one_offers_no_file", async () => {
     "Approved, waiting to be published",
   );
   expect(row(c, "notes: Second").querySelector("button")).not.toBeNull();
+});
+
+it("a_text_the_organization_has_changed_since_is_not_waiting", async () => {
+  const row1 = { ...APPROVED, inOrg: "different" };
+  const { c } = await page([row1], {
+    [`GET ${LIST}/r1`]: {
+      ...row1,
+      ...DETAIL,
+      current: { text: "Newer", sha256: "b".repeat(64) },
+    },
+  });
+  expect(cells(row(c, "notes: Meeting"))[2]).toBe(
+    "Approved; the organization's skill has different text",
+  );
+  await click(c, GET_FILE);
+  expect(c.textContent).toContain("only if it should replace the text below");
+  expect(texts(c)).toEqual([TEXT, "Newer"]);
+});
+
+it("an_approval_shows_what_the_organization_has_now_not_when_the_review_opened", async () => {
+  for (const inOrg of ["unknown", "different"]) {
+    confirmWith(true);
+    let approved = false;
+    const { c } = await page([WAITING], {
+      [`GET ${LIST}/r1`]: () =>
+        approved
+          ? { ...APPROVED, ...DETAIL, inOrg }
+          : { ...WAITING, ...DETAIL },
+      [`POST ${LIST}/r1/approve`]: () => {
+        approved = true;
+        return noContent();
+      },
+    });
+    await click(c, REVIEW);
+    await click(c, "Approve");
+    expect(c.textContent, inOrg).toContain("Approved: notes");
+    expect(c.textContent, inOrg).not.toContain("unchanged, as");
+    cleanup();
+  }
+});
+
+it("nobody_is_told_to_commit_while_the_organizations_skills_are_unknown", async () => {
+  const unknown = { ...APPROVED, inOrg: "unknown" };
+  // The list was read before the server restarted, the detail after.
+  const { c } = await page([APPROVED], {
+    [`GET ${LIST}/r1`]: { ...unknown, ...DETAIL },
+  });
+  await click(c, GET_FILE);
+  expect(c.textContent).toContain("Do not commit this file yet");
+  expect(c.textContent).not.toContain("unchanged, as");
+  cleanup();
+
+  const later = await page([unknown]);
+  expect(cells(row(later.c, "notes: Meeting"))[2]).toBe(
+    "Approved; not known yet whether it is published",
+  );
 });
 
 it("one_list_failing_does_not_hide_the_other", async () => {
@@ -259,7 +315,10 @@ it("approve_confirms_posts_reloads_and_offers_the_file", async () => {
         requests: [status === "pending" ? WAITING : APPROVED],
       }),
     {
-      [`GET ${LIST}/r1`]: { ...WAITING, ...DETAIL },
+      [`GET ${LIST}/r1`]: () => ({
+        ...(status === "pending" ? WAITING : APPROVED),
+        ...DETAIL,
+      }),
       [`POST ${LIST}/r1/approve`]: () => {
         status = "approved";
         return noContent();
@@ -275,10 +334,10 @@ it("approve_confirms_posts_reloads_and_offers_the_file", async () => {
     `${LIST}/r1/approve`,
   ]);
   expect(lists(calls)).toBe(2);
-  expect(statusText(c)).toEqual(["Approved. Now commit the file."]);
+  expect(statusText(c)).toEqual(["Approved."]);
   expect(cells(row(c, "notes"))[2]).toBe("Approved, waiting to be published");
   expect(c.textContent).toContain(
-    "Commit this file to the skills repository, unchanged, as skills/notes/SKILL.md.",
+    "Then commit this one, unchanged, as skills/notes/SKILL.md.",
   );
   expect(c.querySelector("a[download]")).not.toBeNull();
   expect(button(c, "Approve")).toBeUndefined();
@@ -305,7 +364,7 @@ it("the_download_is_the_exact_bytes", async () => {
 });
 
 it("a_published_request_replaces_nothing_and_needs_no_commit", async () => {
-  const published = { ...APPROVED, published: true };
+  const published = { ...APPROVED, inOrg: "same" };
   const { c } = await page([published], {
     [`GET ${LIST}/r1`]: {
       ...published,
@@ -316,7 +375,7 @@ it("a_published_request_replaces_nothing_and_needs_no_commit", async () => {
   await click(c, GET_FILE);
   expect(c.textContent).toContain("This text is published.");
   expect(c.textContent).toContain("skills/notes/SKILL.md");
-  expect(c.textContent).not.toContain("Commit this file");
+  expect(c.textContent).not.toContain("unchanged, as");
   expect(c.textContent).not.toContain("replaces");
 });
 
@@ -326,7 +385,7 @@ it("without_a_repository_it_says_so", async () => {
   });
   await click(c, GET_FILE);
   expect(c.textContent).toContain("No skills repository is configured.");
-  expect(c.textContent).not.toContain("Commit this file");
+  expect(c.textContent).not.toContain("unchanged, as");
 });
 
 it("a_cancelled_confirm_posts_nothing", async () => {

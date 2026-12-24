@@ -12,7 +12,8 @@ type SkillRequest = {
   title: string;
   reason: string | null;
   status: "pending" | "approved" | "denied";
-  published: boolean;
+  /** What the organization has under this name: this text, other text, nothing, or not known yet. */
+  inOrg: "unknown" | "absent" | "same" | "different";
   sha256: string;
   size: number;
   createdAt: string;
@@ -25,13 +26,18 @@ type SkillRequestDetail = SkillRequest & {
   path: string | null;
 };
 
+type SkillRequestList = {
+  enabled: boolean;
+  requests: SkillRequest[];
+};
+
 const LIST = "/api/admin/skill-requests";
 
 const ACTIONS = {
   approve: {
     ask: (what: string) =>
       `Approve ${what}? This lets the text into every member's agent.`,
-    done: "Approved. Now commit the file.",
+    done: "Approved.",
   },
   decline: {
     ask: (what: string) => `Decline ${what}? It is not shared with everyone.`,
@@ -48,12 +54,24 @@ const TEXT: Record<string, string> = {
 
 const member = (r: SkillRequest) => r.email ?? r.userId;
 const what = (r: SkillRequest) => `${r.name} from ${member(r)}`;
+const APPROVED = {
+  unknown: "Approved; not known yet whether it is published",
+  absent: "Approved, waiting to be published",
+  same: "Published",
+  different: "Approved; the organization's skill has different text",
+};
+/** What to do with an approved file; the path follows. */
+const COMMIT = {
+  unknown:
+    "Do not commit this file yet: the organization's skills are not loaded, so it could replace a newer text. Open it again in a few minutes. Its place in the skills repository is ",
+  absent:
+    "First check that the skills repository has no newer file there. Then commit this one, unchanged, as ",
+  same: "This text is published. Its file in the skills repository is ",
+  different:
+    "The organization's skill has different text. Commit this file only if it should replace the text below and anything newer in the repository. Its place in the skills repository is ",
+};
 const statusOf = (r: SkillRequest) =>
-  r.status === "denied"
-    ? "Declined"
-    : r.published
-      ? "Published"
-      : "Approved, waiting to be published";
+  r.status === "denied" ? "Declined" : APPROVED[r.inOrg];
 
 // Control, format, private-use and unassigned characters, and those a browser draws as nothing.
 const HIDDEN = /(?![\n\r\t])[\p{C}\p{Default_Ignorable_Code_Point}]/gu;
@@ -117,10 +135,7 @@ function Download({ text }: { text: string }) {
 
 /** Skills: members' requests to share a skill with everyone, reviewed here. */
 export function SkillRequests() {
-  const [list, setList] = useState<{
-    enabled: boolean;
-    requests: SkillRequest[];
-  } | null>(null);
+  const [list, setList] = useState<SkillRequestList | null>(null);
   const [detail, setDetail] = useState<SkillRequestDetail | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +153,7 @@ export function SkillRequests() {
   const load = useCallback(async () => {
     const mine = ++latestList.current;
     try {
-      const b = await api<{ enabled: boolean; requests: SkillRequest[] }>(LIST);
+      const b = await api<SkillRequestList>(LIST);
       if (mine !== latestList.current) return;
       setList(b);
       setListError(null);
@@ -198,8 +213,14 @@ export function SkillRequests() {
     try {
       await post(`${LIST}/${encodeURIComponent(d.id)}/${action}`, {});
       setNotice(ACTIONS[action].done);
-      setDetail(action === "approve" ? { ...d, status: "approved" } : null);
-      await load();
+      if (action === "decline") {
+        setDetail(null);
+        await load();
+        return;
+      }
+      // Read again: the organization's skill may have changed since the review opened.
+      const [failed] = await Promise.all([show(d.id), load()]);
+      setError(failed);
     } catch (e) {
       // The call may have reached the server: show what it holds now.
       setError(errorText(e, TEXT));
@@ -216,7 +237,7 @@ export function SkillRequests() {
   // Both go to the same path, so committing the older one would undo the newer.
   const replaced = (r: SkillRequest) =>
     r.status === "approved" &&
-    !r.published &&
+    r.inOrg !== "same" &&
     reviewed.some(
       (o) =>
         o.status === "approved" &&
@@ -255,9 +276,11 @@ export function SkillRequests() {
                   <tr key={r.id}>
                     <td>{member(r)}</td>
                     <td>
-                      {r.name}: {r.title}
+                      {r.name}: <bdi>{r.title}</bdi>
                     </td>
-                    <td>{r.reason ?? "—"}</td>
+                    <td>
+                      <bdi>{r.reason ?? "—"}</bdi>
+                    </td>
                     <td>{when(r.createdAt)}</td>
                     <td>
                       <button
@@ -296,7 +319,7 @@ export function SkillRequests() {
                 <tr key={r.id}>
                   <td>{member(r)}</td>
                   <td>
-                    {r.name}: {r.title}
+                    {r.name}: <bdi>{r.title}</bdi>
                   </td>
                   <td>
                     {replaced(r)
@@ -331,12 +354,14 @@ export function SkillRequests() {
             {detail.status === "pending" ? "Review" : "Approved:"} {detail.name}
           </h3>
           <p>
-            {detail.title}, from {member(detail)}
+            <bdi>{detail.title}</bdi>, from {member(detail)}
           </p>
           {detail.status === "pending" ? (
             <p className="warning">
               Approving lets this text into every member's agent. Read all of it
               first. It goes out when you commit the file.
+              {detail.inOrg === "unknown" &&
+                " The organization's skills are not loaded yet, so this page can't show whether it replaces one."}
             </p>
           ) : (
             <>
@@ -344,9 +369,7 @@ export function SkillRequests() {
                 <p>No skills repository is configured.</p>
               ) : (
                 <p>
-                  {detail.published
-                    ? "This text is published. Its file in the skills repository is "
-                    : "Commit this file to the skills repository, unchanged, as "}
+                  {COMMIT[detail.inOrg]}
                   <code>{detail.path}</code>.
                 </p>
               )}
@@ -367,7 +390,7 @@ export function SkillRequests() {
           />
           {/* Once published, the organization's text is this text. */}
           {detail.current !== null &&
-            !(detail.status === "approved" && detail.published) && (
+            !(detail.status === "approved" && detail.inOrg === "same") && (
               <>
                 <h4>The organization's text today</h4>
                 <p>

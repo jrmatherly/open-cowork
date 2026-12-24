@@ -21,6 +21,7 @@ import {
 import type { PolicyCluster } from "../mcp/policy/k8s.js";
 import { migrateAll } from "../migrate-all.js";
 import { buildModels } from "../models/wiring.js";
+import { EMPTY_CATALOG } from "../skills/catalog.js";
 import { type MockIdp, type MockUser, startMockIdp } from "./mock-idp.js";
 import { fakeBilling, fakeCpa } from "./models.js";
 
@@ -242,6 +243,13 @@ export async function startE2eServer(): Promise<E2eServer> {
       accessRevoked: [],
       pocketId: fakePocketIdAdmin(users),
       policyCluster: fakePolicyCluster(),
+      // Loaded and empty.
+      skills: {
+        current: () => ({
+          ...EMPTY_CATALOG,
+          revision: config.workspaces.skills.commit,
+        }),
+      },
     };
     const cpa = fakeCpa();
     const billing = fakeBilling();

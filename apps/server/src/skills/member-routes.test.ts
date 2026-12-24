@@ -241,7 +241,6 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
       sha(next),
       sha(text("notes")),
     ]);
-    clock.advance(60_000);
     const { token } = await mintDesktopToken(
       db,
       U1,
@@ -351,7 +350,6 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     await create(call, "emoji", text("emoji", `a${"😀".repeat(600)}`));
     await create(call, "none", "---\nname: none\n---\nBody");
     await create(call, "quotes", text("quotes", '"q": \\ \u2028'));
-    clock.advance(60_000);
     const { token } = await mintDesktopToken(
       db,
       U1,
@@ -554,7 +552,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
 
   test("sharing_points_to_our_page_when_there_is_a_repository", async () => {
     const skills = { repo: "o/r", commit: "0".repeat(40), path: "skills" };
-    const only = "Only an administrator can share a skill with everyone.";
+    const only = "Sharing with everyone needs an administrator's approval.";
     for (const [workspaces, message] of [
       [undefined, only],
       [testWorkspacesConfig, only],

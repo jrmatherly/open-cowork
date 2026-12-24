@@ -70,8 +70,9 @@ textarea {
   font-size: 0.875rem;
 }
 
-/* A path or a digest has no spaces to break at. */
-p > code {
+/* A path, a digest or a member's title may have no space to break at. */
+p > code,
+p > bdi {
   overflow-wrap: anywhere;
 }
 

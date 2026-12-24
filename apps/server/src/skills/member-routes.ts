@@ -104,7 +104,7 @@ export function memberSkillRoutes(deps: ServerDeps): Hono<AppEnv> {
     throw new HttpError(
       409,
       "approval_required",
-      `Only an administrator can share a skill with everyone.${skillsPath(deps) === undefined ? "" : ` Ask at ${new URL("/skills", deps.config.publicUrl)}.`}`,
+      `Sharing with everyone needs an administrator's approval.${skillsPath(deps) === undefined ? "" : ` Ask at ${new URL("/skills", deps.config.publicUrl)}.`}`,
     );
   });
 
