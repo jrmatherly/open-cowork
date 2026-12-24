@@ -248,6 +248,17 @@ forEachServerEngine(
         pinned,
         true,
       );
+      // An admin may manage every page elsewhere, and Delete would answer 404 here.
+      const group_name = deps.config.pocketId.adminsGroup;
+      await db.kysely
+        .insertInto("app.groups")
+        .values({ name: group_name, friendly_name: group_name })
+        .onConflict((oc) => oc.column("name").doNothing())
+        .execute();
+      await db.kysely
+        .insertInto("app.user_groups")
+        .values({ user_id: owner, group_name })
+        .execute();
       const shared = await den("GET", `/v1/apps/${pinned}`, { bearer });
       expect(shared.status).toBe(200);
       expect(await shared.json()).toMatchObject({ canManage: false });

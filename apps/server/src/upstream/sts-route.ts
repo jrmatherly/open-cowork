@@ -257,7 +257,7 @@ export function stsRoute(deps: ServerDeps): Hono<AppEnv> {
     ) {
       return send(c, refuse(400, "invalid_request"));
     }
-    // vMCP has introspected this token already, and `catalogFor` decides what it may see. A refusal would hide the composite tools.
+    // vMCP has introspected this token already, and the helper's `catalogFor` and `connectCard` decide what it may see. A refusal would hide the composite tools.
     if (audience === HELPER_AUDIENCE)
       return send(c, echo(subjectToken, MAX_EXPIRES_IN));
     if (ECHO_AUDIENCES.has(audience))

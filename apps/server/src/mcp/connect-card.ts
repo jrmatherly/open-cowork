@@ -42,21 +42,23 @@ async function find(
   return hits.length === 1 && hits[0] ? cardFor(hits[0]) : undefined;
 }
 
-/**
- * The desktop's connect card (D98) for a `search_capabilities` call that says
- * `intent: "connect"` and names one service the member may use.
- */
-export async function connectCard(
-  deps: ServerDeps,
-  bearer: string | undefined,
-  params: unknown,
-): Promise<ConnectionActionPayload | undefined> {
+/** What a `search_capabilities` call with `intent: "connect"` asks for; undefined for any other call. */
+export function connectQuery(params: unknown): string | undefined {
   if (!isRecord(params) || params.name !== "search_capabilities")
     return undefined;
   const args = parsed(params.arguments);
   if (!args.ok || !isRecord(args.value)) return undefined;
   const { intent, query } = args.value;
-  if (intent !== "connect" || typeof query !== "string") return undefined;
+  return intent === "connect" && typeof query === "string" ? query : undefined;
+}
+
+/** The desktop's connect card (D98), when `query` names one service the member may use. */
+export async function connectCard(
+  deps: ServerDeps,
+  bearer: string | undefined,
+  query: string | undefined,
+): Promise<ConnectionActionPayload | undefined> {
+  if (query === undefined) return undefined;
   return boundedLookup(deps, "connect card", undefined, () =>
     find(deps, bearer, query),
   );
