@@ -3,7 +3,7 @@ import type { AppEnv, ServerDeps } from "../../deps.js";
 import { isWorkspace, type Principal, requireUser } from "../principal.js";
 
 /**
- * Client-only desktop features, audited at v0.18.82: none calls an org route we don't serve,
+ * Client-only features, audited at v0.18.82: none calls an org route we don't serve,
  * except the fire-and-forget usage ping (POST /v1/org/feature-usage), which `quiet.ts` answers 204 (D77).
  * v0.18.82 no longer reads `sideQuestions`, `sideChatActions` and `singleSlotSidePane`; older desktops still do.
  * `artifactWindows` opens an artifact in its own window; without it a Mac member is told to ask an administrator.

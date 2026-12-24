@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import { IMAGE_CSP } from "../agents/images.js";
 import { asOwner } from "../agents/shares.js";
 import { publishArtifact, setArtifactPinned } from "../artifacts/service.js";
 import { mintGrant } from "../desktop/handoff.js";
@@ -447,11 +448,38 @@ forEachServerEngine(
       expect((await inWorkspace("GET", `${base}/standing-chat`)).status).toBe(
         200,
       );
+      // The image is the one body that is not JSON, both ways.
+      const png = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.alloc(41, 0xfb),
+      ]);
+      const upload = await inWorkspace("POST", `${base}/standing-chat/images`, {
+        name: "bed.png",
+        mediaType: "image/png",
+        data: png.toString("base64"),
+      });
+      expect(upload.status).toBe(201);
+      const image = (await upload.json()) as { id: string };
       const sent = await inWorkspace("POST", `${base}/standing-chat`, {
         clientMessageId: randomUUID(),
         message: "What should I plant?",
+        attachments: [image],
       });
       expect(sent.ok).toBe(true);
+
+      const file = await inWorkspace(
+        "GET",
+        `${base}/standing-chat/files/${image.id}`,
+      );
+      expect(file.status).toBe(200);
+      expect(Buffer.from(await file.arrayBuffer()).equals(png)).toBe(true);
+      expect(file.headers.get("content-security-policy")).toBe(IMAGE_CSP);
+      for (const path of ["shares", "tools", "runs"])
+        expect((await inWorkspace("GET", `${base}/${path}`)).status).toBe(200);
+      const stop = await inWorkspace("POST", `${base}/standing-chat/stop`);
+      expect(stop.status).toBe(200);
+      // It reached the route: the agent has no routine.
+      expect((await inWorkspace("POST", `${base}/run`)).status).toBe(400);
 
       const requests = async (r: Response) => {
         expect(r.status).toBe(200);
