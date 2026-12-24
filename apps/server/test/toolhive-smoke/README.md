@@ -15,7 +15,7 @@ kind delete cluster --name thv-smoke
 
 ## Patched or stock vMCP
 
-`VMCP_IMAGE` selects the vMCP. Set it to a local image tag to test the patched one from `images/vmcp`, and leave it unset for the stock one the operator chart names. Set it the same way for `setup.sh` and `run.ts`, and start each mode on a fresh cluster.
+`VMCP_IMAGE` selects the vMCP. Set it to a local image tag to test the patched one from `images/vmcp`, and leave it unset for the stock one the operator chart names. Set it the same way for `setup.sh`, `run.ts` and `exchange/run.ts`, and start each mode on a fresh cluster.
 
 ```sh
 docker build --platform linux/amd64 -t ocw-vmcp:smoke images/vmcp   # linux/arm64 on an arm64 Mac
@@ -27,7 +27,7 @@ TOOLHIVE_VERSION=0.80.0 node --experimental-strip-types apps/server/test/toolhiv
 `setup.sh` loads the image into kind, passes it to the operator as `operator.vmcpImage`, and stops if the vMCP container runs another image. The first line `run.ts` prints is `MODE patched` or `MODE stock`.
 
 - **Stock only:** `tool_meta_dropped`. The MCP Apps checks print `SKIP apps: stock vMCP`.
-- **Patched only:** `tool_meta_kept`, `plain_tool_model_only`, `apps_gated_tool_listed`, `apps_extension_declared`, `apps_item_meta_kept`, `apps_ui_read_exact_only`, `apps_ui_read_desktop_only` and `apps_ui_shadow`.
+- **Patched only:** `tool_meta_kept`, `plain_tool_model_only`, `apps_gated_tool_listed`, `apps_extension_declared`, `apps_item_meta_kept`, `apps_ui_read_exact_only`, `apps_ui_read_desktop_only` and `apps_ui_shadow`. In `exchange/run.ts`, `refused_client_hides_nothing`: an automation opens first and the token service refuses it a vendor, and the same member's desktop still gets the vendor's tool.
 - **Both:** every other check.
 
 The patched-only checks do not block a ToolHive pin on their own. The pin-blocking checks above must pass in both modes.

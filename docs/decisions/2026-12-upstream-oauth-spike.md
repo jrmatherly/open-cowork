@@ -30,7 +30,9 @@ vMCP keeps each member's aggregated tool list for a short time (about 30 seconds
 - If a session whose exchange is refused builds the list, the backend is missing for every session of that member until the list is rebuilt, including clients whose exchange would succeed.
 - If a session whose exchange succeeds builds it, the backend is listed for every session of that member. A refused client sees its tools, and a call answers an error result.
 
-Every call still runs its own exchange, so a refused client never reaches the backend. The exchange for our own backends, such as `remote-session` and `cowork-files`, accepts every live member token. Each backend checks the client kind itself and answers an error result to a client kind it refuses. So a CLI or workspace session no longer hides them from the same member's desktop. A third-party backend whose exchange refuses one client kind, such as an automation the member has not allowed, can also be hidden this way; that case is inferred, not measured.
+Every call still runs its own exchange, so a refused client never reaches the backend. The exchange for our own backends, such as `remote-session` and `cowork-files`, accepts every live member token. Each backend checks the client kind itself and answers an error result to a client kind it refuses. So a CLI or workspace session no longer hides them from the same member's desktop. A third-party backend whose exchange refuses one client kind, such as an automation the member has not allowed, can also be hidden this way.
+
+That case was measured on 2026-12-23. An automation whose exchange is refused opened a session first. The desktop session opened after it lacked the vendor's tools and had not recovered after 60 seconds, because an open session rebuilds its list only when a backend changes. A new session had them after 30 seconds. The patched vMCP image (`images/vmcp`, part 7) puts the client id in the cache key, so the desktop gets them at once. On the stock image the fault remains.
 
 ## Later change (2026-12-23)
 

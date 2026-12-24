@@ -172,7 +172,7 @@ const echo = (subjectToken: string, expiresIn: number): Answer => ({
 
 /**
  * S1, S2: any live member token, answered back with at most 300 s left. A refusal here
- * would hide the backend from the member's desktop for vMCP's shared cache window.
+ * would hide the backend from the member's desktop for stock vMCP's shared cache window.
  */
 async function echoMemberToken(
   deps: ServerDeps,
