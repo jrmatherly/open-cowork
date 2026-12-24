@@ -57,7 +57,7 @@ const member = (r: AdminRequest) => r.email ?? r.userId;
 const limit = (r: AdminRequest) =>
   `${r.timeframe === "day" ? "Daily" : "Weekly"} limit, ${usd(r.usedMicroUsd)} of ${usd(r.allowanceMicroUsd)}`;
 
-/** Requests: members' usage reset requests, approved or declined here. */
+/** Requests: what members ask an admin for. Usage resets here, skills in `SkillRequests`. */
 export function Requests() {
   const [requests, setRequests] = useState<AdminRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +110,7 @@ export function Requests() {
   return (
     <main className="wide">
       <h1>Requests</h1>
+      <h2>Usage</h2>
       <p>
         Members ask here for more usage when a limit runs out. Approving resets
         the member's spend; it does not change their plan.
@@ -121,7 +122,7 @@ export function Requests() {
         error === null && <p role="status">Loading</p>
       ) : (
         <>
-          <h2>Waiting</h2>
+          <h3>Waiting</h3>
           {waiting.length === 0 ? (
             <p>No requests are waiting.</p>
           ) : (
@@ -171,7 +172,7 @@ export function Requests() {
 
           {reviewed.length > 0 && (
             <>
-              <h2>Reviewed</h2>
+              <h3>Reviewed</h3>
               <ScrollTable label="Reviewed requests">
                 <thead>
                   <tr>
