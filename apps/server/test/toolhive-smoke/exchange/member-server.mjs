@@ -1,5 +1,5 @@
-// The real built server behind vMCP's helper entry: its internal app, skill service and database. Only the
-// members, their tokens and the organization's skills come from run.ts, through /smoke/*.
+// The real built server behind vMCP's helper entry: its internal app, skill service and database.
+// run.ts adds members, their tokens and private skills, and later organization skills, through /smoke/*.
 import { serve } from "@hono/node-server";
 import { hashToken, openDatabase } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing/config";

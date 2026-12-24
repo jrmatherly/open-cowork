@@ -54,6 +54,9 @@ const TEXT: Record<string, string> = {
 
 const member = (r: SkillRequest) => r.email ?? r.userId;
 const what = (r: SkillRequest) => `${r.name} from ${member(r)}`;
+/** The server retries a failed load and looks the same while it does. */
+const LASTS =
+  'If this lasts, check WORKSPACE_SKILLS_COMMIT and the server log for "org skills not loaded".';
 const APPROVED = {
   unknown: "Approved; not known yet whether it is published",
   absent: "Approved, waiting to be published",
@@ -62,8 +65,7 @@ const APPROVED = {
 };
 /** What to do with an approved file; the path follows. */
 const COMMIT = {
-  unknown:
-    "Do not commit this file yet: the organization's skills are not loaded, so it could replace a newer text. Open it again in a few minutes. Its place in the skills repository is ",
+  unknown: `Do not commit this file yet: the organization's skills are not loaded, so it could replace a newer text. Open it again in a few minutes. ${LASTS} Its place in the skills repository is `,
   absent:
     "First check that the skills repository has no newer file there. Then commit this one, unchanged, as ",
   same: "This text is published. Its file in the skills repository is ",
@@ -361,7 +363,7 @@ export function SkillRequests() {
               Approving lets this text into every member's agent. Read all of it
               first. It goes out when you commit the file.
               {detail.inOrg === "unknown" &&
-                " The organization's skills are not loaded yet, so this page can't show whether it replaces one."}
+                ` The organization's skills are not loaded yet, so this page can't show whether it replaces one. ${LASTS}`}
             </p>
           ) : (
             <>
