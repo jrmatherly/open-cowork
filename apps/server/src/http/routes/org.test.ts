@@ -302,6 +302,26 @@ forEachServerEngine(
       expect(f).not.toHaveProperty("cloudChats");
     });
 
+    test("a workspace never gets pluginAgents: its pod has no such plugin", async () => {
+      const mcp = {
+        introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
+        namespace: "mcp",
+        policyName: "mcp-policy",
+        vmcpName: "tools",
+        internalPort: 8081,
+      };
+      const on = createApp({ ...deps, config: { ...config, mcp } });
+      const bearer = await createDesktopSessionRow(db, U1, "workspace");
+      const f = await featuresOf(
+        await request(on, "GET", "/v1/org", {
+          host: PUBLIC,
+          bearer,
+          env: { wsOwner: U1 },
+        }),
+      );
+      expect(f).not.toHaveProperty("pluginAgents");
+    });
+
     test("a_browser_session_gets_no_cloud_chats", async () => {
       const on = withRemote();
       const { cookie } = await runLogin(on, idp, { host: PUBLIC, sub: U1 });
