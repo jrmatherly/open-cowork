@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
-import { type Principal, requireUser } from "../http/principal.js";
+import { isWorkspace, type Principal, requireUser } from "../http/principal.js";
 import { decideRequest, listRequests, requestViews } from "./requests.js";
 import { agentsOn } from "./routes.js";
 import { accessTo, liveAccess } from "./shares.js";
@@ -30,8 +30,12 @@ export function agentRequestRoutes(deps: ServerDeps): Hono<AppEnv> {
   // Polled every 1.5 s while a turn runs: Postgres only, no cluster call.
   app.get(BASE, ...guard, async (c) => {
     const a = await accessTo(deps, c.req.param("id"), caller(c));
+    const items = await requestViews(deps.db, a, await listRequests(deps, a));
+    // The page draws Approve and Deny from `canDecide`; a workspace has no decision route.
     return c.json({
-      items: await requestViews(deps.db, a, await listRequests(deps, a)),
+      items: isWorkspace(c)
+        ? items.map((r) => ({ ...r, canDecide: [] }))
+        : items,
     });
   });
 
