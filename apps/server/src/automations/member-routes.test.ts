@@ -480,6 +480,15 @@ forEachServerEngine(
       expect(r.status).toBe(200);
       expect(await s.row(id)).toMatchObject({ prompt: "Newer.", model: "m1" });
 
+      const named = await s.inWorkspace("PATCH", `/v1/automations/${id}`, {
+        model: { ...M1, modelId: "m2" },
+      });
+      expect(named.status).toBe(200);
+      const chosen = (await s.row(id)).model;
+      expect(chosen).toMatch(/m2$/);
+      await s.call("PATCH", `/v1/automations/${id}`, { model: M1 });
+      expect((await s.row(id)).model).not.toBe(chosen);
+
       const desktop = await s.call("PATCH", `/v1/automations/${id}`, edit);
       expect(desktop.status).toBe(200);
       expect((await s.row(id)).model).toBe("m2");
@@ -487,16 +496,12 @@ forEachServerEngine(
 
     test("an_edit_from_a_workspace_replaces_a_model_no_longer_offered", async () => {
       const s = setup(true, 10, ["m2"]);
-      const { id } = await s.service
-        .create(input({ model: "m2" }), admin)
-        .then(async (v) => {
-          await db.kysely
-            .updateTable("app.automations")
-            .set({ model: "m1", status: "invalid_model" })
-            .where("id", "=", v.id)
-            .execute();
-          return v;
-        });
+      const { id } = await s.service.create(input({ model: "m2" }), admin);
+      await db.kysely
+        .updateTable("app.automations")
+        .set({ model: "m1", status: "invalid_model" })
+        .where("id", "=", id)
+        .execute();
       const save = () =>
         s.inWorkspace("PATCH", `/v1/automations/${id}`, {
           instructions: "New.",
@@ -511,6 +516,24 @@ forEachServerEngine(
       expect(await s.row(id)).toMatchObject({ model: "m2", status: "ok" });
       const run = await s.inWorkspace("POST", `/v1/automations/${id}/run`, {});
       expect(run.status).toBe(202);
+    });
+
+    test("an_edit_from_a_workspace_keeps_a_model_offered_again", async () => {
+      const s = setup(true, 10, ["m1", "m2"]);
+      await publishModel({ db, config: kitDeps.config }, "ocw-llms/m2");
+      const id = await createdId(s);
+      // The model is back, and no reconcile pass has cleared the status yet.
+      await db.kysely
+        .updateTable("app.automations")
+        .set({ status: "invalid_model" })
+        .where("id", "=", id)
+        .execute();
+      const r = await s.inWorkspace("PATCH", `/v1/automations/${id}`, {
+        instructions: "New.",
+        model: CLOUD_DEFAULT,
+      });
+      expect(r.status).toBe(200);
+      expect(await s.row(id)).toMatchObject({ prompt: "New.", model: "m1" });
     });
 
     test("a_workspace_cannot_change_an_agents_routine", async () => {

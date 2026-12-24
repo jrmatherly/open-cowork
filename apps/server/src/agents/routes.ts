@@ -247,7 +247,7 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json(await svc().detail(asOwner(agent)), 201);
   });
 
-  // Sent after every create; the client ignores the answer, so nothing is stored.
+  // Sent after a create and on first opening an agent; the client ignores the answer, so nothing is stored.
   app.put(`${BASE}/:id/chat`, ...guard, async (c) => {
     const { agent: a } = await accessTo(deps, c.req.param("id"), caller(c));
     const body = await readBody(c, Chat);

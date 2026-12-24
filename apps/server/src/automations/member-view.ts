@@ -101,7 +101,7 @@ const ATTENTION: Record<
   invalid_model: {
     code: "model_access_lost",
     message:
-      "This automation's model is no longer offered. Pick another model.",
+      "This automation's model is no longer offered. Edit it to use another model.",
   },
   suspended_access: {
     code: "owner_membership_lost",

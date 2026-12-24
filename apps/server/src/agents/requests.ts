@@ -38,7 +38,7 @@ const MAX_PER_TURN = 5;
 const MAX_PENDING = 20;
 /** What one person asked, themselves or through their chat. */
 const MAX_PENDING_PER_PERSON = 10;
-const MAX_SUMMARY = 500;
+export const MAX_SUMMARY = 500;
 
 // D41: the plugin's schemas are loose on purpose; these are the ones that count.
 const Propose = z.strictObject({
