@@ -4,7 +4,7 @@ import type { Actor } from "../automations/service.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
-import { type Principal, requireUser } from "../http/principal.js";
+import { isWorkspace, type Principal, requireUser } from "../http/principal.js";
 import { orgSkills } from "../skills/current.js";
 import { agentToolCatalogue } from "./catalogue.js";
 import {
@@ -284,11 +284,13 @@ export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
     return memoryOf(row, a, by ? await personOf(deps.db, by) : null);
   };
 
-  app.get(`${BASE}/:id/memory`, ...guard, async (c) =>
-    c.json(
-      await memoryAnswer(await accessTo(deps, c.req.param("id"), caller(c))),
-    ),
-  );
+  app.get(`${BASE}/:id/memory`, ...guard, async (c) => {
+    const memory = await memoryAnswer(
+      await accessTo(deps, c.req.param("id"), caller(c)),
+    );
+    // The page draws Edit from `canEdit`; a workspace has no route that writes notes.
+    return c.json(isWorkspace(c) ? { ...memory, canEdit: false } : memory);
+  });
 
   app.put(`${BASE}/:id/memory`, ...guard, async (c) => {
     const a = await liveAccess(deps, c.req.param("id"), caller(c));

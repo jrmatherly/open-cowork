@@ -41,6 +41,17 @@ export const WORKSPACE_ROUTES: readonly {
     "/v1/automation-runs/:id",
     "/v1/automation-runners",
     "/v1/shared-automations",
+    // Agents: chat and read. What creates, changes, shares or approves is left to the desktop: a script on the
+    // pod's page holds the member's bearer, so an approval here would not prove that a person gave it.
+    "/v1/personal-agents",
+    "/v1/personal-agents/:id/shares",
+    "/v1/personal-agents/:id/tools",
+    "/v1/personal-agents/:id/memory",
+    "/v1/personal-agents/:id/standing-chat",
+    "/v1/personal-agents/:id/standing-chat/files/:id",
+    "/v1/personal-agents/:id/runs",
+    "/v1/personal-agents/:id/runs/:id",
+    "/v1/personal-agents/:id/requests",
   ].map((path) => ({ method: "GET" as const, path })),
   ...[
     "/v1/cloud-automations",
@@ -50,11 +61,16 @@ export const WORKSPACE_ROUTES: readonly {
     "/v1/automations/:id/deactivate",
     "/v1/automations/:id/run",
     "/v1/automation-runs/:id/cancel",
+    "/v1/personal-agents/:id/standing-chat",
+    "/v1/personal-agents/:id/standing-chat/stop",
+    "/v1/personal-agents/:id/standing-chat/images",
+    "/v1/personal-agents/:id/run",
   ].map((path) => ({ method: "POST" as const, path })),
   { method: "PATCH", path: "/v1/automations/:id" },
   { method: "DELETE", path: "/v1/automations/:id" },
   // Refused there, with a message that says sharing is off.
   { method: "PUT", path: "/v1/automations/:id/sharing" },
+  { method: "PUT", path: "/v1/personal-agents/:id/chat" },
 ];
 
 const ALLOWED = new RegExp(

@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import { fileRequests } from "../agents/requests.js";
+import { asOwner } from "../agents/shares.js";
 import { publishArtifact, setArtifactPinned } from "../artifacts/service.js";
 import { mintGrant } from "../desktop/handoff.js";
 import { createApp } from "../http/app.js";
-import { testAgents } from "../testing/agents.js";
+import { AGENT_PATHS, publishModel, testAgents } from "../testing/agents.js";
 import {
   createDesktopSessionRow,
   lastAudit,
@@ -16,6 +18,7 @@ import {
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
 import { fakeKube, fakeModels } from "../testing/workspaces.js";
+import { WORKSPACE_ROUTES } from "./api-routes.js";
 import { slugFor } from "./render.js";
 import { createWorkspaceService } from "./service.js";
 
@@ -403,6 +406,114 @@ forEachServerEngine(
       expect(
         await ok(409, await inWorkspace("POST", "/v1/automations")),
       ).toMatchObject({ error: "automation_desktop_disabled" });
+    });
+
+    test("every agent route is open to a workspace or left to the desktop on purpose", () => {
+      const DESKTOP_ONLY = [
+        "POST /v1/personal-agents",
+        "PATCH /v1/personal-agents/:id",
+        "DELETE /v1/personal-agents/:id",
+        "POST /v1/personal-agents/:id/duplicate",
+        "PUT /v1/personal-agents/:id/shares/:id",
+        "DELETE /v1/personal-agents/:id/shares/:id",
+        "PUT /v1/personal-agents/:id/skills/:id",
+        "PUT /v1/personal-agents/:id/memory",
+        "POST /v1/personal-agents/:id/memory/notes",
+        "POST /v1/personal-agents/:id/routines",
+        "PATCH /v1/personal-agents/:id/routines/:id",
+        "POST /v1/personal-agents/:id/requests/:id/decision",
+      ];
+      const open = WORKSPACE_ROUTES.map((r) => `${r.method} ${r.path}`).filter(
+        (r) => r.includes("/v1/personal-agents"),
+      );
+      expect([...open, ...DESKTOP_ONLY].sort()).toEqual(
+        AGENT_PATHS.map((p) => p.replaceAll(":p", ":id")).sort(),
+      );
+    });
+
+    test("a workspace chats with the member's agent and cannot approve for it", async () => {
+      const { on, onApp, inWorkspace } = withAgents();
+      await publishModel(on, "ocw-llms/m1");
+      if (!on.agents || !on.automations) throw new Error("no agents");
+      const { agent } = await on.agents.service.create(
+        { name: "Garden", brief: "Help with the garden." },
+        { userId: owner },
+      );
+      const { turn, started } = await on.agents.turns.send(asOwner(agent), {
+        clientMessageId: randomUUID(),
+        message: "Remember that I like roses.",
+      });
+      await started;
+      await fileRequests(
+        {
+          db,
+          config: on.config,
+          now: on.now,
+          log: on.log,
+          automations: on.automations,
+        },
+        agent,
+        turn,
+        [{ id: "c1", tool: "agent_remember", input: { note: "Likes roses." } }],
+      );
+      await db.kysely
+        .updateTable("app.agent_turns")
+        .set({ status: "succeeded", finished_at: new Date(clock.now()) })
+        .where("id", "=", turn.id)
+        .execute();
+
+      const base = `/v1/personal-agents/${agent.id}`;
+      const list = await inWorkspace("GET", "/v1/personal-agents");
+      expect(await list.json()).toMatchObject({
+        items: [{ agent: { id: agent.id } }],
+      });
+      const chat = await inWorkspace("PUT", `${base}/chat`, {
+        workspaceId: "w1",
+        sessionId: "s1",
+      });
+      expect(chat.status).toBe(200);
+      expect((await inWorkspace("GET", `${base}/standing-chat`)).status).toBe(
+        200,
+      );
+      const sent = await inWorkspace("POST", `${base}/standing-chat`, {
+        clientMessageId: randomUUID(),
+        message: "What should I plant?",
+      });
+      expect(sent.ok).toBe(true);
+
+      const requests = async (r: Response) => {
+        expect(r.status).toBe(200);
+        const body = (await r.json()) as {
+          items: { id: string; status: string; canDecide: string[] }[];
+        };
+        expect(accepts.personalAgentRequestList(body)).toBe(true);
+        expect(body.items).toHaveLength(1);
+        // biome-ignore lint/style/noNonNullAssertion: checked above.
+        return body.items[0]!;
+      };
+      const seen = await requests(await inWorkspace("GET", `${base}/requests`));
+      expect(seen).toMatchObject({ status: "pending", canDecide: [] });
+      const notes = await inWorkspace("GET", `${base}/memory`);
+      expect(notes.status).toBe(200);
+      const notesBody = await notes.json();
+      expect(accepts.personalAgentMemory(notesBody)).toBe(true);
+      expect(notesBody).toMatchObject({ canEdit: false });
+      const decided = await inWorkspace(
+        "POST",
+        `${base}/requests/${seen.id}/decision`,
+        { decision: "approve" },
+      );
+      expect(decided.status).toBe(404);
+
+      const desktop = await createDesktopSessionRow(db, owner);
+      const onDesktop = (path: string) =>
+        request(onApp, "GET", path, { host: PUBLIC, bearer: desktop });
+      expect(await requests(await onDesktop(`${base}/requests`))).toMatchObject(
+        { status: "pending", canDecide: ["approve", "deny"] },
+      );
+      expect(await (await onDesktop(`${base}/memory`)).json()).toMatchObject({
+        canEdit: true,
+      });
     });
 
     test("rejects encoded and traversal paths", async () => {
