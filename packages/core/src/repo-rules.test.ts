@@ -12,7 +12,7 @@ const head = (path: string) => read(path).slice(0, 400);
 const MARKER = new RegExp(
   ["Copied from", "(AI-OS-MultiUser|different-ai/openwork) "].join(" "),
 );
-const CODE_DIRS = ["apps/", "packages/", "deploy/", ".github/"]; // docs/ and research/ legitimately name ee/ paths
+const CODE_DIRS = ["apps/", "packages/", "deploy/", "images/", ".github/"]; // docs/ and research/ legitimately name ee/ paths
 
 type NoticeRow = { destination: string; source: string; mode: string };
 
