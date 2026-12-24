@@ -6,6 +6,7 @@ import { type Principal, requireUser } from "../principal.js";
  * Client-only desktop features, audited at v0.18.82: none calls an org route we don't serve,
  * except the fire-and-forget usage ping (POST /v1/org/feature-usage), which `quiet.ts` answers 204 (D77).
  * v0.18.82 no longer reads `sideQuestions`, `sideChatActions` and `singleSlotSidePane`; older desktops still do.
+ * `artifactWindows` opens an artifact in its own window; without it a Mac member is told to ask an administrator.
  * Never add `organizationSetting`: that page needs an org id in the client's own format.
  * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes, though an admin's own provider may.
  */
@@ -19,6 +20,7 @@ export const ORG_FEATURES: readonly string[] = [
   "unifiedFileActions",
   "assistantProseClipboard",
   "compactChatActivity",
+  "artifactWindows",
 ];
 
 const features = Object.fromEntries(ORG_FEATURES.map((k) => [k, true]));
