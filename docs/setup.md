@@ -75,7 +75,7 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `COWORK_ORG_NAME` | No | `CoWork` | Display name, 1 to 100 characters. |
 | `PORT` | No | `8080` | Main listener. |
 | `CLIENT_IP_HEADER` | No | `x-forwarded-for` | Header that carries the client address. |
-| `CLIENT_IP_TRUSTED_PROXIES` | No | empty | Comma-separated addresses or CIDRs of your proxies. The client address is the rightmost one in that header that is not in this list. |
+| `CLIENT_IP_TRUSTED_PROXIES` | No | empty | Comma-separated addresses or CIDRs of your proxies. The client address is the rightmost one in that header that is not in this list. With an empty list, requests whose header holds several addresses share one sign-in rate limit. |
 
 ### MCP tools (ToolHive vMCP)
 
@@ -93,7 +93,7 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 
 MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
 
-The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin adds each tool to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
+The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin also adds each tool, or the whole backend, to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
 `member-tools_notify` lets a member's agent send the member a notice in the OpenWork desktop app. The notice appears as an in-app toast and in the notification bell. It appears as an operating-system notification only when the member has turned on desktop notifications in the app's settings. A member gets at most 10 notices a minute and 30 a day. Notices are kept 30 days.
 
@@ -214,7 +214,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_IMAGE` | With workspaces | | The workspace image. |
 | `WORKSPACE_OIDC_CLIENT_ID` | With workspaces | | The second Pocket ID client, which guards workspace hosts. |
 | `WORKSPACE_NAMESPACE` | No | `workspaces` | Namespace of the workspace pods. |
-| `WORKSPACE_IDLE_MINUTES` | No | `30` | Default idle time before a workspace is suspended, 5 to 1440. An open browser tab makes it four times as long. |
+| `WORKSPACE_IDLE_MINUTES` | No | `30` | Default idle time before a workspace is suspended, 5 to 1440. The workspace image does not report open tabs, so the server waits four times this long, 2 hours by default. |
 | `WORKSPACE_MAX_RUNNING` | No | `3` | Workspaces running at once, at least 1. |
 | `WORKSPACE_STORAGE` | No | `10Gi` | Size of a new workspace's volume (`Mi`, `Gi` or `Ti`). |
 | `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
@@ -255,7 +255,7 @@ The monthly budget works as follows:
 
 - The server counts an agent's spend from the model requests that its routines and its replies to its owner make. The month is the calendar month in UTC.
 - An agent at or over its budget answers each of its owner's messages with a note that it has reached its monthly budget. The server stops a reply that is still running, keeps what the agent had written, and adds the budget note after it. A reply that finished as the agent crossed the budget is kept.
-- The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due more than 5 minutes before that is skipped.
+- The agent's routines show as paused, and the server suspends their schedules. The server checks every 10 minutes, so a routine resumes within 10 minutes of the new month or of a raised budget. A run that was due more than 5 minutes before the routine resumes is skipped.
 - Only the owner sets the budget. There is no administrator or organization cap on an agent in this version, and the portal has no view of agent spend. The member's own model budget still applies as a second limit.
 - A request to a model that has no price adds nothing to the agent's spend.
 - A routine run that is already running when the agent reaches its budget finishes, up to its deadline, and its spend still counts. A run that is due before the next check can still start.
@@ -306,7 +306,7 @@ An agent's owner shares it with other members from the agent's panel in the desk
 - A reply in a person's chat runs on that person's own connections, model key and model budget, with the tools that person's automations can reach, less the ones the agent's tool policy blocks. Its spend does not count toward the agent's monthly budget, and that budget never stops it. Only the owner sees the agent's spend and budget.
 - What the agent proposes in a manager's or collaborator's chat goes to that person first. If they approve it, it goes to the owner, who decides. Until then the owner does not see it. One person can have 10 open changes per agent, counting the ones that still wait for their own approval.
 - Routines stay with the owner. A scheduled run uses the owner's connections, model key and budget.
-- When a manager or collaborator presses Run on a routine, the routine's instructions run as a message in their own chat, on their own accounts, with the default model and only the tools a chat has. It does not appear among the routine's runs, and it is refused while three automation runs or chat replies are running.
+- When a manager or collaborator presses Run on a routine, the routine's instructions run as a message in their own chat, on their own accounts, with the default model and only the tools a chat has. It does not appear among the routine's runs, and it is refused while three automation runs or chat replies, from any member, are running. The owner's Run now is refused then too.
 - A manager or collaborator sees the results of the scheduled runs that started after they got access. They do not see earlier runs, runs the owner started by hand, or the output of a failed run. A result is the end of what the run printed, at most 500 lines and 20,000 characters, so it can hold anything the routine read from the owner's accounts. The cluster keeps each routine's last three successful runs.
 - Everyone the agent is shared with reads its memory notes. Keep out of the notes what not all of them should read.
 - Use an agent only from people you trust. Its owner writes or approves the job description and the routines, its owner and managers write the notes, and all of that text steers replies that run on your accounts. A reply can act through your connections and can send what it reads to the web.
@@ -348,7 +348,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Workspaces | `WORKSPACES_ENABLED=true` | Models on, `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Members start chats in the desktop app and find earlier ones in their browser workspace. See [Cloud chats](#cloud-chats). |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, a `gvisor` RuntimeClass, and the server running in the cluster. |
-| Personal agents | Automations on | The workspace storage class and the volume claim permissions in [Personal agents](#personal-agents). |
+| Personal agents | Automations on | The `local-path-workspaces` storage class, a node labelled `open-cowork.dev/workspace-node=true`, and the volume claim permissions in [Personal agents](#personal-agents). |
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
 
