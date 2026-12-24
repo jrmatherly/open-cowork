@@ -180,8 +180,9 @@ packages/contract/src/openwork-client/connection-action.ts | packages/types/src/
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this
-repository. The image installs openwork-server and OpenCode unmodified; their
-notices are in images/workspace/THIRD_PARTY_NOTICES, which the image ships at
+repository. The image installs OpenCode unmodified, and openwork-server with the
+changes images/workspace/patch-web-ui.mjs makes; their notices
+are in images/workspace/THIRD_PARTY_NOTICES, which the image ships at
 /usr/share/licenses/open-cowork-workspace/.
 ================================================================================
 
