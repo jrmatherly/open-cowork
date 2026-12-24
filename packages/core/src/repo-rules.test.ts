@@ -118,12 +118,13 @@ test("public docs pass the scrub", () => {
   // Owner-specific patterns live in the local, ignored docs/superpowers/scrub-patterns.txt
   // and apply only when that file exists, so CI runs the generic set.
   const patterns = [
-    /\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+\b/,
-    /[\w.+-]+@[\w-]+\.[\w.]+/,
+    /\b(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+\b/,
+    // The last label is letters, so a version such as `pnpm@12.27.0` is not an address.
+    /[\w.+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/,
     ...localScrubPatterns(),
   ];
   const hits = trackedFiles()
-    .filter((f) => f.startsWith("docs/") || f.endsWith(".md"))
+    .filter((f) => f.startsWith("docs/") || f.endsWith(".md") || f === "NOTICE")
     .flatMap((f) => matchLines(f, patterns));
   expect(hits).toEqual([]);
 });
