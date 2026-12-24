@@ -116,7 +116,7 @@ MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that
 Before you add a page, read what it does:
 
 1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`, or the older `_meta["ui/resourceUri"]`. That value is the `ui://` address.
-2. Read the page's HTML. It runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`. It can also ask the desktop to open any web address, and that address can carry data out.
+2. Read the page itself, with `resources/read` on that address. Its HTML runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`, which is on the content that `resources/read` returns, not on the tool. It can also ask the desktop to open any web address, and that address can carry data out.
 3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any backend's tool that names no page and whose `_meta.ui.visibility` includes `app`. Each backend sets these marks itself, so check every backend, not only the page's own.
 4. Know how writes are approved. The desktop shows no prompt. A call marked read-only runs at any time, without a click. Any other call runs when the member has just clicked in the page, and is refused otherwise. The backend sets the read-only mark too. Add pages only from a vendor you trust.
 
@@ -463,7 +463,7 @@ When a member asks their agent in the desktop chat to connect a service, the cha
 - an admin has enabled that service;
 - the member has a grant for it, and has not connected it or must reconnect.
 
-Otherwise the member gets a text answer. The agent decides whether to send the intent, so tell it to in the description of `search_capabilities` in your vMCP configuration. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. Follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
+Otherwise the member gets a text answer. The agent decides whether to send the intent, so your vMCP configuration needs two things. The composite tool `search_capabilities` must take the parameters `query` and `intent` and pass both to `0-openwork-helper`. Its description must tell the agent when to set `intent`. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. If `MEMBER_SKILLS` is on, it is already in place. If not, follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
 
 Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMIT`. Workspaces fetch them at start, and the desktop agent reads the same pinned skills through the organization's cloud tools (`list_skills` and `get_skill`). Three limits apply:
 
