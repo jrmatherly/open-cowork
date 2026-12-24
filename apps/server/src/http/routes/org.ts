@@ -43,7 +43,8 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // The client keeps only boolean values; its agents UI opens on `personalAgents === true` (S2: only with agents).
   // The simple review card creates cloud automations; with no runner answer it tries a desktop one, which we refuse with a message.
-  // At v0.18.82 `pluginAgents` only calls the desktop's local `openwork.plugin-agents/refresh`, which reads `agent://index.json`; without MCP there is nothing to read.
+  // `pluginAgents` makes the page call the local `openwork.plugin-agents/refresh`, which reads `agent://index.json`;
+  // without MCP there is nothing to read, and a workspace's pod does not load that plugin.
   // The share picker reads `members`. From v0.18.82 the web UI's feature poll asks for `?view=settings` and gets no names;
   // the desktop's local server reads its feature flags from the full view and drops the names.
   // Never add `currentMember` (it shows Share on every automation, whose save we refuse) or `organization`.
@@ -53,7 +54,8 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         ...features,
         ...(deps.automations !== undefined && { automationSimpleReview: true }),
         ...(deps.agents !== undefined && { personalAgents: true }),
-        ...(deps.config.mcp !== undefined && { pluginAgents: true }),
+        ...(deps.config.mcp !== undefined &&
+          !isWorkspace(c) && { pluginAgents: true }),
         ...(deps.config.mcp?.exchangeClientSecret !== undefined && {
           notify: true,
         }),
