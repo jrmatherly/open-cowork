@@ -189,7 +189,7 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
       "resources/templates/list",
     ])
       await rpc(method);
-    // vMCP shows this list to the member's automations too, for up to 30 s.
+    // Stock vMCP shows this list to the member's automations too, for up to 30 s.
     expect(await rpc("resources/list")).not.toContain("private-");
     expect(reads).toBe(0);
     const uri = `skill://private-${id}/SKILL.md`;
