@@ -215,7 +215,14 @@ export type SkillRow = {
   name: string;
   title: string;
   /** Of the newest text. */
-  state: "private" | "pending" | "denied" | "approved" | "published";
+  state:
+    | "private"
+    | "pending"
+    | "denied"
+    | "approved"
+    /** Approved, and the organization has other text under this name. */
+    | "differs"
+    | "published";
   /** The waiting request; `earlier` when it names an older text than the newest. */
   asked: { reason: string | null; earlier: boolean } | null;
   earlierApproved: boolean;
@@ -226,45 +233,65 @@ const skillState: Record<SkillRow["state"], string> = {
   pending: "Waiting for an administrator",
   denied: "Declined. Only you can use it.",
   approved: "Approved, waiting to be published",
+  differs:
+    "Approved. The organization's skill with this name has different text.",
   published: "Published to everyone",
 };
 
-const skillItem = (r: SkillRow, canAsk: boolean) => html`<li>
-<h2>${r.title}</h2>
+/** While the skills repository is not loaded: nothing about what is published. */
+const loadingState: typeof skillState = {
+  ...skillState,
+  private: "Your own skill",
+  denied: "Declined by an administrator",
+  approved: "Approved by an administrator",
+};
+
+/** This text needs no further decision. */
+const decided = (r: SkillRow) =>
+  r.state === "approved" || r.state === "differs" || r.state === "published";
+
+const skillItem = (r: SkillRow, sharing: keyof typeof sharingText) => html`<li>
+<h2 id="title-${r.id}">${r.title}</h2>
 <p><code>${r.name}</code></p>
-<p>${skillState[r.state]}</p>
-${r.earlierApproved && r.state !== "approved" && r.state !== "published" ? html`<p>An administrator approved an earlier version of this skill. That approval does not cover the current text.</p>` : ""}
-${r.asked?.earlier ? html`<p>You asked to share an earlier version of this skill. To share the current text, withdraw that request and ask again.</p>` : ""}
+<p>${(sharing === "loading" ? loadingState : skillState)[r.state]}</p>
+${r.earlierApproved && !decided(r) ? html`<p>An administrator approved an earlier version of this skill. That approval does not cover the current text.</p>` : ""}
+${r.asked?.earlier ? html`<p>You asked to share an earlier version of this skill. ${sharing === "open" && !decided(r) ? "To share the current text, withdraw that request and ask again." : "That request is still waiting."}</p>` : ""}
 ${r.asked?.reason ? html`<p>Your reason: ${r.asked.reason}</p>` : ""}
 ${
   r.asked !== null
     ? html`<form method="post" action="/skills/${r.id}/withdraw">
-<button type="submit">Withdraw request</button>
+<button type="submit" aria-describedby="title-${r.id}">Withdraw request</button>
 </form>`
-    : canAsk && r.state !== "approved" && r.state !== "published"
+    : sharing === "open" && !decided(r)
       ? html`<form method="post" action="/skills/${r.id}/ask">
 <label for="reason-${r.id}">Reason (optional)</label>
-<input id="reason-${r.id}" name="reason" maxlength="2000" autocomplete="off">
-<button type="submit">Ask to share with everyone</button>
+<input id="reason-${r.id}" name="reason" maxlength="2000" autocomplete="off" aria-describedby="title-${r.id}">
+<button type="submit" aria-describedby="title-${r.id}">Ask to share with everyone</button>
 </form>`
       : ""
 }
 </li>`;
 
-export const skillsPage = (rows: SkillRow[], canAsk: boolean) =>
+const sharingText = {
+  open: "Ask to share a skill with everyone in your organization. An administrator reads its current text and decides.",
+  loading:
+    "The organization's skills are still loading, so what is published is not known yet. Reload this page in a few minutes to ask.",
+  none: "Sharing is not available: your organization has no skills repository.",
+};
+
+export const skillsPage = (
+  rows: SkillRow[],
+  sharing: keyof typeof sharingText,
+) =>
   layout(
     "Your skills",
     html`<h1>Your skills</h1>
-<p>${
-      canAsk
-        ? "Ask to share a skill with everyone in your organization. An administrator reads its current text and decides."
-        : "Sharing is not available: your organization has no skills repository."
-    }</p>
+<p>${sharingText[sharing]}</p>
 ${
   rows.length === 0
     ? html`<p>You have no skills yet. Create one in the OpenWork desktop app, in the Library.</p>`
     : html`<ul>
-${rows.map((r) => skillItem(r, canAsk))}
+${rows.map((r) => skillItem(r, sharing))}
 </ul>`
 }
 <p><a href="/home">Back to your home page</a></p>`,

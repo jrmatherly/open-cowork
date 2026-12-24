@@ -4,7 +4,6 @@ import type { Hono } from "hono";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
-import { skillsPage } from "../http/pages.js";
 import { recordLogin } from "../identity/login.js";
 import { ADMIN, lastAuditOf, PUBLIC, U1, U2, U3 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
@@ -25,6 +24,8 @@ const NOBODY = "00000000-0000-4000-8000-0000000000ff";
 const WAITING = "Waiting for an administrator";
 const APPROVED = "Approved, waiting to be published";
 const API = "/api/admin/skill-requests";
+/** Loaded, with no skill in it yet. */
+const LOADED: SkillCatalog = { ...EMPTY_CATALOG, revision: archiveCommit };
 const skillsRepo = { repo: "o/r", commit: archiveCommit, path: "org/skills" };
 
 forEachServerEngine(
@@ -81,7 +82,7 @@ forEachServerEngine(
 
     beforeEach(async () => {
       await db.kysely.deleteFrom("app.member_skills").execute();
-      catalog = EMPTY_CATALOG;
+      catalog = LOADED;
       logs = [];
       build();
     });
@@ -128,6 +129,13 @@ forEachServerEngine(
       const raw = await r.text();
       return { status: r.status, body: raw === "" ? null : JSON.parse(raw) };
     };
+    const orgHas = (name: string, body: string) =>
+      parseSkillArchive(
+        tarGz([
+          { path: `org/skills/${name}/SKILL.md`, data: text(name, body) },
+        ]),
+        { commit: archiveCommit, path: skillsRepo.path },
+      );
     const list = async () => (await admin("GET")).body.requests;
     const onlyId = async (): Promise<string> => {
       const all = await list();
@@ -213,7 +221,7 @@ forEachServerEngine(
         title: "My skill",
         reason: "Useful to all",
         status: "pending",
-        published: false,
+        inOrg: "absent",
         sha256: sha(raw),
         size: Buffer.byteLength(raw),
         createdAt: new Date(clock.now()).toISOString(),
@@ -232,7 +240,7 @@ forEachServerEngine(
       const approved = (await admin("GET", `/${row.id}`)).body;
       expect(approved).toMatchObject({
         status: "approved",
-        published: false,
+        inOrg: "absent",
         reviewedBy: `${U3}@x.test`,
         reviewedAt: new Date(clock.now()).toISOString(),
       });
@@ -243,9 +251,9 @@ forEachServerEngine(
         ]),
         { commit: archiveCommit, path: skillsRepo.path },
       );
-      expect((await list())[0].published).toBe(true);
+      expect((await list())[0].inOrg).toBe("same");
       expect((await admin("GET", `/${row.id}`)).body).toMatchObject({
-        published: true,
+        inOrg: "same",
         current: { text: raw, sha256: sha(raw) },
       });
       const published = await page();
@@ -255,6 +263,43 @@ forEachServerEngine(
       expect(published).not.toContain(`/skills/${id}/ask`);
       await ask(id);
       expect(await list()).toHaveLength(1);
+
+      // The organization edits it in the repository: committing the approved file would now undo that.
+      catalog = orgHas("notes", "Org edit");
+      expect((await list())[0].inOrg).toBe("different");
+      const edited = await page();
+      expect(edited).toContain("has different text");
+      expect(edited).not.toContain(APPROVED);
+      expect(edited).not.toContain(`/skills/${id}/ask`);
+    });
+
+    test("until_the_organizations_skills_load_nothing_can_be_asked", async () => {
+      const id = await create("notes");
+      catalog = EMPTY_CATALOG;
+      const loading = await page();
+      expect(loading).toContain("still loading");
+      expect(loading).not.toContain(`/skills/${id}/ask`);
+      // The page it goes back to says why nothing was asked.
+      await ask(id);
+      expect(await list()).toEqual([]);
+      catalog = LOADED;
+      await ask(id);
+      expect(await list()).toHaveLength(1);
+    });
+
+    test("while_the_organizations_skills_load_nothing_is_called_published_or_waiting", async () => {
+      const id = await create("notes");
+      await create("other");
+      await ask(id);
+      const requestId = await onlyId();
+      await review(requestId, "approve");
+      catalog = EMPTY_CATALOG;
+      expect((await list())[0].inOrg).toBe("unknown");
+      expect((await admin("GET", `/${requestId}`)).body.inOrg).toBe("unknown");
+      const loading = await page();
+      expect(loading).toContain("Approved by an administrator");
+      expect(loading).not.toContain("waiting to be published");
+      expect(loading).not.toContain("Only you can use it");
     });
 
     test("an_edit_after_an_ask_leaves_the_asked_bytes_served", async () => {
@@ -288,6 +333,14 @@ forEachServerEngine(
       const both = await page();
       expect(both).toContain("Approved, waiting to be published");
       expect(both).not.toContain("earlier version");
+
+      // A newer text waits, then the approved one is restored: nothing is left to ask for.
+      await edit(id, text("notes", "Four"));
+      await ask(id);
+      await edit(id, text("notes", "Three"));
+      const restored = await page();
+      expect(restored).toContain("That request is still waiting.");
+      expect(restored).not.toContain("ask again");
     });
 
     test("a_declined_skill_can_be_asked_for_again", async () => {
@@ -334,7 +387,8 @@ forEachServerEngine(
       await ask(waiting);
       await archiveSkill(deps, by, waiting);
       expect(await list()).toEqual([]);
-      expect((await post(waiting, "ask")).status).toBe(404);
+      await ask(waiting);
+      expect(await list()).toEqual([]);
 
       const done = await create("done");
       await ask(done);
@@ -374,18 +428,16 @@ forEachServerEngine(
       for (const s of [id, "notes", "Secret"]) expect(theirs).not.toContain(s);
       const unknown = `plg_${"0".repeat(32)}`;
       for (const what of ["ask", "withdraw"] as const) {
-        const answers = [];
+        // Back to their own page, also for a skill they deleted while it was open.
         for (const skill of [id, unknown]) {
           const r = await post(skill, what, {}, cookies.bob);
-          answers.push([r.status, await r.json()]);
+          expect([r.status, r.headers.get("location")]).toEqual([
+            303,
+            "/skills",
+          ]);
         }
-        expect(answers[0]).toEqual([
-          404,
-          { error: "skill_not_found", message: expect.any(String) },
-        ]);
-        expect(answers[1]).toEqual(answers[0]);
       }
-      expect(await onlyId()).toBeTruthy();
+      await onlyId();
       expect(await page()).toContain(WAITING);
     });
 
@@ -408,24 +460,9 @@ forEachServerEngine(
       expect(html).toContain("&lt;b&gt;title&lt;/b&gt;");
       expect(html).toContain("&lt;i&gt;reason&lt;/i&gt;");
       expect(html).not.toMatch(/<[bi]>/);
-      // No stored name can hold markup, so the page is given one here.
-      const named = String(
-        await skillsPage(
-          [
-            {
-              id,
-              name: "<b>name</b>",
-              title: "T",
-              state: "private",
-              asked: null,
-              earlierApproved: false,
-            },
-          ],
-          true,
-        ),
-      );
-      expect(named).toContain("&lt;b&gt;name&lt;/b&gt;");
-      expect(named).not.toContain("<b>");
+      // Each skill's controls are named after it.
+      expect(html).toContain(`<h2 id="title-${id}">`);
+      expect(html).toContain(`aria-describedby="title-${id}"`);
     });
 
     test("without_a_repository_nothing_can_be_asked", async () => {
@@ -459,19 +496,13 @@ forEachServerEngine(
     });
 
     test("the_current_organization_skill_is_shown_beside_the_request", async () => {
-      catalog = parseSkillArchive(
-        tarGz([
-          { path: "org/skills/notes/SKILL.md", data: text("notes", "Org") },
-        ]),
-        { commit: archiveCommit, path: skillsRepo.path },
-      );
-      const org = catalog;
-      catalog = EMPTY_CATALOG;
+      const org = orgHas("notes", "Org");
+      catalog = LOADED;
       await ask(await create("notes"));
       catalog = org;
       const { body } = await admin("GET", `/${await onlyId()}`);
       expect(body).toMatchObject({
-        published: false,
+        inOrg: "different",
         current: {
           text: text("notes", "Org"),
           sha256: sha(text("notes", "Org")),

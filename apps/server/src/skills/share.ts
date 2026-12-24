@@ -20,8 +20,20 @@ export const skillsPath = (deps: Pick<ServerDeps, "config">) =>
 
 const orgSkill = (deps: ServerDeps, name: string) =>
   orgSkills(deps).skills.find((s) => s.name === name);
-const isPublished = (deps: ServerDeps, name: string, sha256: string) =>
-  orgSkill(deps, name)?.digest === `sha256:${sha256}`;
+/** A configured repository the server has not read yet: what is published is unknown. */
+export const skillsLoading = (deps: ServerDeps) =>
+  skillsPath(deps) !== undefined && orgSkills(deps).revision === null;
+/** What the organization has under this name, compared with this text; "same" is published. */
+function inOrg(
+  deps: ServerDeps,
+  name: string,
+  sha256: string,
+): "unknown" | "absent" | "same" | "different" {
+  if (skillsLoading(deps)) return "unknown";
+  const org = orgSkill(deps, name);
+  if (org === undefined) return "absent";
+  return org.digest === `sha256:${sha256}` ? "same" : "different";
+}
 
 /** The owner's active skills as `/skills` shows them. */
 export async function sharedView(
@@ -43,15 +55,19 @@ export async function sharedView(
       all.filter((r) => r.sha256 === sha256).map((r) => r.status),
     );
     const pending = all.find((r) => r.status === "pending");
-    const state = isPublished(deps, name, sha256)
-      ? "published"
-      : newest.has("approved")
-        ? "approved"
-        : newest.has("pending")
-          ? "pending"
-          : newest.has("denied")
-            ? "denied"
-            : "private";
+    const org = inOrg(deps, name, sha256);
+    const state =
+      org === "same"
+        ? "published"
+        : newest.has("approved")
+          ? org === "different"
+            ? "differs"
+            : "approved"
+          : newest.has("pending")
+            ? "pending"
+            : newest.has("denied")
+              ? "denied"
+              : "private";
     return {
       id,
       name,
@@ -86,7 +102,7 @@ async function versionToAsk(
     .limit(1)
     .executeTakeFirst();
   if (newest === undefined) throw notFound();
-  if (isPublished(deps, newest.name, newest.sha256)) return null;
+  if (inOrg(deps, newest.name, newest.sha256) === "same") return null;
   const requests = await q
     .selectFrom("app.skill_share_requests as r")
     .innerJoin("app.member_skill_versions as v", "v.id", "r.version_id")
@@ -113,6 +129,12 @@ export async function askToShare(
       409,
       "sharing_unavailable",
       "Skills can't be shared here: this server has no skills repository.",
+    );
+  if (skillsLoading(deps))
+    throw new HttpError(
+      503,
+      "skills_loading",
+      "The organization's skills are still loading. Try again in a few minutes.",
     );
   const reason = input.trim();
   if (reason.length > MAX_REASON || !storable(reason))
@@ -224,7 +246,7 @@ const viewOf = (deps: ServerDeps, r: RequestRow) => ({
   title: r.title,
   reason: r.reason,
   status: r.status,
-  published: isPublished(deps, r.name, r.sha256),
+  inOrg: inOrg(deps, r.name, r.sha256),
   sha256: r.sha256,
   size: r.size,
   createdAt: iso(r.created_at),

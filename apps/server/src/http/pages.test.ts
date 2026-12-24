@@ -66,7 +66,7 @@ test.each<[string, ReturnType<typeof layout>]>([
   ],
   ["connected accounts", connectionsPage([connection])],
   ["no connected accounts", connectionsPage([])],
-  ["no skills", skillsPage([], true)],
+  ["no skills", skillsPage([], "open")],
   ["connected", connectedPage("GitHub")],
   ["connection cancelled", connectCancelledPage()],
   ["connection failed", connectFailedPage()],

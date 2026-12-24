@@ -445,10 +445,14 @@ The browser workspace's Library does not list a member's own skills, and creatin
 
 1. The member opens `/skills` on the public host, which `/home` links to, and asks. The request covers the text as it is at that moment. A later edit needs a new request.
 2. An administrator opens **Requests** in the admin portal and reviews the exact text. The page names any characters that do not show, because they can hide instructions. An approved text reaches every member's agent.
-3. The administrator downloads `SKILL.md` and commits it, unchanged, to the skills repository at the path the page shows. The server has no write access to that repository.
-4. Move `WORKSPACE_SKILLS_COMMIT` to the new commit. The request reads "published" once the server has loaded a skill with that name and exactly that text. An editor or a Git setting that changes line endings or the last newline keeps it at "waiting to be published".
+3. The administrator downloads `SKILL.md` and commits it, unchanged, to the skills repository at the path the page shows. The portal knows only the commit the server runs, so look for a newer file at that path first. The server has no write access to that repository.
+4. Move `WORKSPACE_SKILLS_COMMIT` to the new commit. The request reads "published" once the server has loaded a skill with that name and exactly that text. An editor or a Git setting that changes line endings or the last newline makes the text a different one.
 
-An administrator can read a member's skill only while a request for it is waiting or after it was approved. Without a skills repository, `/skills` offers no sharing.
+A request can also read "the organization's skill has different text". That is normal when the approved text updates a skill the organization already has: commit it. It also appears when someone edits the skill in the repository after it was published. Committing the downloaded file then would undo that edit.
+
+An administrator can read a member's skill only while a request for it is waiting or after it was approved. Without a skills repository, `/skills` offers no sharing. After each start the server reads the repository in the background; until that succeeds, `/skills` offers no asking and the portal tells you not to commit yet.
+
+The desktop app's own Share page does not share a skill. With a skills repository, it answers with a pointer to `/skills`. With personal agents off it has nobody to offer, so tell members about `/skills` yourself.
 
 **Backup.** Members' skills exist only in the server's database, so its backup is the only copy.
 
