@@ -485,6 +485,34 @@ forEachServerEngine(
       expect((await s.row(id)).model).toBe("m2");
     });
 
+    test("an_edit_from_a_workspace_replaces_a_model_no_longer_offered", async () => {
+      const s = setup(true, 10, ["m2"]);
+      const { id } = await s.service
+        .create(input({ model: "m2" }), admin)
+        .then(async (v) => {
+          await db.kysely
+            .updateTable("app.automations")
+            .set({ model: "m1", status: "invalid_model" })
+            .where("id", "=", v.id)
+            .execute();
+          return v;
+        });
+      const save = () =>
+        s.inWorkspace("PATCH", `/v1/automations/${id}`, {
+          instructions: "New.",
+          model: CLOUD_DEFAULT,
+        });
+      const unset = await save();
+      expect(unset.status).toBe(409);
+      expect((await json(unset)).error).toBe("default_model_unset");
+
+      await publishModel({ db, config: kitDeps.config }, "ocw-llms/m2");
+      expect((await save()).status).toBe(200);
+      expect(await s.row(id)).toMatchObject({ model: "m2", status: "ok" });
+      const run = await s.inWorkspace("POST", `/v1/automations/${id}/run`, {});
+      expect(run.status).toBe(202);
+    });
+
     test("a_workspace_cannot_change_an_agents_routine", async () => {
       const s = setup();
       const agentId = await seedAgent();
@@ -666,7 +694,8 @@ forEachServerEngine(
       expect(r.status).toBe(409);
       expect(await json(r)).toEqual({
         error: "automation_limit",
-        message: "Automations from the desktop are turned off on this server.",
+        message:
+          "Creating and restoring automations is turned off on this server.",
       });
       expect((await s.service.listOwned(U1)).length).toBe(0);
     });

@@ -69,7 +69,7 @@ export const WORKSPACE_ROUTES: readonly {
   ].map((path) => ({ method: "POST" as const, path })),
   { method: "PATCH", path: "/v1/automations/:id" },
   { method: "DELETE", path: "/v1/automations/:id" },
-  // Refused there, with a message that says sharing is off.
+  // Refused there, with the 404 code the client's sharing page expects.
   { method: "PUT", path: "/v1/automations/:id/sharing" },
   { method: "PUT", path: "/v1/personal-agents/:id/chat" },
 ];

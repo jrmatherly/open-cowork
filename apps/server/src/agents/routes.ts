@@ -128,7 +128,7 @@ const copyName = (name: string) => {
   return `${name.slice(0, c >= 0xd800 && c <= 0xdbff ? 114 : 115).trimEnd()} copy`;
 };
 
-/** The desktop's personal agents (D37): each route answers only for the caller's own agents and those shared with them. */
+/** Members' personal agents (D37), which a browser workspace reaches in part (`WORKSPACE_ROUTES`): each route answers only for the caller's own agents and those shared with them. */
 export function agentRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.

@@ -271,7 +271,7 @@ When automations are on, members manage their own automations from the desktop a
 
 The browser workspace differs from the desktop in two ways:
 
-- An automation created there uses the default model set in Org config. With none set, the create is refused with a message that says so. Editing an automation there keeps the model it already has.
+- An automation created there uses the default model set in Org config. With none set, the create is refused with a message that says so. Editing an automation there keeps the model it already has, unless the organization no longer offers that model: then saving switches it to the default.
 - A routine that belongs to a personal agent can be run or paused there, not edited, switched on, archived or restored.
 
 To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules running.
@@ -292,7 +292,7 @@ Personal agents are on whenever automations are. The desktop and the browser wor
 In the browser workspace, a member can chat with their agents, send images, run a routine now, and see an agent's runs, notes, tools and pending proposals. Everything that creates, changes, shares or approves is done in the desktop app. The browser workspace runs content that agents write, so an approval given there would not prove that the member gave it. The page still shows some controls that do not work there:
 
 - Starting, duplicating, renaming or deleting an agent, its budget and tool settings, and the schedule switch fail with a general message. Trying again does not help.
-- A pending proposal reads "Waiting for" the owner "to approve", with no buttons, to the owner too.
+- A pending proposal reads "Waiting for" the owner "to approve", with no buttons, to the owner too. In the chat of an agent that someone shared with them, a member first approves the agent's proposal themselves, also in the desktop app.
 - The notes say that only the owner and managers can edit them, to the owner too.
 - **Share** shows who has access, but adding a person finds no names.
 
@@ -348,7 +348,7 @@ An agent's owner shares it with other members from the agent's panel in the desk
 - The owner changes everything about the agent. Only the owner sets the budget, deletes the agent, chooses a routine's model, and adds, changes or removes a manager.
 - A manager chats with the agent, renames it, edits its memory notes, switches its skills, and adds or removes collaborators. A manager's change to the job description, the tool settings or a routine waits for the owner, who approves or denies it.
 - A collaborator chats with the agent and reads its settings and memory notes. A collaborator changes nothing.
-- An agent is shared with at most 50 people. A member appears in the list of people to share with only when they have a name in Pocket ID. To fill that list, the server sends every member's name and email address to any signed-in member whenever personal agents are on. The desktop shows only the names.
+- An agent is shared with at most 50 people. A member appears in the list of people to share with only when they have a name in Pocket ID. To fill that list, the server sends every member's name and email address to any signed-in member's desktop whenever personal agents are on. The browser workspace does not get the list. The desktop shows only the names.
 - Each person has a private chat with the agent. The app shows it to nobody else, the owner included. Someone with access to the server's database or its backups can read it.
 - A reply in a person's chat runs on that person's own connections, model key and model budget, with the tools that person's automations can reach, less the ones the agent's tool policy blocks. Its spend does not count toward the agent's monthly budget, and that budget never stops it. Only the owner sees the agent's spend and budget.
 - What the agent proposes in a manager's or collaborator's chat goes to that person first. If they approve it, it goes to the owner, who decides. Until then the owner does not see it. One person can have 10 open changes per agent, counting the ones that still wait for their own approval.

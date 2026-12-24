@@ -148,7 +148,7 @@ export function underLimit<T>(
         409,
         "automation_limit",
         limit === 0
-          ? "Automations from the desktop are turned off on this server."
+          ? "Creating and restoring automations is turned off on this server."
           : `You have reached the limit of ${limit} automations. Archive one to ${action === "create" ? "create another" : "restore this one"}.`,
       );
     // A restore leaves the total unchanged, so only a create checks it.
@@ -307,9 +307,14 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     if (body.instructions !== undefined)
       patch.prompt = instructionsOf(body.instructions);
     // The browser's editor sends the default on every save (see automation-runners), so it is no choice of a model.
+    // It has no other way to replace a model that is no longer offered.
     if (
       body.model !== undefined &&
-      !(isWorkspace(c) && body.model.providerId === "openwork-cloud")
+      !(
+        isWorkspace(c) &&
+        body.model.providerId === "openwork-cloud" &&
+        a.status !== "invalid_model"
+      )
     )
       patch.model = await modelOf(deps, body.model);
     if (body.action !== undefined)
