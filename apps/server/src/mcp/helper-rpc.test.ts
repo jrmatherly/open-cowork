@@ -328,7 +328,7 @@ test("search_capabilities_with_skills_does_not_say_there_is_nothing_more", () =>
 });
 
 test("a_connect_card_carries_the_search_text_unchanged", () => {
-  // Byte for byte: the desktop's health probe reads this answer.
+  // Byte for byte: a search without a card must answer exactly as before.
   const head =
     "Your organization's tools are already listed on this server. Call them by their listed names";
   const card: ConnectionActionPayload = {

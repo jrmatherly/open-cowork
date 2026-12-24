@@ -1,8 +1,8 @@
 import { accepts } from "@open-cowork/contract";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { withMemberSkills } from "../testing/deps.js";
 import { answerWhenStalled, failing } from "../testing/failing-db.js";
-import { seedUser, U1, U2 } from "../testing/identity.js";
+import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import {
   PROVIDER_CATALOGUE,
@@ -32,8 +32,9 @@ forEachServerEngine("connect card", ({ db, config }) => {
     args: unknown,
     bearer?: string,
     deps = makeTestDeps({ db, config }),
+    app = internalApp(deps),
   ): Promise<Result> => {
-    const res = await request(internalApp(deps), "POST", "/mcp/helper", {
+    const res = await request(app, "POST", "/mcp/helper", {
       host: "internal.test:8081",
       ...(bearer !== undefined && { bearer }),
       body: {
@@ -149,6 +150,7 @@ forEachServerEngine("connect card", ({ db, config }) => {
     const reconnect = {
       connectionId: "linear",
       state: "reauth_required",
+      message: "Reconnect your Linear account to use its tools.",
       action: { type: "reconnect", label: "Reconnect" },
     };
     const first = await card();
@@ -165,6 +167,8 @@ forEachServerEngine("connect card", ({ db, config }) => {
 
   test("every_other_search_keeps_todays_answer", async () => {
     await linear(U1, ["read", "write"]);
+    // A CLI token is dead without a model key.
+    await seedModelKey(db, U1);
     const today = await search({});
     const cases: [string, unknown, string | undefined][] = [
       ["connected", ask("linear"), desktop],
@@ -177,6 +181,7 @@ forEachServerEngine("connect card", ({ db, config }) => {
       ["no match", ask("fax machine"), desktop],
       ["no query", { intent: "connect" }, desktop],
       ["no intent", { query: "github" }, desktop],
+      ["another intent", { query: "github", intent: "search" }, desktop],
       ["template blank", { query: "github", intent: "<no value>" }, desktop],
       ["no bearer", ask("github"), undefined],
       ["dead token", ask("github"), "ocw-probe"],
@@ -202,6 +207,36 @@ forEachServerEngine("connect card", ({ db, config }) => {
       expect(
         PROVIDER_CATALOGUE[id].displayName.toLowerCase().split(/[^a-z0-9]+/),
       ).toContain(id);
+  });
+
+  test("a_connect_request_without_a_token_is_logged_with_member_skills_off", async () => {
+    const logs: string[] = [];
+    const deps = makeTestDeps(
+      { db, config: withMemberSkills(config, false) },
+      { log: (l) => logs.push(l) },
+    );
+    const app = internalApp(deps);
+    await search({ query: "github" }, undefined, deps, app);
+    expect(logs).toEqual([]);
+    await search(ask("github"), undefined, deps, app);
+    await search(ask("github"), undefined, deps, app);
+    expect(logs).toEqual([
+      expect.stringMatching(/^warn: helper called without a member token/),
+    ]);
+  });
+
+  test("a_quick_answer_leaves_no_timeout_behind", async () => {
+    const logs: string[] = [];
+    const deps = makeTestDeps({ db, config }, { log: (l) => logs.push(l) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const r = await search(ask("github"), desktop, deps);
+      expect(r.structuredContent).toBeDefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(logs).toEqual([]);
   });
 
   test("a_failed_lookup_gives_todays_answer_and_is_logged", async () => {

@@ -49,7 +49,8 @@ export async function answerWhenStalled<T>(
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const answer = ask(broken);
-    await reached.promise;
+    // The answer itself, if a change means the table is never read: waiting on it would hang with the clock still faked.
+    await Promise.race([reached.promise, answer]);
     await vi.advanceTimersByTimeAsync(2_000);
     return await answer;
   } finally {

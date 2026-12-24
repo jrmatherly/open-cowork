@@ -13,7 +13,7 @@ import { catalogFor } from "../skills/private.js";
 import { stsRoute } from "../upstream/sts-route.js";
 // new code: Wave 3 workspace tools.
 import { workspaceTools } from "../workspace-tools/tools.js";
-import { connectCard } from "./connect-card.js";
+import { connectCard, connectQuery } from "./connect-card.js";
 import { helperRpc, isRecord, type Reply } from "./helper-rpc.js";
 
 const bodyOf = (c: Context<AppEnv>): Promise<unknown> =>
@@ -45,16 +45,21 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
     if (!isRecord(body) || !OWN_CATALOG.has(body.method))
       return answer(c, helperRpc(body, deps.skills?.current()));
     const bearer = bearerOf(c);
-    // Without the exchange every private skill is missing and nothing else says why. Once: each index read comes here.
-    if (bearer === undefined && memberSkillsOn(deps) && !warned) {
+    const query = connectQuery(body.params);
+    // Without the exchange every private skill and connect card is missing and nothing else says why. Once: each index read comes here.
+    if (
+      bearer === undefined &&
+      (memberSkillsOn(deps) || query !== undefined) &&
+      !warned
+    ) {
       warned = true;
       deps.log(
-        "warn: helper called without a member token; members' own skills need the token exchange on vMCP's helper entry",
+        "warn: helper called without a member token; members' own skills and the connect card need the token exchange on vMCP's helper entry",
       );
     }
     const [catalog, card] = await Promise.all([
       catalogFor(deps, bearer),
-      connectCard(deps, bearer, body.params),
+      connectCard(deps, bearer, query),
     ]);
     return answer(c, helperRpc(body, catalog, card));
   });
