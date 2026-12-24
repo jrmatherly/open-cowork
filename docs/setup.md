@@ -264,16 +264,21 @@ The server labels each model key in the billing plugin with its owner's email, o
 |---|---|---|---|
 | `OCW_AUTOMATION_IMAGE` | Turns automations on | | The image each CronJob runs, pinned by digest (`…@sha256:<64 hex>`). |
 | `OCW_AUTOMATION_NAMESPACE` | No | `automations` | Namespace of the CronJobs. |
-| `OCW_AUTOMATION_LIMIT_PER_USER` | No | `10` | The most automations one member may own before a create from the desktop is refused. A create from the desktop is also refused once a member owns twice this number, archived automations included. An administrator deletes archived ones in the portal. Automations an administrator creates are not limited. `0` turns off creating or restoring automations from the desktop. |
+| `OCW_AUTOMATION_LIMIT_PER_USER` | No | `10` | The most automations one member may own before a create is refused. A create is also refused once a member owns twice this number, archived automations included. An administrator deletes archived ones in the portal. Automations an administrator creates are not limited. `0` stops members creating or restoring automations. |
 | `OCW_AGENT_LIMIT_PER_USER` | No | `5` | The most personal agents one member may have. A create is also refused once a member owns twice this number, deleted agents included. `0` turns off creating agents. |
 
-When automations are on, members manage their own automations from the desktop app. A schedule runs daily, weekly or every few hours. Archiving an automation in the desktop pauses it. An administrator deletes it in the portal.
+When automations are on, members manage their own automations from the desktop app or their browser workspace. A schedule runs daily, weekly or every few hours. When a member archives an automation, it is paused. An administrator deletes it in the portal.
+
+The browser workspace differs from the desktop in two ways:
+
+- An automation created there uses the default model set in Org config. With none set, the create is refused with a message that says so. Editing an automation there keeps the model it already has.
+- A routine that belongs to a personal agent can be run or paused there, not edited, switched on, archived or restored.
 
 To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules running.
 
 #### Personal agents
 
-Personal agents are on whenever automations are. The desktop shows its Agents section only then. A member creates an agent, chats with it, and gives it routines. A routine is one of the member's automations, linked to the agent.
+Personal agents are on whenever automations are. The desktop and the browser workspace show their Agents section only then. In the desktop app, a member creates an agent, chats with it, and gives it routines. A routine is one of the member's automations, linked to the agent.
 
 - Each chat reply runs as a short job in the automations namespace. A reply that has not finished within 15 minutes fails.
 - The messages and replies of each person's chat with an agent are kept in the server's database. The agent's own session for that chat, which is what it remembers, is on a small volume in the automations namespace. The volume needs the workspace storage class, and the server's role there must be allowed to create, read and delete volume claims.
@@ -283,6 +288,13 @@ Personal agents are on whenever automations are. The desktop shows its Agents se
 - Agents use the default model set in Org config. With none set, or one the organization does not offer, an agent says so in its reply.
 - An agent has memory notes, at most 20,000 characters. Its owner and managers edit them in the agent's panel. The agent can ask to add a note, and the owner approves or denies it in the chat like any other proposal. All of the notes are part of every reply's prompt, so they count toward the model budget of the person in the chat and, in the owner's chat, toward the agent's budget too: a full memory of English text is about 5,000 tokens on each model request, about as much again as the agent's fixed prompt. Keep notes short and delete the ones that no longer matter. When the memory is full the agent says so, and a note waiting for approval can be approved once there is room. A very long job description and very long notes in a script such as Chinese or Japanese can together be more than one reply can carry; the oldest notes, or a single paragraph that does not fit, are then left out of that reply. Scheduled runs, and the owner's own Run now, do not use the notes. A manager's or collaborator's Run now does, because it runs in their chat. A `Never:` line works only in the job description, not in a note. Duplicating an agent copies its job, tool settings, skill switches, budget and notes, and not its routines or conversation; tell the copy in its chat what to run. At the agent limit the desktop says only that it couldn't duplicate the agent.
 - The agent's own computer is not available.
+
+In the browser workspace, a member can chat with their agents, send images, run a routine now, and see an agent's runs, notes, tools and pending proposals. Everything that creates, changes, shares or approves is done in the desktop app. The browser workspace runs content that agents write, so an approval given there would not prove that the member gave it. The page still shows some controls that do not work there:
+
+- Starting, duplicating, renaming or deleting an agent, its budget and tool settings, and the schedule switch fail with a general message. Trying again does not help.
+- A pending proposal reads "Waiting for" the owner "to approve", with no buttons, to the owner too.
+- The notes say that only the owner and managers can edit them, to the owner too.
+- **Share** shows who has access, but adding a person finds no names.
 
 An agent's owner sets a monthly budget and a tool policy in the agent's settings in the desktop. The server enforces both.
 
