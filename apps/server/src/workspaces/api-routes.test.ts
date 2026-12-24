@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
-import { fileRequests } from "../agents/requests.js";
 import { asOwner } from "../agents/shares.js";
 import { publishArtifact, setArtifactPinned } from "../artifacts/service.js";
 import { mintGrant } from "../desktop/handoff.js";
@@ -59,6 +58,19 @@ forEachServerEngine(
       path: string,
       init: Parameters<typeof request>[3] = {},
     ) => request(app, method, `/api/den${path}`, { host, ...init });
+
+    /** As the owner's page on their host, through `on`; a write sends the host's Origin. */
+    const inWorkspaceOf =
+      (on: typeof app) =>
+      (method: string, path: string, body?: unknown, as = bearer) =>
+        request(on, method, `/api/den${path}`, {
+          host,
+          bearer: as,
+          ...(method !== "GET" && {
+            body: body ?? {},
+            headers: { origin: `https://${host}` },
+          }),
+        });
 
     test("serves /api/den/v1/me with the owner's workspace bearer", async () => {
       const r = await den("GET", "/v1/me", { bearer });
@@ -167,12 +179,7 @@ forEachServerEngine(
           bearer: desktop,
           ...(body && { body }),
         });
-      const inWorkspace = (method: string, path: string, body?: object) =>
-        request(on, method, `/api/den${path}`, {
-          host,
-          bearer,
-          ...(body && { body, headers: { origin: `https://${host}` } }),
-        });
+      const inWorkspace = inWorkspaceOf(on);
 
       // More refusals than the hourly limit: they must not use up the member's own writes.
       for (let i = 0; i < 61; i++) {
@@ -303,69 +310,18 @@ forEachServerEngine(
 
     /** The same host, with automations and agents on. */
     const withAgents = () => {
-      const { deps: on } = testAgents({
+      const { deps: on, cluster } = testAgents({
         db,
         config: deps.config,
         now: clock.now,
       });
       on.workspaces = deps.workspaces;
       const onApp = createApp(on);
-      const inWorkspace = (
-        method: string,
-        path: string,
-        body?: unknown,
-        as = bearer,
-      ) =>
-        request(onApp, method, `/api/den${path}`, {
-          host,
-          bearer: as,
-          ...(method !== "GET" && {
-            body: body ?? {},
-            headers: { origin: `https://${host}` },
-          }),
-        });
-      return { on, onApp, inWorkspace };
+      return { on, onApp, cluster, inWorkspace: inWorkspaceOf(onApp) };
     };
 
-    test("a workspace reaches the member's automations", async () => {
+    test("a workspace manages the member's automations", async () => {
       const { on, inWorkspace } = withAgents();
-      const made = await on.automations?.service.create(
-        {
-          name: "digest",
-          schedule: "0 9 * * *",
-          timeZone: "UTC",
-          prompt: "Summarise my inbox",
-          model: "m1",
-          enabled: true,
-          activeDeadlineSeconds: 900,
-          ownerUserId: owner,
-        },
-        { userId: owner },
-      );
-      const list = await inWorkspace("GET", "/v1/automations");
-      expect(list.status).toBe(200);
-      const listed = await list.json();
-      expect(accepts.automationList(listed)).toBe(true);
-      expect(listed).toMatchObject({
-        items: [{ automation: { id: made?.id } }],
-      });
-
-      const path = `/v1/automations/${made?.id}`;
-      const edit = await inWorkspace("PATCH", path, { instructions: "New." });
-      expect(edit.status).toBe(200);
-      expect((await on.automations?.service.row(made?.id ?? ""))?.prompt).toBe(
-        "New.",
-      );
-      const other = await createDesktopSessionRow(db, U2, "workspace");
-      expect(
-        (await inWorkspace("GET", "/v1/automations", undefined, other)).status,
-      ).toBe(401);
-      const gone = await inWorkspace("DELETE", path);
-      expect(gone.status).toBe(200);
-    });
-
-    test("a workspace creates, runs, cancels and pauses an automation", async () => {
-      const { inWorkspace } = withAgents();
       // biome-ignore lint/suspicious/noExplicitAny: reads any body shape.
       const ok = async (status: number, r: Response): Promise<any> => {
         const body = await r.json();
@@ -384,7 +340,16 @@ forEachServerEngine(
           },
         }),
       );
-      const path = `/v1/automations/${made.automation.id}`;
+      const { id } = made.automation;
+      const path = `/v1/automations/${id}`;
+      const listed = await ok(200, await inWorkspace("GET", "/v1/automations"));
+      expect(accepts.automationList(listed)).toBe(true);
+      expect(listed).toMatchObject({ items: [{ automation: { id } }] });
+      const other = await createDesktopSessionRow(db, U2, "workspace");
+      await ok(
+        401,
+        await inWorkspace("GET", "/v1/automations", undefined, other),
+      );
       await ok(200, await inWorkspace("GET", path));
       const { run } = await ok(202, await inWorkspace("POST", `${path}/run`));
       const runs = await ok(200, await inWorkspace("GET", `${path}/runs`));
@@ -405,6 +370,9 @@ forEachServerEngine(
       expect(
         await ok(409, await inWorkspace("POST", "/v1/automations")),
       ).toMatchObject({ error: "automation_desktop_disabled" });
+      await ok(200, await inWorkspace("PATCH", path, { instructions: "New." }));
+      expect((await on.automations?.service.row(id))?.prompt).toBe("New.");
+      await ok(200, await inWorkspace("DELETE", path));
     });
 
     test("every agent route is open to a workspace or left to the desktop on purpose", () => {
@@ -431,9 +399,9 @@ forEachServerEngine(
     });
 
     test("a workspace chats with the member's agent and cannot approve for it", async () => {
-      const { on, onApp, inWorkspace } = withAgents();
+      const { on, onApp, cluster, inWorkspace } = withAgents();
       await publishModel(on, "ocw-llms/m1");
-      if (!on.agents || !on.automations) throw new Error("no agents");
+      if (!on.agents) throw new Error("no agents");
       const { agent } = await on.agents.service.create(
         { name: "Garden", brief: "Help with the garden." },
         { userId: owner },
@@ -443,23 +411,28 @@ forEachServerEngine(
         message: "Remember that I like roses.",
       });
       await started;
-      await fileRequests(
-        {
-          db,
-          config: on.config,
-          now: on.now,
-          log: on.log,
-          automations: on.automations,
-        },
-        agent,
-        turn,
-        [{ id: "c1", tool: "agent_remember", input: { note: "Likes roses." } }],
+      // The finished turn's output holds one proposal, which the reader pass files.
+      const name = `turn-${turn.id}`;
+      cluster.logs.set(
+        name,
+        JSON.stringify({
+          type: "tool_use",
+          part: {
+            id: "c1",
+            tool: "agent_remember",
+            state: {
+              status: "completed",
+              input: { note: "Likes roses." },
+              output: "Sent.",
+            },
+          },
+        }),
       );
-      await db.kysely
-        .updateTable("app.agent_turns")
-        .set({ status: "succeeded", finished_at: new Date(clock.now()) })
-        .where("id", "=", turn.id)
-        .execute();
+      const job = cluster.jobs.get(name);
+      if (job === undefined) throw new Error("no Job");
+      job.status = { conditions: [{ type: "Complete", status: "True" }] };
+      await on.agents.turns.pass();
+      cluster.reap(name);
 
       const base = `/v1/personal-agents/${agent.id}`;
       const list = await inWorkspace("GET", "/v1/personal-agents");

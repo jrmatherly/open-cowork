@@ -20,7 +20,7 @@ import { activeSkills, configObjectOf } from "../../skills/private.js";
 import { usableConnections } from "../../upstream/connections-route.js";
 import { recordAppliedConfig } from "../../workspace-tools/ask.js";
 import { HttpError } from "../errors.js";
-import { type Principal, requireUser } from "../principal.js";
+import { isWorkspace, type Principal, requireUser } from "../principal.js";
 import { TESTED_DESKTOP_VERSION } from "./app-version.js";
 import { BRAND_LOGO_PATH, readLogo } from "./public.js";
 
@@ -135,21 +135,20 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       organizationId: p.orgId,
       memberId: p.userId,
     };
-    const desktopOnly =
-      p.via === "workspace"
-        ? {}
-        : {
-            browserUploadPermissions: ownAccount,
-            // With no file_send rule every send asks, and the member can have the answer remembered.
-            fileSendPermissions: ownAccount,
-            // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1559-1590, managed-desktop-policy.ts:298).
-            opencodeV2Only: true,
-            // The client has no admin exemption, so the role is resolved here.
-            allowCustomProviders: p.isAdmin,
-            allowLocalModels: p.isAdmin,
-            // The alpha channel ignores /v1/app-version; this list caps it at one patch past, and only while signed in.
-            allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
-          };
+    const desktopOnly = isWorkspace(c)
+      ? {}
+      : {
+          browserUploadPermissions: ownAccount,
+          // With no file_send rule every send asks, and the member can have the answer remembered.
+          fileSendPermissions: ownAccount,
+          // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1559-1590, managed-desktop-policy.ts:298).
+          opencodeV2Only: true,
+          // The client has no admin exemption, so the role is resolved here.
+          allowCustomProviders: p.isAdmin,
+          allowLocalModels: p.isAdmin,
+          // The alpha channel ignores /v1/app-version; this list caps it at one patch past, and only while signed in.
+          allowedDesktopVersions: [TESTED_DESKTOP_VERSION],
+        };
     const capable =
       c.req.header(MANAGED_OPENCODE_CONFIG_CAPABILITY_HEADER) === "1" &&
       p.via === "desktop";
@@ -188,7 +187,6 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     }
     const brand = config.desktop;
     const extras = {
-      // The desktop runner stays off.
       ...(deps.automations !== undefined && { automationsEnabled: true }),
       desktopAutomationsEnabled: false,
       onboardingPrompts,
@@ -217,8 +215,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({
       connectEnabled,
       defaultModel: {
-        providerID:
-          p.via === "workspace" ? OCW_PROVIDER_ID : OCW_DESKTOP_PROVIDER_ID,
+        providerID: isWorkspace(c) ? OCW_PROVIDER_ID : OCW_DESKTOP_PROVIDER_ID,
         modelID: model.slice(prefix.length),
         source: "organization",
       },
@@ -270,8 +267,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
       : [];
   // A workspace mounts the org's skills natively, and its UI never asks for /v1/resolved-plugins.
   app.get("/v1/me/library", user, async (c) => {
-    if ((c.var.principal as Principal).via === "workspace")
-      return c.json({ items: [] });
+    if (isWorkspace(c)) return c.json({ items: [] });
     const count = orgSkills(deps).skills.length;
     const org = {
       type: "plugin",
