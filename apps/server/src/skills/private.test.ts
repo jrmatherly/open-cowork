@@ -262,12 +262,19 @@ forEachServerEngine("private skills", ({ db, config }) => {
     const bearer = await token(U1);
     for (const table of ["app.mcp_tokens", "app.member_skills"]) {
       logs.length = 0;
+      const reached = Promise.withResolvers<void>();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const answer = catalogFor(
-          deps({ db: failing(db, table, () => stalled) }),
+          deps({
+            db: failing(db, table, () => {
+              reached.resolve();
+              return stalled;
+            }),
+          }),
           bearer,
         );
+        await reached.promise;
         await vi.advanceTimersByTimeAsync(2_000);
         expect(await answer).toEqual(ORG);
       } finally {

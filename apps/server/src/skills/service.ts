@@ -86,7 +86,7 @@ function versionOf(name: string, markdown: string): Version {
     );
   return {
     markdown,
-    // The cap may cut a surrogate pair, which PostgreSQL can't store.
+    // The cap may cut a surrogate pair, and half of one is stored as U+FFFD.
     description: descriptionOf(markdown).replace(/[\ud800-\udbff]$/, ""),
     sha256: digestOf(bytes).slice("sha256:".length),
     size: bytes.length,

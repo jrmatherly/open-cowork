@@ -369,6 +369,10 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     const index = JSON.parse(reply.result.contents[0]?.text ?? "");
     expect(index.skills).toHaveLength(5);
     expect(accepts.skillIndex(index)).toBe(true);
+    expect(
+      index.skills.find((s: { name: string }) => s.name === "emoji")
+        .description,
+    ).toBe(`a${"😀".repeat(511)}`);
   });
 
   test("archive_and_restore", async () => {
@@ -426,7 +430,11 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
       archived_at: new Date(clock.now() - n * 1_000),
     });
     const rows = Array.from({ length: 52 }, (_, i) => row(i + 1));
-    await db.kysely.insertInto("app.member_skills").values(rows).execute();
+    const theirs = { ...row(99), owner_id: U2 };
+    await db.kysely
+      .insertInto("app.member_skills")
+      .values([...rows, theirs])
+      .execute();
     const approved = `plg_${hex(52)}`;
     for (const [id, skill_id, status] of [
       [U1, approved, "approved"],
@@ -461,7 +469,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
       .select("id")
       .execute();
     expect(new Set(kept.map((s) => s.id))).toEqual(
-      new Set([id, approved, ...rows.slice(0, 49).map((s) => s.id)]),
+      new Set([id, approved, theirs.id, ...rows.slice(0, 49).map((s) => s.id)]),
     );
   });
 

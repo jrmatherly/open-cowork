@@ -329,6 +329,7 @@ forEachServerEngine(
         sha256: sha(text("notes", "Three")),
       });
       expect(await page()).toContain(WAITING);
+      clock.advance(1_000);
       await review(newest.id, "approve");
       const both = await page();
       expect(both).toContain("Approved, waiting to be published");
@@ -356,6 +357,55 @@ forEachServerEngine(
         "pending",
         "denied",
       ]);
+    });
+
+    test("going_back_to_a_text_a_later_approval_replaced_needs_a_new_request", async () => {
+      const id = await create("notes", text("notes", "One."));
+      const approve = async () => {
+        await ask(id);
+        await review((await list())[0].id, "approve");
+        clock.advance(1_000);
+      };
+      await approve();
+      await edit(id, text("notes", "Two."));
+      await approve();
+      catalog = orgHas("notes", "Two.");
+      await edit(id, text("notes", "One."));
+      expect(await page()).toContain(`/skills/${id}/ask`);
+      await ask(id);
+      expect((await list())[0].status).toBe("pending");
+      expect(await page()).toContain(WAITING);
+    });
+
+    test("another_members_later_approval_for_the_name_frees_the_owner_to_ask_again", async () => {
+      const id = await create("notes", text("notes", "One."));
+      await ask(id);
+      await review(await onlyId(), "decline");
+      clock.advance(1_000);
+      await ask(id);
+      await review((await list())[0].id, "approve");
+      expect(await page()).toContain(APPROVED);
+      clock.advance(1_000);
+      const theirs = await createSkill(
+        deps,
+        { userId: U2, ip: undefined },
+        { title: "Theirs", name: "notes", markdown: text("notes", "Two.") },
+      );
+      await post(theirs, "ask", {}, cookies.bob);
+      // Bob's request alone changes nothing for the owner.
+      expect(await page()).toContain(APPROVED);
+      await review((await list())[0].id, "approve");
+      expect(await page(cookies.bob)).toContain(APPROVED);
+      const mine = await page();
+      expect(mine).toContain(`/skills/${id}/ask`);
+      expect(mine).not.toContain("Theirs");
+      // The decline came before the approval, so it is not the last word on this text.
+      expect(mine).not.toContain("Declined");
+      await ask(id);
+      expect((await list())[0]).toMatchObject({
+        userId: U1,
+        status: "pending",
+      });
     });
 
     test("asking_twice_at_once_creates_one_request", async () => {
@@ -423,6 +473,9 @@ forEachServerEngine(
 
     test("another_member_gets_nothing", async () => {
       const id = await create("notes", undefined, "Secret title");
+      // Before the owner asks: a waiting request would hide a missing owner check.
+      await post(id, "ask", {}, cookies.bob);
+      expect(await list()).toEqual([]);
       await ask(id, "Secret reason");
       const theirs = await page(cookies.bob);
       for (const s of [id, "notes", "Secret"]) expect(theirs).not.toContain(s);
@@ -521,13 +574,15 @@ forEachServerEngine(
       const ids = Object.fromEntries(
         (await list()).map((r: { id: string; name: string }) => [r.name, r.id]),
       );
-      await review(ids.a, "approve");
+      // By the review, not the ask: the list is cut, and a fresh approval must be on it.
       await review(ids.b, "decline");
+      clock.advance(1_000);
+      await review(ids.a, "approve");
       expect((await list()).map((r: { name: string }) => r.name)).toEqual([
         "c",
         "d",
-        "b",
         "a",
+        "b",
       ]);
     });
 
