@@ -991,8 +991,12 @@ forEachServerEngine(
       }
     });
 
-    test("workspace_sessions_get_no_dashboard", async () => {
+    test("workspace_sessions_get_the_dashboard_on_the_same_condition", async () => {
       withExchange("x");
+      const body = await workspaceConfig();
+      expect(body.dashboardEnabled).toBe(true);
+      expect(accepts.desktopConfigFields(body)).toBe(true);
+      withExchange();
       expect(await workspaceConfig()).not.toHaveProperty("dashboardEnabled");
     });
 

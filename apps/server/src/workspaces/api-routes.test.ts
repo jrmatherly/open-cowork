@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import { publishArtifact, setArtifactPinned } from "../artifacts/service.js";
 import { mintGrant } from "../desktop/handoff.js";
 import { createApp } from "../http/app.js";
 import {
@@ -205,6 +206,82 @@ forEachServerEngine(
           path,
           method === "POST" ? {} : undefined,
         );
+        expect([method, path, r.status]).toEqual([method, path, 404]);
+        expect(await r.json()).toEqual({ error: "not_found" });
+      }
+    });
+
+    test("the owner's artifacts are readable, and only readable", async () => {
+      const publish = (userId: string, title = "Sales") =>
+        publishArtifact(deps, {
+          userId,
+          title,
+          html: "<p>hi</p>",
+          source: "manual",
+          isAdmin: false,
+        });
+      const { id } = await publish(owner);
+      const stranger = randomUUID();
+      await seedUser(db, stranger);
+      const { id: theirs } = await publish(stranger);
+
+      const list = await den("GET", "/v1/apps", { bearer });
+      expect(list.status).toBe(200);
+      const listed = await list.json();
+      expect(accepts.savedAppList(listed)).toBe(true);
+      expect(listed).toMatchObject({
+        items: [{ view: { id }, canManage: false }],
+      });
+      const one = await den("GET", `/v1/apps/${id}?timeZone=UTC`, { bearer });
+      expect(one.status).toBe(200);
+      const detail = await one.json();
+      expect(accepts.savedAppDetail(detail)).toBe(true);
+      expect(detail).toMatchObject({ view: { id }, canManage: false });
+      expect((await den("GET", `/v1/apps/${theirs}`, { bearer })).status).toBe(
+        404,
+      );
+
+      const { id: pinned } = await publish(stranger, "Pinned");
+      await setArtifactPinned(
+        deps,
+        { userId: stranger, isAdmin: true },
+        pinned,
+        true,
+      );
+      const shared = await den("GET", `/v1/apps/${pinned}`, { bearer });
+      expect(shared.status).toBe(200);
+      expect(await shared.json()).toMatchObject({ canManage: false });
+
+      const other = await createDesktopSessionRow(db, stranger, "workspace");
+      for (const path of ["/v1/apps", `/v1/apps/${id}`]) {
+        expect((await den("GET", path, { bearer: other })).status).toBe(401);
+      }
+
+      for (const [method, path] of [
+        ["GET", "/v1/apps/"],
+        ["GET", `/v1/apps/${id}/`],
+        ["GET", `/v1/apps/${id}/share`],
+        ["GET", `/v1/apps/${id}/save`],
+        ["GET", `/v1/apps/${id}/dashboard`],
+        ["GET", `/v1/apps/${id}%2Fshare`],
+        ["GET", `/v1/apps/${id}%0A`],
+        ["GET", `/v1/apps/${id}.json`],
+        ["GET", `/v1/apps/:id`],
+        ["GET", `/x/v1/apps/${id}`],
+        ["GET", "/v1/mcp-apps"],
+        ["POST", "/v1/apps"],
+        ["POST", `/v1/apps/${id}`],
+        ["POST", `/v1/apps/${id}/share`],
+        ["POST", `/v1/apps/${id}/save`],
+        ["POST", `/v1/apps/${id}/dashboard`],
+        ["POST", `/v1/artifact-views/${id}/retire`],
+        ["DELETE", `/v1/apps/${id}`],
+      ] as const) {
+        const r = await den(method, path, {
+          bearer,
+          headers: { origin: `https://${host}` },
+          ...(method !== "GET" && { body: {} }),
+        });
         expect([method, path, r.status]).toEqual([method, path, 404]);
         expect(await r.json()).toEqual({ error: "not_found" });
       }

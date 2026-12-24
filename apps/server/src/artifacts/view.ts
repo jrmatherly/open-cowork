@@ -21,7 +21,7 @@ export type ArtifactRecord = ArtifactRow & {
   data: string | null;
 };
 
-type Viewer = Pick<ArtifactViewer, "userId" | "isAdmin">;
+type Viewer = Pick<ArtifactViewer, "userId" | "isAdmin" | "readOnly">;
 
 const iso = (d: Date) => new Date(d).toISOString();
 
@@ -70,7 +70,8 @@ export function summaryOf(row: ArtifactRow, viewer: Viewer) {
       updatedAt: iso(row.updated_at),
     },
     workflowTitle: row.title,
-    canManage: row.owner_id === viewer.userId || viewer.isAdmin,
+    canManage:
+      !viewer.readOnly && (row.owner_id === viewer.userId || viewer.isAdmin),
     onDashboard: row.on_dashboard,
   };
 }

@@ -90,6 +90,10 @@ test("can_manage_is_owner_or_admin", () => {
     false,
   );
   expect(summaryOf(row, { userId: "u-b", isAdmin: true }).canManage).toBe(true);
+  for (const isAdmin of [true, false]) {
+    const viewer = { userId: OWNER, isAdmin, readOnly: true };
+    expect(summaryOf(row, viewer).canManage).toBe(false);
+  }
 });
 
 test("the_resource_uri_names_the_view_and_revision", () => {

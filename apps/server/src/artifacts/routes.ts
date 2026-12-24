@@ -26,6 +26,7 @@ export function artifactRoutes(deps: ServerDeps): Hono<AppEnv> {
       userId: p.userId,
       isAdmin: p.isAdmin,
       ip: clientIp(c, deps.config),
+      readOnly: p.via === "workspace",
     };
   };
 
