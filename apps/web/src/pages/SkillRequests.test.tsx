@@ -102,7 +102,7 @@ function deferred() {
 
 it("renders_nothing_when_member_skills_are_off", async () => {
   const { c } = await page({ enabled: false, requests: [] });
-  expect(headings(c)).toEqual(["H1 Requests", "H2 Waiting"]);
+  expect(headings(c)).toEqual(["H1 Requests", "H2 Usage", "H3 Waiting"]);
   expect(alertText(c)).toEqual([]);
 });
 
@@ -195,7 +195,8 @@ it("the_review_shows_the_raw_text_and_takes_focus", async () => {
   expect(document.activeElement?.textContent).toBe("Review notes");
   expect(headings(c)).toEqual([
     "H1 Requests",
-    "H2 Waiting",
+    "H2 Usage",
+    "H3 Waiting",
     "H2 Skills",
     "H3 Waiting",
     "H3 Review notes",
