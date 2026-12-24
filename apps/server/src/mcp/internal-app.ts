@@ -13,6 +13,7 @@ import { catalogFor } from "../skills/private.js";
 import { stsRoute } from "../upstream/sts-route.js";
 // new code: Wave 3 workspace tools.
 import { workspaceTools } from "../workspace-tools/tools.js";
+import { connectCard } from "./connect-card.js";
 import { helperRpc, isRecord, type Reply } from "./helper-rpc.js";
 
 const bodyOf = (c: Context<AppEnv>): Promise<unknown> =>
@@ -51,7 +52,11 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
         "warn: helper called without a member token; members' own skills need the token exchange on vMCP's helper entry",
       );
     }
-    return answer(c, helperRpc(body, await catalogFor(deps, bearer)));
+    const [catalog, card] = await Promise.all([
+      catalogFor(deps, bearer),
+      connectCard(deps, bearer, body.params),
+    ]);
+    return answer(c, helperRpc(body, catalog, card));
   });
   app.on(["GET", "DELETE"], "/mcp/helper", notAllowed);
   // The STS exists only with Part C's secret; the helper runs without it.

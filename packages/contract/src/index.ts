@@ -34,6 +34,7 @@ export {
   cloudChatModelIdSchema,
 } from "./openwork-client/cloud-chats.js";
 export { OPENWORK_CLOUD_MCP_NAME } from "./openwork-client/cloud-mcp-health.js";
+export type { ConnectionActionPayload } from "./openwork-client/connection-action.js";
 export {
   parseDenLibraryAccessGrants,
   parseDenLibraryItems,

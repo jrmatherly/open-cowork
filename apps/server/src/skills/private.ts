@@ -110,34 +110,42 @@ async function ownSkills(
 ): Promise<OrgSkill[]> {
   const caller = await helperCaller(deps, bearer);
   if (caller === null || !OWN_AGENT.has(caller.kind)) return [];
-  try {
-    return await privateSkills(deps, caller.userId, org);
-  } catch (e) {
-    logFailure(deps, "private skills", e);
-    return [];
-  }
+  return privateSkills(deps, caller.userId, org);
 }
 
 /**
- * The catalogue `bearer` may see: the org's, plus the member's own private skills.
- * Never rejects, and answers within `LOOKUP_MS`: a helper that fails or hangs would
- * take the composite tools from every desktop (M2).
+ * What `work` finds, or `fallback`. Never rejects, and answers within `LOOKUP_MS`: a
+ * helper that fails or hangs would take the composite tools from every desktop (M2).
  */
+export async function boundedLookup<T>(
+  deps: ServerDeps,
+  what: string,
+  fallback: T,
+  work: () => Promise<T>,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      deps.log(`error: helper ${what} timeout`);
+      resolve(fallback);
+    }, LOOKUP_MS);
+  });
+  const found = work().catch((e) => {
+    logFailure(deps, what, e);
+    return fallback;
+  });
+  return Promise.race([found, late]).finally(() => clearTimeout(timer));
+}
+
+/** The catalogue `bearer` may see: the org's, plus the member's own private skills. */
 export async function catalogFor(
   deps: ServerDeps,
   bearer: string | undefined,
 ): Promise<SkillCatalog> {
   const org = deps.skills?.current() ?? EMPTY_CATALOG;
   if (!memberSkillsOn(deps)) return org;
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<OrgSkill[]>((resolve) => {
-    timer = setTimeout(() => {
-      deps.log("error: helper private skills timeout");
-      resolve([]);
-    }, LOOKUP_MS);
-  });
-  const own = await Promise.race([ownSkills(deps, bearer, org), late]).finally(
-    () => clearTimeout(timer),
+  const own = await boundedLookup(deps, "private skills", [], () =>
+    ownSkills(deps, bearer, org),
   );
   // The org's come first: a bare name finds the first match.
   return own.length === 0 ? org : { ...org, skills: [...org.skills, ...own] };

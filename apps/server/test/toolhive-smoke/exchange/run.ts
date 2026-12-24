@@ -485,6 +485,38 @@ try {
     return true;
   });
 
+  await check("connect_card_through_composite", async () => {
+    const m = newMember();
+    const ask = async (kind: "desktop" | "automation") =>
+      (
+        await (
+          await m.open(kind)
+        ).call("tools/call", {
+          name: "search_capabilities",
+          arguments: { query: "connect github", intent: "connect" },
+        })
+      ).body?.result as {
+        content?: { text?: string }[];
+        structuredContent?: {
+          text?: string;
+          connectionStatus?: { connectionId?: string };
+        };
+      };
+    const r = await ask("desktop");
+    const got = r?.structuredContent;
+    if (got?.connectionStatus?.connectionId !== "github")
+      return `the desktop got ${JSON.stringify(r)}`;
+    if (!got.text?.includes("already listed"))
+      return `the card lost the search text: ${got.text}`;
+    if (!r.content?.some((c) => c.text?.includes('"connectionStatus"')))
+      return "the card is not in the text item";
+    const other = JSON.stringify(await ask("automation"));
+    return other.includes("already listed") &&
+      !other.includes("connectionStatus")
+      ? true
+      : `the automation got ${other}`;
+  });
+
   // After the checks above, so there are private skills to leak.
   await check("canary_with_exchange", async () => {
     const mark = stsLog().length;

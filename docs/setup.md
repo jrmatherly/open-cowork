@@ -435,7 +435,7 @@ With `MEMBER_SKILLS` on, a member can create a skill in the desktop app, under L
 3. Give vMCP's `0-openwork-helper` entry a token exchange for the audience `urn:open-cowork:helper`. Never do this before step 1. An older server, or one without that secret, refuses the exchange, and every desktop then loses `search_capabilities`, `execute_capability`, `get_skill` and `list_skills`.
 4. Set `MEMBER_SKILLS=true`.
 
-To turn it off, set `MEMBER_SKILLS=false` first and only then remove the token exchange. Members' skills stay in the database and come back when the setting is on again.
+To turn it off, set `MEMBER_SKILLS=false`. Leave the token exchange in place: the desktop's connect card uses it too. Members' skills stay in the database and come back when the setting is on again.
 
 **Create, edit and delete.** A new skill can be used at once when the member names it or picks it. The agent finds it unprompted after the desktop's next check, about 5 minutes later. Four limits apply: 50 skills a member, 64 KiB a skill, 60 creates, edits and deletes an hour, and one skill at a time. A skill keeps its name: the desktop's editor does not send a rename. A member cannot use a name that an organization skill already has. When an organization skill with the same name is published later, it takes over, and the member's copy stays in their Library.
 

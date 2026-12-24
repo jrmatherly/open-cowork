@@ -64,7 +64,7 @@ export async function createStartTicket(
 /** Enabled providers this user holds a grant on, with their own connection state. */
 export async function usableConnections(
   deps: ServerDeps,
-  p: Principal,
+  p: Pick<Principal, "userId" | "groups">,
 ): Promise<McpConnectionItem[]> {
   const providers = await deps.db.kysely
     .selectFrom("app.upstream_providers")

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accepts } from "@open-cowork/contract";
+import { accepts, type ConnectionActionPayload } from "@open-cowork/contract";
 import { expect, test } from "vitest";
 import {
   type OrgAgent,
@@ -8,7 +8,11 @@ import {
   type SkillFile,
   skillFileUrl,
 } from "../skills/catalog.js";
-import { HELPER_PROTOCOL_VERSIONS, helperRpc } from "./helper-rpc.js";
+import {
+  HELPER_PROTOCOL_VERSIONS,
+  helperRpc,
+  type Reply,
+} from "./helper-rpc.js";
 
 const sha256hex = (b: Uint8Array | string) =>
   createHash("sha256").update(b).digest("hex");
@@ -321,6 +325,48 @@ test("search_capabilities_with_skills_does_not_say_there_is_nothing_more", () =>
   const t = text(call("search_capabilities", {}, CATALOG));
   expect(t).toContain("already listed");
   expect(t).not.toContain("nothing more to add");
+});
+
+test("a_connect_card_carries_the_search_text_unchanged", () => {
+  // Byte for byte: the desktop's health probe reads this answer.
+  const head =
+    "Your organization's tools are already listed on this server. Call them by their listed names";
+  const card: ConnectionActionPayload = {
+    schemaVersion: "1",
+    connectionId: "github",
+    connectionName: "GitHub",
+    state: "needs_connection",
+    actor: "member",
+    message: "m",
+    action: {
+      type: "connect",
+      label: "Connect",
+      surface: "openwork_your_connections",
+    },
+  };
+  const body = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "search_capabilities", arguments: { query: "tdd" } },
+  };
+  const result = (reply: Reply) => (reply.body as { result: object }).result;
+  for (const [catalog, today] of [
+    [undefined, `${head}; this search has nothing more to add.`],
+    [
+      CATALOG,
+      `${head}.\n\nOrganization skills matching your search:\n- tdd (plugin:org-skills:tdd): Test driven development, red then green.`,
+    ],
+  ] as const) {
+    expect(result(helperRpc(body, catalog))).toEqual({
+      content: [{ type: "text", text: today }],
+    });
+    const structuredContent = { text: today, connectionStatus: card };
+    expect(result(helperRpc(body, catalog, card))).toEqual({
+      content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+      structuredContent,
+    });
+  }
 });
 
 test("search_capabilities_adds_matching_skills", () => {

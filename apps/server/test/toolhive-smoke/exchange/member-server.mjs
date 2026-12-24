@@ -12,6 +12,7 @@ import { activeSkills } from "../../../dist/skills/private.js";
 import { createSkill } from "../../../dist/skills/service.js";
 import { makeTestDeps } from "../../../dist/testing/deps.js";
 import { archiveCommit, tarGz } from "../../../dist/testing/skill-archive.js";
+import { seedProviders } from "../../../dist/upstream/providers.js";
 
 const config = {
   ...testConfig,
@@ -48,6 +49,24 @@ publishOrg("smoke-org");
 const db = await openDatabase({ pglite: "memory://smoke" });
 await migrateAll(db, config);
 await ensureOrg(db, config.org);
+// One service every member may use and nobody has connected, for the connect card.
+await seedProviders(db, config);
+await db.kysely
+  .updateTable("app.upstream_providers")
+  .set({ enabled: true })
+  .where("id", "=", "github")
+  .execute();
+await db.kysely
+  .insertInto("app.mcp_grants")
+  .values({
+    subject_type: "group",
+    subject: config.pocketId.usersGroup,
+    backend: "github",
+    effect: "permit",
+    actions: ["call"],
+    created_by: "smoke",
+  })
+  .execute();
 const deps = makeTestDeps(
   { db, config },
   { log: console.log, skills: { current: () => catalog } },

@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
-import type { Config, Db } from "@open-cowork/core";
-import { beforeEach, expect, test, vi } from "vitest";
+import type { Db } from "@open-cowork/core";
+import { beforeEach, expect, test } from "vitest";
 import { helperRpc } from "../mcp/helper-rpc.js";
 import { type ClientKind, canaryToken, mintMcpToken } from "../mcp/tokens.js";
+import { withMemberSkills } from "../testing/deps.js";
+import { answerWhenStalled, failing } from "../testing/failing-db.js";
 import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import {
   fakeClock,
@@ -36,55 +38,12 @@ const ORG: SkillCatalog = {
   skippedAgents: [],
 };
 
-const withFlag = (config: Config, memberSkills: boolean): Config => ({
-  ...config,
-  mcp: {
-    introspection: { clientId: "vmcp-tools", clientSecret: "i" },
-    namespace: "mcp",
-    policyName: "mcp-policy",
-    vmcpName: "tools",
-    exchangeClientSecret: "x",
-    internalPort: 0,
-    memberSkills,
-  },
-});
-
-/** A query that takes any clause and never settles, as behind a lock. */
-const stalled: object = new Proxy(
-  {},
-  {
-    get: (_, key) =>
-      String(key).startsWith("execute")
-        ? () => new Promise(() => {})
-        : () => stalled,
-  },
-);
-const throws = (): never => {
-  throw new Error("secret detail");
-};
-
-/** A database whose reads of `table` answer with `read`. */
-const failing = (db: Db, table: string, read: () => object = throws): Db => ({
-  ...db,
-  kysely: new Proxy(db.kysely, {
-    get(target, key) {
-      if (key === "selectFrom")
-        return (from: string) => {
-          if (from.startsWith(table)) return read();
-          return target.selectFrom(from as "app.users");
-        };
-      const value = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  }),
-});
-
 forEachServerEngine("private skills", ({ db, config }) => {
   const clock = fakeClock();
   const logs: string[] = [];
   const deps = (over: { db?: Db; on?: boolean } = {}) =>
     makeTestDeps(
-      { db: over.db ?? db, config: withFlag(config, over.on ?? true) },
+      { db: over.db ?? db, config: withMemberSkills(config, over.on ?? true) },
       {
         now: clock.now,
         log: (l) => logs.push(l),
@@ -262,24 +221,10 @@ forEachServerEngine("private skills", ({ db, config }) => {
     const bearer = await token(U1);
     for (const table of ["app.mcp_tokens", "app.member_skills"]) {
       logs.length = 0;
-      const reached = Promise.withResolvers<void>();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      try {
-        const answer = catalogFor(
-          deps({
-            db: failing(db, table, () => {
-              reached.resolve();
-              return stalled;
-            }),
-          }),
-          bearer,
-        );
-        await reached.promise;
-        await vi.advanceTimersByTimeAsync(2_000);
-        expect(await answer).toEqual(ORG);
-      } finally {
-        vi.useRealTimers();
-      }
+      const answer = await answerWhenStalled(db, table, (broken) =>
+        catalogFor(deps({ db: broken }), bearer),
+      );
+      expect(answer).toEqual(ORG);
       expect(logs).toEqual(["error: helper private skills timeout"]);
     }
   });
