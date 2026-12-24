@@ -58,6 +58,7 @@ forEachServerEngine(
           unifiedFileActions: true,
           assistantProseClipboard: true,
           compactChatActivity: true,
+          artifactWindows: true,
         },
       });
       expect(accepts.orgFeatures(body)).toBe(true);
