@@ -29,6 +29,23 @@ Both URLs, and `POCKET_ID_ISSUER`, must be `https`, except on `localhost`.
 
 The server's own pages share one stylesheet, served at `/_cowork/pages.css` on the public host, the admin host and every workspace host. It needs no session, because signed-out visitors see these pages too. A proxy or firewall in front of the server must let that path through. The pages follow the browser's light or dark setting.
 
+### Gateway routes for models and tools
+
+Clients call models at CLIProxyAPI and tools at vMCP, not at the server. Your gateway sends these paths of the public host there, and every other path to the server on port 8080:
+
+| Path | Send to | Used by |
+|---|---|---|
+| `POST /llm/v1/chat/completions`, `GET /llm/v1/models` (exact) | CLIProxyAPI, with `/llm/v1` rewritten to `/v1` | Desktops, the OpenCode CLI, workspaces, automations and personal agents |
+| `/mcp/agent` (exact) | vMCP, rewritten to `/mcp` | Desktops |
+| `/mcp/agent/connections/tools` (prefix) | vMCP, rewritten to `/mcp` | The OpenCode CLI, workspaces, automations, personal agents, and the server for its skills check and the agents' tools panel |
+
+- **Port 10444.** Workspaces, automations and personal agents call the public host on this port, which cannot be changed. The gateway needs a second listener there with the same certificate, and the first and third rows routed to it too.
+- **Inside the cluster.** The public host must resolve to that gateway for those pods. The server's own calls use the normal port of `PUBLIC_URL`, so its pod must reach that too.
+- **Timeouts.** Turn off the request timeout on the chat route, because a reply can stream for minutes. On the two vMCP routes, set it above vMCP's longest tool timeout. Envoy's default of 15 seconds would cut both.
+- **Model keys.** On the first row, let a request through only when its `Authorization` header is `Bearer ocw_k_` and exactly 43 letters, digits, `-` or `_`. Remove the `X-Api-Key` and `X-Goog-Api-Key` headers, and refuse any query string. CLIProxyAPI also accepts keys in those places, so without this its other keys would work through the public host.
+- **Network fence.** Workspaces, automations and personal agents run commands that a model writes. With a NetworkPolicy, limit what they can reach to DNS, the public internet and the gateway on port 10444. Let only the gateway and the server reach CLIProxyAPI. A pod that reaches it directly skips the key checks above.
+- **vMCP's audience.** Set it to `${PUBLIC_URL}/mcp/agent/connections/tools` for every client, without port 10444. The server's introspection answers with that audience.
+
 ## Pocket ID
 
 Create one OIDC client for the server, with these callback URLs:
@@ -341,6 +358,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
+| Organization skills | `WORKSPACE_SKILLS_REPO` and `WORKSPACE_SKILLS_COMMIT` | Workspaces on. Desktops also need MCP on. See [Desktop users](#desktop-users). |
 | Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |
 | Workspace tools from the desktop | `WORKSPACE_TOOLS` | Workspaces on, MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, the vMCP `member-tools` entry, a grant for each tool by name, and an `ask` rule in the org config for the two write tools. |
 | Models and budgets | `CPA_MANAGEMENT_KEY` | A default budget, or one for each member who should have a model key. |
