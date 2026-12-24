@@ -199,6 +199,44 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     expect(await rpc("tools/call", get, "ocw-probe")).not.toContain("MINE");
   });
 
+  test("a_helper_call_without_a_token_is_logged_once_and_only_with_member_skills", async () => {
+    const cfg = withMcp(config);
+    const logsWith = async (memberSkills: boolean) => {
+      const logs: string[] = [];
+      const helper = internalApp(
+        makeTestDeps(
+          {
+            db,
+            config: {
+              ...cfg,
+              mcp: cfg.mcp && {
+                ...cfg.mcp,
+                exchangeClientSecret: "x",
+                memberSkills,
+              },
+            },
+          },
+          { log: (l) => logs.push(l) },
+        ),
+      );
+      for (const method of ["tools/list", "tools/call", "tools/call"])
+        await request(helper, "POST", "/mcp/helper", {
+          host: INTERNAL,
+          body: {
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params: { name: "list_skills" },
+          },
+        });
+      return logs;
+    };
+    expect(await logsWith(true)).toEqual([
+      expect.stringMatching(/^warn: helper called without a member token/),
+    ]);
+    expect(await logsWith(false)).toEqual([]);
+  });
+
   test("the_route_is_absent_without_remote_sessions", async () => {
     const tools = { jsonrpc: "2.0", id: 1, method: "tools/list" };
     const absent = await request(internal(), "POST", "/mcp/remote-session", {
