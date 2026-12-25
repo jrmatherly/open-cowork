@@ -109,24 +109,27 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `MCP_EXCHANGE_CLIENT_SECRET` | No | | Turns on the token exchange endpoint on the internal port, which vMCP uses to reach upstream services as the user. |
 | `MEMBER_SKILLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets members keep [skills of their own](#members-own-skills). Needs `MCP_INTROSPECTION_CLIENT_SECRET` and `MCP_EXCHANGE_CLIENT_SECRET`; without both the server refuses to start. |
 | `INTERNAL_PORT` | No | `8081` | The internal listener for vMCP. |
-| `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets the desktop load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member's desktop; only its tools need a grant. |
+| `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets desktops and browser workspaces load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member; only its tools need a grant. |
 
 MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
 
 Before you add a page, read what it does:
 
 1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`, or the older `_meta["ui/resourceUri"]`. That value is the `ui://` address.
-2. Read the page itself, with `resources/read` on that address. Its HTML runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`, which is on the content that `resources/read` returns, not on the tool. It can also ask the desktop to open any web address, and that address can carry data out.
+2. Read the page itself, with `resources/read` on that address. Its HTML runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`, which is on the content that `resources/read` returns, not on the tool. It can also ask the app to open any web address, and that address can carry data out.
 3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any backend's tool that names no page and whose `_meta.ui.visibility` includes `app`. Each backend sets these marks itself, so check every backend, not only the page's own.
-4. Know how writes are approved. The desktop shows no prompt. A call marked read-only runs at any time, without a click. Any other call runs when the member has just clicked in the page, and is refused otherwise. The backend sets the read-only mark too. Add pages only from a vendor you trust.
+4. Know how writes are approved. OpenWork shows no prompt. A call marked read-only runs at any time, without a click. Any other call runs when the member has just clicked in the page, and is refused otherwise. The backend sets the read-only mark too. Add pages only from a vendor you trust.
 
 The pair fixes the address, not the content: the vendor can change the page later.
 
-The desktop loads app pages only over HTTPS. If `PUBLIC_URL` resolves to a private address, it also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused.
+App pages open in the desktop app and in the browser workspace's chat, over HTTPS only. If `PUBLIC_URL` resolves to a private address, a desktop also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused. A workspace needs no activation.
 
-App pages open in the desktop app, not in a browser workspace.
+- **Your "ask before use" and deny rules.** In a workspace, a page can't call a tool that such a rule covers, even after a click. That includes the GitHub tools a workspace always asks about. A rule inside one agent's own `permission` doesn't hold for a page. In the desktop app those rules don't reach a page's own calls, so don't add a page whose tools you have set to ask or deny. A grant is what limits a page on both.
+- **`WORKSPACE_CONNECT_FENCE`.** With it on, a page in a workspace can't send requests to the outside addresses it declares. It can still load images from them.
+- **Pages you have not added.** While the list is empty, a workspace shows only the tool's answer. Once it has a pair, any other connector's page shows "Interactive view unavailable" above the answer.
+- **When it takes effect.** A workspace picks up the first pair at its next start. After an update from a version without this, publish the policy once. Pages you vetted for desktops then open in workspaces too.
 
-Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, and a page that calls its tool by the vendor's own name may be told that the tool was not found.
+Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, and a page that calls its tool by the vendor's own name is told that the tool was not found.
 
 The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin also adds each tool, or the whole backend, to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
@@ -387,7 +390,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
-| App pages in the desktop app | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
+| App pages in the desktop app and the browser workspace | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
 | Connect card in the desktop chat | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, a token exchange on the vMCP helper entry, and a grant for the service. See [Desktop users](#desktop-users). |
 | Organization skills | `WORKSPACE_SKILLS_REPO` and `WORKSPACE_SKILLS_COMMIT` | Workspaces on. Desktops also need MCP on. See [Desktop users](#desktop-users). |
 | Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |

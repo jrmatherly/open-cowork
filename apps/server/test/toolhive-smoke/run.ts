@@ -1352,12 +1352,15 @@ try {
       return bad.length === 0 ? true : bad.join("; ");
     });
 
-    await check("apps_ui_read_desktop_only", async () => {
+    await check("apps_ui_read_not_for_automations", async () => {
       const member = await answeredBy("t-allow", VIEW);
+      const ws = await answeredBy("t-ws", VIEW);
       const auto = await answeredBy("t-auto", VIEW);
-      return member === "apps-stub" && auto === "none (403)"
+      return member === "apps-stub" &&
+        ws === "apps-stub" &&
+        auto === "none (403)"
         ? true
-        : `t-allow: ${member}, t-auto: ${auto}`;
+        : `t-allow: ${member}, t-ws: ${ws}, t-auto: ${auto}`;
     });
 
     // "0-apps-decoy" sorts before "apps-stub", so vMCP routes the shared URI to it; the permit names apps-stub.

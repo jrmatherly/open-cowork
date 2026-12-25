@@ -1,6 +1,6 @@
 # The open-cowork-vmcp image
 
-This image is ToolHive's vMCP, built from an upstream release tag plus one patch file, `ocw-mcp-apps.patch`. Stock vMCP drops the metadata that MCP Apps need, so a backend's app never renders in the desktop. The patch passes that metadata through, and limits what an app can reach. It also keeps one client's cached tool list from being served to the same member's other clients. Only the vMCP image is ours: the ToolHive operator stays stock and picks this image up from its chart value `operator.vmcpImage`. The image is built by the open-cowork project and is not a Stacklok release.
+This image is ToolHive's vMCP, built from an upstream release tag plus one patch file, `ocw-mcp-apps.patch`. Stock vMCP drops the metadata that MCP Apps need, so a backend's app never renders in the desktop app or the browser workspace. The patch passes that metadata through, and limits what an app can reach. It also keeps one client's cached tool list from being served to the same member's other clients. Only the vMCP image is ours: the ToolHive operator stays stock and picks this image up from its chart value `operator.vmcpImage`. The image is built by the open-cowork project and is not a Stacklok release.
 
 ## What the patch changes
 
@@ -14,7 +14,7 @@ This image is ToolHive's vMCP, built from an upstream release tag plus one patch
 | 6 | A resource's backend reaches the Cedar check on `resources/read`, the resource and template lists, and template completion, as a tool's backend does | ours |
 | 7 | The 30-second capability cache is keyed by the caller's `client_id` too | ours |
 
-Part 5 is there because the desktop lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared, on any backend: an unvetted backend can make its own tools callable from an app. Cedar still applies per member. The desktop shows no prompt for a page's call: one that is not marked read-only runs only when the member has just clicked in the page.
+Part 5 is there because OpenWork, in the desktop app and the browser workspace alike, lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared, on any backend: an unvetted backend can make its own tools callable from an app. Cedar still applies per member. OpenWork shows no prompt for a page's call: one that is not marked read-only runs only when the member has just clicked in the page.
 
 Part 6 is there because vMCP keeps the first backend when two serve the same URI. The org server's read permit names the backend the operator vetted (`resource in Backend::"<backend>"`), so a page from any other backend is refused. A read decision now needs the aggregated view, as a tool call's does. While the aggregation fails (no backend answers), a permit that names a backend refuses the read with a 403. A policy that names no backend decides as it does on the stock image, and the read then fails. No upstream issue or pull request for this was found on 2026-12-17.
 
@@ -93,7 +93,7 @@ gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents
 gh api -H "Accept: application/vnd.github.raw" "repos/stacklok/toolhive/contents/pkg/vmcp/aggregator/caching_aggregator.go?ref=<tag>" | awk '/^func cacheKey/,/^}/' | grep -c 'Claims\["client_id"\]'
 ```
 
-Part 5 stays until upstream vMCP or the desktop treats a tool without a `visibility` as model-only, or the owner accepts that an app can call every tool the member can. Don't drop it because the other parts have landed upstream: the stock image would then render apps without this limit.
+Part 5 stays until upstream vMCP, or both the desktop app and the browser workspace, treat a tool without a `visibility` as model-only, or the owner accepts that an app can call every tool the member can. Don't drop it because the other parts have landed upstream: the stock image would then render apps without this limit.
 
 Without part 6 every app page is denied, because the org server's permit names a backend that the check never sees. So move to an image without it only when that release passes the backend itself.
 
