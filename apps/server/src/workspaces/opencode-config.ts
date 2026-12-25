@@ -52,9 +52,15 @@ const IMAGE_SKILLS_DIR = "/usr/local/share/open-cowork/skills";
 /** Where openwork-server installs its own v2 plugins in a workspace (measured on 0.18.82; re-check on a bump). */
 const OPENWORK_V2_PLUGINS = "/data/.config/openwork/opencode-v2/state";
 
+const allowOpenworkPlugin = (name: string) => ({
+  action: "plugin.use",
+  resource: `${OPENWORK_V2_PLUGINS}/${name}-plugin`,
+  effect: "allow",
+});
+
 /**
  * Managed policies (OpenCode 2.x; `/etc/opencode` outranks project config): only the org's
- * tools server and model provider, two of openwork's own plugins and the org's web search, no integrations.
+ * tools server and model provider, two of openwork's own plugins (a third with app pages) and the org's web search, no integrations.
  * The last matching rule wins, so each allow follows its deny. A plugin allow is an exact
  * absolute directory: `*` crosses `/` and would admit a member-written plugin dir. openwork's
  * dirs are member-writable, so for them this is hygiene, not a security boundary.
@@ -66,11 +72,7 @@ const WORKSPACE_POLICIES = [
   { action: "provider.use", resource: "*", effect: "deny" },
   { action: "provider.use", resource: OCW_PROVIDER_ID, effect: "allow" },
   { action: "plugin.use", resource: "*", effect: "deny" },
-  ...["visible-reasoning", "mcp-results"].map((name) => ({
-    action: "plugin.use",
-    resource: `${OPENWORK_V2_PLUGINS}/${name}-plugin`,
-    effect: "allow",
-  })),
+  ...["visible-reasoning", "mcp-results"].map(allowOpenworkPlugin),
   { action: "plugin.use", resource: WEBSEARCH_DIR, effect: "allow" },
   { action: "websearch.use", resource: "*", effect: "deny" },
   { action: "websearch.use", resource: WEBSEARCH_PROVIDER_ID, effect: "allow" },
@@ -103,6 +105,8 @@ export function buildWorkspaceOpenCodeConfig(
     models: string[];
     published: object | null;
     toolsEnabled: boolean;
+    /** An app page is vetted. Without one, a tool's page would show the member an error card. */
+    appPages?: boolean;
     /** The fetched org skill set, listed last: the later entry wins an id clash with a member's skill. */
     orgSkillsDir?: string;
     orgAgents?: Readonly<Record<string, OrgAgentConfig>>;
@@ -141,6 +145,7 @@ export function buildWorkspaceOpenCodeConfig(
     // Separate actions, so order does not matter; the org's tool denies follow.
     policies: [
       ...WORKSPACE_POLICIES,
+      ...(input.appPages ? [allowOpenworkPlugin("mcp-readiness")] : []),
       ...("policies" in cfg && Array.isArray(cfg.policies) ? cfg.policies : []),
     ],
     ...(input.toolsEnabled &&

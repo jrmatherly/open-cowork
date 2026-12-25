@@ -1,4 +1,4 @@
-// Patches the web UI built in the Dockerfile's `web` stage, and one server edit (THIRD_PARTY_NOTICES says what changes and why).
+// Patches the web UI built in the Dockerfile's `web` stage, and three server edits (THIRD_PARTY_NOTICES says what changes and why).
 // Usage: node patch-web-ui.mjs <openwork-server package dir>. Any miss exits 1 and fails the image build.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
@@ -74,6 +74,33 @@ const EDITS = [
   { file: SERVER, name: "skill-read-only",
     anchor: /(throw new ApiError\(404, "skill_not_found", `Skill not found: \$\{trimmed\}`\);\n  \}\n)(  const skillDir = dirname)/g,
     to: '$1  if (item.path.startsWith("/.claude/skills/")) {\n    throw new ApiError(403, "skill_read_only", "This skill is provided by your organization, so it can\'t be removed here.");\n  }\n$2' },
+  // App pages: the host lists servers from the member's config only. The org's tools entry is in the managed one,
+  // its key in a file.
+  { file: SERVER, name: "app-host-tools",
+    anchor: /(  if \(!serverConfig\.desktopWorkspaceMcpApps\))\n    return items;/g,
+    to: `$1 {
+    const { readFileSync: read } = process.getBuiltinModule("node:fs");
+    const rest = items.filter((i) => i.name !== "tools");
+    const tools = JSON.parse(read("/etc/opencode/opencode.json", "utf8")).mcp?.tools;
+    if (!tools) return rest;
+    const headers = Object.fromEntries(Object.entries(tools.headers ?? {}).map(([k, v]) =>
+      [k, v.replace(/\\{file:([^}]+)\\}/g, (_, f) => read(f, "utf8").trim())]));
+    return [...rest, { name: "tools", source: "config.global", config: { ...tools, headers } }];
+  }` },
+  // A page's call never reaches the engine, so the org's ask and deny rules would not apply to it.
+  { file: SERVER, name: "app-host-rules",
+    anchor: /(throw new McpAppHostError\("tool_not_found", "The requested same-server MCP tool was not found\."\);\n)(    if \(!toolVisibility\(tool, "app"\)\))/g,
+    to: `$1    if (input2.serverName === "tools") {
+      const org = JSON.parse(process.getBuiltinModule("node:fs").readFileSync("/etc/opencode/opencode.json", "utf8"));
+      const name = projectedMcpToolName("tools", tool.name);
+      const hit = (p) => new RegExp("^" + p.split(":")[0].replace(/ \\*$/, "*").split(/[*?]/).map(RegExp.escape).join(".*") + "$").test(name);
+      const all = typeof org.permission === "string" ? { "*": org.permission } : org.permission ?? {};
+      const rule = Object.entries(all).filter(([p]) => hit(p)).at(-1)?.[1] ?? "allow";
+      const policies = (action) => (org.policies ?? []).filter((p) => p.action === action && hit(p.resource));
+      if (rule !== "allow" || policies("tool.use").some((p) => p.effect === "deny") || policies("experimental.tool.auto").at(-1)?.effect === "deny")
+        throw new McpAppHostError("tool_denied", "Your organization asks before this tool runs, or doesn't allow it, so a page can't use it. Ask in the chat instead.");
+    }
+$2` },
 ];
 // Scanned in every .js .mjs .html .css .json .map under web/ and dist/, read as latin1. A missing
 // web/ or dist/ is an error, not a clean scan. All three ignore case, as the grep in test.sh does.
