@@ -54,6 +54,7 @@ export async function fullFeatureApp({
     cpa: testCpaConfig,
     workspaces: testWorkspacesConfig,
     automations: testAutomationsConfig,
+    desktopRunners: true,
   };
   const { deps, cpa, billing, models } = withModels(
     makeTestDeps(

@@ -31,7 +31,7 @@ const STRING_RULES: [{ test(s: string): boolean }, string, orgOnly?: true][] = [
     true,
   ],
   [
-    /ocw_[kmsg]_[A-Za-z0-9_-]{43}|\bsk-[A-Za-z0-9_-]{20,}/,
+    /ocw_[kmsgr]_[A-Za-z0-9_-]{43}|\bsk-[A-Za-z0-9_-]{20,}/,
     "looks like a secret; not allowed in org config",
   ],
   [{ test: (s) => s.includes("\u0000") }, "contains a NUL character"],

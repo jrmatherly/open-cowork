@@ -773,6 +773,33 @@ test("workspace_tools_refuses_other_values", () => {
   expect((err as Error).message).toMatch(/WORKSPACE_TOOLS/);
 });
 
+const desktopRunnersOf = (value: string | undefined) =>
+  loadConfig({ ...base, DESKTOP_RUNNERS: value }).desktopRunners;
+
+test("desktop_runners_is_off_by_default", () => {
+  for (const value of [undefined, "", "0", "false"])
+    expect(desktopRunnersOf(value), String(value)).toBe(false);
+});
+
+test("desktop_runners_does_not_need_workspaces", () => {
+  for (const value of ["1", "true"]) {
+    const c = loadConfig({ ...base, DESKTOP_RUNNERS: value });
+    expect(c.desktopRunners, value).toBe(true);
+    expect(c.workspaces).toBeUndefined();
+  }
+});
+
+test("desktop_runners_refuses_other_values", () => {
+  let err: unknown;
+  try {
+    desktopRunnersOf("yes");
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(ConfigError);
+  expect((err as Error).message).toMatch(/DESKTOP_RUNNERS/);
+});
+
 const memberSkillsOf = (env: Record<string, string | undefined>) =>
   loadConfig({
     ...base,

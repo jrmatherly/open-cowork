@@ -216,6 +216,11 @@ export function buildDeps(
       return sessions.endOnAccessEnd(userId);
     });
   }
+  // new code: Wave 3 desktop runners.
+  if (config.desktopRunners && deps.remoteSessions === undefined)
+    log(
+      "desktop-runners: on, but remote sessions are off, so no task can be queued",
+    );
   // new code: P8's automations, after P5's block so the key is already revoked when access ends.
   const { models } = deps;
   if (
