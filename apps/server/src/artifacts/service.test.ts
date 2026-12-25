@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Db } from "@open-cowork/core";
+import { type Db, withTx } from "@open-cowork/core";
 import { forEachPostgresPair, insert } from "@open-cowork/core/testing";
 import {
   beforeAll,
@@ -101,13 +101,14 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
     const [before] = await rowsOf(db, U1);
     clock.advance(1_000);
     const second = await publish(deps, U1, "sales");
+    const rows = await rowsOf(db, U1);
     expect(second).toEqual({
       id: first.id,
       title: "sales",
+      revisionId: rows[0]?.revision_id,
       replaced: true,
       unpinned: false,
     });
-    const rows = await rowsOf(db, U1);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.title).toBe("sales");
     expect(rows[0]?.revision_id).not.toBe(before?.revision_id);
@@ -579,6 +580,29 @@ forEachPostgresPair("artifacts service on PostgreSQL", ({ a, b }) => {
     );
     expect(settled.every((s) => s.status === "fulfilled")).toBe(true);
     expect(await liveOf(a, U1)).toHaveLength(1);
+  });
+
+  test("a_pin_that_lands_during_a_live_replace_is_reported_as_dropped", async () => {
+    const { id } = await publish(on(0), U1, "raced");
+    let replacing: ReturnType<typeof publishArtifact> | undefined;
+    await withTx(a, async (t) => {
+      await t
+        .updateTable("app.artifacts")
+        .set({ on_dashboard: true })
+        .where("id", "=", id)
+        .execute();
+      replacing = publishArtifact(on(1), {
+        userId: U1,
+        title: "raced",
+        html: "<p>new</p>",
+        query: { timeZone: "UTC", calls: [{ tool: "a_b", arguments: {} }] },
+        source: "manual",
+        isAdmin: true,
+      });
+      // Long enough for the replace to reach the row this transaction holds.
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect((await replacing)?.unpinned).toBe(true);
   });
 
   test("parallel_publishes_at_the_cap_stay_at_50", async () => {

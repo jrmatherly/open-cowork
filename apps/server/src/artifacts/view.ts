@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { ArtifactViewer } from "./service.js";
 import { servedHtml } from "./shim.js";
 
-/** `app.artifacts` without `html` and `data`, which the list never selects. */
+/** `app.artifacts` without `html`, `data` and `query`, which the list never selects. */
 export type ArtifactRow = {
   id: string;
   owner_id: string;
@@ -19,6 +19,7 @@ export type ArtifactRow = {
 export type ArtifactRecord = ArtifactRow & {
   html: string;
   data: string | null;
+  query: string | null;
 };
 
 type Viewer = Pick<ArtifactViewer, "userId" | "isAdmin" | "readOnly">;
@@ -76,12 +77,26 @@ export function summaryOf(row: ArtifactRow, viewer: Viewer) {
   };
 }
 
-export function detailOf(row: ArtifactRecord, viewer: Viewer, now: number) {
+/** The detail of a live artifact that can't be shown: the desktop shows `notice` where the page would be. */
+export const noticeOf = (row: ArtifactRow, viewer: Viewer, notice: string) => ({
+  ...summaryOf(row, viewer),
+  revision: revisionOf(row),
+  html: null,
+  payload: null,
+  previewNotice: notice,
+});
+
+export function detailOf(
+  row: ArtifactRecord,
+  viewer: Viewer,
+  now: number,
+  liveJson?: string,
+) {
   const revision = revisionOf(row);
   return {
     ...summaryOf(row, viewer),
     revision,
-    html: servedHtml(row.html, row.data),
+    html: servedHtml(row.html, row.data, liveJson),
     payload: {
       schemaVersion: "1" as const,
       artifact: {

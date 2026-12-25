@@ -271,7 +271,11 @@ export type PodApi = {
   ): Promise<{ status: number; headers: Headers; body: Uint8Array }>;
 };
 
-async function cappedBytes(res: Response, max: number): Promise<Uint8Array> {
+/** The body, or an `EngineError` as soon as it passes `max` bytes; the rest is never read. */
+export async function cappedBytes(
+  res: Response,
+  max: number,
+): Promise<Uint8Array> {
   if (res.body === null) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let n = 0;

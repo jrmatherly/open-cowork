@@ -4,6 +4,8 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
+import type { ArtifactQuery } from "./query.js";
+import { liveRunner } from "./run.js";
 import {
   type ArtifactViewer,
   getArtifact,
@@ -12,7 +14,10 @@ import {
   retireArtifact,
   setArtifactPinned,
 } from "./service.js";
-import { detailOf, summaryOf } from "./view.js";
+import { detailOf, noticeOf, summaryOf } from "./view.js";
+
+const DESKTOP_ONLY = "Open this artifact in the desktop app.";
+const OWNER_ONLY = "Only its author can open this live artifact for now.";
 
 const Pin = z.object({ added: z.boolean() });
 
@@ -20,6 +25,7 @@ const Pin = z.object({ added: z.boolean() });
 export function artifactRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const user = requireUser(deps);
+  const run = liveRunner(deps);
   const viewerOf = (c: Context<AppEnv>): ArtifactViewer => {
     const p = c.var.principal as Principal;
     return {
@@ -44,7 +50,20 @@ export function artifactRoutes(deps: ServerDeps): Hono<AppEnv> {
     const viewer = viewerOf(c);
     const row = await getArtifact(deps, viewer.userId, c.req.param("id"));
     if (row === null) throw new HttpError(404, "artifact_not_found");
-    return c.json(detailOf(row, viewer, deps.now()));
+    if (row.query === null) return c.json(detailOf(row, viewer, deps.now()));
+    const query = JSON.parse(row.query) as ArtifactQuery;
+    // A bearer only: with a cookie, a link could start a run.
+    const live =
+      (c.var.principal as Principal).via !== "desktop"
+        ? { notice: DESKTOP_ONLY }
+        : row.owner_id !== viewer.userId
+          ? { notice: OWNER_ONLY }
+          : await run(viewer.userId, { ...row, query });
+    return c.json(
+      "notice" in live
+        ? noticeOf(row, viewer, live.notice)
+        : detailOf(row, viewer, deps.now(), JSON.stringify(live)),
+    );
   });
 
   app.post("/v1/artifact-views/:id/retire", user, async (c) => {

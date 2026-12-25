@@ -5,7 +5,7 @@ import { forEachPostgresPair } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf } from "../../testing/identity.js";
 import { forEachServerEngine } from "../../testing/kit.js";
-import { compilePolicy } from "../cedar/compile.js";
+import { ARTIFACT_READ_ONLY, compilePolicy } from "../cedar/compile.js";
 import type {
   ClusterBackend,
   PolicyCluster,
@@ -14,6 +14,7 @@ import type {
 import {
   ATLASSIAN_ENRICHED_FORBIDS,
   applyPolicyVersion,
+  artifactForbidIsLive,
   createPolicyVersion,
   HELPER_BACKEND_ID,
   listPolicyVersions,
@@ -234,6 +235,50 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     expect((await row(v1)).status).toBe("applied");
     expect(cluster.bodies).toHaveLength(3);
     expect(cluster.bodies[2]).toEqual(cluster.bodies[0]);
+  });
+
+  test("a_failed_version_stays_pending_until_the_old_policy_is_back", async () => {
+    await grant("context7");
+    const v1 = (await createPolicyVersion(db, "admin")).version;
+    const cluster = fakeCluster((n) => (n === 2 ? "stuck" : "ok"));
+    await applyPolicyVersion(db, cluster, v1, "admin", fastTime());
+    // Older than live artifacts, as a rollback to an earlier release's version is.
+    const old = await db.kysely
+      .insertInto("app.mcp_policy_versions")
+      .values({
+        cedar_text: compilePolicy([], []).text.replace(
+          `${ARTIFACT_READ_ONLY}\n`,
+          "",
+        ),
+        sha256: Buffer.alloc(32),
+        status: "pending",
+        created_by: "admin",
+        created_at: new Date(0),
+      })
+      .returning("version")
+      .executeTakeFirstOrThrow();
+    const seen: unknown[] = [];
+    const time = fastTime();
+    const sleep = async (ms: number) => {
+      seen.push([cluster.bodies.length, await artifactForbidIsLive(db)]);
+      await time.sleep(ms);
+    };
+    const real = cluster.apply;
+    cluster.apply = async (body) => {
+      seen.push([cluster.bodies.length, await artifactForbidIsLive(db)]);
+      return real(body);
+    };
+    expect(
+      await applyPolicyVersion(db, cluster, old.version, "admin", {
+        ...time,
+        sleep,
+      }),
+    ).toBe("rolled_back");
+    // The restore starts while vMCP may still run the old text.
+    expect(seen.at(-1)).toEqual([2, false]);
+    expect(seen.every((s) => (s as unknown[])[1] === false)).toBe(true);
+    expect((await row(old.version)).status).toBe("invalid");
+    expect(await artifactForbidIsLive(db)).toBe(true);
   });
 
   test("apply_rolls_back_on_invalid_condition", async () => {

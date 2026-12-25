@@ -79,7 +79,7 @@ const IS_AUTOMATION =
 const IS_ARTIFACT = 'principal.thv_client_id like "artifact:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
 // A live artifact runs with nobody there to ask, so it only reads, and never through a composite (D106).
-const ARTIFACT_READ_ONLY = `@id("${ARTIFACT_READ_ONLY_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource) when { principal has thv_client_id && ${IS_ARTIFACT} } unless { resource in MCP::"tools" && ${READ_ONLY} && !(resource in [${COMPOSITE_TOOLS.map((t) => `Tool::"${t}"`).join(", ")}]) };`;
+export const ARTIFACT_READ_ONLY = `@id("${ARTIFACT_READ_ONLY_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource) when { principal has thv_client_id && ${IS_ARTIFACT} } unless { resource in MCP::"tools" && ${READ_ONLY} && !(resource in [${COMPOSITE_TOOLS.map((t) => `Tool::"${t}"`).join(", ")}]) };`;
 export const NAME = /^[A-Za-z0-9_.-]+$/;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects.

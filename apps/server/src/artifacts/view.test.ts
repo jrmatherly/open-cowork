@@ -26,6 +26,7 @@ const record: ArtifactRecord = {
   ...row,
   html: "<p>hi</p>",
   data: JSON.stringify({ n: 1 }),
+  query: null,
 };
 
 test("detail_passes_the_client_schema", () => {

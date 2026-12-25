@@ -2,6 +2,8 @@ import { z } from "zod";
 import { HttpError } from "../http/errors.js";
 import { slidingWindow } from "../http/rate-limit.js";
 import type { MemberTool } from "../member-tools/mcp.js";
+import { QueryInput } from "./query.js";
+import { type LiveRun, liveRunner, toolRules } from "./run.js";
 import {
   ARTIFACT_HTML_MAX_BYTES,
   deleteOwnArtifact,
@@ -19,6 +21,7 @@ const PublishInput = z.object({
   html: z.string().min(1).max(ARTIFACT_HTML_MAX_BYTES),
   description: z.string().trim().max(2000).optional(),
   data: z.unknown().optional(),
+  query: QueryInput.optional(),
 });
 const TitleInput = z.object({ title: Title });
 
@@ -39,14 +42,30 @@ const limitersFor = (now: () => number) => {
   return l;
 };
 
+/** What the author's agent hears of the first run; never a result. */
+function firstRun(run: LiveRun): string {
+  if ("notice" in run) return `Its query did not run: ${run.notice}`;
+  const errors = run.results.flatMap((r) => (r.ok ? [] : r.error));
+  return errors.length === 0
+    ? "Its query ran once and every tool answered."
+    : `Its query ran once and ${errors.length} of ${run.results.length} calls failed: ${errors.join(" ")}`;
+}
+
 export const publishArtifactTool: MemberTool<typeof PublishInput> = {
   name: "publish_artifact",
   description:
-    "Save a self-contained HTML page to the member's Artifacts page in OpenWork. It is a snapshot, not live: it shows what you put in it until you publish the same title again, which replaces it. Inline every script, style and image. The page cannot fetch or load anything from outside, so external URLs, CDNs, links and forms do not work. Optional `data` is a JSON value (an object or array), not a string containing JSON; the page's scripts read it as `window.openworkData`. Attach events with addEventListener; inline handlers such as onclick, and script elements the page creates, do not run, and neither does a script tag with a nonce of its own. Pass fetched text in `data`, never inside the HTML, and show it with textContent. Limits: 512 KiB of HTML, 256 KiB of data, 50 artifacts per member, 10 publishes a minute and 300 a day.",
+    "Save a self-contained HTML page to the member's Artifacts page in OpenWork. Publishing the same title again replaces it. It is a snapshot unless you pass `query`. With `query`, up to 5 read-only organization tools run each time someone opens it, with that person's own connections. Name each tool as `<service>_<tool>`, with fixed arguments; {{today}}, {{today-7}} and {{today+7}} become dates. Only a chat in the OpenWork desktop app can pass `query`. The page reads `window.openworkLive.results`, one entry per call in order: {ok: true, data} or {ok: false, error}. Show the error text in that part of the page. Call each tool once yourself first to see its result; the answer here says which ones a live page may not call. Inline every script, style and image. The page cannot fetch or load anything from outside, so external URLs, CDNs, links and forms do not work. Optional `data` is a JSON value (an object or array), not a string containing JSON; the page's scripts read it as `window.openworkData`. Attach events with addEventListener; inline handlers such as onclick, and script elements the page creates, do not run, and neither does a script tag with a nonce of its own. Pass fetched text in `data`, never inside the HTML, and show it with textContent. Limits: 512 KiB of HTML, 256 KiB of data, 50 artifacts per member, 10 publishes a minute and 300 a day.",
   input: PublishInput,
   readOnly: false,
   clients: ["desktop", "cli", "workspace", "automation"],
   async run(deps, caller, args) {
+    const { query } = args;
+    if (query !== undefined && caller.kind !== "desktop")
+      throw new HttpError(
+        403,
+        "forbidden",
+        "Live artifacts can only be published from the OpenWork desktop app.",
+      );
     const limit = limitersFor(deps.now);
     if (limit.minute(caller.userId) > 0)
       throw new HttpError(
@@ -60,15 +79,29 @@ export const publishArtifactTool: MemberTool<typeof PublishInput> = {
         "rate_limited",
         "The limit of 300 publishes in 24 hours is reached. Try again later.",
       );
-    const { title, replaced, unpinned } = await publishArtifact(deps, {
+    if (query !== undefined) {
+      const { problem } = await toolRules(deps);
+      const problems = query.calls.flatMap((c) => problem(c.tool) ?? []);
+      if (problems.length > 0)
+        throw new HttpError(400, "invalid_request", problems.join(" "));
+    }
+    const saved = await publishArtifact(deps, {
       ...args,
       userId: caller.userId,
       source: caller.kind === "automation" ? "scheduled" : "manual",
       isAdmin: caller.isAdmin,
     });
-    if (unpinned)
-      return `Replaced "${title}". It is no longer pinned for everyone, because only an administrator's changes keep a pin.`;
-    return `${replaced ? "Replaced" : "Saved"} "${title}". Open Artifacts in OpenWork to view it.`;
+    const { title, replaced, unpinned } = saved;
+    const said = unpinned
+      ? `Replaced "${title}". It is no longer pinned for everyone, because ${caller.isAdmin ? "a pin covers one version of a live artifact" : "only an administrator's changes keep a pin"}.`
+      : `${replaced ? "Replaced" : "Saved"} "${title}". Open Artifacts in OpenWork to view it.`;
+    if (query === undefined) return said;
+    const run = await liveRunner(deps)(caller.userId, {
+      id: saved.id,
+      revision_id: saved.revisionId,
+      query,
+    });
+    return `${said} ${firstRun(run)}`;
   },
 };
 
@@ -87,7 +120,7 @@ export const deleteArtifactTool: MemberTool<typeof TitleInput> = {
 export const readArtifactTool: MemberTool<typeof TitleInput> = {
   name: "read_artifact",
   description:
-    "Read one of the member's own artifacts by its title: the HTML page and the data last published under it. Read it before changing an artifact, then publish the same title with the whole new page. Pages are usually small; a very large page may not fit your context.",
+    "Read one of the member's own artifacts by its title: the HTML page and the data last published under it. Read it before changing an artifact, then publish the same title with the whole new page. A live artifact also shows its `query`, which must be passed again or the page becomes a snapshot. Pages are usually small; a very large page may not fit your context.",
   input: TitleInput,
   readOnly: true,
   clients: ["desktop", "cli", "workspace", "automation"],
@@ -100,6 +133,7 @@ export const readArtifactTool: MemberTool<typeof TitleInput> = {
       a.html,
       "Data (JSON):",
       a.data ?? "none",
+      ...(a.query === null ? [] : ["Query (JSON):", a.query]),
     ].join("\n");
   },
 };

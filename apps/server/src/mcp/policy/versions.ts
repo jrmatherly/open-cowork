@@ -2,6 +2,7 @@ import { ApiException } from "@kubernetes/client-node";
 import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import {
+  ARTIFACT_READ_ONLY,
   compilePolicy,
   type Grant,
   GrantError,
@@ -141,6 +142,29 @@ export async function appliedCedar(db: Db): Promise<string> {
     .orderBy("applied_at", "desc")
     .executeTakeFirst();
   return row?.cedar_text ?? compilePolicy([], []).text;
+}
+
+/**
+ * Whether vMCP holds live artifacts to reading (D106): the newest applied
+ * policy has the forbid, and so has any still pending, which vMCP can run
+ * before its row says applied. Unlike `appliedCedar` there is no fallback:
+ * before the first publish vMCP runs a seed we can't read.
+ */
+export async function artifactForbidIsLive(db: Db): Promise<boolean> {
+  const rows = await db.kysely
+    .selectFrom("app.mcp_policy_versions")
+    .select(["status", "cedar_text"])
+    .where("status", "in", ["applied", "pending"])
+    .orderBy("applied_at", "desc")
+    .execute();
+  const applied = rows.find((r) => r.status === "applied");
+  const pending = rows.filter((r) => r.status === "pending");
+  return (
+    applied !== undefined &&
+    [applied, ...pending].every((r) =>
+      r.cedar_text.split("\n").includes(ARTIFACT_READ_ONLY),
+    )
+  );
 }
 
 /** The current grants, and the backends that get an agent block forbid. */
@@ -320,7 +344,6 @@ async function applyVersion(
     await audit(db, actorSub, version, "applied");
     return "applied";
   }
-  await setRow("invalid", first.error);
   // Back to the last good policy, or the Git seed on a first publish, so vMCP never runs without one.
   const previous = await db.kysely
     .selectFrom("app.mcp_policy_versions")
@@ -331,6 +354,8 @@ async function applyVersion(
   const restore =
     previous?.cedar_text.split("\n") ?? compilePolicy([], []).policies;
   const back = await rollOut(cluster, restore, opts);
+  // Only now: until the restore ends vMCP may still run this version, and `artifactForbidIsLive` reads its pending row.
+  await setRow("invalid", first.error);
   const result: PolicyStatus = back.ok ? "rolled_back" : "unknown";
   await audit(db, actorSub, version, result);
   return result;

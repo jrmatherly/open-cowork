@@ -1,8 +1,7 @@
 const TIMEOUT_MS = 10_000;
 
 /** The JSON-RPC reply in a JSON or event-stream body; null for an empty one. */
-async function payloadOf(res: Response): Promise<unknown> {
-  const raw = await res.text();
+export function parsePayload(raw: string): unknown {
   if (!/^data:/m.test(raw)) return raw.trim() === "" ? null : JSON.parse(raw);
   const frames = raw
     .split(/\r?\n\r?\n/)
@@ -17,6 +16,8 @@ async function payloadOf(res: Response): Promise<unknown> {
     .map((d) => JSON.parse(d) as unknown);
   return frames.find((f) => f !== null && typeof f === "object" && "id" in f);
 }
+
+const payloadOf = async (res: Response) => parsePayload(await res.text());
 
 /** One request in the session: the reply on HTTP 200, else the status. */
 export type Rpc = (
