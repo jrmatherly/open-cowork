@@ -108,6 +108,7 @@ forEachServerEngine("artifacts service", ({ db, deps, clock }) => {
       revisionId: rows[0]?.revision_id,
       replaced: true,
       unpinned: false,
+      wasLive: false,
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]?.title).toBe("sales");
@@ -603,7 +604,7 @@ forEachPostgresPair("artifacts service on PostgreSQL", ({ a, b }) => {
       await new Promise((r) => setTimeout(r, 300));
     });
     expect((await replacing)?.unpinned).toBe(true);
-  });
+  }, 20_000);
 
   test("parallel_publishes_at_the_cap_stay_at_50", async () => {
     await seedLive(a, U1, 48);

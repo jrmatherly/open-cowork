@@ -28,7 +28,7 @@ export type KeepAliveResult = {
   statesPurged: number;
   /** Artifacts retired more than 30 days ago (A12). */
   artifactsPurged: number;
-  /** Non-members whose live artifacts this pass retired (F2 backstop). */
+  /** Non-members whose artifacts this pass retired (F2 backstop). */
   artifactOwnersRetired: number;
 };
 
@@ -62,7 +62,7 @@ async function purge(
  * sliding refresh window ends within 7 days (a fixed-cap provider cannot be
  * extended, so it is skipped); end the connections of users who are no longer
  * active members (a backstop for `revokeUpstreamOnAccessEnd`), without asking a
- * vendor to revoke; retire the live artifacts of non-members (a backstop for
+ * vendor to revoke; retire the artifacts of non-members (a backstop for
  * `retireMemberArtifacts`).
  */
 export async function runKeepAlive(

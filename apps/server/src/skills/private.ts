@@ -9,7 +9,7 @@ import { memberSkillsOn } from "./current.js";
 
 export const HELPER_AUDIENCE = "urn:open-cowork:helper";
 
-/** An agent's reply or a routine's result can reach other people, so `automation` is left out. */
+/** An agent's reply or a routine's result can reach other people, so `automation` is left out; `artifact` only calls a page's own tools. */
 const OWN_AGENT: ReadonlySet<ClientKind> = new Set([
   "desktop",
   "cli",

@@ -343,7 +343,7 @@ export const liveArtifactsPage = (rows: LiveArtifactRow[], changed = false) =>
   layout(
     "Live artifacts",
     html`<h1>Live artifacts</h1>
-${changed ? html`<p role="alert">That artifact changed after you opened this page, so nothing was allowed. Read it again before you allow it.</p>` : ""}
+${changed ? html`<p role="alert">That artifact changed or is no longer pinned, so nothing was allowed. If it is still listed, read it again before you allow it.</p>` : ""}
 <p>A live artifact reads your own data each time you open it in the OpenWork desktop app. These are pinned for everyone in your organization.</p>
 <p>Allow an artifact only if you trust its author. It shows your data only to you, but its author could have built it to send that data elsewhere.</p>
 ${

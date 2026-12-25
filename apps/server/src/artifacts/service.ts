@@ -90,6 +90,8 @@ export async function publishArtifact(
   revisionId: string;
   replaced: boolean;
   unpinned: boolean;
+  /** The replaced version had a query. */
+  wasLive: boolean;
 }> {
   const { userId, html, source } = input;
   const title = input.title.trim();
@@ -161,7 +163,8 @@ export async function publishArtifact(
       // A pin takes no owner lock; one that lands now would be dropped without a word.
       .forUpdate()
       .executeTakeFirst();
-    const keepsPin = input.isAdmin && query === null && old?.query == null;
+    const wasLive = old?.query != null;
+    const keepsPin = input.isAdmin && query === null && !wasLive;
     const updated = await trx
       .updateTable("app.artifacts")
       .set(keepsPin ? fields : { ...fields, on_dashboard: false })
@@ -214,13 +217,13 @@ export async function publishArtifact(
       },
       result: "ok",
     });
-    return { id, title, revisionId, replaced, unpinned };
+    return { id, title, revisionId, replaced, unpinned, wasLive };
   });
   deps.log(line);
   return out;
 }
 
-/** Sets `retired_at` and clears the pin on the owner's live rows that match, then trims. */
+/** Sets `retired_at` and clears the pin on the owner's unretired rows that match, then trims. */
 async function retire(
   trx: Tx,
   deps: Deps,
@@ -281,7 +284,7 @@ export async function readOwnArtifact(
   return row;
 }
 
-/** The caller's own live artifacts and every pinned live one, newest first. */
+/** The caller's own unretired artifacts and every pinned one, newest first. */
 export function listArtifacts(
   deps: Pick<Deps, "db">,
   userId: string,
@@ -393,7 +396,7 @@ export async function setArtifactPinned(
   );
 }
 
-/** For `deps.accessRevoked`: retires the member's live artifacts and their pins. */
+/** For `deps.accessRevoked`: retires all the member's artifacts and their pins. */
 export async function retireMemberArtifacts(
   deps: Deps,
   userId: string,
@@ -416,7 +419,7 @@ export async function retireMemberArtifacts(
 }
 
 /**
- * F2: the nightly backstop for a failed `retireMemberArtifacts` handler. Retires the live
+ * F2: the nightly backstop for a failed `retireMemberArtifacts` handler. Retires all
  * artifacts of every owner who is not an active member of `usersGroup`; returns how many owners it retired.
  */
 export async function retireNonMemberArtifacts(

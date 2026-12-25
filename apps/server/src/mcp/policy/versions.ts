@@ -186,7 +186,7 @@ async function currentGrants(
   return { grants: rows.map(grantFromRow), backends: [...known] };
 }
 
-/** Compiles the current grants into a new draft, unless they equal the latest applied version. */
+/** Compiles the current grants into a new draft, unless they equal the latest applied version and none is `unknown`. */
 export async function createPolicyVersion(
   db: Db,
   actorSub: string,
@@ -308,7 +308,7 @@ async function audit(
   );
 }
 
-/** What vMCP runs is known again, so no other version is unknown. One that never ran is invalid, not a version to roll back to. */
+/** What vMCP runs is known again, so no other version is unknown. One never confirmed as applied becomes invalid, so the portal does not offer it for a rollback. */
 const settleUnknown = (db: Tx | Db["kysely"], version: number) =>
   db
     .updateTable("app.mcp_policy_versions")

@@ -154,9 +154,12 @@ forEachServerEngine(
       });
       expect((await rowOf())?.query).toBe(STORED);
       expect((await save({})).text).toBe(
-        'Replaced "Board". Open Artifacts in OpenWork to view it.',
+        'Replaced "Board". Open Artifacts in OpenWork to view it. It was live and is now a snapshot, because no `query` was passed.',
       );
       expect((await rowOf())?.query).toBeNull();
+      expect((await save({})).text).toBe(
+        'Replaced "Board". Open Artifacts in OpenWork to view it.',
+      );
       vmcp.calls.length = 0;
       const body = await get();
       expect(body.html).not.toContain("openworkLive");
@@ -207,7 +210,7 @@ forEachServerEngine(
       });
       expect(r).toEqual({
         failed: false,
-        text: 'Saved "Board". Open Artifacts in OpenWork to view it. Its query ran once and 1 of 2 calls failed: mail_send is not available here. It may not be marked read-only, or your organization has not granted it.',
+        text: 'Saved "Board". Open Artifacts in OpenWork to view it. Its query ran once and 1 of 2 calls failed: mail_send is not available here. It may not be marked read-only, or your organization has not granted it, or its service is not answering.',
       });
       expect(await rowOf()).toBeDefined();
     });
@@ -647,7 +650,7 @@ forEachServerEngine(
         expect(await allows()).toEqual([]);
         expect(await audits()).toBe(before);
         expect(await page()).toContain(`value="${revision_id}"`);
-        const said = "That artifact changed after you opened this page";
+        const said = "That artifact changed or is no longer pinned";
         expect(await page()).not.toContain(said);
         const stale = await request(app, "POST", `/artifacts/${id}/allow`, {
           cookie,
