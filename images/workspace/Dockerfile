@@ -15,7 +15,7 @@ ADD --checksum=sha256:df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380
     "https://github.com/anomalyco/opencode/releases/download/${OPENCODE2_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode2.tar.gz
 RUN tar -xzf /tmp/opencode2.tar.gz -C /tmp opencode
 
-# The web UI, built from the MIT source; the enterprise directory is never fetched. The output is the same on every
+# The web UI, built from the MIT source; the enterprise directory's files are never fetched. The output is the same on every
 # platform, so it builds natively.
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
 ARG OPENWORK_VERSION=v0.18.82

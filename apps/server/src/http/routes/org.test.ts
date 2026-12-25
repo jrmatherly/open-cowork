@@ -302,7 +302,7 @@ forEachServerEngine(
       expect(f).not.toHaveProperty("cloudChats");
     });
 
-    test("a workspace never gets pluginAgents: its pod has no such plugin", async () => {
+    test("a workspace never gets pluginAgents: its pod does not load that plugin", async () => {
       const mcp = {
         introspection: { clientId: "vmcp", clientSecret: "s".repeat(32) },
         namespace: "mcp",

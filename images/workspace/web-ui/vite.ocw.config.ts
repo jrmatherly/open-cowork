@@ -41,25 +41,36 @@ function licences(files: string[]): string {
       [...texts, ...new Set(headers)].join("\n\n") || "The package ships no licence file.",
     ].join("\n"));
   }
-  return [...blocks].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, text]) => text).join(`\n\n${"=".repeat(80)}\n\n`);
+  return [...blocks.values()].sort().join(`\n\n${"=".repeat(80)}\n\n`);
 }
+
+// Shared by the page's build and the separate build Vite runs for each web worker, which finishes first.
+const files = new Set<string>();
+const originCheck = {
+  name: "ocw-origin-check",
+  generateBundle(this: any) {
+    // Files that CSS imports are not modules, only watched files. That list also holds glob patterns.
+    const css = this.getWatchFiles().filter((file: string) => statSync(file, { throwIfNoEntry: false })?.isFile());
+    const modules = [...this.getModuleIds()].filter((id: string) => id.startsWith("/")).map((id: string) => id.split("?")[0]);
+    const found = [...new Set<string>([...modules, ...css])].map((file) => relative(root, file));
+    const strangers = found.filter((file) => !MIT_TREE.test(file) || file.includes("node_modules/@openwork-ee/"));
+    if (strangers.length) this.error(`module outside the MIT tree: ${strangers.slice(0, 20).join(", ")}`);
+    for (const file of found) files.add(file);
+  },
+};
 
 export default async (env: unknown) =>
   mergeConfig(await (base as Function)(env), {
+    worker: { plugins: () => [originCheck] },
     plugins: [
+      originCheck,
       {
         name: "ocw-web-ui",
         // patch-web-ui.mjs edits the entry chunk after this build. Its text goes into every chunk's name, so a browser never keeps an old edit.
         augmentChunkHash: () => patch,
         generateBundle(this: any) {
-          // Files that CSS imports are not modules, only watched files. That list also holds glob patterns.
-          const css = this.getWatchFiles().filter((file: string) => statSync(file, { throwIfNoEntry: false })?.isFile());
-          const modules = [...this.getModuleIds()].filter((id: string) => id.startsWith("/")).map((id: string) => id.split("?")[0]);
-          const files = [...new Set<string>([...modules, ...css])].map((file) => relative(root, file));
-          const strangers = files.filter((file) => !MIT_TREE.test(file) || file.includes("node_modules/@openwork-ee/"));
-          if (strangers.length) this.error(`module outside the MIT tree: ${strangers.slice(0, 20).join(", ")}`);
-          console.log(`web-ui: ${files.length} files, all from the MIT tree, npm or our replacements`);
-          this.emitFile({ type: "asset", fileName: "third-party-licenses.txt", source: licences(files) });
+          console.log(`web-ui: ${files.size} files, all from the MIT tree, npm or our replacements`);
+          this.emitFile({ type: "asset", fileName: "third-party-licenses.txt", source: licences([...files]) });
         },
       },
     ],
