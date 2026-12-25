@@ -4,7 +4,7 @@ This file is the one manual for every coding agent: Claude Code (through `CLAUDE
 
 ## What we're building
 
-A self-hosted, multi-user platform for OpenWork-style AI work, with no user cap. It is built only from MIT/Apache software and our own clean-room code:
+A self-hosted, multi-user platform for OpenWork-style AI work, with no user cap. It is built only from open-source software, mostly MIT and Apache, and our own clean-room code:
 
 | Piece | What it does |
 |---|---|
