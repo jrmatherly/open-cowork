@@ -2,15 +2,21 @@ import { createHmac, randomUUID } from "node:crypto";
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
+import { seedPolicy } from "../testing/fake-vmcp.js";
 import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import {
+  ARTIFACT_READ_ONLY,
   compilePolicy,
   SKILL_CANARY_ONLY,
   SKILL_CANARY_ONLY_PREVIOUS,
 } from "./cedar/compile.js";
 import { introspectionResponse } from "./introspect-route.js";
-import { appliedCedar, grantableBackends } from "./policy/versions.js";
+import {
+  appliedCedar,
+  artifactForbidIsLive,
+  grantableBackends,
+} from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
   canaryToken,
@@ -25,6 +31,7 @@ vi.mock("./policy/versions.js", async (importOriginal) => {
   return {
     ...m,
     appliedCedar: vi.fn(m.appliedCedar),
+    artifactForbidIsLive: vi.fn(m.artifactForbidIsLive),
     grantableBackends: vi.fn(m.grantableBackends),
   };
 });
@@ -106,6 +113,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
     vi.mocked(findActiveMcpToken).mockClear();
     vi.mocked(appliedCedar).mockClear();
+    vi.mocked(artifactForbidIsLive).mockClear();
     vi.mocked(grantableBackends).mockClear();
   });
 
@@ -325,6 +333,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
       active: false,
     });
     expect(appliedCedar).not.toHaveBeenCalled();
+    expect(artifactForbidIsLive).not.toHaveBeenCalled();
   });
 
   test("canary_token_through_the_route", async () => {
@@ -403,6 +412,7 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
         now: created,
         ttlMs: 15_000,
       });
+    await seedPolicy(db);
     const older = await mint(T0);
     const { token } = await mint(at(1000));
     vi.mocked(grantableBackends).mockClear();
@@ -422,6 +432,33 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     expect(await introspectionResponse(db, cfg(), token, at(16_000))).toEqual({
       active: false,
     });
+  });
+
+  test("an_artifact_token_dies_when_its_forbid_is_not_in_force", async () => {
+    const { policies, text } = compilePolicy([], []);
+    const without = policies.filter((p) => p !== ARTIFACT_READ_ONLY).join("\n");
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "artifact",
+      subjectRef: null,
+      scopes: ["mcp:read"],
+      now: T0,
+      ttlMs: 15_000,
+    });
+    const active = async () =>
+      (await introspectionResponse(db, cfg(), token, at(1000))).active;
+    expect(await active()).toBe(false);
+    await seedPolicy(db, text, "applied", T0);
+    expect(await active()).toBe(true);
+    // vMCP runs a policy up to two minutes before its row is applied.
+    await seedPolicy(db, text, "pending");
+    expect(await active()).toBe(true);
+    await seedPolicy(db, without, "pending");
+    expect(await active()).toBe(false);
+    await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
+    await seedPolicy(db, text, "applied", T0);
+    await seedPolicy(db, without, "applied", at(500));
+    expect(await active()).toBe(false);
   });
 
   test("jwks_is_empty_key_set", async () => {

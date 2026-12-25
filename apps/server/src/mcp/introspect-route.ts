@@ -8,7 +8,11 @@ import {
   SKILL_CANARY_ONLY,
   SKILL_CANARY_ONLY_PREVIOUS,
 } from "./cedar/compile.js";
-import { appliedCedar, grantableBackends } from "./policy/versions.js";
+import {
+  appliedCedar,
+  artifactForbidIsLive,
+  grantableBackends,
+} from "./policy/versions.js";
 import {
   CANARY_CLIENT_ID,
   CANARY_WINDOW_MS,
@@ -150,6 +154,9 @@ export async function introspectionResponse(
   }
   const row = await findActiveMcpToken(db, token, now);
   if (row === null) return INACTIVE;
+  // The policy can change after the mint, and only its forbid keeps this kind to reading.
+  if (row.client_kind === "artifact" && !(await artifactForbidIsLive(db)))
+    return INACTIVE;
   const access = await accessOf(db, config, row.user_id);
   if (access === null || !access.isMember) return INACTIVE;
   await recordUse(db, row, now);

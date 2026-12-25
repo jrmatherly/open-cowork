@@ -80,6 +80,25 @@ test("the_same_page_and_data_serve_the_same_string", () => {
   expect(new Set([page, ...others].map(nonceOf)).size).toBe(3);
 });
 
+test("live_results_reach_the_page_and_change_its_nonce", () => {
+  const live = { results: [{ t: "</script><b>__DATA__ $&\u2028" }] };
+  const page = servedHtml(FRAGMENT, '{"a":1}', JSON.stringify(live));
+  expect(page).not.toContain("</script><b>");
+  expect(page).not.toContain("\u2028");
+  const { window } = runShim(page);
+  expect(window.openworkLive).toEqual(live);
+  expect(window.openworkData).toEqual({ a: 1 });
+  expect(servedHtml(FRAGMENT, '{"a":1}', JSON.stringify(live))).toBe(page);
+  const pages = [
+    page,
+    servedHtml(FRAGMENT, '{"a":1}', '{"results":[]}'),
+    servedHtml(FRAGMENT, '{"a":1}', "null"),
+    servedHtml(FRAGMENT, '{"a":1}'),
+  ];
+  expect(new Set(pages.map(nonceOf)).size).toBe(4);
+  expect(runShim(pages[3] ?? "").window).not.toHaveProperty("openworkLive");
+});
+
 test("every_served_page_passes_the_client_check", () => {
   for (const html of [FRAGMENT, WITH_HEAD, NO_HEAD]) {
     expect(accepts.artifactHtml(servedHtml(html, null))).toBe(true);

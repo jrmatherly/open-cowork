@@ -6,6 +6,7 @@ import { auditedWrite } from "../admin/audit-write.js";
 import { storable } from "../agents/view.js";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
+import type { ArtifactQuery } from "./query.js";
 import { servedHtml } from "./shim.js";
 import type { ArtifactRecord, ArtifactRow } from "./view.js";
 
@@ -39,7 +40,7 @@ const ROW_COLUMNS = [
   "created_at",
   "updated_at",
 ] as const;
-const RECORD_COLUMNS = [...ROW_COLUMNS, "html", "data"] as const;
+const RECORD_COLUMNS = [...ROW_COLUMNS, "html", "data", "query"] as const;
 
 const notFound = () => new HttpError(404, "artifact_not_found");
 const noTitle = (title: string) =>
@@ -77,13 +78,16 @@ export async function publishArtifact(
     html: string;
     description?: string;
     data?: unknown;
+    /** Makes it live. The caller has checked its tools. */
+    query?: ArtifactQuery;
     source: "manual" | "scheduled";
-    /** F1: only an admin's replace keeps a pin; anyone else's drops it. */
+    /** F1: only an admin's replace keeps a pin, and only between snapshots (D106 L7). */
     isAdmin: boolean;
   },
 ): Promise<{
   id: string;
   title: string;
+  revisionId: string;
   replaced: boolean;
   unpinned: boolean;
 }> {
@@ -132,6 +136,8 @@ export async function publishArtifact(
   if (!isServableMcpAppHtml(servedHtml(html, data))) {
     throw new HttpError(500, "artifact_unservable");
   }
+  const query = input.query === undefined ? null : JSON.stringify(input.query);
+  const revisionId = randomUUID();
   let line = "";
   const out = await withTx(deps.db, async (trx) => {
     await lockOwner(trx, userId);
@@ -141,23 +147,24 @@ export async function publishArtifact(
       description,
       html,
       data,
-      revision_id: randomUUID(),
+      query,
+      revision_id: revisionId,
       source,
       updated_at: now,
     };
-    const wasPinned =
-      !input.isAdmin &&
-      (await trx
-        .selectFrom("app.artifacts")
-        .select("id")
-        .where("owner_id", "=", userId)
-        .where(sameTitle(title))
-        .where("retired_at", "is", null)
-        .where("on_dashboard", "=", true)
-        .executeTakeFirst()) !== undefined;
+    const old = await trx
+      .selectFrom("app.artifacts")
+      .select(["on_dashboard", "query"])
+      .where("owner_id", "=", userId)
+      .where(sameTitle(title))
+      .where("retired_at", "is", null)
+      // A pin takes no owner lock; one that lands now would be dropped without a word.
+      .forUpdate()
+      .executeTakeFirst();
+    const keepsPin = input.isAdmin && query === null && old?.query == null;
     const updated = await trx
       .updateTable("app.artifacts")
-      .set(input.isAdmin ? fields : { ...fields, on_dashboard: false })
+      .set(keepsPin ? fields : { ...fields, on_dashboard: false })
       .where("owner_id", "=", userId)
       .where(sameTitle(title))
       .where("retired_at", "is", null)
@@ -165,7 +172,7 @@ export async function publishArtifact(
       .executeTakeFirst();
     let id = updated?.id;
     const replaced = id !== undefined;
-    const unpinned = replaced && wasPinned;
+    const unpinned = !keepsPin && old?.on_dashboard === true;
     if (id === undefined) {
       const live = await trx
         .selectFrom("app.artifacts")
@@ -198,11 +205,16 @@ export async function publishArtifact(
         htmlBytes,
         htmlSha256: sha256(html),
         source,
+        ...(input.query && {
+          live: true,
+          tools: input.query.calls.map((c) => c.tool),
+          querySha256: sha256(JSON.stringify(input.query)),
+        }),
         ...(unpinned && { unpinned: true }),
       },
       result: "ok",
     });
-    return { id, title, replaced, unpinned };
+    return { id, title, revisionId, replaced, unpinned };
   });
   deps.log(line);
   return out;
