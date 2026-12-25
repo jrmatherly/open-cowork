@@ -259,7 +259,7 @@ case ${1:-} in
     echo
     edit_cpa_key remove "$key"
     "$MGMT" sync-keys
-    echo "No plan delete route is confirmed in v1.5.4: delete plan $(cat "$STATE/plan" 2>/dev/null || echo '?') in the plugin's page, then remove $STATE."
+    echo "Delete plan $(cat "$STATE/plan" 2>/dev/null || echo '?') in the plugin's page, then remove $STATE."
     ;;
   *)
     sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'

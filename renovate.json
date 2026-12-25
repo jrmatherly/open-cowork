@@ -164,7 +164,7 @@
       "groupName": "ToolHive",
       "semanticCommitType": "build",
       "prBodyNotes": [
-        "CI builds the patched image (the patch must still apply and its Go tests pass) and runs the smoke test on it. Before merging: move the version in `images/vmcp/THIRD_PARTY_NOTICES`, the root `NOTICE` and the local defaults in `apps/server/test/toolhive-smoke/{setup.sh,run.ts,README.md}`, re-measure `run.ts`'s `introspection_http_without_env` list, and run the Exit checks in `images/vmcp/README.md`. After merging, the owner tags `vmcp-v<toolhive>-ocw.1`; the deployment then moves the operator chart, the CRD chart and `operator.vmcpImage` in one commit. For a security advisory, bump by hand without waiting for the release age."
+        "CI builds the patched image (the patch must still apply and its Go tests pass) and runs the smoke test on it. Before merging: move the version in `images/vmcp/THIRD_PARTY_NOTICES`, the root `NOTICE` and the local defaults in `apps/server/test/toolhive-smoke/{setup.sh,run.ts}`, re-measure `run.ts`'s `introspection_http_without_env` list, and run the Exit checks in `images/vmcp/README.md`. After merging, the owner tags `vmcp-v<toolhive>-ocw.1`; the deployment then moves the operator chart, the CRD chart and `operator.vmcpImage` in one commit. For a security advisory, bump by hand without waiting for the release age."
       ]
     },
     {
