@@ -497,7 +497,7 @@ function client(
 
 type Env = z.output<typeof schema>;
 
-/** Every variable the server reads; repo-rules.test.ts compares them with docs/setup.md. */
+/** Every variable in the config schema; repo-rules.test.ts compares them with docs/setup.md. */
 export const ENV_NAMES = Object.keys(schema.shape);
 
 function upstreamOf(v: Env): UpstreamClients | undefined {

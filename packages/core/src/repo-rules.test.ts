@@ -167,7 +167,7 @@ test("only the shared helpers in packages/core/src/testing create test databases
   expect(hits).toEqual([]);
 });
 
-test("docs/setup.md documents exactly the variables the server reads", () => {
+test("docs/setup.md documents exactly the variables in the config schema", () => {
   const section = read("docs/setup.md")
     .split(/^## /m)
     .find((s) => s.startsWith("Environment\n"));
