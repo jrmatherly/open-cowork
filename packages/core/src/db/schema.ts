@@ -491,8 +491,57 @@ export type RemoteSessionsTable = {
   cloud_chat: Generated<boolean>;
   queued_agent: "build" | "plan" | null;
   queued_model: string | null;
+  target: Generated<"cloud" | "desktop">;
+  runner_id: string | null;
+  runner_label: string | null;
+  claimed_at: NullableTimestamp;
+  desktop_session_id: string | null;
+  desktop_workspace_id: string | null;
   created_at: CreatedAt;
   updated_at: DefaultedTimestamp;
+};
+
+/** A member's desktop that may take tasks. `runner_ref` is the id the desktop chose; at most one live row per member and ref. */
+export type DesktopRunnersTable = {
+  id: Generated<string>;
+  user_id: string;
+  runner_ref: string;
+  /** The desktop session that registered it. The runner ends with that session. */
+  session_id: string | null;
+  capabilities: string[];
+  platform: "darwin" | "win32" | "linux";
+  app_version: string;
+  inventory: ColumnType<unknown, string | null | undefined, string | null>;
+  /** What the computer's owner allows. Null until the computer reports it. */
+  access: "off" | "created" | null;
+  access_chosen: boolean | null;
+  access_reported_at: NullableTimestamp;
+  created_at: CreatedAt;
+  last_seen_at: DefaultedTimestamp;
+  revoked_at: NullableTimestamp;
+};
+
+/** `sha256` is the 32-byte hash of the whole runner token, its JSON head included. */
+export type RunnerTokensTable = {
+  sha256: Buffer;
+  runner_id: string;
+  created_at: CreatedAt;
+  first_used_at: NullableTimestamp;
+  expires_at: Timestamp;
+  revoked_at: NullableTimestamp;
+};
+
+/** A follow-up on a desktop session, which its computer claims and completes. The result is never stored. */
+export type RemoteSessionRequestsTable = {
+  id: string;
+  session_id: string;
+  action: "read" | "send" | "stop" | "answer";
+  input: ColumnType<unknown, string | null | undefined, string | null>;
+  status: "queued" | "claimed" | "done" | "failed" | "expired";
+  created_at: Timestamp;
+  claimed_at: NullableTimestamp;
+  completed_at: NullableTimestamp;
+  expires_at: Timestamp;
 };
 
 /** At most one published version per org. */
@@ -682,6 +731,9 @@ export type Database = {
   "app.agent_requests": AgentRequestsTable;
   "app.agent_memory": AgentMemoryTable;
   "app.remote_sessions": RemoteSessionsTable;
+  "app.remote_session_requests": RemoteSessionRequestsTable;
+  "app.desktop_runners": DesktopRunnersTable;
+  "app.runner_tokens": RunnerTokensTable;
   "app.cloud_chat_runs": CloudChatRunsTable;
   "app.cloud_chat_files": CloudChatFilesTable;
   "app.notifications": NotificationsTable;

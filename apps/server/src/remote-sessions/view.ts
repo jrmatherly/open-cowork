@@ -45,6 +45,12 @@ export type RemoteSessionRow = {
   cloud_chat: boolean;
   queued_agent: "build" | "plan" | null;
   queued_model: string | null;
+  target: "cloud" | "desktop";
+  runner_id: string | null;
+  runner_label: string | null;
+  claimed_at: Date | null;
+  desktop_session_id: string | null;
+  desktop_workspace_id: string | null;
   created_at: Date;
   updated_at: Date;
 };
