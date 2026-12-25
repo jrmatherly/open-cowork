@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, test } from "vitest";
+import { ENV_NAMES } from "./config/config.js";
 
 // Rules that span the whole repo, so no one package's files show them.
 const root = join(import.meta.dirname, "../../..");
@@ -164,4 +165,36 @@ test("only the shared helpers in packages/core/src/testing create test databases
       !hit.startsWith("apps/server/src/testing/e2e-server.ts:"),
   );
   expect(hits).toEqual([]);
+});
+
+test("docs/setup.md documents exactly the variables the server reads", () => {
+  const section = read("docs/setup.md")
+    .split(/^## /m)
+    .find((s) => s.startsWith("Environment\n"));
+  // The first cell of a table row may name several variables.
+  const documented = [...(section ?? "").matchAll(/^\| (`[^|]*)\|/gm)].flatMap(
+    ([, cell]) =>
+      [...(cell ?? "").matchAll(/`([A-Z][A-Z0-9_]+)`/g)].map((m) => m[1]),
+  );
+  expect(documented.sort()).toEqual([...ENV_NAMES].sort());
+});
+
+test("agent instructions name the OpenWork tag the contract package pins", () => {
+  const pinned = /^const REVISION = "(v[\d.]+)";$/m.exec(
+    read("packages/contract/scripts/client-paths.mjs"),
+  )?.[1];
+  expect(pinned).toBeDefined();
+  const files = trackedFiles().filter(
+    (f) => f === "AGENTS.md" || (f.startsWith(".claude/") && f.endsWith(".md")),
+  );
+  const named = files.flatMap((f) =>
+    // copied-code.md also lists the tags that older copies were taken at.
+    [
+      ...read(f)
+        .replace(/Copies taken earlier at .*? keep/, "")
+        .matchAll(/\bv0\.\d+\.\d+\b/g),
+    ].map(([tag]) => `${f} ${tag}`),
+  );
+  expect(named.length).toBeGreaterThan(0);
+  expect(named.filter((n) => !n.endsWith(` ${pinned}`))).toEqual([]);
 });
