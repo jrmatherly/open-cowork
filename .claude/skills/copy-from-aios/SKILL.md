@@ -13,10 +13,7 @@ argument-hint: "<source path> <destination path> <verbatim|adapted>"
    - Or OpenWork at tag `v0.18.82`, under `apps/` or `packages/` only.
    - Anything under `ee/` is forbidden. Stop.
 2. **Copy without touching the source.** Use the Read tool or `cp <source> <destination>`. Never edit, install or run scripts in the source repo.
-3. **Add the header** if the format allows comments. The formats are in `.claude/rules/copied-code.md`.
-   - AI-OS: `// Copied from AI-OS-MultiUser <source path> @ ff1417a8 (verbatim|adapted).` followed by `// Copyright (c) 2026 Nate Herk. MIT License; see NOTICE.`
-   - OpenWork: `// Copied from different-ai/openwork <path> @ v0.18.82 (verbatim function bodies). Copyright (c) 2026 Different AI. MIT License; see NOTICE.`
-   - JSON and `mise.toml` get no header.
+3. **Add the header** if the format allows comments. The formats, and the files that get none, are in `.claude/rules/copied-code.md`.
 4. **Adapt only what the plan task says.** For *adapted* copies, mark any genuinely new logic with a short comment: `// new code: <why>`. That way nobody credits it to the source.
 5. **Add one `NOTICE` row:** `<destination> | <source path> | <verbatim|adapted>`, in the section for that source.
 6. **Verify.**

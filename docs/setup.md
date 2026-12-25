@@ -8,7 +8,7 @@ This page covers what an Open CoWork deployment is made of, every environment va
 |---|---|---|
 | Org server (`apps/server`) | The server the OpenWork desktop app connects to. It handles sign-in, pushes models and MCP tools, and keeps each user's upstream connections. | Yes |
 | Admin portal (`apps/web`) | Served by the org server under `/admin/` on its own host (`ADMIN_URL`). Keep that host internal. | Yes, built into the server image |
-| PostgreSQL | All server state, in schema `app`. The server runs its migrations at startup. | Yes |
+| PostgreSQL | All server state. The server runs its migrations at startup. | Yes |
 | Pocket ID | The OIDC provider. Users sign in through it, its groups decide who has access, and the server syncs its directory. | Yes |
 | ToolHive vMCP | Serves the MCP tools, with per-user and per-group Cedar policies the server writes. | For MCP tools |
 | CLIProxyAPI with the `cpa-key-billing` plugin | Serves the models. The server gives each user a model key there, and the plugin enforces budgets. | For models |
@@ -138,12 +138,12 @@ With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `worksp
 
 ### Upstream connections
 
-Turning on a GitHub, Google, Microsoft, Slack, Canva, HubSpot, Asana, Box, Zoom or Dropbox provider takes two steps.
+Turning on a provider in the [table below](#provider-variables) takes two steps.
 
 1. Set its client id and secret, listed below. The provider is then available, but still off.
 2. An admin enables it in the admin portal.
 
-Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` one of `github`, `google`, `microsoft`, `slack`, `canva`, `hubspot`, `asana`, `box`, `zoom` or `dropbox`.
+Users connect their own accounts, and vMCP uses those connections through the token exchange above. Register `${PUBLIC_URL}/oauth/upstream/callback/<provider>` as the redirect URL in each provider's app, with `<provider>` the lower-case name from its variables, such as `github` for `UPSTREAM_GITHUB_CLIENT_ID`.
 
 - **HubSpot:** its revoke is not confirmed yet. Leave HubSpot disabled until its live check (below) passes. Until then, the server could record a revoke that HubSpot did not carry out.
 - **Microsoft:** disconnecting deletes the server's copy of the tokens. The grant stays until the member removes it in their Microsoft account.
@@ -173,7 +173,7 @@ A grant still waiting 7 days after the member left is asked for one last time. T
 
 GitHub, Slack, Zoom and Dropbox accept a revoke only with a working access token, so the server refreshes an expired one first. If that refresh gets no answer, or the pass fails before it has saved the new tokens, and a later pass finds the stored refresh token dead, the server holds nothing it can revoke with. The connection then ends at once as `upstream.revoke_abandoned`, and the log line says `its token was lost`.
 
-While vendors answer, one pass holds up to 5 database connections, and passes can overlap. Keep `DATABASE_POOL_MAX` well above 5; the default is 20.
+While vendors answer, one pass holds up to 5 database connections, and passes can overlap. Keep `DATABASE_POOL_MAX` well above 5.
 
 A leaver who becomes a member again connects their accounts again. Each new connection starts from the provider's default for automations.
 
@@ -396,7 +396,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Models and budgets | `CPA_MANAGEMENT_KEY` | A default budget, or one for each member who should have a model key. |
 | Usage reset requests | Models and budgets on | A default budget or a member's override, so members have limits that can run out. It has no switch of its own. |
 | Workspaces | `WORKSPACES_ENABLED=true` | Models on, `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
-| Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. Each cloud chat runs in the member's own workspace, so it starts that workspace. Members start chats in the desktop app and find earlier ones in their browser workspace. See [Cloud chats](#cloud-chats). |
+| Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. See [Cloud chats](#cloud-chats). |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, a `gvisor` RuntimeClass, and the server running in the cluster. |
 | Personal agents | Automations on | The `local-path-workspaces` storage class, a node labelled `open-cowork.dev/workspace-node=true`, and the volume claim permissions in [Personal agents](#personal-agents). |
 
@@ -412,7 +412,7 @@ To set it up:
 2. On the **MCP Grants** page, permit six tools of the `github` backend by name for the `workspace` client: `get_repository_tree`, `get_file_contents`, `create_branch`, `push_files`, `delete_file` and `create_pull_request`. Remove any permit for the whole `github` backend that covers workspaces, because it allows every GitHub tool that writes. If desktops or the CLI relied on that permit, add it again for those clients.
 3. Publish the policy. Each member connects GitHub on their connections page.
 
-A workspace asks the member before every GitHub tool that is not named like a read (such as `get_…`, `list_…` or `search_…`), whichever grants exist. There is nothing to turn on, and there is no "Always allow" for these tools. In a cloud task, an agent in another chat can turn such a request down but cannot approve it.
+A workspace asks the member before every GitHub tool that is not named like a read (such as `get_…`, `list_…` or `search_…`), whichever grants exist. There is nothing to turn on, and there is no "Always allow" for these tools.
 
 **The prompt guides the agent. It is not a security boundary.** A command that runs in the workspace, such as a repository's own test script, can use the member's granted GitHub tools without a prompt. The grants, the repositories the App is installed on and your branch rules are the hard limits. If a repository deploys from its main branch, protect that branch with a rule that requires a pull request.
 
@@ -431,7 +431,7 @@ What it does not do:
 
 ## Cloud chats
 
-In the desktop app, a member starts a cloud chat from **New session** by choosing **Run in Cloud**. The chat runs in the member's own workspace, so it keeps working after the desktop app closes.
+In the desktop app, a member starts a cloud chat from **New session** by choosing **Run in Cloud**. The chat starts the member's own workspace and runs there, so it keeps working after the desktop app closes.
 
 OpenWork 0.18.82 has no list of earlier cloud chats in the desktop app. Members find them in their browser workspace, linked from the server's `/home` page. A chat appears there once its first message is delivered. Members can read it there and continue it. A desktop window that already has the chat open may not show those turns until the chat is opened again. The browser workspace has other sessions too, including tasks an agent started there.
 
@@ -449,7 +449,7 @@ A member whose daily or weekly limit has run out can ask for more from the Usage
 
 ## Health checks
 
-`/healthz`, `/readyz` and `/startupz` answer on every host. `/readyz` answers 503 until the database records the latest migration the server holds.
+`/healthz`, `/readyz` and `/startupz` answer on every host except workspace hosts. `/readyz` answers 503 until the database records the latest migration the server holds.
 
 ## Desktop users
 
@@ -464,7 +464,7 @@ Running the installer again keeps the link. If the app was already linked to ano
 
 The server holds every desktop on OpenWork's newer chat engine (v2).
 
-Members use only the organization's models. Admins may also add their own providers and local models. Desktops update in-app only to the version this server was tested with. A desktop on the alpha channel may go one patch past it.
+Members use only the organization's models. Admins may also add their own providers and local models. Desktops update in-app only to the version this server was tested with. A desktop on the alpha channel may go one patch past it while signed in, and has no cap while signed out.
 
 Connectors are enabled in the admin portal. In the desktop, "Add connector" answers with a message that says where connectors are managed.
 
@@ -596,7 +596,7 @@ Any other key inside `ocw_desktop` is refused when the config is saved, and the 
 
 ## Tool approvals
 
-An admin can make chosen organization tools ask the member before they run. The form "Ask before these tools" on the admin portal's Org config page does this without hand-edited JSON. It adds a rule to the config in the editor, and the rule counts only once that config is published. A workspace picks it up the next time it starts, and so does the desktop app. The CLI picks it up within about 10 minutes, or at once after `opencode service restart`. For example, this asks before one GitHub tool and before every tool of the `docs` backend:
+An admin can make chosen organization tools ask the member before they run. The form "Ask before these tools" on the admin portal's Org config page does this without hand-edited JSON. It adds a rule to the config in the editor, and the rule counts only once that config is published. A workspace picks it up at its next start or token cycle, and the desktop app the next time it starts. The CLI picks it up within about 10 minutes, or at once after `opencode service restart`. For example, this asks before one GitHub tool and before every tool of the `docs` backend:
 
 ```json
 {
@@ -615,8 +615,6 @@ Who sees the prompt:
 | Browser workspaces | Yes. A member's own config cannot turn it off. |
 | Desktop app | Yes, for entries whose key starts with `tools_`. The app applies them the next time it starts, and restores them if a member edits its OpenCode config file. Other permission keys (`bash`, `edit`, `websearch`, `*`) do not reach desktops. |
 | Automations and personal agents | Never. They do not receive the org config. |
-
-A desktop receives these rules only on the OpenCode v2 engine, which the organization server already requires.
 
 In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool. GitHub tools that write are the exception in workspaces: they ask every time (see [Coding in a workspace](#coding-in-a-workspace)). The desktop app offers "Allow for session" instead, which stops later prompts for that tool in that session.
 

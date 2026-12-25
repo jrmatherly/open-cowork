@@ -1,6 +1,6 @@
 # Open CoWork: agent instructions
 
-This file is the one manual for every coding agent: Claude Code (through `CLAUDE.md`), OpenCode, Codex and others. Edit this file, never `CLAUDE.md`. Keep it under 20,000 characters; lefthook checks the limit.
+This file is the one manual for every coding agent: Claude Code (through `CLAUDE.md`), OpenCode, Codex and others. Shared rules go here; `CLAUDE.md` holds only what is specific to Claude Code. Keep it under 20,000 characters; lefthook checks the limit.
 
 ## What we're building
 
@@ -21,7 +21,7 @@ Infrastructure lives in a separate GitOps repo, `home-cluster`. It is deployed b
 
 Each rule names what enforces it. A rule that is only written down is a candidate for enforcement. `guard.sh` and `settings.json` bind Claude Code sessions only; other agents have no such hook and keep those rules by hand.
 
-1. **Clean room.** Never open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or clone of it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`) at tag `v0.18.82` (the desktop release in use; earlier copies were taken at `cd51d80`, `v0.18.79` and `v0.18.81`, identical there), its public docs, and the copied parsers in `packages/contract`. If you have seen `ee/` code, say so and don't write the matching server code. *Enforced by: `.claude/hooks/guard.sh`, plus the repo-rules test against `ee/` references in code.*
+1. **Clean room.** Never open, read, search or paste anything under `ee/` in `different-ai/openwork`, or in any fork or clone of it. Server behaviour comes only from the MIT client code (`apps/app`, `apps/desktop`, `apps/server`, `packages/*`) at tag `v0.18.82` (the desktop release in use), its public docs, and the copied parsers in `packages/contract`. If you have seen `ee/` code, say so and don't write the matching server code. *Enforced by: `.claude/hooks/guard.sh`, plus the repo-rules test against `ee/` references in code.*
 2. **No licence workarounds.** We don't run, patch or copy OpenWork EE/Den code, and we never bypass licence, plan or enterprise-activation checks. Completing the MIT client's documented activation opt-in is not a bypass: the bootstrap file sets `requireActivation: true` and the member confirms the client's own activation against our server. We never write the activation record ourselves. We build the org side of the MIT client's contract (spec D25).
 3. **AI-OS-MultiUser is read-only.** We copy MIT files from it with a header and a `NOTICE` row; we never edit it or run its scripts. *Enforced by: the `settings.json` deny rule, `guard.sh`, and the repo-rules NOTICE test.*
 4. **Secrets.** Agents never run `op read`, `op inject`, `op run`, `op item get` or `op document get`. Never print a token, key or secret value. Steps marked **Jason runs** belong to the owner. *Enforced by: `settings.json` deny rules and `guard.sh`.*
@@ -32,7 +32,7 @@ Each rule names what enforces it. A rule that is only written down is a candidat
 
    *Enforced by: `.gitignore`, `guard.sh` (`git add -f`), and the repo-rules scrub test.*
 6. **Outward-facing actions need the owner's go:** `git push`, creating repos and PRs, merging, publishing images, and anything that deploys. *Enforced by: `settings.json` ask rules.*
-7. **Work in the right repo.** Tasks that change `home-cluster` run in a session opened in `~/dev/home-cluster`, so its own hooks and rules apply. Sessions here write only inside this repo. *Enforced by: `guard.sh`, for the file tools only. Keep shell commands to it by hand.*
+7. **Work in the right repo.** Tasks that change `home-cluster` run in a session opened in `~/dev/home-cluster`, so its own hooks and rules apply. Sessions here write only inside this repo. *Enforced by: `guard.sh` and `settings.json`, for the file tools only. Keep shell commands to it by hand.*
 
 ## Where the plan is (local only)
 
@@ -56,14 +56,14 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 ## Conventions
 
-- **Stack** (pinned to match AI-OS-MultiUser `ff1417a8`): Node 24, pnpm 12 (exact version in `mise.toml`), turbo, TypeScript 7, Biome, Vitest, Hono 4.13, Better Auth 1.7.29, Kysely + pg (PGlite in tests), zod 4, React 19 + Vite.
+- **Stack** (versions in `mise.toml` and the `package.json` files): Node, pnpm, turbo, TypeScript, Biome, Vitest, Hono, Better Auth, Kysely + pg (PGlite in tests), zod, React + Vite.
 - **Errors:** bodies are `{error: "<snake_code>", message?}`. Unknown routes return 404 `{"error":"not_found"}`. A 500 never echoes internal text.
 - **Tokens:** opaque, a prefix plus 43 base64url characters: `ocw_s_` desktop session, `ocw_g_` handoff grant, `ocw_m_` MCP, `ocw_k_` model key. Store only SHA-256, except sealed secrets.
 - **Encryption:**
   - `seal`/`open` use the `KEY_ENCRYPTION_KEYS` keyring, and every sealed row stores `key_id`.
   - To rotate, prepend a new `kN:` entry.
   - Never alter or remove an id that a row still references.
-- **Database:** all tables live in schema `app`. Migrations never change once committed; add a new one (names are reserved in the roadmap ledger). Only `packages/core/src/db` and `packages/core/src/testing` import `kysely`.
+- **Database:** our tables live in schema `app`, Better Auth's in `auth`. Migrations never change once committed; add a new one (names are reserved in the roadmap ledger). Only `packages/core/src/db` and `packages/core/src/testing` import `kysely`.
 - **Copied code:** a header (where the format allows comments) plus a `NOTICE` row. See `.claude/rules/copied-code.md`.
 - **Containers:** non-root UID 1000, a read-only root filesystem with `/tmp` as an emptyDir, `linux/amd64`, base images pinned by digest.
 - **CI:** GitHub Actions are pinned to commit SHAs.

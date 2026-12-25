@@ -4,7 +4,7 @@ This page records what the ToolHive token-exchange spike measured, and which fal
 
 ## Setup
 
-- ToolHive operator and CRD charts 0.77.0 (the version these results were measured on; the smoke runner now defaults to 0.80.0), in kind, with Envoy Gateway v1.10.0 installed by the shared smoke set-up.
+- ToolHive operator and CRD charts 0.77.0 (the version these results were measured on), in kind, with Envoy Gateway v1.10.0 installed by the shared smoke set-up.
 - Three backends behind one `VirtualMCPServer`: two with a `tokenExchange` auth config (audiences `urn:open-cowork:upstream:a` and `…:b`), and one with none, standing in for the shared-credential backends.
 - A stub token service on plain HTTP. It answers user A's token for audience `a` only, refuses user B for both audiences with `invalid_grant`, and answers `client_credentials` with a non-secret probe token.
 

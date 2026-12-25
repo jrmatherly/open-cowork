@@ -46,7 +46,7 @@ When the build refuses:
 
 - **`the LICENSE of <module> changed`**: read the new `LICENSE`. If it is still permissive, put the sha256 from the message in `licences.sh`. If it isn't, don't ship that release.
 - **`<module> is no longer linked`**: delete its line in `licences.sh`, here and in `image-check.sh`.
-- **`go.mod requires go >= <version>`** (the build uses `GOTOOLCHAIN=local`): move the `golang` base tag in the `Dockerfile` to that Go release. Renovate proposes it in a PR of its own.
+- **`go.mod requires go >= <version>`** (the build uses `GOTOOLCHAIN=local`): move the `golang` base tag in the `Dockerfile` to that Go release.
 - **`notices_name_the_pin` fails in `patch.test.sh`**: put the new version and commit in `THIRD_PARTY_NOTICES` and the root `NOTICE`.
 - **`go-licenses could not classify the licence of <package>`**: go-licenses skipped a licence file it does not recognise. Read that file, then add an exemption if it is permissive.
 - **`a linked module's licence is unknown or not one of ...`**: the lines above it name the module. Read its licence before you change the allow-list or add an exemption.
