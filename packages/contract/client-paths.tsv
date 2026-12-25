@@ -253,7 +253,7 @@ POST	/v1/remote-session-commands/:p/complete	apps/desktop/electron/automation-ru
 POST	/v1/remote-session-commands/:p/complete	apps/desktop/electron/automation-runner.mjs:2042
 POST	/v1/remote-session-commands/:p/session	apps/desktop/electron/automation-runner.mjs:1720
 POST	/v1/remote-session-commands/:p/session	apps/desktop/electron/automation-runner.mjs:2074
-POST	/v1/remote-session-requests/:p	apps/desktop/electron/automation-runner.mjs:2121
+POST	/v1/remote-session-requests/:p/claim	apps/desktop/electron/automation-runner.mjs:2121
 POST	/v1/remote-session-requests/:p/complete	apps/desktop/electron/automation-runner.mjs:1765
 GET	/v1/remote-session-requests/pending	apps/desktop/electron/automation-runner.mjs:2208
 POST	/v1/remote-sessions/:p	apps/app/src/app/lib/den.ts:4329

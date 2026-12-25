@@ -17,13 +17,20 @@ export type {
   RemoteSessionTranscriptPart,
 } from "./openwork-client/automations.js";
 export {
+  automationDesktopRunnerRegistrationSchema,
+  automationRunnerNotificationSchema,
   createCloudAutomationSchema,
+  desktopRunnerInventorySchema,
   remoteSessionAnswerInputSchema,
+  remoteSessionCommandCompleteRequestSchema,
+  remoteSessionCommandSessionReportSchema,
   remoteSessionPendingSchema,
   remoteSessionReadResultSchema,
+  remoteSessionRequestCompleteRequestSchema,
   remoteSessionStatusRequestSchema,
   remoteSessionStatusResultSchema,
   runAutomationNowSchema,
+  runnerSessionReportSchema,
   updateAutomationSchema,
 } from "./openwork-client/automations.js";
 export {

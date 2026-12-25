@@ -2,13 +2,23 @@ import {
   automationCloudTargetSchema,
   automationDetailSchema,
   automationListSchema,
+  automationRunnerTokenResponseSchema,
+  automationRunnerWorkResponseSchema,
   automationRunReceiptSchema,
   automationRunSchema,
   automationSharingSchema,
+  desktopRunnerInventoryResponseSchema,
   remoteSessionAnswerInputSchema,
+  remoteSessionCommandClaimResponseSchema,
+  remoteSessionCommandCompleteResponseSchema,
+  remoteSessionCommandSessionReportResponseSchema,
   remoteSessionPendingSchema,
   remoteSessionReadResultSchema,
+  remoteSessionRequestClaimResponseSchema,
+  remoteSessionRequestCompleteResponseSchema,
+  remoteSessionRequestPendingResponseSchema,
   remoteSessionStatusResultSchema,
+  runnerSessionReportResponseSchema,
   sharedAutomationListSchema,
 } from "./openwork-client/automations.js";
 import { skillTrigger } from "./openwork-client/capability-inventory.js";
@@ -96,6 +106,10 @@ import {
 } from "./openwork-client/personal-agents.js";
 import { pluginAgentSchema } from "./openwork-client/plugin-agents.js";
 import { memberPromptsSchema } from "./openwork-client/prompts.js";
+import {
+  parseCommand,
+  parseRequest,
+} from "./openwork-client/remote-session-protocol.js";
 import { skillIndexSchema } from "./openwork-client/skill-catalog.js";
 import {
   savedAppDetailSchema,
@@ -403,6 +417,27 @@ export const accepts = {
   remoteSessionReadResult: parses(remoteSessionReadResultSchema),
   remoteSessionPending: parses(remoteSessionPendingSchema),
   remoteSessionAnswer: parses(remoteSessionAnswerInputSchema),
+  runnerToken: parses(automationRunnerTokenResponseSchema),
+  runnerWork: parses(automationRunnerWorkResponseSchema),
+  runnerInventoryAck: parses(desktopRunnerInventoryResponseSchema),
+  runnerSessionReportAck: parses(runnerSessionReportResponseSchema),
+  // The desktop's journal reads an assignment with a parser of its own, which refuses a key it does not know.
+  remoteSessionCommandClaim: (body: unknown) =>
+    isRecord(body) &&
+    remoteSessionCommandClaimResponseSchema.safeParse(body).success &&
+    passes(() => parseCommand(body.assignment)),
+  remoteSessionCommandAck: parses(remoteSessionCommandCompleteResponseSchema),
+  remoteSessionProgressAck: parses(
+    remoteSessionCommandSessionReportResponseSchema,
+  ),
+  remoteSessionRequestPending: parses(
+    remoteSessionRequestPendingResponseSchema,
+  ),
+  remoteSessionRequestClaim: (body: unknown) =>
+    isRecord(body) &&
+    remoteSessionRequestClaimResponseSchema.safeParse(body).success &&
+    passes(() => parseRequest(body.assignment)),
+  remoteSessionRequestAck: parses(remoteSessionRequestCompleteResponseSchema),
   cloudChat: parses(cloudChatSchema),
   cloudChatList: parses(cloudChatListSchema),
   cloudChatComposer: parses(cloudChatComposerSchema),

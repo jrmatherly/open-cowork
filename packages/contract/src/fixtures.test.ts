@@ -926,3 +926,110 @@ test.each([
 test("org agent index refuses a body without an agents array", () => {
   expect(accepts.pluginAgentIndex({})).toBe(false);
 });
+
+const policy = { optIn: true, ceiling: "created" };
+const command = {
+  commandId: "ses_0123456789abcdef0123456789abcdef",
+  kind: "remote_session_create",
+  title: "Weekly summary",
+  prompt: "Summarize the week.",
+  model: { providerId: "lpr_ocw_llms", modelId: "model-1", variant: null },
+  expiresAt: T,
+  workspaceId: "ws_1",
+};
+const request = {
+  requestId: "req_0123456789abcdef0123456789abcdef",
+  kind: "remote_session_request",
+  commandId: command.commandId,
+  sessionId: "ses_local1",
+  workspaceId: "ws_1",
+  engine: null,
+  expiresAt: T,
+  action: "read",
+  input: { from: "end", cursor: null, limit: 20 },
+};
+const runnerToken = (length: number) => ({
+  token: "x".repeat(length),
+  expiresAt: T,
+  eventsPath: "/v1/automation-runners/events",
+});
+const workItems = (n: number) => ({
+  items: Array.from({ length: n }, (_, i) => ({
+    kind: "remote_session_create",
+    commandId: `ses_${i}`,
+  })),
+  sessionAccess: policy,
+});
+const { variant: _variant, ...modelWithoutVariant } = command.model;
+
+test.each<[string, (body: unknown) => boolean, unknown, unknown]>([
+  ["runnerToken", accepts.runnerToken, runnerToken(512), runnerToken(513)],
+  ["runnerWork", accepts.runnerWork, workItems(35), workItems(36)],
+  [
+    "runnerInventoryAck",
+    accepts.runnerInventoryAck,
+    { ok: true, updatedAt: T },
+    { ok: true },
+  ],
+  [
+    "runnerSessionReportAck",
+    accepts.runnerSessionReportAck,
+    { ok: true, updatedAt: T, sessionAccess: policy },
+    { ok: true, updatedAt: T },
+  ],
+  [
+    "remoteSessionCommandClaim",
+    accepts.remoteSessionCommandClaim,
+    { assignment: command },
+    { assignment: { ...command, model: modelWithoutVariant } },
+  ],
+  [
+    "remoteSessionCommandAck",
+    accepts.remoteSessionCommandAck,
+    {
+      command: {
+        id: command.commandId,
+        status: "failed",
+        sessionId: null,
+        workspaceId: null,
+      },
+    },
+    { command: { id: command.commandId, status: "failed" } },
+  ],
+  [
+    "remoteSessionProgressAck",
+    accepts.remoteSessionProgressAck,
+    { ok: true },
+    {},
+  ],
+  [
+    "remoteSessionRequestPending",
+    accepts.remoteSessionRequestPending,
+    { items: [{ kind: "remote_session_request", requestId: "req_1" }] },
+    { items: [{ kind: "remote_session_create", commandId: "ses_1" }] },
+  ],
+  [
+    "remoteSessionRequestClaim",
+    accepts.remoteSessionRequestClaim,
+    { assignment: request },
+    { assignment: { ...request, title: "extra" } },
+  ],
+  [
+    "remoteSessionRequestAck",
+    accepts.remoteSessionRequestAck,
+    { request: { id: "req_1", status: "done" } },
+    { request: { id: "req_1", status: "queued" } },
+  ],
+])("runner answer %s", (_name, accepted, good, bad) => {
+  expect(accepted(good)).toBe(true);
+  expect(accepted(bad)).toBe(false);
+});
+
+// zod drops a key it does not know, so only the desktop's own parser refuses one.
+test("command_claim_refuses_an_extra_key", () => {
+  expect(
+    accepts.remoteSessionCommandClaim({
+      assignment: { ...command, enginePolicy: { upgrade: true } },
+    }),
+  ).toBe(false);
+});

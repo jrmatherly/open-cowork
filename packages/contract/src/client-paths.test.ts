@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { pathsIn } from "../scripts/client-paths.mjs";
+import { clientCalls } from "./index.js";
 
 test("extracts org-server paths, their method and line", () => {
   const src = [
@@ -62,6 +63,12 @@ test("the four method fixes read as POST", () => {
   expect(
     pathsIn(release, 'const PATH = "/v1/cloud-coding/gateway/release";'),
   ).toEqual([["POST", "/v1/cloud-coding/gateway/release", `${release}:1`]]);
+});
+
+test("the_request_claim_path_is_listed", () => {
+  const calls = clientCalls();
+  expect(calls).toContain("POST /v1/remote-session-requests/:p/claim");
+  expect(calls).not.toContain("POST /v1/remote-session-requests/:p");
 });
 
 const script = fileURLToPath(
