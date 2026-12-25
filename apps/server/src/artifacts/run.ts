@@ -58,9 +58,11 @@ const Reply = z.object({
   }),
 });
 
+let warnedVersion: number | undefined;
+
 /** Checks a tool against what is synced and published now; the publish and every run ask it. */
 export async function toolRules(
-  deps: Pick<ServerDeps, "db" | "config">,
+  deps: Pick<ServerDeps, "db" | "config" | "log">,
 ): Promise<{
   backends: ReadonlySet<string>;
   problem: (tool: string) => string | null;
@@ -72,6 +74,10 @@ export async function toolRules(
     }),
   ]);
   // A published config that no longer validates has rules we can't read, so every tool counts as asked about.
+  if (published?.config === null && warnedVersion !== published.version) {
+    warnedVersion = published.version;
+    deps.log(`org_config_invalid version=${published.version}`);
+  }
   const config =
     published === null ? null : (published.config ?? { permission: "ask" });
   return { backends, problem: (tool) => callProblem(tool, backends, config) };
@@ -176,7 +182,7 @@ function makeRunner(deps: ServerDeps): Runner {
             )
             .executeTakeFirst();
     return provider === undefined
-      ? `${tool} is not available here. It may not be marked read-only, or your organization has not granted it.`
+      ? `${tool} is not available here. It may not be marked read-only, or your organization has not granted it, or its service is not answering.`
       : `Connect ${provider.display_name} on ${new URL("/connections", deps.config.publicUrl).href} to see this.`;
   }
 
@@ -187,8 +193,12 @@ function makeRunner(deps: ServerDeps): Runner {
     { tool, arguments: args }: ArtifactQuery["calls"][number],
     backend: string | undefined,
     signal: AbortSignal,
+    why: string[],
   ): Promise<LiveResult> {
-    const failed = (error: string): LiveResult => ({ tool, ok: false, error });
+    const failed = (reason: string, error: string): LiveResult => {
+      why.push(reason);
+      return { tool, ok: false, error };
+    };
     const tooBig = `${tool} returned more than ${RESULT_MAX_BYTES / 1024} KiB.`;
     try {
       const res = await (deps.fetch ?? fetch)(
@@ -225,43 +235,48 @@ function makeRunner(deps: ServerDeps): Runner {
       );
       if (res.status !== 200) {
         await res.body?.cancel();
-        return failed(
-          res.status === 403
-            ? await refusal(viewerId, tool, backend)
-            : `${tool} could not be read.`,
-        );
+        return res.status === 403
+          ? failed("refused", await refusal(viewerId, tool, backend))
+          : failed(`http_${res.status}`, `${tool} could not be read.`);
       }
       const body = await cappedBytes(res, ANSWER_MAX_BYTES);
       const { result } = Reply.parse(
         parsePayload(new TextDecoder().decode(body)),
       );
-      if (result.isError === true) return failed(`${tool} reported an error.`);
+      if (result.isError === true)
+        return failed("tool_error", `${tool} reported an error.`);
       const data = dataOf(result);
       if (data === undefined)
-        return failed(`${tool} returned nothing a page can show.`);
+        return failed("empty", `${tool} returned nothing a page can show.`);
       return Buffer.byteLength(JSON.stringify(data)) > RESULT_MAX_BYTES
-        ? failed(tooBig)
+        ? failed("too_big", tooBig)
         : { tool, ok: true, data };
     } catch (e) {
       // Never the error's own text: it can hold a piece of the answer.
-      return failed(
-        e instanceof EngineError
-          ? tooBig
-          : signal.aborted
-            ? `${tool} did not answer in time.`
-            : `${tool} could not be read.`,
-      );
+      if (e instanceof EngineError) return failed("too_big", tooBig);
+      return signal.aborted
+        ? failed("timeout", `${tool} did not answer in time.`)
+        : failed(
+            e instanceof Error ? e.name : "error",
+            `${tool} could not be read.`,
+          );
     }
   }
 
   async function run(viewerId: string, row: Row, key: string) {
     const at = deps.now();
     const signal = AbortSignal.timeout(RUN_MS);
-    if (!(await artifactForbidIsLive(deps.db))) return { notice: NOT_READY };
+    const unstarted = (reason: string, notice: string) => {
+      deps.log(`warn: artifact live run ${row.id} ${reason}`);
+      return { notice };
+    };
+    if (!(await artifactForbidIsLive(deps.db)))
+      return unstarted("not_ready", NOT_READY);
     const { backends, problem } = await toolRules(deps);
     if (limit(viewerId) > 0) return { notice: TOO_MANY };
-    if (!(await take(signal))) return { notice: BUSY };
+    if (!(await take(signal))) return unstarted("busy", BUSY);
     let results: LiveResult[];
+    const why: string[] = [];
     try {
       const { token } = await mintMcpToken(deps.db, {
         userId: viewerId,
@@ -274,9 +289,17 @@ function makeRunner(deps: ServerDeps): Runner {
       results = await Promise.all(
         withDates(row.query, deps.now()).calls.map(async (c) => {
           const error = problem(c.tool);
-          return error === null
-            ? call(viewerId, token, c, backendOf(c.tool, backends), signal)
-            : { tool: c.tool, ok: false as const, error };
+          if (error === null)
+            return call(
+              viewerId,
+              token,
+              c,
+              backendOf(c.tool, backends),
+              signal,
+              why,
+            );
+          why.push("rule");
+          return { tool: c.tool, ok: false as const, error };
         }),
       );
     } finally {
@@ -284,8 +307,11 @@ function makeRunner(deps: ServerDeps): Runner {
     }
     const ok = results.filter((r) => r.ok).length;
     if (ok === results.length) keep(key, at, { results });
+    const reasons = [...new Set(why)]
+      .map((r) => ` ${r}=${why.filter((w) => w === r).length}`)
+      .join("");
     deps.log(
-      `artifact: live run ${row.id} ok=${ok} failed=${results.length - ok} ms=${deps.now() - at}`,
+      `artifact: live run ${row.id} ok=${ok} failed=${results.length - ok}${reasons} ms=${deps.now() - at}`,
     );
     return { results };
   }
@@ -303,16 +329,14 @@ function makeRunner(deps: ServerDeps): Runner {
         resolve({ notice: BROKEN });
       }, GIVE_UP_MS);
     });
-    try {
-      return await Promise.race([run(viewerId, row, key), late]);
-    } catch (e) {
+    // Caught here and not after the race, so an error that comes too late is still logged.
+    const done = run(viewerId, row, key).catch((e: unknown) => {
       deps.log(
         `error: artifact live run ${row.id} ${e instanceof Error ? e.name : "error"}`,
       );
       return { notice: BROKEN };
-    } finally {
-      clearTimeout(timer);
-    }
+    });
+    return Promise.race([done, late]).finally(() => clearTimeout(timer));
   }
 
   return (viewerId, row) => {

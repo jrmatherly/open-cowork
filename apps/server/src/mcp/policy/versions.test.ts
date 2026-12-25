@@ -339,7 +339,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     // The grants have not changed, but what vMCP runs is not known, so it applies again.
     expect((await publish(cluster)).status).toBe("applied");
     expect((await row(ran)).status).toBe("superseded");
-    // It never ran, so the portal must not offer it for a rollback.
+    // It was never confirmed as applied, so the portal must not offer it for a rollback.
     expect(await row(never)).toMatchObject({
       status: "invalid",
       error: "interrupted",

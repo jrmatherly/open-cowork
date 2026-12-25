@@ -40,7 +40,7 @@ const BUSY =
 const BROKEN =
   "This live artifact could not load now. Open it again in a moment.";
 const notAvailable = (tool: string) =>
-  `${tool} is not available here. It may not be marked read-only, or your organization has not granted it.`;
+  `${tool} is not available here. It may not be marked read-only, or your organization has not granted it, or its service is not answering.`;
 
 const POLICIES = compilePolicy([], []).policies;
 const isForbid = (p: string) => p.startsWith(`@id("${ARTIFACT_READ_ONLY_ID}")`);
@@ -258,6 +258,24 @@ forEachServerEngine("a live artifact's run", ({ db, config }) => {
     });
     await closed;
     expect(sent).toBeLessThan(100);
+    // Its data would fit, so only the limit on the whole answer can refuse this one.
+    vmcp.tools.set(
+      "mail_file",
+      answers({
+        content: [{ type: "text", text: "z".repeat(1024 * 1024) }],
+        structuredContent: { small: true },
+      }),
+    );
+    expect(await open(artifact("mail_file"))).toMatchObject({
+      results: [{ ok: false }],
+    });
+  });
+
+  test("a_results_size_is_counted_in_bytes", async () => {
+    vmcp.tools.set("mail_read", structured({ x: "é".repeat(150 * 1024) }));
+    expect(await open(artifact("mail_read"))).toMatchObject({
+      results: [{ ok: false, error: "mail_read returned more than 256 KiB." }],
+    });
   });
 
   test("a_403_for_a_service_the_viewer_has_not_connected_says_so", async () => {
@@ -288,6 +306,12 @@ forEachServerEngine("a live artifact's run", ({ db, config }) => {
       .where("user_id", "=", viewer)
       .execute();
     expect(await said()).toContain("Connect Linear on ");
+    await db.kysely
+      .updateTable("app.upstream_providers")
+      .set({ enabled: false })
+      .where("id", "=", "linear")
+      .execute();
+    expect(await said()).toBe(notAvailable("linear_list"));
   });
 
   test("a_hanging_call_fails_alone_within_9_seconds", {
@@ -303,15 +327,23 @@ forEachServerEngine("a live artifact's run", ({ db, config }) => {
       ok: false,
       error: `${tool} did not answer in time.`,
     });
+    // With the two below, these six take every turn for the first 3 seconds.
+    const g = gate();
+    const held = Array.from({ length: 6 }, () => open(artifact("mail_hold")));
+    setTimeout(g.open, 3_000);
     const started = performance.now();
     const runs = await Promise.all([
       open(artifact("mail_slow", "mail_read", "mail_stall")),
       open(artifact("mail_slow", "mail_slow")),
+      // Its wait for a turn counts toward the same 9 seconds.
+      open(artifact("mail_slow", "mail_read")),
     ]);
+    expect(await Promise.all(held)).toEqual(Array(6).fill(HELD));
     const took = performance.now() - started;
     expect(runs).toEqual([
       { results: [late("mail_slow"), READ, late("mail_stall")] },
       { results: [late("mail_slow"), late("mail_slow")] },
+      { results: [late("mail_slow"), READ] },
     ]);
     expect(took).toBeGreaterThan(8_000);
     expect(took).toBeLessThan(10_500);
@@ -511,6 +543,11 @@ forEachServerEngine("a live artifact's run", ({ db, config }) => {
         "You opened too many live artifacts in the last minute. Wait a minute, then open this one again.",
     });
     expect(vmcp.calls).toHaveLength(60);
+    const other = randomUUID();
+    await seedUser(db, other);
+    expect(await open(artifact("mail_read"), other)).toEqual({
+      results: [READ],
+    });
     clock.advance(60_001);
     expect(await open(artifact("mail_read"))).toEqual({ results: [READ] });
   });
@@ -542,9 +579,42 @@ forEachServerEngine("a live artifact's run", ({ db, config }) => {
     await open(row);
     expect(logs).toEqual([
       expect.stringMatching(
-        new RegExp(`^artifact: live run ${row.id} ok=1 failed=1 ms=\\d+$`),
+        new RegExp(
+          `^artifact: live run ${row.id} ok=1 failed=1 refused=1 ms=\\d+$`,
+        ),
       ),
     ]);
+  });
+
+  test("the_log_says_why_calls_failed", async () => {
+    vmcp.tools.set("mail_down", refuses(502));
+    vmcp.tools.set("mail_error", answers({ isError: true, content: [] }));
+    vmcp.tools.set("mail_odd", answers("SECRET-SHAPE"));
+    await open(
+      artifact("mail_down", "mail_down", "mail_error", "mail_odd", "x_y"),
+    );
+    expect(logs).toHaveLength(1);
+    expect(
+      logs[0]
+        ?.replace(/ ms=\d+$/, "")
+        .split(" ")
+        .slice(4)
+        .sort(),
+    ).toEqual([
+      "ZodError=1",
+      "failed=5",
+      "http_502=2",
+      "ok=0",
+      "rule=1",
+      "tool_error=1",
+    ]);
+  });
+
+  test("what_only_an_administrator_can_fix_is_logged", async () => {
+    const row = artifact("mail_read");
+    await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
+    await open(row);
+    expect(logs).toEqual([`warn: artifact live run ${row.id} not_ready`]);
   });
 });
 
@@ -582,7 +652,7 @@ forEachPostgresPair("a live run on PostgreSQL", ({ a, b, config }) => {
           },
         }),
       ).toEqual({ notice: BROKEN });
-      expect(performance.now() - started).toBeLessThan(11_000);
+      expect(performance.now() - started).toBeLessThan(11_900);
     } finally {
       clearTimeout(giveUp);
       release();

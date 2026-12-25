@@ -95,7 +95,10 @@ export const publishArtifactTool: MemberTool<typeof PublishInput> = {
     const said = unpinned
       ? `Replaced "${title}". It is no longer pinned for everyone, because ${caller.isAdmin ? "a pin covers one version of a live artifact" : "only an administrator's changes keep a pin"}.`
       : `${replaced ? "Replaced" : "Saved"} "${title}". Open Artifacts in OpenWork to view it.`;
-    if (query === undefined) return said;
+    if (query === undefined)
+      return saved.wasLive
+        ? `${said} It was live and is now a snapshot, because no \`query\` was passed.`
+        : said;
     const run = await liveRunner(deps)(caller.userId, {
       id: saved.id,
       revision_id: saved.revisionId,

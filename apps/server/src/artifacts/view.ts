@@ -59,6 +59,7 @@ function revisionOf(row: ArtifactRow) {
 export function summaryOf(row: ArtifactRow, viewer: Viewer) {
   return {
     view: {
+      // Also for a live artifact: on "live" the desktop calls a `run_artifact_<id>` tool, a name vMCP can't have.
       dataMode: "snapshot" as const,
       id: row.id,
       configObjectId: row.id,
