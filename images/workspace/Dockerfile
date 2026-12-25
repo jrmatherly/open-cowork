@@ -67,7 +67,8 @@ COPY --from=web /src/apps/app/dist /opt/openwork-server/node_modules/openwork-se
 # chunk's name, so an edit here gets a new one. A drifted anchor fails the build.
 RUN --mount=type=bind,source=patch-web-ui.mjs,target=/tmp/patch-web-ui.mjs \
     node /tmp/patch-web-ui.mjs /opt/openwork-server/node_modules/openwork-server \
- && node --check /opt/openwork-server/node_modules/openwork-server/web/assets/app-*.js
+ && node --check /opt/openwork-server/node_modules/openwork-server/web/assets/app-*.js \
+ && node --check /opt/openwork-server/node_modules/openwork-server/dist/openwork-server.mjs
 
 COPY --from=opencode --chmod=0755 /tmp/opencode /usr/local/bin/opencode
 COPY --from=opencode2 --chmod=0755 /tmp/opencode /usr/local/lib/opencode2/opencode
@@ -88,6 +89,7 @@ COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_N
 # ENGINE_V2_PREVIEW=chat routes chat to the bundled v2 engine (v1 still runs beside it). AUTO_UPGRADE=0 is a
 # no-op while the preview is set, and keeps an emptied preview from upgrading on its own.
 # The two DISABLE flags keep prompts off hosted OpenWork inference, outside the org's models and budgets.
+# ALLOW_PRIVATE_MCP_URLS: the org's tools address can be private. The agent's shell reaches the same network anyway.
 ENV HOME=/data \
     OPENWORK_OPENCODE_BIN=/usr/local/bin/opencode1 \
     OPENWORK_OPENCODE2_BIN=/usr/local/bin/opencode2 \
@@ -95,7 +97,8 @@ ENV HOME=/data \
     OPENWORK_NO_UPDATE_CHECK=1 \
     OPENWORK_ENGINE_AUTO_UPGRADE=0 \
     OPENWORK_DISABLE_FREE_INFERENCE=1 \
-    OPENWORK_DISABLE_HOSTED_MODELS=1
+    OPENWORK_DISABLE_HOSTED_MODELS=1 \
+    OPENWORK_ALLOW_PRIVATE_MCP_URLS=1
 
 USER 1000:1000
 EXPOSE 8787

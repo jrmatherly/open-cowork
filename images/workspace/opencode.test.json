@@ -115,6 +115,11 @@
       "effect": "deny"
     },
     {
+      "action": "plugin.use",
+      "resource": "/data/.config/openwork/opencode-v2/state/mcp-readiness-plugin",
+      "effect": "allow"
+    },
+    {
       "action": "tool.use",
       "resource": "tools_github_delete_repo:*",
       "effect": "deny"

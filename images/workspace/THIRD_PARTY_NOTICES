@@ -44,6 +44,10 @@ patch-web-ui.mjs from the open-cowork repository.
 10. An agent's schedule, tools, skills and budget are shown but cannot be
     changed there. For the schedule, tools and skills, the page tells the
     owner and managers to use the OpenWork desktop app.
+11. A connector's app page opens in the chat: the server reads the
+    organization's tools entry from the workspace's managed configuration,
+    in place of a member's entry of that name. A page can't call a tool that
+    the configuration's rules for every agent ask about or deny.
 Nothing else in the web UI or in openwork-server is changed.
 
 jsonc-parser 3.3.1 (npm), openwork-server's one dependency, is installed

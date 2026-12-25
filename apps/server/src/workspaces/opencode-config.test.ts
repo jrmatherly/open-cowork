@@ -278,6 +278,7 @@ test("the workspace image test mounts this exact config", async () => {
       permission: { tools_github_delete_repo: "deny", tools_docs_read: "ask" },
     },
     toolsEnabled: true,
+    appPages: true,
     orgSkillsDir: "/opt/org-skills/repo/skills",
     orgAgents: {
       "code-review": {

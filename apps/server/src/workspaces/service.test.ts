@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Config } from "@open-cowork/core";
 import { hashToken } from "@open-cowork/core";
 import { testConfig, testWorkspacesConfig } from "@open-cowork/core/testing";
 import { expect, test, vi } from "vitest";
@@ -33,8 +34,9 @@ const SECRET_KEYS = [
 ];
 
 forEachServerEngine("workspace service", ({ db, config, clock }) => {
-  const config_ = (skills?: Skills) => ({
+  const config_ = (skills?: Skills, mcp: Config["mcp"] = config.mcp) => ({
     ...config,
+    mcp,
     workspaces: { ...testWorkspacesConfig, skills },
   });
 
@@ -45,6 +47,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       /** The pod's /health answer; defaults to 200. */
       health?: () => Promise<Response>;
       skills?: Skills;
+      mcp?: Config["mcp"];
       catalog?: SkillCatalog;
     } = {},
   ) {
@@ -54,7 +57,7 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
     const health: string[] = [];
     const admit = vi.fn(o.admit ?? (async () => "ok" as const));
     const deps = makeTestDeps(
-      { db, config: config_(o.skills) },
+      { db, config: config_(o.skills, o.mcp) },
       {
         now: clock.now,
         log: (l) => log.push(l),
@@ -387,6 +390,29 @@ forEachServerEngine("workspace service", ({ db, config, clock }) => {
       "/data/workspace/.opencode/skills",
       "/opt/org-skills/repo/org/skills-v1",
     ]);
+  });
+
+  test("the pod may load the app page plugin only while a page is vetted", async () => {
+    const allowed = async (
+      appResources: { backend: string; uri: string }[],
+    ) => {
+      const s = setup({
+        mcp: {
+          introspection: { clientId: "vmcp-tools", clientSecret: "s" },
+          namespace: "mcp",
+          policyName: "mcp-policy",
+          vmcpName: "tools",
+          internalPort: 8081,
+          appResources,
+        },
+      });
+      const u = await user();
+      await s.svc.ensure(u);
+      const secret = s.kube.secrets.get(`ws-${slugFor(u)}`) ?? {};
+      return (secret["opencode.json"] ?? "").includes("mcp-readiness-plugin");
+    };
+    expect(await allowed([])).toBe(false);
+    expect(await allowed([{ backend: "a", uri: "ui://a/v.html" }])).toBe(true);
   });
 
   test("the pod's opencode.json carries the org agents", async () => {

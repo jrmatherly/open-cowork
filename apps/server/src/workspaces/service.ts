@@ -367,6 +367,7 @@ export function createWorkspaceService(
         models: offered,
         published: published?.config ?? null,
         toolsEnabled: config.mcp !== undefined,
+        appPages: (config.mcp?.appResources?.length ?? 0) > 0,
         orgSkillsDir: config.workspaces?.skills
           ? orgSkillsDir(config.workspaces.skills.path)
           : undefined,
