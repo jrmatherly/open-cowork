@@ -59,7 +59,7 @@ const editorAlerts = (c: HTMLElement) =>
     (e) => e.textContent,
   );
 const REPLACES =
-  "It replaces version 2 as the org config CLI users and workspaces load the next time they start.";
+  "It replaces version 2 as the org config CLI users and workspaces load.";
 const invalid422 = () =>
   Response.json(
     {

@@ -227,7 +227,7 @@ export function OrgConfig() {
       publishedVersion === undefined
         ? "It becomes"
         : `It replaces version ${publishedVersion} as`
-    } the org config CLI users and workspaces load the next time they start.`;
+    } the org config CLI users and workspaces load.`;
 
   const checkRules = (config: object) =>
     send("/api/admin/org-config/validate", {
