@@ -146,22 +146,22 @@ export async function appliedCedar(db: Db): Promise<string> {
 
 /**
  * Whether vMCP holds live artifacts to reading (D106): the newest applied
- * policy has the forbid, and so has any still pending, which vMCP can run
- * before its row says applied. Unlike `appliedCedar` there is no fallback:
+ * policy has the forbid, and so has any pending or unknown one, which vMCP may
+ * run without a row that says applied. Unlike `appliedCedar` there is no fallback:
  * before the first publish vMCP runs a seed we can't read.
  */
 export async function artifactForbidIsLive(db: Db): Promise<boolean> {
   const rows = await db.kysely
     .selectFrom("app.mcp_policy_versions")
     .select(["status", "cedar_text"])
-    .where("status", "in", ["applied", "pending"])
+    .where("status", "in", ["applied", "pending", "unknown"])
     .orderBy("applied_at", "desc")
     .execute();
   const applied = rows.find((r) => r.status === "applied");
-  const pending = rows.filter((r) => r.status === "pending");
+  const unsettled = rows.filter((r) => r.status !== "applied");
   return (
     applied !== undefined &&
-    [applied, ...pending].every((r) =>
+    [applied, ...unsettled].every((r) =>
       r.cedar_text.split("\n").includes(ARTIFACT_READ_ONLY),
     )
   );
@@ -208,7 +208,18 @@ export async function createPolicyVersion(
     .where("status", "=", "applied")
     .orderBy("applied_at", "desc")
     .executeTakeFirst();
-  if (latest !== undefined && hex(latest.sha256) === compiled.sha256) {
+  // After an unknown apply vMCP may not run the latest applied version, so the same text is worth applying again.
+  const unknown = await db.kysely
+    .selectFrom("app.mcp_policy_versions")
+    .select("version")
+    .where("status", "=", "unknown")
+    .limit(1)
+    .executeTakeFirst();
+  if (
+    latest !== undefined &&
+    unknown === undefined &&
+    hex(latest.sha256) === compiled.sha256
+  ) {
     return { version: latest.version, sha256: compiled.sha256, changed: false };
   }
   const row = await db.kysely
@@ -331,6 +342,13 @@ async function applyVersion(
         .where("status", "=", "applied")
         .where("version", "<>", version)
         .execute();
+      // What vMCP runs is known again.
+      await t
+        .updateTable("app.mcp_policy_versions")
+        .set({ status: "superseded" })
+        .where("status", "=", "unknown")
+        .where("version", "<>", version)
+        .execute();
       await t
         .updateTable("app.mcp_policy_versions")
         .set({
@@ -354,8 +372,8 @@ async function applyVersion(
   const restore =
     previous?.cedar_text.split("\n") ?? compilePolicy([], []).policies;
   const back = await rollOut(cluster, restore, opts);
-  // Only now: until the restore ends vMCP may still run this version, and `artifactForbidIsLive` reads its pending row.
-  await setRow("invalid", first.error);
+  // Only now, and only if it worked: until then vMCP may run this version, and `artifactForbidIsLive` reads its row.
+  await setRow(back.ok ? "invalid" : "unknown", first.error);
   const result: PolicyStatus = back.ok ? "rolled_back" : "unknown";
   await audit(db, actorSub, version, result);
   return result;
