@@ -43,7 +43,7 @@ export type Config = {
     vmcpName: string;
     exchangeClientSecret?: string;
     internalPort: number;
-    /** The MCP App pages the desktop may load, each from one vetted backend. `loadConfig` always sets it. */
+    /** The MCP App pages desktops and workspaces may load, each from one vetted backend. `loadConfig` always sets it. */
     appResources?: { backend: string; uri: string }[];
     /** MEMBER_SKILLS: members' private skills (D84). `loadConfig` always sets it, to true only with `exchangeClientSecret`. */
     memberSkills?: boolean;

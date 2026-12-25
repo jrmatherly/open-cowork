@@ -17,7 +17,7 @@ export type Grant = {
   conditions: { clientKind?: ClientKind; readOnlyOnly?: boolean };
 };
 
-/** One MCP App page the desktop may read, vetted by the operator in MCP_APP_RESOURCES. */
+/** One MCP App page desktops and workspaces may read, vetted by the operator in MCP_APP_RESOURCES. */
 export type McpAppResource = { backend: string; uri: string };
 
 export class GrantError extends Error {
@@ -191,12 +191,12 @@ function appUiRead(
     .sort()
     .map((uri) => `resource.uri == ${literal(backend, uri)}`)
     .join(" || ");
-  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource in Backend::"${backend}") when { principal has thv_client_id && ${CLIENT_CONDITION.desktop} && resource has uri && (${any}) };`;
+  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource in Backend::"${backend}") when { principal has thv_client_id && (${CLIENT_CONDITION.desktop} || ${CLIENT_CONDITION.workspace}) && resource has uri && (${any}) };`;
 }
 
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
- * composite permits, the org skills and org agents read permits, one desktop
+ * composite permits, the org skills and org agents read permits, one app page
  * read permit per backend in both `appResources` and `backends`, the skill
  * canary forbid, the automation guardrail (P8 R14), the agent tool block forbid
  * and one block forbid per name in `backends` (D47), then the grants by id.
