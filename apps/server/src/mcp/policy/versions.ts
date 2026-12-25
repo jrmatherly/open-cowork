@@ -1,5 +1,5 @@
 import { ApiException } from "@kubernetes/client-node";
-import { appendAudit, type Db, sql, withTx } from "@open-cowork/core";
+import { appendAudit, type Db, sql, type Tx, withTx } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import {
   ARTIFACT_READ_ONLY,
@@ -308,6 +308,17 @@ async function audit(
   );
 }
 
+/** What vMCP runs is known again, so no other version is unknown. One that never ran is invalid, not a version to roll back to. */
+const settleUnknown = (db: Tx | Db["kysely"], version: number) =>
+  db
+    .updateTable("app.mcp_policy_versions")
+    .set({
+      status: sql`case when applied_at is null then 'invalid' else 'superseded' end`,
+    })
+    .where("status", "=", "unknown")
+    .where("version", "<>", version)
+    .execute();
+
 async function applyVersion(
   db: Db,
   cluster: PolicyCluster,
@@ -342,13 +353,7 @@ async function applyVersion(
         .where("status", "=", "applied")
         .where("version", "<>", version)
         .execute();
-      // What vMCP runs is known again.
-      await t
-        .updateTable("app.mcp_policy_versions")
-        .set({ status: "superseded" })
-        .where("status", "=", "unknown")
-        .where("version", "<>", version)
-        .execute();
+      await settleUnknown(t, version);
       await t
         .updateTable("app.mcp_policy_versions")
         .set({
@@ -374,6 +379,7 @@ async function applyVersion(
   const back = await rollOut(cluster, restore, opts);
   // Only now, and only if it worked: until then vMCP may run this version, and `artifactForbidIsLive` reads its row.
   await setRow(back.ok ? "invalid" : "unknown", first.error);
+  if (back.ok) await settleUnknown(db.kysely, version);
   const result: PolicyStatus = back.ok ? "rolled_back" : "unknown";
   await audit(db, actorSub, version, result);
   return result;
