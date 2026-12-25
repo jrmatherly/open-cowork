@@ -65,16 +65,22 @@ const attr = (n: Node | undefined, name: string) =>
   n?.attrs?.find((a) => a.name === name)?.value;
 const scriptText = (n: Node | undefined) => n?.childNodes?.[0]?.value ?? "";
 
-test("the_csp_meta_then_the_shim_open_head_for_every_page", () => {
+test("the_csp_metas_then_the_shim_open_head_for_every_page", () => {
   for (const page of ADVERSARIAL) {
     const head = child(child(parsed(page), "html"), "head");
-    const [meta, script] = (head?.childNodes ?? []).filter(
+    const [meta, own, script] = (head?.childNodes ?? []).filter(
       (n) => !n.nodeName.startsWith("#"),
     );
     expect(
       [page, meta?.nodeName, attr(meta, "http-equiv")],
       JSON.stringify(page),
     ).toEqual([page, "meta", "Content-Security-Policy"]);
+    expect(attr(meta, "content"), JSON.stringify(page)).toContain(
+      "default-src",
+    );
+    expect(attr(own, "content"), JSON.stringify(page)).toMatch(
+      /^script-src 'nonce-[0-9a-f]{64}'$/,
+    );
     expect(script?.nodeName, JSON.stringify(page)).toBe("script");
     expect(scriptText(script)).toContain("open-cowork-artifact");
   }
