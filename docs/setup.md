@@ -292,7 +292,7 @@ Personal agents are on whenever automations are. The desktop and the browser wor
 In the browser workspace, a member can chat with their agents, send images, run a routine now, and see an agent's runs, notes, tools and pending proposals. Everything that creates, changes, shares or approves is done in the desktop app. The browser workspace runs content that agents write, so an approval given there would not prove that the member gave it. The page differs from the desktop app there:
 
 - Starting, duplicating, renaming, deleting and sharing an agent are not shown. An agent's schedule, budget, and tool and skill settings are shown but locked. To pause a routine, use the Automations page.
-- A pending proposal reads "Waiting for" the owner "to approve", with no buttons, to the owner too. When the answer is the member's to give, the card adds that they approve or deny it in the desktop app. In the chat of an agent that someone shared with them, that is their own first approval, even if the card names the owner.
+- A pending proposal reads "Waiting for" the owner "to approve", with no buttons, to the owner too. When the answer is the member's to give, the card adds that they approve or deny it in the desktop app. In the chat of an agent that someone shared with them, the card says that it needs their answer first; the owner's comes after.
 - The notes say that only the owner and managers can edit them, to the owner too.
 
 An agent's owner sets a monthly budget and a tool policy in the agent's settings in the desktop. The server enforces both.
