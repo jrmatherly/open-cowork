@@ -10,4 +10,4 @@
   - `plan-gate-check`: before any `⚠ RE-REVIEW (Gn)` task.
   - `copy-from-aios`: when copying a file from AI-OS-MultiUser or the OpenWork MIT client.
 - **Agent:** `cowork-reviewer` is a read-only review of a diff against these rules and the active plan task. Run it before each commit on a plan task.
-- Built-in Explore and Plan subagents don't load this file. Give them the hard rules in their prompt.
+- Built-in Explore, Plan and web-fetch subagents don't load this file. Give them the hard rules in their prompt.
