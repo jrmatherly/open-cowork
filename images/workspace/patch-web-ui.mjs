@@ -18,6 +18,7 @@ const ENTRY = `assets/${chunks[0]}`;
 const SERVER = "../dist/openwork-server.mjs";
 
 const G = "globalThis.__OCW_ANALYTICS__";
+const ON_DESKTOP = "Change this in the OpenWork desktop app.";
 // Anchors are string literals only: minified names change with every upstream build.
 const EDITS = [
   { file: ENTRY, name: "connect-status",
@@ -36,6 +37,35 @@ const EDITS = [
   // The default sign-in link opens this host, whose "/" is the org server's enter page, after any page load.
   { file: ENTRY, name: "sign-in-origin",
     anchor: /\([\w$]+\(\)\.baseUrl,"sign-up"\)/g, to: '(location.origin,"sign-up")' },
+  // Dead controls (D99): each leads off the workspace's origin or to a refusal, and no server answer hides it.
+  { file: ENTRY, name: "default-base-origin",
+    anchor: /\.trim\(\)\|\|"https:\/\/app\.openworklabs\.com"/g, to: ".trim()||location.origin" },
+  { file: ENTRY, name: "hide-environment-tab", anchor: /"shortcuts","environment"\]/g, to: '"shortcuts"]' },
+  { file: ENTRY, name: "hide-general-cards",
+    anchor: /,\{tab:"environment",icon:[\w$]+,title:"Environment",desc:"[^"]*"\},\{tab:"updates",icon:[\w$]+,title:"Updates",desc:"[^"]*"\}\]/g, to: "]" },
+  { file: ENTRY, name: "hide-feedback-card",
+    anchor: /[\w$]+\.jsxs\("div",\{className:"space-y-3",children:\[[\w$]+\.jsx\("div",\{className:"[^"]*",children:"Help"\}\)/g, to: "!1&&$&" },
+  { file: ENTRY, name: "hide-help-commands",
+    anchor: /,\{id:"open-docs",(?:(?!"https:\/\/openwork\.dev\/feedback")[^])*"https:\/\/openwork\.dev\/feedback"\)\}\}\]/g, to: "]" },
+  { file: ENTRY, name: "hide-add-workspace",
+    anchor: /[\w$]+\(\)\?(?=[\w$]+\.jsx\("button",\{type:"button",className:[\w$]+\("ml-auto",[\w$]+\),onClick:[\w$]+\.onOpenCreateWorkspace,)/g, to: "!1?" },
+  { file: ENTRY, name: "hide-new-workspace-command",
+    anchor: /[\w$]+\.onCreateWorkspace\?(?=\[\{id:"workspace\.create")/g, to: "!1?" },
+  { file: ENTRY, name: "hide-models-tab", anchor: /libraryModels:[\w$]+\?(?=\{providers:)/g, to: "libraryModels:!1?" },
+  { file: ENTRY, name: "hide-new-agent",
+    anchor: /[\w$]+\.jsx\("button",\{type:"button","data-agents-new":!0,/g, to: "!1&&$&" },
+  { file: ENTRY, name: "hide-agent-menu",
+    anchor: /[\w$]+&&[\w$]+\?(?=[\w$]+\([\w$]+,\{onRename:\(\)=>)/g, to: "!1?" },
+  { file: ENTRY, name: "hide-agent-share", anchor: /[\w$]+&&[\w$]+\.canShare!==!1&&/g, to: "!1&&" },
+  { file: ENTRY, name: "hide-agent-duplicate",
+    anchor: /[\w$]+\.jsxs\([\w$]+,\{type:"button",variant:"outline",size:"sm",className:"[^"]*","data-agent-duplicate":!0,/g, to: "!1&&$&" },
+  { file: ENTRY, name: "lock-agent-schedule",
+    anchor: /(title:[\w$]+\?)void 0(:[\w$]+\("agents\.panel_schedule_readonly"\),size:"sm",checked:[\w$]+,disabled:)/g,
+    to: `$1"${ON_DESKTOP}"$2!0||` },
+  { file: ENTRY, name: "lock-agent-tools",
+    anchor: /([\w$]+\("agents\.permissions_collaborator",\{owner:[\w$]+\([\w$]+\.owner\)\}\):)null/g,
+    to: `$1"${ON_DESKTOP}"` },
+  { file: ENTRY, name: "lock-agent-budget", anchor: /owner:[\w$]+\.role==="owner"(?=,budget:)/g, to: "owner:!1" },
   // The org server's pod mounts org skills read-only at /.claude/skills, so Remove there would fail with EROFS (a 500).
   { file: SERVER, name: "skill-read-only",
     anchor: /(throw new ApiError\(404, "skill_not_found", `Skill not found: \$\{trimmed\}`\);\n  \}\n)(  const skillDir = dirname)/g,
