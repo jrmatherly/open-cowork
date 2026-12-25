@@ -46,8 +46,9 @@ binaries, linux-x64-baseline) are installed unmodified.
 MIT License.
 Copyright (c) 2025 opencode
 
-Except for the npm packages compiled into the web UI, all are distributed
-under this license:
+Except for the npm packages compiled into the web UI and the third-party code
+bundled inside openwork-server (such as dist/pdfium.wasm), which keep their own
+licenses, all are distributed under this license:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

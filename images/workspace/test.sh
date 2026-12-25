@@ -307,6 +307,9 @@ start_ok
 # /health.opencodeVersion is openwork-server's constant, not read from the v1 binary; opencodeInstalledVersion
 # stays null when OPENWORK_OPENCODE_BIN supplies it.
 curl -fsS http://localhost:8787/health | jq -e '.opencodeVersion == "1.18.33"'
+# The npm server serves the UI we built.
+entry=$(curl -fsS http://localhost:8787/ | grep -oE '/assets/app-[A-Za-z0-9_-]+\.js' | head -1)
+curl -fsS -o /dev/null "http://localhost:8787$entry"
 [ "$(docker exec ws opencode --version)" = 1.18.33 ]
 [ "$(docker exec ws opencode2 --version)" = "opencode v$v2ver" ]
 [ "$(docker exec ws opencode1 --version)" = 1.18.33 ]

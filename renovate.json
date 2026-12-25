@@ -173,7 +173,7 @@
       "groupName": "OpenWork web UI and server",
       "dependencyDashboardApproval": true,
       "prBodyNotes": [
-        "Before merging: move the tag and commit in `images/workspace/THIRD_PARTY_NOTICES`, and read `web/third-party-licenses.txt` in the built image for a new kind of licence."
+        "Before merging: move the npm version, tag and commit in `images/workspace/THIRD_PARTY_NOTICES`, and read `web/third-party-licenses.txt` in the built image for a new kind of licence."
       ]
     },
     {
