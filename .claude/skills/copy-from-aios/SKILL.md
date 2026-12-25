@@ -12,7 +12,7 @@ argument-hint: "<source path> <destination path> <verbatim|adapted>"
    - AI-OS-MultiUser at commit `ff1417a8`. Its checkout may be on another branch, so never copy from the working tree.
    - Or OpenWork at tag `v0.18.82`, under `apps/` or `packages/` only.
    - Anything under `ee/` is forbidden. Stop.
-2. **Copy without touching the source.** Extract the source into a new scratch directory, then `cp` from there in a separate command (the guard blocks a file name such as `pnpm-workspace.yaml` beside the AI-OS path). AI-OS: `git -C ~/dev/AI-OS-MutliUser archive ff1417a8 | tar -x -C <dir>`. OpenWork: the `git archive` export in `.claude/rules/contract.md`. Never edit, install or run scripts in the source repo.
+2. **Copy without touching the source.** Extract the source into a new scratch directory, then `cp` from there in a separate command (the guard blocks a file name such as `pnpm-workspace.yaml` beside the AI-OS path). AI-OS: `git -C ~/dev/AI-OS-MutliUser archive ff1417a8 | tar -x -C <dir>`. OpenWork, in a clone that has the tag: `git archive v0.18.82 <source path> | tar -x -C <dir>`. Never edit, install or run scripts in the source repo.
 3. **Add the header** if the format allows comments. The formats, and the files that get none, are in `.claude/rules/copied-code.md`.
 4. **Adapt only what the plan task says.** For *adapted* copies, mark any genuinely new logic with a short comment: `// new code: <why>`. That way nobody credits it to the source.
 5. **Add one `NOTICE` row:** `<destination> | <source path> | <verbatim|adapted>`, in the section for that source.
