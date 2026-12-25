@@ -39,7 +39,9 @@ test("detail_passes_the_client_schema", () => {
 
 test("detail_is_renderable_and_saved", () => {
   const d = detailOf(record, owner, NOW);
-  expect(d.html).toContain("window.openworkData=");
+  expect(d.html).toContain(
+    `window.openworkData=JSON.parse(${JSON.stringify(record.data)})`,
+  );
   expect(d.html).toContain("<p>hi</p>");
   expect(d.payload).not.toBeNull();
   expect(d.revision).not.toBeNull();
