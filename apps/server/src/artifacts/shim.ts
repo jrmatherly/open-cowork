@@ -1,3 +1,8 @@
+import { createHmac, randomBytes } from "node:crypto";
+
+// shortcut: one key per process, so a restart reloads an open page once. Share the key before running a second replica.
+const NONCE_KEY = randomBytes(32);
+
 const SHIM = `<script>(()=>{const P=window.parent,send=m=>P.postMessage({jsonrpc:"2.0",...m},"*");
 window.openworkData=JSON.parse(__DATA__);
 const size=()=>send({method:"ui/notifications/size-changed",params:{width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight}});
@@ -11,6 +16,11 @@ send({id:1,method:"ui/initialize",params:{protocolVersion:"2026-01-26",appInfo:{
  * shim and its data. The desktop's patterns always find this head first, so its
  * CSP meta opens head whatever the page's own tags hold; the parser merges or
  * drops the page's html, head and body tags inside our body.
+ *
+ * Only the shim and the page's own script tags run, by a nonce: text in the data
+ * that the page shows as HTML must not. The nonce covers everything in the page,
+ * so no text in it can hold its own nonce, and the same page is the same string:
+ * the desktop reloads the frame when the string changes.
  */
 export function servedHtml(html: string, dataJson: string | null): string {
   // A string for JSON.parse: an object literal would treat a "__proto__" key as the prototype.
@@ -20,5 +30,11 @@ export function servedHtml(html: string, dataJson: string | null): string {
     .replaceAll("\u2029", "\\u2029");
   // A function replacer: a replacement string would expand `$&` and its kin.
   const shim = SHIM.replace("__DATA__", () => literal);
-  return `<!doctype html><html><head>${shim}</head><body>${html}</body></html>`;
+  const nonce = createHmac("sha256", NONCE_KEY)
+    .update(JSON.stringify([html, dataJson]))
+    .digest("hex");
+  // No quotes: they would end a string in the page's script that holds a script tag.
+  const allowed = (s: string) =>
+    s.replace(/<script(?=[\t\n\f\r />])/gi, `<script nonce=${nonce} `);
+  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${nonce}'">${allowed(shim)}</head><body>${allowed(html)}</body></html>`;
 }

@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
+import { secureMcpAppHtml } from "@open-cowork/contract";
 import { type Db, loadConfig, openDatabase, sql } from "@open-cowork/core";
 import {
   testConfig,
   testWorkspacesConfig,
 } from "@open-cowork/core/testing/config";
 import type { Hono } from "hono";
+import { servedHtml } from "../artifacts/shim.js";
 import { createAuth } from "../auth/auth.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
@@ -52,6 +54,18 @@ export type E2eServer = {
   idp: MockIdp;
   stop(): Promise<void>;
 };
+
+/** An artifact's page as the desktop puts it in its sandboxed frame. */
+export const artifactPage = (html: string, data: unknown): string =>
+  secureMcpAppHtml({
+    html: servedHtml(html, JSON.stringify(data)),
+    csp: {
+      connectDomains: [],
+      resourceDomains: [],
+      frameDomains: [],
+      baseUriDomains: [],
+    },
+  });
 
 const group = (name: string) => ({ id: `g-${name}`, name, friendlyName: name });
 
