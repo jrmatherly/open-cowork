@@ -24,7 +24,11 @@ const Decision = z.strictObject({
   ]),
 });
 
-const ON_DESKTOP = " Approve or deny it in the OpenWork desktop app.";
+// The page puts "Waiting for <owner> to approve:" before the summary. In a colleague's agent the caller answers first (D67).
+const ANSWER_ON_DESKTOP = {
+  owner: " Approve or deny it in the OpenWork desktop app.",
+  other: " It needs your answer first, in the OpenWork desktop app.",
+};
 
 /** D41: the change requests the caller may see, and their answer to one. */
 export function agentRequestRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -38,6 +42,7 @@ export function agentRequestRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get(BASE, ...guard, async (c) => {
     const a = await accessTo(deps, c.req.param("id"), caller(c));
     const items = await requestViews(deps.db, a, await listRequests(deps, a));
+    const note = ANSWER_ON_DESKTOP[a.role === "owner" ? "owner" : "other"];
     // The page draws Approve and Deny from `canDecide`; a workspace has no decision route, so the summary says where to answer.
     return c.json({
       items: isWorkspace(c)
@@ -46,8 +51,7 @@ export function agentRequestRoutes(deps: ServerDeps): Hono<AppEnv> {
             canDecide: [],
             summary:
               r.canDecide.length > 0
-                ? r.summary.slice(0, MAX_SUMMARY - ON_DESKTOP.length) +
-                  ON_DESKTOP
+                ? r.summary.slice(0, MAX_SUMMARY - note.length) + note
                 : r.summary,
           }))
         : items,

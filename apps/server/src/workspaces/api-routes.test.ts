@@ -3,7 +3,7 @@ import { accepts } from "@open-cowork/contract";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { IMAGE_CSP } from "../agents/images.js";
-import { asOwner } from "../agents/shares.js";
+import { asOwner, setShare } from "../agents/shares.js";
 import { publishArtifact, setArtifactPinned } from "../artifacts/service.js";
 import { mintGrant } from "../desktop/handoff.js";
 import { createApp } from "../http/app.js";
@@ -544,6 +544,45 @@ forEachServerEngine(
       });
       expect(await (await onDesktop(`${base}/memory`)).json()).toMatchObject({
         canEdit: true,
+      });
+    });
+
+    test("a proposal in a colleague's agent says whose answer comes first", async () => {
+      const { on, onApp, inWorkspace } = withAgents();
+      if (!on.agents) throw new Error("no agents");
+      const by = { userId: U2 };
+      const { agent } = await on.agents.service.create(
+        { name: "Garden", brief: "Help with the garden." },
+        by,
+      );
+      await setShare(on, asOwner(agent), owner, "collaborator", by);
+      await db.kysely
+        .insertInto("app.agent_requests")
+        .values({
+          agent_id: agent.id,
+          requested_by: owner,
+          awaiting_requester: true,
+          summary: "Remember a note.",
+          change: JSON.stringify({ memoryNote: "Likes roses." }),
+        })
+        .execute();
+      const path = `/v1/personal-agents/${agent.id}/requests`;
+      const here = await inWorkspace("GET", path);
+      expect(await here.json()).toMatchObject({
+        items: [
+          {
+            canDecide: [],
+            summary:
+              "Remember a note. It needs your answer first, in the OpenWork desktop app.",
+          },
+        ],
+      });
+      const bearer = await createDesktopSessionRow(db, owner);
+      const there = await request(onApp, "GET", path, { host: PUBLIC, bearer });
+      expect(await there.json()).toMatchObject({
+        items: [
+          { canDecide: ["approve", "deny"], summary: "Remember a note." },
+        ],
       });
     });
 
