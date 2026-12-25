@@ -58,7 +58,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 - **Stack** (versions in `mise.toml` and the `package.json` files): Node, pnpm, turbo, TypeScript, Biome, Vitest, Hono, Better Auth, Kysely + pg (PGlite in tests), zod, React + Vite.
 - **Errors:** bodies are `{error: "<snake_code>", message?}`. Unknown routes return 404 `{"error":"not_found"}`. A 500 never echoes internal text.
-- **Tokens:** opaque, a prefix plus 43 base64url characters: `ocw_s_` desktop session, `ocw_g_` handoff grant, `ocw_m_` MCP, `ocw_k_` model key. Store only SHA-256, except sealed secrets.
+- **Tokens:** opaque, a prefix plus 43 base64url characters: `ocw_s_` desktop session, `ocw_g_` handoff grant, `ocw_m_` MCP, `ocw_k_` model key, `ocw_r_` the secret of a desktop runner token (a JSON head and a dot come before it). Store only SHA-256, except sealed secrets.
 - **Encryption:**
   - `seal`/`open` use the `KEY_ENCRYPTION_KEYS` keyring, and every sealed row stores `key_id`.
   - To rotate, prepend a new `kN:` entry.
