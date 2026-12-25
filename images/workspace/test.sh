@@ -91,6 +91,7 @@ sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web/asse
   has hide-add-workspace "!1\?$w\.jsx\(\"button\",\{type:\"button\",className:$w\(\"ml-auto\""
   has hide-new-workspace-command "!1\?\[\{id:\"workspace\.create\""
   has hide-models-tab "libraryModels:!1\?"
+  has hide-cloud-computer "!1\?$w\.jsx\($w,\{client:$w\.openworkServerClient\}\):null"
   has hide-new-agent "!1&&$w\.jsx\(\"button\",\{type:\"button\",\"data-agents-new\""
   has hide-agent-menu "!1\?$w\($w,\{onRename:"
   gone hide-agent-share "canShare!==!1&&"
