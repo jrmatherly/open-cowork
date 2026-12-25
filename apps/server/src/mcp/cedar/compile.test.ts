@@ -3,6 +3,7 @@ import { isAuthorized } from "@cedar-policy/cedar-wasm/nodejs";
 import { expect, test } from "vitest";
 import { CEDAR_ACTIONS } from "./actions.js";
 import {
+  ARTIFACT_READ_ONLY_ID,
   AUTOMATION_GUARDRAIL_ID,
   COMPOSITE_TOOLS,
   compilePolicy,
@@ -39,12 +40,13 @@ const SEED = [
   '@id("org-agents-read") permit(principal, action == Action::"read_resource", resource) when { resource has uri && resource.uri == "agent://index.json" };',
   '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent/SKILL.md" || resource.uri == "agent://index.json") };',
   '@id("automation-guardrail") forbid(principal, action == Action::"call_tool", resource in MCP::"tools") when { principal has thv_client_id && principal.thv_client_id like "automation:*" } unless { (resource has readOnlyHint && resource.readOnlyHint == true) || resource == Tool::"execute_capability" || resource == Tool::"get_skill" || resource == Tool::"list_skills" || resource == Tool::"search_capabilities" };',
+  '@id("artifact-read-only") forbid(principal, action == Action::"call_tool", resource) when { principal has thv_client_id && principal.thv_client_id like "artifact:*" } unless { resource in MCP::"tools" && resource has readOnlyHint && resource.readOnlyHint == true && !(resource in [Tool::"execute_capability", Tool::"get_skill", Tool::"list_skills", Tool::"search_capabilities"]) };',
   '@id("agent-block-tool") forbid(principal, action == Action::"call_tool", resource) when { principal has thv_scopes && resource has name && principal.thv_scopes.contains(resource.name) };',
 ];
 
-// The anchor, the composite permits, the skill and agent read permits and the canary forbid come first, then the guardrail, the agent block forbids, then the grants.
+// The anchor, the composite permits, the skill and agent read permits and the canary forbid come first, then the guardrail, the artifact forbid, the agent block forbids, then the grants.
 const GUARD = 4 + COMPOSITE_TOOLS.length;
-const FIRST_GRANT = GUARD + 2;
+const FIRST_GRANT = GUARD + 3;
 
 /** Cedar's decision for a call to `tool` (parents MCP::"tools" and, unless null, Backend::"<backend>") by a client of `clientId`. */
 function decide(
@@ -79,9 +81,9 @@ function decide(
   return answer.response.decision;
 }
 
-test("empty_grants_compile_to_anchor_composite_permits_guardrail_and_tool_block", () => {
+test("empty_grants_compile_to_anchor_composite_permits_guardrail_artifact_forbid_and_tool_block", () => {
   expect(compilePolicy([], []).policies).toEqual(SEED); // byte-equal to Task 3's Git seed
-  expect(compilePolicy([], []).policies).toHaveLength(10);
+  expect(compilePolicy([], []).policies).toHaveLength(11);
   expect(CEDAR_ACTIONS).toEqual({
     call: "call_tool",
     read: "read_tool",
@@ -94,6 +96,7 @@ test("empty_grants_compile_to_anchor_composite_permits_guardrail_and_tool_block"
     "search_capabilities",
   ]);
   expect(AUTOMATION_GUARDRAIL_ID).toBe("automation-guardrail");
+  expect(ARTIFACT_READ_ONLY_ID).toBe("artifact-read-only");
   expect(SKILL_CANARY_ONLY_ID).toBe("skill-canary-only");
 });
 
@@ -292,7 +295,7 @@ test("app_ui_read_is_exact_and_for_desktops_and_workspaces_only", () => {
         "deny",
       ]);
   }
-  for (const client of ["automation:a1", "opencode-cli"])
+  for (const client of ["automation:a1", "opencode-cli", "artifact:u1"])
     expect([client, read(client, APP_VIEW.uri, "apps-stub")]).toEqual([
       client,
       "deny",
@@ -340,6 +343,103 @@ test("automation_guardrail_always_emitted_and_covers_backend_with_no_grants", ()
       ),
     ).toBe("allow");
   }
+});
+
+test("an_artifact_only_reads_and_only_what_its_viewers_desktop_may", () => {
+  const all = (o: Partial<Grant>) =>
+    g({ subjectType: "all", subject: null, backend: "mail", ...o });
+  const { text } = compilePolicy(
+    [
+      all({ id: "mail" }),
+      all({
+        id: "send",
+        tool: "send",
+        actions: ["call"],
+        conditions: { clientKind: "automation" },
+      }),
+      all({
+        id: "files",
+        backend: "files",
+        conditions: { clientKind: "desktop" },
+      }),
+      all({ id: "hr", backend: "hr" }),
+      all({
+        id: "hr-block",
+        backend: "hr",
+        effect: "forbid",
+        conditions: { clientKind: "desktop" },
+      }),
+      ...(["cli", "workspace"] as const).flatMap((clientKind) => [
+        all({
+          id: `only-${clientKind}`,
+          backend: `only-${clientKind}`,
+          conditions: { clientKind },
+        }),
+        all({
+          id: `mail-${clientKind}`,
+          effect: "forbid",
+          conditions: { clientKind },
+        }),
+      ]),
+    ],
+    [],
+  );
+  const ask = (
+    clientId: string,
+    backend: string | null,
+    tool: string,
+    readOnlyHint?: boolean,
+  ) =>
+    decide(
+      text,
+      { clientId },
+      {
+        tool: backend === null ? tool : `${backend}_${tool}`,
+        backend,
+        readOnlyHint,
+      },
+    );
+  const row = (clientId: string) => [
+    ask(clientId, "mail", "search", true),
+    ask(clientId, "mail", "send", false),
+    ask(clientId, "mail", "unmarked"),
+    ask(clientId, null, "execute_capability"),
+    ask(clientId, "files", "read", true),
+    ask(clientId, "hr", "read", true),
+  ];
+  expect(row("openwork-desktop")).toEqual([
+    "allow",
+    "allow",
+    "allow",
+    "allow",
+    "allow",
+    "deny",
+  ]);
+  expect(row("automation:a")).toEqual([
+    "allow",
+    "allow",
+    "deny",
+    "allow",
+    "deny",
+    "allow",
+  ]);
+  expect(row("artifact:u1")).toEqual([
+    "allow",
+    "deny",
+    "deny",
+    "deny",
+    "allow",
+    "deny",
+  ]);
+  for (const name of COMPOSITE_TOOLS)
+    for (const hint of [undefined, false, true])
+      expect([name, hint, ask("artifact:u1", null, name, hint)]).toEqual([
+        name,
+        hint,
+        "deny",
+      ]);
+  for (const backend of ["only-cli", "only-workspace"])
+    expect(ask("artifact:u1", backend, "read", true)).toBe("deny");
 });
 
 test("group_backend_grant", () => {
@@ -463,7 +563,7 @@ test("allowlist_entry_grants_nothing_by_itself", () => {
     }),
   ];
   const out = compilePolicy(allow, []);
-  expect(out.policies).toHaveLength(10);
+  expect(out.policies).toHaveLength(11);
   expect(out.policies.some((p) => p.includes("grant-"))).toBe(false);
   expect(
     decide(
@@ -519,7 +619,7 @@ test("client_kind_conditions_compile", () => {
       [],
     ).policies[FIRST_GRANT];
   expect(p("desktop")).toContain(
-    'when { principal has thv_client_id && principal.thv_client_id == "openwork-desktop" }',
+    'when { principal has thv_client_id && (principal.thv_client_id == "openwork-desktop" || principal.thv_client_id like "artifact:*") }',
   );
   expect(p("cli")).toContain('principal.thv_client_id == "opencode-cli"');
   expect(p("workspace")).toContain(
@@ -536,7 +636,7 @@ test("compile_escapes_quotes_and_rejects_newlines", async () => {
     [],
   );
   expect((await validateCedar(out.text)).ok).toBe(true);
-  expect(out.policies).toHaveLength(11); // anchor, four composite permits, the skill read permit, the agent read permit, the canary forbid, the guardrail, the tool block forbid, the grant
+  expect(out.policies).toHaveLength(12); // anchor, four composite permits, the skill read permit, the agent read permit, the canary forbid, the guardrail, the artifact forbid, the tool block forbid, the grant
   expect(out.policies[FIRST_GRANT]).toContain(
     'THVGroup::"Domain \\"Admins\\"\\\\x"',
   );
@@ -636,13 +736,13 @@ test("smoke_manifest_seed_equals_the_empty_policy", () => {
   }
 });
 
-const BLOCK_TOOL = SEED[GUARD + 1];
+const BLOCK_TOOL = SEED[GUARD + 2];
 const blockBackend = (b: string) =>
   `@id("agent-block-backend-${b}") forbid(principal, action == Action::"call_tool", resource in Backend::"${b}") when { principal has thv_scopes && principal.thv_scopes.contains("block-backend:${b}") };`;
 
-test("agent_block_forbids_follow_the_guardrail_one_per_backend", async () => {
+test("agent_block_forbids_follow_the_artifact_forbid_one_per_backend", async () => {
   const out = compilePolicy([g()], ["github", "context7", "github"]);
-  expect(out.policies.slice(GUARD + 1)).toEqual([
+  expect(out.policies.slice(GUARD + 2)).toEqual([
     BLOCK_TOOL,
     blockBackend("context7"),
     blockBackend("github"),
@@ -833,7 +933,7 @@ test("other_backends_and_policies_without_the_grant_are_unchanged", () => {
   );
   expect(gh).not.toContain("!(resource in");
   expect(compilePolicy([], ["member-tools"]).sha256).toBe(
-    "9cdac36f9f3c6dbd346765e69a967f87b4ec6bf4468105806936487f2edd85e4",
+    "8843495755538ca6593571e071690b2e4182ee4c5cb75733e64648ad835e4041",
   );
   expect(NAMED_ONLY_TOOLS["member-tools"]).toEqual(POD_TOOLS);
 });

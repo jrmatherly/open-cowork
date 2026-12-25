@@ -974,6 +974,55 @@ try {
       : `tools/call ${call.status} ${call.text.slice(0, 200)}`;
   });
 
+  // D106: a live artifact calls as the server's runner does, on this route, in one request with no session and no tools/list.
+  await check("artifact_reads_only", async () => {
+    const PROTOCOL = "2026-07-28";
+    const bad: string[] = [];
+    for (const [name, status] of [
+      ["resource-stub_show_app", 200],
+      // Granted to the member, but not marked read-only.
+      ["yardstick_echo", 403],
+      ["execute_capability", 403],
+      ["get_skill", 403],
+      ["list_skills", 403],
+      ["search_capabilities", 403],
+    ] as const) {
+      const r = await http(
+        "POST",
+        TOOLS,
+        {
+          ...new Session(TOOLS, "t-artifact").headers(),
+          "mcp-protocol-version": PROTOCOL,
+          "mcp-method": "tools/call",
+          "mcp-name": name,
+        },
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name,
+            arguments: {},
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": PROTOCOL,
+              "io.modelcontextprotocol/clientInfo": {
+                name: "smoke",
+                version: "1",
+              },
+              "io.modelcontextprotocol/clientCapabilities": {},
+            },
+          },
+        }),
+      );
+      const result = parse(r)?.result;
+      const answered =
+        r.status !== 200 || (result !== undefined && result.isError !== true);
+      if (r.status !== status || !answered)
+        bad.push(`${name} ${r.status} ${r.text.slice(0, 160)}, want ${status}`);
+    }
+    return bad.length === 0 ? true : bad.join("; ");
+  });
+
   // D47: an owner's blocks ride the agent token's scope; vMCP enforces them with compilePolicy's static forbids.
   const callStatus = async (token: string, name: string) => {
     const s = await opened(AGENT, token);

@@ -197,7 +197,7 @@ export type McpTokensTable = {
   id: Generated<string>;
   sha256: Buffer;
   user_id: string;
-  client_kind: "desktop" | "cli" | "workspace" | "automation";
+  client_kind: "desktop" | "cli" | "workspace" | "automation" | "artifact";
   client_id: string;
   subject_ref: string | null;
   scopes: Generated<string[]>;
@@ -562,6 +562,14 @@ export type MemberRequestsTable = {
   reviewed_at: NullableTimestamp;
 };
 
+/** A viewer's yes to one revision of someone else's live artifact. */
+export type ArtifactAllowsTable = {
+  artifact_id: string;
+  user_id: string;
+  revision_id: string;
+  allowed_at: Timestamp;
+};
+
 /** A saved HTML page owned by a member. Retiring a row frees its title for reuse. */
 export type ArtifactsTable = {
   id: string;
@@ -571,6 +579,8 @@ export type ArtifactsTable = {
   html: string;
   /** JSON text. */
   data: string | null;
+  /** JSON text; null for a snapshot. */
+  query: string | null;
   revision_id: string;
   source: "manual" | "scheduled";
   on_dashboard: Generated<boolean>;
@@ -676,6 +686,7 @@ export type Database = {
   "app.cloud_chat_files": CloudChatFilesTable;
   "app.notifications": NotificationsTable;
   "app.member_requests": MemberRequestsTable;
+  "app.artifact_allows": ArtifactAllowsTable;
   "app.artifacts": ArtifactsTable;
   "app.member_skills": MemberSkillsTable;
   "app.member_skill_versions": MemberSkillVersionsTable;

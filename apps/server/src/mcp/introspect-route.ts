@@ -72,6 +72,7 @@ async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
     if (
       touched === undefined ||
       kind === "cli" ||
+      kind === "artifact" ||
       row.subject_ref === null ||
       (last !== null && kind !== "workspace")
     ) {

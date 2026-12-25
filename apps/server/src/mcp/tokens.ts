@@ -9,7 +9,12 @@ import {
   type Tx,
 } from "@open-cowork/core";
 
-export type ClientKind = "desktop" | "cli" | "workspace" | "automation";
+export type ClientKind =
+  | "desktop"
+  | "cli"
+  | "workspace"
+  | "automation"
+  | "artifact";
 export type McpScope = "mcp:read" | "mcp:write";
 
 export const MCP_SCOPES: readonly McpScope[] = ["mcp:read", "mcp:write"];
@@ -77,6 +82,8 @@ export function clientIdFor(row: {
       return `workspace:${row.user_id}`;
     case "automation":
       return `automation:${row.subject_ref}`;
+    case "artifact":
+      return `artifact:${row.user_id}`;
   }
 }
 

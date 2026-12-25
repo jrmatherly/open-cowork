@@ -14,7 +14,10 @@ export type Grant = {
   tool: string | null;
   effect: "permit" | "forbid";
   actions: ("call" | "read")[];
-  conditions: { clientKind?: ClientKind; readOnlyOnly?: boolean };
+  conditions: {
+    clientKind?: Exclude<ClientKind, "artifact">;
+    readOnlyOnly?: boolean;
+  };
 };
 
 /** One MCP App page desktops and workspaces may read, vetted by the operator in MCP_APP_RESOURCES. */
@@ -48,6 +51,7 @@ export const NAMED_ONLY_TOOLS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 export const AUTOMATION_GUARDRAIL_ID = "automation-guardrail";
+export const ARTIFACT_READ_ONLY_ID = "artifact-read-only";
 /** D47: the scope that blocks a whole backend for an agent's turns and routines. */
 export const BLOCK_BACKEND_SCOPE = "block-backend:";
 // D47: a tool scope is the bare tool name, since Cedar can't build `"block:" + name`; no row scope can match, as each has a `:`.
@@ -72,7 +76,10 @@ export const SKILL_CANARY_ONLY_PREVIOUS =
   '@id("skill-canary-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id == "open-cowork-canary" } unless { action == Action::"read_resource" && resource has uri && (resource.uri == "skill://index.json" || resource.uri == "skill://open-cowork-canary-absent") };';
 const IS_AUTOMATION =
   'principal has thv_client_id && principal.thv_client_id like "automation:*"';
+const IS_ARTIFACT = 'principal.thv_client_id like "artifact:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
+// A live artifact runs with nobody there to ask, so it only reads, and never through a composite (D106).
+const ARTIFACT_READ_ONLY = `@id("${ARTIFACT_READ_ONLY_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource) when { principal has thv_client_id && ${IS_ARTIFACT} } unless { resource in MCP::"tools" && ${READ_ONLY} && !(resource in [${COMPOSITE_TOOLS.map((t) => `Tool::"${t}"`).join(", ")}]) };`;
 export const NAME = /^[A-Za-z0-9_.-]+$/;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects.
@@ -90,8 +97,10 @@ function name(grantId: string, s: string, what: string): string {
   return s;
 }
 
-const CLIENT_CONDITION: Record<ClientKind, string> = {
-  desktop: 'principal.thv_client_id == "openwork-desktop"',
+const IS_DESKTOP = 'principal.thv_client_id == "openwork-desktop"';
+const CLIENT_CONDITION: Record<Exclude<ClientKind, "artifact">, string> = {
+  // An artifact reads what its viewer's desktop may, so a desktop grant or block holds for both (D106).
+  desktop: `(${IS_DESKTOP} || ${IS_ARTIFACT})`,
   cli: 'principal.thv_client_id == "opencode-cli"',
   workspace: 'principal.thv_client_id like "workspace:*"',
   automation: 'principal.thv_client_id like "automation:*"',
@@ -191,15 +200,16 @@ function appUiRead(
     .sort()
     .map((uri) => `resource.uri == ${literal(backend, uri)}`)
     .join(" || ");
-  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource in Backend::"${backend}") when { principal has thv_client_id && (${CLIENT_CONDITION.desktop} || ${CLIENT_CONDITION.workspace}) && resource has uri && (${any}) };`;
+  return `@id("app-ui-read-${backend}") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource in Backend::"${backend}") when { principal has thv_client_id && (${IS_DESKTOP} || ${CLIENT_CONDITION.workspace}) && resource has uri && (${any}) };`;
 }
 
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
  * composite permits, the org skills and org agents read permits, one app page
  * read permit per backend in both `appResources` and `backends`, the skill
- * canary forbid, the automation guardrail (P8 R14), the agent tool block forbid
- * and one block forbid per name in `backends` (D47), then the grants by id.
+ * canary forbid, the automation guardrail (P8 R14), the artifact read-only
+ * forbid (D106), the agent tool block forbid and one block forbid per name in
+ * `backends` (D47), then the grants by id.
  * Automation allow-list entries compile into no permit of their own; they only
  * exempt tools from the guardrail and from `readOnlyOnly` forbids.
  */
@@ -240,6 +250,7 @@ export function compilePolicy(
       .map((b) => appUiRead(b, appResources)),
     SKILL_CANARY_ONLY,
     `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
+    ARTIFACT_READ_ONLY,
     AGENT_BLOCK_TOOL,
     ...named.map(agentBlockBackend),
     ...sorted

@@ -112,14 +112,18 @@ forEachServerEngine("internal STS", ({ db, config }) => {
       .execute();
   const token = async (
     userId: string,
-    kind: "desktop" | "workspace" | "automation" = "desktop",
+    kind: "desktop" | "workspace" | "automation" | "artifact" = "desktop",
   ) =>
     (
       await mintMcpToken(db, {
         userId,
         clientKind: kind,
-        subjectRef:
-          kind === "automation" ? "a1" : kind === "workspace" ? userId : "s",
+        subjectRef: {
+          desktop: "s",
+          workspace: userId,
+          automation: "a1",
+          artifact: null,
+        }[kind],
         scopes: ["mcp:read", "mcp:write"],
       })
     ).token;
@@ -432,6 +436,18 @@ forEachServerEngine("internal STS", ({ db, config }) => {
       (await json(await exchange(asUser(await token(U1, "workspace")))))
         .access_token,
     ).toBe(`linear-${U1}`);
+  });
+
+  test("an_artifact_token_acts_as_its_viewer_without_the_automation_opt_in", async () => {
+    await connect(U1);
+    const t = await token(U1, "artifact");
+    expect(await json(await exchange(asUser(t)))).toEqual({
+      error: "invalid_grant",
+    });
+    await grant();
+    expect((await json(await exchange(asUser(t)))).access_token).toBe(
+      `linear-${U1}`,
+    );
   });
 
   test("client_credentials_probe_returns_non_secret_probe_token", async () => {

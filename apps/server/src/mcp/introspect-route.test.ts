@@ -393,6 +393,37 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     expect(a.sub).toBe(U1);
   });
 
+  test("an_artifact_token_is_active_as_its_viewer_without_blocks", async () => {
+    const mint = (created: Date) =>
+      mintMcpToken(db, {
+        userId: U1,
+        clientKind: "artifact",
+        subjectRef: null,
+        scopes: ["mcp:read"],
+        now: created,
+        ttlMs: 15_000,
+      });
+    const older = await mint(T0);
+    const { token } = await mint(at(1000));
+    vi.mocked(grantableBackends).mockClear();
+    expect(
+      await introspectionResponse(db, cfg(), token, at(2000)),
+    ).toMatchObject({
+      active: true,
+      sub: U1,
+      client_id: `artifact:${U1}`,
+      scope: "mcp:read",
+    });
+    expect(grantableBackends).not.toHaveBeenCalled();
+    // Two runs at once: the second's first use must not shorten the first.
+    expect((await expiresOf(older.tokenId)).expires_at.getTime()).toBe(
+      at(15_000).getTime(),
+    );
+    expect(await introspectionResponse(db, cfg(), token, at(16_000))).toEqual({
+      active: false,
+    });
+  });
+
   test("jwks_is_empty_key_set", async () => {
     const res = await request(app, "GET", "/oauth/jwks", { host: CLUSTER });
     expect(res.status).toBe(200);

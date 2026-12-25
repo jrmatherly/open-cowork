@@ -53,6 +53,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "agent_requests",
       "agent_shares",
       "agent_turns",
+      "artifact_allows",
       "artifacts",
       "audit_log",
       "automations",
@@ -678,5 +679,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0030_member_skills");
+  expect(latestMigration).toBe("0036_live_artifacts");
 });

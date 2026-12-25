@@ -168,7 +168,7 @@ forEachServerEngine("private skills", ({ db, config }) => {
     expect(getSkill(cat, mine.capability)).not.toMatch(/secret text/);
   });
 
-  test("cli_and_workspace_tokens_see_them_and_automations_do_not", async () => {
+  test("cli_and_workspace_tokens_see_them_and_automations_and_artifacts_do_not", async () => {
     await save(U1, "notes", ["text"]);
     await seedModelKey(db, U1);
     const names = async (kind: ClientKind) =>
@@ -178,6 +178,7 @@ forEachServerEngine("private skills", ({ db, config }) => {
     expect(await names("cli")).toEqual(["tdd", "notes"]);
     expect(await names("workspace")).toEqual(["tdd", "notes"]);
     expect(await names("automation")).toEqual(["tdd"]);
+    expect(await names("artifact")).toEqual(["tdd"]);
   });
 
   test("a_bearer_that_is_no_live_member_gets_the_org_list", async () => {
