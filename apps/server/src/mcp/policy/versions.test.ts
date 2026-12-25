@@ -306,7 +306,37 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     expect(await applyPolicyVersion(db, cluster, v2, "admin", fastTime())).toBe(
       "unknown",
     );
-    expect((await row(v2)).status).toBe("invalid");
+    // vMCP may still run it, so it is not settled as invalid.
+    expect(await row(v2)).toMatchObject({
+      status: "unknown",
+      error: expect.stringMatching(/^rollout_timeout:/),
+    });
+  });
+
+  test("an_unknown_version_without_the_forbid_stops_live_runs_until_a_confirmed_publish", async () => {
+    await grant("context7");
+    const cluster = fakeCluster();
+    await publish(cluster);
+    expect(await artifactForbidIsLive(db)).toBe(true);
+    const { version } = await db.kysely
+      .insertInto("app.mcp_policy_versions")
+      .values({
+        cedar_text: "older",
+        sha256: Buffer.alloc(32),
+        status: "unknown",
+        error: "interrupted",
+        created_by: "admin",
+      })
+      .returning("version")
+      .executeTakeFirstOrThrow();
+    expect(await artifactForbidIsLive(db)).toBe(false);
+    // The grants have not changed, but what vMCP runs is not known, so it applies again.
+    expect((await publish(cluster)).status).toBe("applied");
+    expect(await row(version)).toMatchObject({
+      status: "superseded",
+      error: "interrupted",
+    });
+    expect(await artifactForbidIsLive(db)).toBe(true);
   });
 
   test("apply_first_publish_failure_restores_seed", async () => {
@@ -377,7 +407,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     expect((await row(v2.version))?.error).toBe("status_read_failed: HTTP 403");
   });
 
-  test("status reads that keep timing out mark the version invalid and the apply unknown", async () => {
+  test("status reads that keep timing out leave the version and the apply unknown", async () => {
     await grant("context7");
     const cluster = fakeCluster();
     await publish(cluster);
@@ -386,7 +416,7 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const v2 = await publish(cluster);
     expect(v2.status).toBe("unknown");
     expect(await row(v2.version)).toMatchObject({
-      status: "invalid",
+      status: "unknown",
       error: "status_read_failed: TimeoutError",
     });
     expect(cluster.bodies).toHaveLength(3);
