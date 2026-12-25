@@ -150,7 +150,6 @@ it("publish shows rolled back on invalid with its error", async () => {
   expect(text).toContain("This version was not applied");
   expect(text).toContain("rollout_timeout: no rollout within 120 s");
   expect(text).toContain("vMCP was sent back to the last applied version");
-  expect(text).toContain("mcp.policy.rolled_back");
 });
 
 it("publish stops polling after 150 s and says check back", async () => {
@@ -833,7 +832,9 @@ it.each([
   const c = await at("/admin/mcp");
   await publish(c);
   await tick(2000);
-  expect(alertText(c)).toContain(`Apply state unknown: ${said}`);
+  expect(alertText(c)).toContain(
+    `Apply state unknown: ${said}. vMCP may run this version or an older one. Publish again to settle it.`,
+  );
 });
 
 it("an invalid cedar_parse version says vMCP was not changed", async () => {

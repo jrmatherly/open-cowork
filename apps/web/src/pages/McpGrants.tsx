@@ -156,7 +156,7 @@ function outcomeOf(v: PolicyVersionView): Outcome {
     // A Cedar parse failure stops before vMCP is touched; any other failure restores the newest applied row, else the seed.
     const after = v.error?.startsWith("cedar_parse:")
       ? "vMCP was not changed."
-      : "vMCP was sent back to the last applied version, or to the Git seed (no grants) when none is left, as after a failed re-apply; see Audit (mcp.policy.rolled_back or mcp.policy.unknown) for whether that worked.";
+      : "vMCP was sent back to the last applied version, or to the Git seed (no grants) when none is left, as after a failed re-apply.";
     return {
       role: "alert",
       text: `This version was not applied: ${v.error ?? "no reason given"}. ${after}`,
@@ -165,7 +165,7 @@ function outcomeOf(v: PolicyVersionView): Outcome {
   if (v.status === "unknown") {
     return {
       role: "alert",
-      text: `Apply state unknown: ${UNKNOWN[v.error ?? ""] ?? v.error ?? "no reason given"}`,
+      text: `Apply state unknown: ${UNKNOWN[v.error ?? ""] ?? v.error ?? "no reason given"}. vMCP may run this version or an older one. Publish again to settle it.`,
     };
   }
   return { role: "status", text: `Version ${v.version} is ${v.status}.` };

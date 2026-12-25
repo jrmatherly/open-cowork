@@ -318,24 +318,50 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const cluster = fakeCluster();
     await publish(cluster);
     expect(await artifactForbidIsLive(db)).toBe(true);
-    const { version } = await db.kysely
+    const unknown = async (applied_at: Date | null) =>
+      (
+        await db.kysely
+          .insertInto("app.mcp_policy_versions")
+          .values({
+            cedar_text: "older",
+            sha256: Buffer.alloc(32),
+            status: "unknown",
+            error: "interrupted",
+            created_by: "admin",
+            applied_at,
+          })
+          .returning("version")
+          .executeTakeFirstOrThrow()
+      ).version;
+    const ran = await unknown(new Date(0));
+    const never = await unknown(null);
+    expect(await artifactForbidIsLive(db)).toBe(false);
+    // The grants have not changed, but what vMCP runs is not known, so it applies again.
+    expect((await publish(cluster)).status).toBe("applied");
+    expect((await row(ran)).status).toBe("superseded");
+    // It never ran, so the portal must not offer it for a rollback.
+    expect(await row(never)).toMatchObject({
+      status: "invalid",
+      error: "interrupted",
+    });
+    expect(await artifactForbidIsLive(db)).toBe(true);
+  });
+
+  test("a_confirmed_restore_settles_older_unknown_versions", async () => {
+    await grant("context7");
+    const cluster = fakeCluster((n) => (n === 2 ? "stuck" : "ok"));
+    await publish(cluster);
+    await db.kysely
       .insertInto("app.mcp_policy_versions")
       .values({
         cedar_text: "older",
         sha256: Buffer.alloc(32),
         status: "unknown",
-        error: "interrupted",
         created_by: "admin",
       })
-      .returning("version")
-      .executeTakeFirstOrThrow();
-    expect(await artifactForbidIsLive(db)).toBe(false);
-    // The grants have not changed, but what vMCP runs is not known, so it applies again.
-    expect((await publish(cluster)).status).toBe("applied");
-    expect(await row(version)).toMatchObject({
-      status: "superseded",
-      error: "interrupted",
-    });
+      .execute();
+    await grant("context7", { subject: "ops" });
+    expect((await publish(cluster)).status).toBe("rolled_back");
     expect(await artifactForbidIsLive(db)).toBe(true);
   });
 
