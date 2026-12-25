@@ -79,6 +79,26 @@ sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web &&
   grep -qF "docsButton" assets/app-*.js &&
   grep -qF "feedbackButton" assets/app-*.js &&
   grep -qF "openwork.openworkModelsPromo.hidden" assets/app-*.js'
+# One line per edit: gone = the stock form is left, has = the edited form is missing.
+sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web/assets && f=$(ls app-*.js) && rc=0 && w="[A-Za-z0-9_\$]+"
+  gone() { ! grep -qE "$2" "$f" || { echo "still in the page: $1"; rc=1; }; }
+  has() { grep -qE "$2" "$f" || { echo "not in the page: $1"; rc=1; }; }
+  has default-base-origin "\.trim\(\)\|\|location\.origin"
+  gone hide-environment-tab "\"shortcuts\",\"environment\"\]"
+  gone hide-general-cards "title:\"(Environment|Updates)\",desc:"
+  has hide-feedback-card "!1&&$w\.jsxs\(\"div\",\{className:\"space-y-3\",children:\[$w\.jsx\(\"div\",\{className:\"[^\"]*\",children:\"Help\""
+  gone hide-help-commands "id:\"open-(docs|feedback)\""
+  has hide-add-workspace "!1\?$w\.jsx\(\"button\",\{type:\"button\",className:$w\(\"ml-auto\""
+  has hide-new-workspace-command "!1\?\[\{id:\"workspace\.create\""
+  has hide-models-tab "libraryModels:!1\?"
+  has hide-new-agent "!1&&$w\.jsx\(\"button\",\{type:\"button\",\"data-agents-new\""
+  has hide-agent-menu "!1\?$w\($w,\{onRename:"
+  gone hide-agent-share "canShare!==!1&&"
+  has hide-agent-duplicate "!1&&$w\.jsxs\($w,\{[^{}]*\"data-agent-duplicate\""
+  has lock-agent-schedule "title:$w\?\"Change this in the OpenWork desktop app\.\":$w\(\"agents\.panel_schedule_readonly\"\),size:\"sm\",checked:$w,disabled:!0"
+  has lock-agent-tools "$w\(\"agents\.permissions_collaborator\",\{owner:$w\($w\.owner\)\}\):\"Change this in the OpenWork desktop app\.\""
+  has lock-agent-budget "owner:!1,budget:"
+  exit $rc'
 # A second run on the patched package finds no anchor and stops: no silent double patch.
 out=$(sh_in -v "$PWD/patch-web-ui.mjs:/p.mjs:ro" "$image" -c '
   cp -r /opt/openwork-server/node_modules/openwork-server /tmp/pkg && node /p.mjs /tmp/pkg; echo "exit $?"' 2>&1)
