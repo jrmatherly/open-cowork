@@ -21,6 +21,6 @@ paths:
   - Publishing needs `packages: write`, `id-token: write` and `attestations: write`, plus a build-provenance attestation.
   - A tag publish checks that the commit is on `main`. A server tag `v<version>` must equal `apps/server/package.json` `version`; the workspace image publishes from `workspace-v<major>.<minor>.<patch>` tags.
   - `actionlint` and `zizmor --offline .github/workflows` must pass; lefthook runs both on workflow changes (mise pins them).
-- **The ghcr package is public**, because the repo is. Images never contain secrets or `.env` files. `deploy/check.env` is gitignored.
+- **The server and workspace ghcr packages are public**, because the repo is. Images never contain secrets or `.env` files. `deploy/check.env` is gitignored.
 - Pushing, tagging and publishing are outward-facing: the owner gives the go (`settings.json` ask rules).
 - **Server release order:** bump `apps/server/package.json`, fast-forward `main`, push, wait for CI green, `git tag -s v<version>` and push it, wait for the tag run, then read the digest (`docker buildx imagetools inspect`) and run `gh attestation verify --format json` on it. The deploy repo gets the digest only; it deploys at the owner's go there.

@@ -10,7 +10,6 @@ paths:
 - This repo is public. `docs/` outside `docs/superpowers/` is the public project documentation: setup and decisions, written for readers of the repo.
 - `docs/superpowers/` (plans, spec, handoff, results) and `research/` are local and gitignored.
   - Never link to them from public docs, and never copy their cluster-specific content.
-  - Execution evidence goes to `docs/superpowers/results/`.
 - **Public docs must not contain:**
   - IP addresses, MAC addresses or email addresses;
   - real hostnames: use `${SECRET_DOMAIN}`-style placeholders such as `cowork.${SECRET_DOMAIN}`;

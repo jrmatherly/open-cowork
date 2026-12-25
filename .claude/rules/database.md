@@ -2,7 +2,6 @@
 paths:
     - "packages/core/src/db/**"
     - "packages/core/src/testing/**"
-    - "**/migrations/**"
 ---
 
 # Database and migrations
