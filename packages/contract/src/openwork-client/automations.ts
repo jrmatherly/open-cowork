@@ -1,8 +1,8 @@
 // Copied from different-ai/openwork packages/types/src/automations.ts @ v0.18.79 (verbatim function bodies).
-// Re-copied at v0.18.81: updateAutomationSchema. At v0.18.82: createCloudAutomationSchema.
+// Re-copied at v0.18.81: updateAutomationSchema. At v0.18.82: createCloudAutomationSchema, and the desktop runner schemas at the end.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, and the remote-session status, read, pending and answer schemas, are copied. No local stubs.
+// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, the remote-session status, read, pending and answer schemas, and what a desktop runner sends and reads, are copied. No local stubs.
 import { z } from "zod"
 
 const idSchema = z.string().trim().min(1).max(160)
@@ -545,3 +545,390 @@ export const remoteSessionReadResultSchema = z.object({
   pendingItems: z.array(remoteSessionPendingSchema).max(REMOTE_SESSION_PENDING_ITEMS_MAX).optional(),
 })
 export type RemoteSessionReadResult = z.infer<typeof remoteSessionReadResultSchema>
+
+export const AUTOMATION_MODEL_ATTENTION_CAPABILITY = "model_attention_v1" as const
+export const REMOTE_SESSION_DESKTOP_RUNNER_CAPABILITY = "remote_session_v1"
+/**
+ * The runner can answer read, send, and stop requests for the remote sessions
+ * it delivered. Released runners registered only remote_session_v1 and would
+ * misread the request work item, so Den routes requests by this capability.
+ */
+export const REMOTE_SESSION_CONTROL_RUNNER_CAPABILITY = "remote_session_control_v1"
+/** An interactive session runner, never a scheduled Automation executor. */
+export const REMOTE_SESSION_ONLY_RUNNER_CAPABILITY = "remote_session_only_v1"
+/** Sticky, same-owner recovery backed by a local effects journal. */
+export const REMOTE_SESSION_RECOVERY_RUNNER_CAPABILITY = "remote_session_recovery_v1"
+/**
+ * The runner reports the question or permission a session waits on and takes
+ * the person's answer to it. Den sends answer requests only to these runners.
+ */
+export const REMOTE_SESSION_ANSWER_RUNNER_CAPABILITY = "remote_session_answer_v1"
+/**
+ * The runner honours its owner's session access choice: it can attach a remote
+ * caller to a session that was started on the computer itself, reports the
+ * sessions it has while the owner allows all of them, lists every open
+ * question and permission of a session, and can dismiss a question. Den sends
+ * attach commands and dismissals only to these runners.
+ */
+export const REMOTE_SESSION_ACCESS_RUNNER_CAPABILITY = "remote_session_access_v1"
+/**
+ * The runner's owner can turn remote access off or leave it unchosen, the
+ * runner enforces `off` itself, and its session report says whether the owner
+ * chose (`chosen`). Runners released before this choice existed report
+ * `created` on their own and cannot be allowed or turned off by their owner,
+ * so under an organization's opt-in only runners with this capability can be
+ * allowed.
+ */
+export const REMOTE_SESSION_CHOICE_RUNNER_CAPABILITY = "remote_session_choice_v1"
+/** The runner can claim shell commands scoped to its shared sandbox folders. */
+export const COMPUTER_SHELL_RUNNER_CAPABILITY = "computer_shell_v1"
+export const AUTOMATION_MODEL_ATTENTION_CAPABILITY_HEADER = "x-openwork-automation-model-attention" as const
+export const automationDesktopRunnerCapabilitySchema = z.enum([
+  AUTOMATION_MODEL_ATTENTION_CAPABILITY,
+  REMOTE_SESSION_DESKTOP_RUNNER_CAPABILITY,
+  REMOTE_SESSION_CONTROL_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ONLY_RUNNER_CAPABILITY,
+  REMOTE_SESSION_RECOVERY_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ANSWER_RUNNER_CAPABILITY,
+  REMOTE_SESSION_ACCESS_RUNNER_CAPABILITY,
+  REMOTE_SESSION_CHOICE_RUNNER_CAPABILITY,
+  COMPUTER_SHELL_RUNNER_CAPABILITY,
+])
+/**
+ * Released Dens accept at most five capabilities and answer 400 to more, so a
+ * runner that registers a longer list must step down to five when refused.
+ */
+export const AUTOMATION_DESKTOP_RUNNER_CAPABILITY_LIMIT = 8
+export type AutomationDesktopRunnerCapability = z.infer<typeof automationDesktopRunnerCapabilitySchema>
+
+export const automationDesktopRunnerRegistrationSchema = z.object({
+  runnerId: idSchema.min(8),
+  protocolVersion: z.literal(1),
+  supportedExecutionTargets: z.array(z.literal("desktop")).length(1),
+  capabilities: z.array(automationDesktopRunnerCapabilitySchema).max(AUTOMATION_DESKTOP_RUNNER_CAPABILITY_LIMIT).default([]),
+  appVersion: z.string().trim().min(1).max(80),
+  platform: z.enum(["darwin", "win32", "linux"]),
+  concurrency: z.number().int().min(1).max(4),
+})
+export type AutomationDesktopRunnerRegistration = z.infer<typeof automationDesktopRunnerRegistrationSchema>
+
+export const automationRunnerNotificationSchema = z.object({
+  type: z.enum(["automation_work_available", "automation_cancellation_available", "remote_session_work_available"]),
+  cursor: z.string().trim().min(1).max(40),
+}).strict()
+export type AutomationRunnerNotification = z.infer<typeof automationRunnerNotificationSchema>
+
+export const automationRunnerWorkItemSchema = z.union([
+  z.object({
+    runId: idSchema,
+    executionTarget: z.literal("desktop"),
+    workspaceId: automationWorkspaceIdSchema.optional(),
+  }),
+  z.object({ kind: z.literal("remote_session_create"), commandId: idSchema }),
+  z.object({ kind: z.literal("remote_session_request"), requestId: idSchema }),
+  z.object({ kind: z.literal("remote_session_attach"), commandId: idSchema }),
+])
+/** Runs a desktop may claim per work poll; a runner skips the ones pinned elsewhere. */
+export const AUTOMATION_RUNNER_WORK_RUN_LIMIT = 20
+export const runnerEnginePolicySchema = z.object({ upgrade: z.boolean() })
+/**
+ * What other devices may do on a computer, through its owner's account.
+ * `off`: nothing: no task can be started there and no session reached.
+ * `created`: tasks can be started there, and only sessions started that way
+ * can be reached (what released runners do). `all`: also sessions started on
+ * the computer itself, once the caller attaches to one. The owner chooses per
+ * computer and organization, the organization sets the most that may be
+ * chosen; the narrower of the two applies, and the computer enforces it.
+ */
+export const remoteSessionAccessModeSchema = z.enum(["off", "created", "all"])
+export type RemoteSessionAccessMode = z.infer<typeof remoteSessionAccessModeSchema>
+export const DEFAULT_REMOTE_SESSION_ACCESS_MODE: RemoteSessionAccessMode = "created"
+const REMOTE_SESSION_ACCESS_ORDER: Record<RemoteSessionAccessMode, number> = { off: 0, created: 1, all: 2 }
+/** The narrower of the organization's ceiling and the owner's choice. */
+export function effectiveRemoteSessionAccess(ceiling: RemoteSessionAccessMode, choice: RemoteSessionAccessMode): RemoteSessionAccessMode {
+  return REMOTE_SESSION_ACCESS_ORDER[choice] <= REMOTE_SESSION_ACCESS_ORDER[ceiling] ? choice : ceiling
+}
+/**
+ * What applies on a computer whose owner has not chosen. With the
+ * organization's opt-in (feature `remoteTasksOptIn`) that is `off`: nothing
+ * reaches a computer until its owner allows it. Without it, `created`, as
+ * before the choice existed.
+ */
+export function unchosenRemoteSessionAccess(optIn: boolean | undefined): RemoteSessionAccessMode {
+  return optIn === true ? "off" : DEFAULT_REMOTE_SESSION_ACCESS_MODE
+}
+/**
+ * What Den tells a runner about session access. Absent when the organization
+ * uses none of it, which means a ceiling of `created` and no opt-in.
+ */
+export const runnerSessionAccessPolicySchema = z.object({
+  ceiling: remoteSessionAccessModeSchema,
+  optIn: z.boolean().optional(),
+})
+export const automationRunnerWorkResponseSchema = z.object({
+  items: z.array(automationRunnerWorkItemSchema).max(AUTOMATION_RUNNER_WORK_RUN_LIMIT + 15),
+  enginePolicy: runnerEnginePolicySchema.optional(),
+  sessionAccess: runnerSessionAccessPolicySchema.optional(),
+})
+export type AutomationRunnerWorkResponse = z.infer<typeof automationRunnerWorkResponseSchema>
+
+/** Workspaces and models a desktop reports per workspace; anything beyond is dropped. */
+export const DESKTOP_INVENTORY_WORKSPACE_LIMIT = 50
+export const DESKTOP_INVENTORY_MODEL_LIMIT = 200
+const desktopInventoryIdSchema = z.string().trim().min(1).max(240)
+
+export const desktopInventoryModelSchema = z.object({
+  providerId: z.string().trim().min(1).max(160),
+  modelId: z.string().trim().min(1).max(160),
+  name: z.string().trim().min(1).max(200),
+})
+export type DesktopInventoryModel = z.infer<typeof desktopInventoryModelSchema>
+
+export const desktopInventoryWorkspaceSchema = z.object({
+  workspaceId: desktopInventoryIdSchema,
+  name: z.string().trim().min(1).max(120),
+  active: z.boolean(),
+  engine: z.enum(["v1", "v2"]),
+  defaultModel: z.object({
+    providerId: z.string().trim().min(1).max(160),
+    modelId: z.string().trim().min(1).max(160),
+    variant: z.string().trim().min(1).max(60).optional(),
+  }).nullable(),
+  models: z.array(desktopInventoryModelSchema).max(DESKTOP_INVENTORY_MODEL_LIMIT),
+})
+export type DesktopInventoryWorkspace = z.infer<typeof desktopInventoryWorkspaceSchema>
+
+/**
+ * What a desktop runner has, reported to `PUT /v1/automation-runner/inventory`
+ * when it connects and when it changes. Den keeps only the latest report per
+ * runner. Objects are deliberately not strict so either side can add fields.
+ */
+export const desktopRunnerInventorySchema = z.object({
+  computer: z.object({
+    label: z.string().trim().min(1).max(120),
+    platform: z.enum(["darwin", "win32", "linux"]),
+    appVersion: z.string().trim().min(1).max(80),
+  }),
+  workspaces: z.array(desktopInventoryWorkspaceSchema).max(DESKTOP_INVENTORY_WORKSPACE_LIMIT),
+})
+export type DesktopRunnerInventory = z.infer<typeof desktopRunnerInventorySchema>
+export const desktopRunnerInventoryResponseSchema = z.object({
+  ok: z.literal(true),
+  updatedAt: timestampSchema,
+  enginePolicy: runnerEnginePolicySchema.optional(),
+})
+
+/**
+ * Sessions a runner reports to `PUT /v1/session-runners/sessions`. A runner
+ * reports its sessions only while its effective access is `all`; with
+ * `created` or `off` it reports an empty list once, which tells Den what
+ * applies there and clears what Den kept. Den
+ * keeps only the latest report per runner and shows it to the owner alone.
+ */
+export const RUNNER_SESSION_REPORT_LIMIT = 100
+/** Largest epoch millisecond timestamp expressible with an RFC 3339 four-digit year. */
+export const RUNNER_SESSION_TIMESTAMP_MAX = 253_402_300_799_999
+export const runnerReportedSessionSchema = z.object({
+  workspaceId: desktopInventoryIdSchema,
+  sessionId: desktopInventoryIdSchema,
+  title: z.string().max(240),
+  engine: z.enum(["v1", "v2"]),
+  updatedAt: timestampSchema.max(RUNNER_SESSION_TIMESTAMP_MAX),
+  working: z.boolean().optional(),
+})
+export type RunnerReportedSession = z.infer<typeof runnerReportedSessionSchema>
+export const runnerSessionReportSchema = z.object({
+  access: remoteSessionAccessModeSchema,
+  chosen: z.boolean().optional(),
+  sessions: z.array(runnerReportedSessionSchema).max(RUNNER_SESSION_REPORT_LIMIT),
+}).refine((report) => report.access === "all" || report.sessions.length === 0, {
+  message: "Sessions are reported only while access is all.",
+})
+export type RunnerSessionReport = z.infer<typeof runnerSessionReportSchema>
+export const runnerSessionReportResponseSchema = z.object({
+  ok: z.literal(true),
+  updatedAt: timestampSchema,
+  sessionAccess: runnerSessionAccessPolicySchema,
+})
+
+export const remoteSessionCommandAssignmentSchema = z.object({
+  commandId: idSchema,
+  kind: z.literal("remote_session_create"),
+  title: z.string().trim().min(1).max(120),
+  prompt: z.string().min(1).max(100_000).nullable(),
+  model: z.object({
+    providerId: idSchema,
+    modelId: idSchema,
+    variant: z.string().trim().min(1).max(60).nullable(),
+  }).nullable(),
+  expiresAt: timestampSchema,
+  workspaceId: desktopInventoryIdSchema.nullable().optional(),
+})
+/**
+ * Attach a remote caller to a session that already exists on the computer.
+ * The computer refuses with `session_access_denied` unless its owner allows
+ * all sessions, and with `session_unavailable` when the session is not in that
+ * workspace. Delivered, the command behaves like a create's: its session can
+ * be read, sent to, stopped and answered. `prompt` and `model` are always null
+ * and present only so both assignment kinds share one shape.
+ */
+export const remoteSessionAttachAssignmentSchema = z.object({
+  commandId: idSchema,
+  kind: z.literal("remote_session_attach"),
+  title: z.string().trim().min(1).max(120),
+  prompt: z.null(),
+  model: z.null(),
+  expiresAt: timestampSchema,
+  workspaceId: desktopInventoryIdSchema,
+  sessionId: desktopInventoryIdSchema,
+})
+export type RemoteSessionAttachAssignment = z.infer<typeof remoteSessionAttachAssignmentSchema>
+export const remoteSessionCommandClaimResponseSchema = z.object({
+  assignment: z.discriminatedUnion("kind", [remoteSessionCommandAssignmentSchema, remoteSessionAttachAssignmentSchema]),
+})
+const remoteSessionCommandResultSummarySchema = z.string().max(4096).optional()
+
+export const remoteSessionCommandCompleteRequestSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("delivered"),
+    sessionId: z.string().trim().min(1).max(240),
+    workspaceId: z.string().trim().min(1).max(240),
+    resultSummary: remoteSessionCommandResultSummarySchema,
+    error: z.never().optional(),
+  }),
+  z.object({
+    status: z.literal("failed"),
+    sessionId: z.never().optional(),
+    workspaceId: z.never().optional(),
+    resultSummary: remoteSessionCommandResultSummarySchema,
+    error: remoteSessionCommandErrorSchema,
+  }),
+])
+export type RemoteSessionCommandCompleteRequest = z.infer<typeof remoteSessionCommandCompleteRequestSchema>
+export const remoteSessionCommandCompleteResponseSchema = z.object({
+  command: z.object({
+    id: idSchema,
+    status: z.enum(["delivered", "failed"]),
+    sessionId: z.string().max(240).nullable(),
+    workspaceId: z.string().max(240).nullable(),
+  }),
+})
+
+export const REMOTE_SESSION_FINAL_TEXT_MAX_LENGTH = 20_000
+
+export const remoteSessionModelSchema = z.object({
+  providerId: idSchema,
+  modelId: idSchema,
+  variant: z.string().trim().min(1).max(60).nullable().optional(),
+})
+
+export const remoteSessionCommandSessionReportSchema = z.object({
+  status: remoteSessionStatusSchema,
+  waitingFor: remoteSessionWaitingForSchema.nullable().optional(),
+  engine: remoteSessionEngineSchema.optional(),
+  model: remoteSessionModelSchema.nullable().optional(),
+  finalText: z.string().max(REMOTE_SESSION_FINAL_TEXT_MAX_LENGTH).optional(),
+  error: remoteSessionCommandErrorSchema.nullable().optional(),
+  messageCount: z.number().int().min(0).optional(),
+  latestStep: z.string().max(REMOTE_SESSION_LATEST_STEP_MAX_LENGTH).nullable().optional(),
+  pending: remoteSessionPendingSchema.nullable().optional(),
+  tail: z.lazy(() => remoteSessionReadResultSchema).nullable().optional(),
+  observedAt: timestampSchema,
+})
+export type RemoteSessionCommandSessionReport = z.infer<typeof remoteSessionCommandSessionReportSchema>
+export const remoteSessionCommandSessionReportResponseSchema = z.object({ ok: z.literal(true) })
+
+export const REMOTE_SESSION_REQUEST_RESULT_MAX_BYTES = 256 * 1024
+
+export const remoteSessionRequestActionSchema = z.enum(["read", "send", "stop", "answer"])
+export type RemoteSessionRequestAction = z.infer<typeof remoteSessionRequestActionSchema>
+const remoteSessionMessageIdSchema = z.string().regex(/^msg_[a-zA-Z0-9]+$/).max(160)
+export const remoteSessionReadInputSchema = z.object({
+  from: z.enum(["start", "end"]),
+  cursor: z.string().trim().min(1).max(160).nullable(),
+  limit: z.number().int().min(1).max(REMOTE_SESSION_TRANSCRIPT_PAGE_MAX),
+})
+export const remoteSessionSendInputSchema = z.object({
+  prompt: z.string().min(1).max(100_000),
+  messageId: remoteSessionMessageIdSchema.nullable(),
+  model: remoteSessionModelSchema.nullable(),
+})
+export const remoteSessionStopInputSchema = z.object({
+  messageId: z.string().trim().min(1).max(160).nullable(),
+})
+export const remoteSessionRequestInputSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("read"), input: remoteSessionReadInputSchema }),
+  z.object({ action: z.literal("send"), input: remoteSessionSendInputSchema }),
+  z.object({ action: z.literal("stop"), input: remoteSessionStopInputSchema }),
+  z.object({ action: z.literal("answer"), input: remoteSessionAnswerInputSchema }),
+])
+export type RemoteSessionRequestInput = z.infer<typeof remoteSessionRequestInputSchema>
+const remoteSessionRequestAssignmentBase = {
+  requestId: idSchema,
+  kind: z.literal("remote_session_request"),
+  commandId: idSchema,
+  sessionId: z.string().trim().min(1).max(240),
+  workspaceId: z.string().trim().min(1).max(240),
+  engine: remoteSessionEngineSchema.nullable(),
+  expiresAt: timestampSchema,
+}
+export const remoteSessionRequestAssignmentSchema = z.discriminatedUnion("action", [
+  z.object({ ...remoteSessionRequestAssignmentBase, action: z.literal("read"), input: remoteSessionReadInputSchema }),
+  z.object({ ...remoteSessionRequestAssignmentBase, action: z.literal("send"), input: remoteSessionSendInputSchema }),
+  z.object({ ...remoteSessionRequestAssignmentBase, action: z.literal("stop"), input: remoteSessionStopInputSchema }),
+  z.object({ ...remoteSessionRequestAssignmentBase, action: z.literal("answer"), input: remoteSessionAnswerInputSchema }),
+])
+export type RemoteSessionRequestAssignment = z.infer<typeof remoteSessionRequestAssignmentSchema>
+export const remoteSessionRequestClaimResponseSchema = z.object({
+  assignment: remoteSessionRequestAssignmentSchema,
+})
+
+export const remoteSessionSendResultSchema = z.object({
+  messageId: z.string().max(160).nullable(),
+  alreadyPresent: z.boolean(),
+})
+export const remoteSessionStopResultSchema = z.object({
+  stopped: z.boolean(),
+  reason: z.enum(["different_turn"]).nullable(),
+})
+export const remoteSessionAnswerResultSchema = z.object({
+  requestId: z.string().max(240),
+  alreadyAnswered: z.boolean(),
+})
+export const remoteSessionRequestResultSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("read"), result: remoteSessionReadResultSchema }),
+  z.object({ action: z.literal("send"), result: remoteSessionSendResultSchema }),
+  z.object({ action: z.literal("stop"), result: remoteSessionStopResultSchema }),
+  z.object({ action: z.literal("answer"), result: remoteSessionAnswerResultSchema }),
+])
+export type RemoteSessionRequestResult = z.infer<typeof remoteSessionRequestResultSchema>
+export const remoteSessionRequestCompleteRequestSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("done"),
+    outcome: remoteSessionRequestResultSchema,
+    error: z.never().optional(),
+  }),
+  z.object({
+    status: z.literal("failed"),
+    outcome: z.never().optional(),
+    error: remoteSessionCommandErrorSchema,
+  }),
+]).refine(
+  (body) => body.status !== "done"
+    || new TextEncoder().encode(JSON.stringify(body.outcome)).byteLength <= REMOTE_SESSION_REQUEST_RESULT_MAX_BYTES,
+  { message: `The result must be at most ${REMOTE_SESSION_REQUEST_RESULT_MAX_BYTES} bytes`, path: ["outcome"] },
+)
+export type RemoteSessionRequestCompleteRequest = z.infer<typeof remoteSessionRequestCompleteRequestSchema>
+export const remoteSessionRequestCompleteResponseSchema = z.object({
+  request: z.object({ id: idSchema, status: z.enum(["done", "failed"]) }),
+})
+export const remoteSessionRequestPendingResponseSchema = z.object({
+  items: z.array(z.object({ kind: z.literal("remote_session_request"), requestId: idSchema })).max(5),
+})
+
+export const automationRunnerTokenResponseSchema = z.object({
+  token: z.string().trim().min(32).max(512),
+  expiresAt: timestampSchema,
+  eventsPath: z.literal("/v1/automation-runners/events"),
+}).meta({ ref: "AutomationRunnerTokenResponse" })
+export type AutomationRunnerTokenResponse = z.infer<typeof automationRunnerTokenResponseSchema>

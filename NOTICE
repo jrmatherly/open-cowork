@@ -177,6 +177,7 @@ packages/contract/src/openwork-client/desktop-policies.ts | packages/types/src/d
 packages/contract/src/openwork-client/personal-agents.ts | packages/types/src/den/personal-agents.ts | verbatim function bodies
 packages/contract/src/openwork-client/den-library.ts | apps/app/src/app/lib/den-library.ts | verbatim function bodies
 packages/contract/src/openwork-client/connection-action.ts | packages/types/src/connection-action-app.ts | verbatim function bodies
+packages/contract/src/openwork-client/remote-session-protocol.ts | packages/remote-sessions/src/protocol.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this

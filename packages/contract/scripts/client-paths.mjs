@@ -80,6 +80,8 @@ const OVERRIDES = {
   "apps/server/src/opencode-plugins/cloud-coding-turn-release.ts#/v1/cloud-coding/gateway/release":
     "POST", // a URL built at :23, fetched at :26
   "apps/server/src/computers/den.ts#/v1/computer-sources": null, // a prefix: see PREFIXED
+  "apps/desktop/electron/automation-runner.mjs#/v1/remote-session-requests/:p":
+    null, // a prefix: see PREFIXED for /claim; the scan finds /complete at :1765
   "packages/managed-deployments/src/gcp.ts#/v1/managed-deployments/:p/runs/:p/enroll":
     null, // a JWT audience
   "packages/managed-deployments/src/gcp.ts#/v1/managed-deployments/:p/heartbeat":
@@ -88,14 +90,22 @@ const OVERRIDES = {
 
 // computers/den.ts fetches `${prefix}${path}` (:54): prefix "/v1" for a member, "/v1/computer-sources"
 // for a runner (:40-42), and a path with no /v1 of its own, so no literal names the call.
-const PREFIXED = ["/v1", "/v1/computer-sources"].flatMap((prefix) => [
-  ["GET", `${prefix}/computers`, "apps/server/src/computers/den.ts:79"],
+// automation-runner.mjs builds a request's path once and appends /claim to it.
+const PREFIXED = [
+  ...["/v1", "/v1/computer-sources"].flatMap((prefix) => [
+    ["GET", `${prefix}/computers`, "apps/server/src/computers/den.ts:79"],
+    [
+      "POST",
+      `${prefix}/computers/:p/authorize`,
+      "apps/server/src/computers/den.ts:109",
+    ],
+  ]),
   [
     "POST",
-    `${prefix}/computers/:p/authorize`,
-    "apps/server/src/computers/den.ts:109",
+    "/v1/remote-session-requests/:p/claim",
+    "apps/desktop/electron/automation-runner.mjs:2121",
   ],
-]);
+];
 
 /** One row per (method, path, file:line) in `text`. */
 export function pathsIn(file, text) {

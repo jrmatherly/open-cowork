@@ -127,7 +127,7 @@ const UNSERVED = new Set([
   "POST /v1/remote-session-commands/:p/claim",
   "POST /v1/remote-session-commands/:p/complete",
   "POST /v1/remote-session-commands/:p/session",
-  "POST /v1/remote-session-requests/:p",
+  "POST /v1/remote-session-requests/:p/claim",
   "POST /v1/remote-session-requests/:p/complete",
   "GET /v1/remote-session-requests/pending",
   "GET /v1/remote-sessions/bound",
