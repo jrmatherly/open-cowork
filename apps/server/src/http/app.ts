@@ -12,6 +12,7 @@ import { agentRequestRoutes } from "../agents/request-routes.js";
 import { agentRoutes } from "../agents/routes.js";
 import { agentRoutineRoutes } from "../agents/routine-routes.js";
 import { agentShareRoutes } from "../agents/share-routes.js";
+import { artifactPageRoutes } from "../artifacts/browser-routes.js";
 import { artifactRoutes } from "../artifacts/routes.js";
 import { automationMemberRoutes } from "../automations/member-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -250,6 +251,8 @@ export function createApp(
   app.route("/", notificationRoutes(deps));
   // new code: Wave 2 saved artifacts.
   app.route("/", artifactRoutes(deps));
+  // new code: Wave 3 live artifacts.
+  app.route("/", artifactPageRoutes(deps));
   // new code: P6's OpenCode CLI origin, on the public host only.
   app.route("/", wellknownRoutes(deps));
   // P6: the rest of admin, each behind requireAdmin.

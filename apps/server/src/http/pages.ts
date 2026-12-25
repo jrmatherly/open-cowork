@@ -161,6 +161,7 @@ export const homePage = (opts: {
   workspaces: boolean;
   cloudChats: boolean;
   skills: boolean;
+  liveArtifacts: boolean;
 }) =>
   layout(
     "Open CoWork",
@@ -170,6 +171,7 @@ export const homePage = (opts: {
 <li><a href="/connections">Connected accounts</a></li>
 <li><a href="/cli">Use the OpenCode CLI</a></li>
 ${opts.skills ? html`<li><a href="/skills">Your skills</a></li>` : ""}
+${opts.liveArtifacts ? html`<li><a href="/artifacts">Live artifacts</a></li>` : ""}
 ${opts.workspaces ? html`<li><a href="/workspace">Open your browser workspace</a>${opts.cloudChats ? ". Your cloud chats are there too." : ""}</li>` : ""}
 </ul>`,
   );
@@ -292,6 +294,63 @@ ${
     ? html`<p>You have no skills yet. Create one in the OpenWork desktop app, in the Library.</p>`
     : html`<ul>
 ${rows.map((r) => skillItem(r, sharing))}
+</ul>`
+}
+<p><a href="/home">Back to your home page</a></p>`,
+  );
+
+// new code: Wave 3's live artifacts (D106).
+export type LiveArtifactRow = {
+  id: string;
+  title: string;
+  /** The one shown here, which Allow sends back. */
+  revisionId: string;
+  /** Their email. */
+  author: string;
+  calls: { tool: string; arguments: Record<string, unknown> }[];
+  allowed: boolean;
+};
+
+// Control, format, private-use and unassigned characters, and those a browser draws as nothing (as the admin's skill review).
+const HIDDEN = /(?!\n)[\p{C}\p{Default_Ignorable_Code_Point}]/gu;
+/** An author's text, with what could hide or reorder it named: the reader decides by what they see. */
+const visible = (text: string) =>
+  text.replace(
+    HIDDEN,
+    (c) =>
+      `[U+${(c.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+
+const liveArtifactItem = (r: LiveArtifactRow) => html`<li>
+<h2 id="title-${r.id}">${visible(r.title)}</h2>
+<p>By ${r.author}</p>
+<p>${r.allowed ? "Allowed. If the artifact changes, you are asked again." : "Not allowed. It cannot read your data."}</p>
+<p>It calls these tools with your connections: ${[...new Set(r.calls.map((c) => c.tool))].map((t, i) => html`${i === 0 ? "" : ", "}<code>${t}</code>`)}</p>
+<p>With these arguments:</p>
+${r.calls.map(
+  (call) => html`<p><code>${call.tool}</code></p>
+<pre>${visible(JSON.stringify(call.arguments))}</pre>
+`,
+)}
+<form method="post" action="/artifacts/${r.id}/${r.allowed ? "stop" : "allow"}">
+<button type="submit" aria-describedby="title-${r.id}">${r.allowed ? "Stop" : "Allow"}</button>
+${r.allowed ? "" : html`<input type="hidden" name="revision" value="${r.revisionId}">`}
+</form>
+</li>`;
+
+/** `changed`: the last Allow named a version that is no longer the pinned one. */
+export const liveArtifactsPage = (rows: LiveArtifactRow[], changed = false) =>
+  layout(
+    "Live artifacts",
+    html`<h1>Live artifacts</h1>
+${changed ? html`<p role="alert">That artifact changed after you opened this page, so nothing was allowed. Read it again before you allow it.</p>` : ""}
+<p>A live artifact reads your own data each time you open it in the OpenWork desktop app. These are pinned for everyone in your organization.</p>
+<p>Allow an artifact only if you trust its author. It shows your data only to you, but its author could have built it to send that data elsewhere.</p>
+${
+  rows.length === 0
+    ? html`<p>No one else has a pinned live artifact now.</p>`
+    : html`<ul>
+${rows.map(liveArtifactItem)}
 </ul>`
 }
 <p><a href="/home">Back to your home page</a></p>`,
