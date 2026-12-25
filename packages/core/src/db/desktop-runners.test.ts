@@ -58,7 +58,7 @@ forEachEngine("schema 0032 desktop runners", ({ db }) => {
     return id;
   };
 
-  // 0032 landed after 0036, so a live database gets it out of name order.
+  // 0032 landed after 0036, so a database already at 0036 gets it out of name order.
   test("a_database_at_0036_still_gets_0032", async () => {
     for (const statement of [
       sql`drop table app.remote_session_requests, app.runner_tokens`,
@@ -95,6 +95,7 @@ forEachEngine("schema 0032 desktop runners", ({ db }) => {
     const first = await runner(u);
     await expect(runner(u)).rejects.toMatchObject({ code: "23505" });
     await runner(await user());
+    await runner(u, { runner_ref: "desktop-2" });
     await db.kysely
       .updateTable("app.desktop_runners")
       .set({ revoked_at: new Date() })
@@ -110,7 +111,8 @@ forEachEngine("schema 0032 desktop runners", ({ db }) => {
       { runner_ref: "x".repeat(81) },
       { platform: "ios" },
       { app_version: "" },
-      // The owner's `all` is stored as `created`.
+      { app_version: "x".repeat(81) },
+      // `all` is never offered (D90).
       { access: "all" },
     ])
       await expect(
