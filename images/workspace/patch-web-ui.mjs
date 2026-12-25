@@ -54,6 +54,8 @@ const EDITS = [
   { file: ENTRY, name: "hide-new-workspace-command",
     anchor: /[\w$]+\.onCreateWorkspace\?(?=\[\{id:"workspace\.create")/g, to: "!1?" },
   { file: ENTRY, name: "hide-models-tab", anchor: /libraryModels:[\w$]+\?(?=\{providers:)/g, to: "libraryModels:!1?" },
+  { file: ENTRY, name: "hide-cloud-computer",
+    anchor: /![\w$]+\(\)&&[\w$]+\.openworkServerClient\?(?=[\w$]+\.jsx\([\w$]+,\{client:[\w$]+\.openworkServerClient\}\):null)/g, to: "!1?" },
   { file: ENTRY, name: "hide-new-agent",
     anchor: /[\w$]+\.jsx\("button",\{type:"button","data-agents-new":!0,/g, to: "!1&&$&" },
   { file: ENTRY, name: "hide-agent-menu",

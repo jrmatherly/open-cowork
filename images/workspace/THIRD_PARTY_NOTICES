@@ -39,8 +39,8 @@ patch-web-ui.mjs from the open-cowork repository.
 9. Controls that cannot work in a workspace are not shown: Environment and
    Updates in Settings, the links to OpenWork's feedback page and issue form
    and, in the command palette, its documentation, Add workspace, New
-   workspace, the Library's Models tab, and starting, renaming, deleting,
-   duplicating and sharing an agent.
+   workspace, the Library's Models tab, a session's Cloud computer button,
+   and starting, renaming, deleting, duplicating and sharing an agent.
 10. An agent's schedule, tools, skills and budget are shown but cannot be
     changed there. For the schedule, tools and skills, the page tells the
     owner and managers to use the OpenWork desktop app.
