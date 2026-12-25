@@ -139,6 +139,19 @@ The server offers a `member-tools` MCP backend on the internal port when `MCP_EX
 
 With `WORKSPACE_TOOLS` on, `member-tools` also offers `workspace_shell`, `workspace_read_file`, `workspace_list_files`, `workspace_find_files` and `workspace_write_file`. They work only from the OpenWork desktop app and only on the calling member's own workspace. A call starts a suspended workspace and waits up to a minute for it. A command runs for at most 120 seconds. Commands run through these tools are not checked by the workspace's own permission rules. So `workspace_shell` and `workspace_write_file` refuse to run until two things are true: the published org config sets `tools_member-tools_workspace_shell` and `tools_member-tools_workspace_write_file` (or `tools_member-tools_*`) to `ask`, and the member's desktop app has restarted since and loaded that rule. A grant for the whole `member-tools` backend ("all tools") never includes these five tools. Grant each one by name, on the **MCP Grants** page, to the members who should have it; the change takes effect when you publish the policy. Every accepted call is recorded in the audit log with the tool, the member and the path, the search text or a hash of the command, never the command text, its output or file content. A member can make at most 60 of these calls a minute and 3,000 a day.
 
+#### Live artifacts
+
+A page is a snapshot unless it is published with a query. A live page names up to five tool calls with fixed arguments. They run each time someone opens the page in the desktop app, so it shows fresh data.
+
+- **Before the first use.** After you update to a version with live artifacts, publish the policy once on the **MCP Grants** page. Until then a live page shows a notice instead of its content. The same happens after a rollback to a policy from an older version.
+- **Whose data.** The calls run with the connections of the person looking at the page, never the author's. If that person has not connected a service, that part of the page says what to connect.
+- **What the calls can reach.** Only tools that their backend marks read-only. The mark is the backend's own claim, so grant only backends you trust. A grant or a block that you set for desktops holds for live pages too. A tool that your org config asks about or denies can't run in one, so an ask rule for every tool turns live pages off. A rule inside one agent's own `permission` doesn't hold.
+- **Who can publish one.** Only a chat in the desktop app, or an automation that runs on the member's own Mac. The CLI, workspaces, cloud automations and personal agents publish snapshots.
+- **What pinning one means.** Everyone sees the page in their list. Before it reads anything for someone other than its author, that person must allow it on `/artifacts` on the public host. That page names the author, each tool and its arguments. An author could still build a page that sends the data it shows elsewhere, through WebRTC, so pin only pages whose author you trust.
+- **Changing one.** Replacing a pinned page unpins it when the old or the new version is live, for administrators too. If the new version is live, everyone else must allow it after you pin it again.
+- **Limits.** 4 KiB of arguments and 256 KiB of result per call, 9 seconds for a run, and 60 runs a minute per person. Results are kept in memory for 60 seconds and are never stored or logged. One service that hangs can make a person's first run fail. Opening the page again works once that service answers, or once vMCP drops it.
+- **In a browser workspace** a live page shows a notice that asks the member to open it in the desktop app.
+
 ### Upstream connections
 
 Turning on a provider in the [table below](#provider-variables) takes two steps.
@@ -390,6 +403,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Upstream token exchange | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on. |
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
+| Live artifacts | The same as Artifacts | One policy publish after the update, and a grant for each tool a page calls. See [Live artifacts](#live-artifacts). |
 | App pages in the desktop app and the browser workspace | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
 | Connect card in the desktop chat | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, a token exchange on the vMCP helper entry, and a grant for the service. See [Desktop users](#desktop-users). |
 | Organization skills | `WORKSPACE_SKILLS_REPO` and `WORKSPACE_SKILLS_COMMIT` | Workspaces on. Desktops also need MCP on. See [Desktop users](#desktop-users). |
@@ -623,6 +637,7 @@ In the CLI and in workspaces, a member can also answer "Always allow", which sto
 - In a cloud task, an agent in another chat can reject an organization tool's prompt but cannot approve it. The member answers it.
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
 - A call that an [app page](#mcp-tools-toolhive-vmcp) makes never shows this prompt. A workspace refuses the call when an ask or deny rule covers the tool. The desktop app does not apply the rule to it.
+- A [live artifact](#live-artifacts) never shows this prompt either. It can't call a tool that an ask or deny rule covers.
 - A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI and in the desktop app, a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
 - These conversions apply to the top-level `permission` only. A `tools_` entry inside an agent's own `permission` stays an OpenCode rule: a deny there hides the tool instead of refusing it, and desktops do not receive it.
 - Deny an organization tool with a plain `"deny"`, or with a `*` pattern such as `"tools_docs_*": {"*": "deny"}`. OpenCode checks these tools against `*` only. Any other pattern under a `tools_` key matches nothing, and it is not rejected, so the tool stays allowed.
