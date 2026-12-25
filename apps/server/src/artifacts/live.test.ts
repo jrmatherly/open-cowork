@@ -1,8 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accepts } from "@open-cowork/contract";
-import { publish, saveDraft, sql, withTx } from "@open-cowork/core";
+import { listAudit, publish, saveDraft, sql, withTx } from "@open-cowork/core";
 import type { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import { mintMcpToken } from "../mcp/tokens.js";
@@ -16,6 +23,7 @@ import {
   structured,
 } from "../testing/fake-vmcp.js";
 import {
+  ADMIN,
   createDesktopSessionRow,
   lastAuditOf,
   PUBLIC,
@@ -37,6 +45,7 @@ const QUERY = {
 };
 const STORED =
   '{"timeZone":"UTC","calls":[{"tool":"mail_read","arguments":{"q":"SECRET-ARG"}}]}';
+const DESKTOP_ONLY = "Open this artifact in the desktop app.";
 const NOT_READY =
   "Live artifacts are not ready yet. An administrator must publish the tool policy first.";
 
@@ -49,10 +58,14 @@ forEachServerEngine(
     let deps: ServerDeps;
     let app: Hono<AppEnv>;
     let owner: string;
+    /** U1's, on the public host. */
+    let cookie: string;
 
     beforeAll(async () => {
       vmcp = await startFakeVmcp();
       await seedBackends(db, "mail");
+      const login = { host: PUBLIC, sub: U1 };
+      cookie = (await runLogin(ctx.app, ctx.idp, login)).cookie ?? "";
     });
     afterAll(() => vmcp.close());
     beforeEach(async () => {
@@ -328,21 +341,350 @@ forEachServerEngine(
       ]);
     });
 
-    test("a_viewer_who_is_not_the_owner_gets_a_notice_and_no_run", async () => {
-      await save();
+    test("another_viewer_is_told_which_tools_run_and_nothing_does", async () => {
+      await save({
+        query: {
+          calls: [...QUERY.calls, ...QUERY.calls, { tool: "mail_list" }],
+        },
+      });
       await pin();
       vmcp.calls.length = 0;
-      const other = randomUUID();
-      await seedUser(db, other);
-      const body = await get(other);
+      const body = await get(U1);
       expect(accepts.savedAppDetail(body)).toBe(true);
       expect(body).toMatchObject({
         html: null,
         payload: null,
-        previewNotice: "Only its author can open this live artifact for now.",
+        previewNotice: `This artifact reads your own data through: mail_read, mail_list. To allow it, open ${deps.config.publicUrl}/artifacts in your browser.`,
       });
       expect(JSON.stringify(body)).not.toContain(PAGE);
       expect(vmcp.calls).toEqual([]);
+      expect((await get(U1, "workspace")).previewNotice).toBe(DESKTOP_ONLY);
+    });
+
+    describe("the /artifacts page", () => {
+      /** U1 looks at what `owner` pinned. */
+      const page = async () => {
+        const r = await request(app, "GET", "/artifacts", { cookie });
+        expect(r.status).toBe(200);
+        return r.text();
+      };
+      const post = async (
+        what: "allow" | "stop",
+        id: string,
+        revision = "",
+      ) => {
+        const r = await request(app, "POST", `/artifacts/${id}/${what}`, {
+          cookie,
+          form: { revision },
+        });
+        expect(r.status).toBe(303);
+        expect(r.headers.get("location")).toMatch(/^\/artifacts(\?changed)?$/);
+      };
+      const pinned = async (extra?: object) => {
+        await save(extra);
+        await pin();
+        vmcp.calls.length = 0;
+        const row = await rowOf();
+        if (row === undefined) throw new Error("not saved");
+        return row;
+      };
+      const allows = () =>
+        db.kysely.selectFrom("app.artifact_allows").selectAll().execute();
+      const audits = async () =>
+        (await listAudit(db, { limit: 50 }))
+          .map((a) => a.action)
+          .filter((a) => /^artifact\.(dis)?allow$/.test(a)).length;
+      const mayOpen = async () => (await get(U1)).html !== null;
+
+      test("follows_the_skills_page", async () => {
+        const out = await request(app, "GET", "/artifacts");
+        expect([out.status, out.headers.get("location")]).toEqual([
+          302,
+          "/auth/sign-in?next=%2Fartifacts",
+        ]);
+        const head = await request(app, "HEAD", "/artifacts", { cookie });
+        expect([head.status, head.headers.get("allow")]).toEqual([405, "GET"]);
+        const admin = await request(app, "GET", "/artifacts", { host: ADMIN });
+        expect(admin.status).toBe(404);
+        const r = await request(app, "GET", "/artifacts", { cookie });
+        expect(r.headers.get("cache-control")).toBe("no-store");
+        expect(r.headers.get("referrer-policy")).toBe("same-origin");
+        expect(await r.text()).toContain(
+          "Allow an artifact only if you trust its author. It shows your data only to you, but its author could have built it to send that data elsewhere.",
+        );
+      });
+
+      test("someone_who_is_not_a_member_gets_the_no_access_page", async () => {
+        const user = db.kysely.updateTable("app.users").where("id", "=", U1);
+        await user.set({ status: "disabled" }).execute();
+        try {
+          const r = await request(app, "GET", "/artifacts", { cookie });
+          expect(r.status).toBe(403);
+          expect(await r.text()).toContain("cowork_users");
+        } finally {
+          await user.set({ status: "active" }).execute();
+        }
+      });
+
+      test("a_post_needs_a_session_and_our_origin", async () => {
+        const { id, revision_id } = await pinned();
+        const form = { revision: revision_id };
+        for (const what of ["allow", "stop"]) {
+          const path = `/artifacts/${id}/${what}`;
+          const out = await request(app, "POST", path, { form });
+          expect(out.status).toBe(401);
+          const crossSite = await request(app, "POST", path, {
+            cookie,
+            form,
+            headers: { origin: "https://evil.test" },
+          });
+          expect(crossSite.status).toBe(403);
+        }
+        expect(await allows()).toEqual([]);
+      });
+
+      test("home_links_to_it_when_members_have_the_publish_tool", async () => {
+        const home = async (on: Hono<AppEnv>) =>
+          (await request(on, "GET", "/home", { cookie })).text();
+        expect(await home(app)).not.toContain('href="/artifacts"');
+        const mcp = {
+          introspection: { clientId: "vmcp-tools", clientSecret: "i" },
+          namespace: "mcp",
+          policyName: "mcp-policy",
+          vmcpName: "tools",
+          internalPort: 0,
+          memberSkills: false,
+        };
+        const on = (extra: object) =>
+          createApp(
+            makeTestDeps({
+              db,
+              config: { ...ctx.deps.config, mcp: { ...mcp, ...extra } },
+            }),
+          );
+        expect(await home(on({}))).not.toContain('href="/artifacts"');
+        expect(await home(on({ exchangeClientSecret: "x" }))).toContain(
+          'href="/artifacts"',
+        );
+      });
+
+      test("lists_what_others_pinned_as_text", async () => {
+        const { id } = await pinned({
+          title: "<b>Board</b>",
+          query: {
+            calls: [
+              { tool: "mail_read", arguments: { q: "<script>x</script>" } },
+              { tool: "mail_list", arguments: { days: 7 } },
+            ],
+          },
+        });
+        const html = await page();
+        expect(html).toContain("&lt;b&gt;Board&lt;/b&gt;");
+        expect(html).toContain(`${owner}@x.test`);
+        for (const shown of ["mail_read", "mail_list", "&quot;days&quot;:7"])
+          expect(html).toContain(shown);
+        expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+        expect(html).not.toMatch(/<b>|<script/);
+        expect(html).toContain(`/artifacts/${id}/allow`);
+        expect(html).not.toContain(`/artifacts/${id}/stop`);
+      });
+
+      test("long_arguments_neither_hide_a_tool_nor_grow_the_page", async () => {
+        const deep = JSON.parse(`${"[".repeat(2000)}${"]".repeat(2000)}`);
+        await pinned({
+          query: {
+            calls: [
+              ...["a", "b", "c", "d"].map((t) => ({
+                tool: `mail_${t}`,
+                arguments: { deep },
+              })),
+              { tool: "mail_last", arguments: {} },
+            ],
+          },
+        });
+        const html = await page();
+        expect(html.length).toBeLessThan(40_000);
+        expect(html.indexOf("mail_last")).toBeLessThan(html.indexOf("<pre>"));
+      });
+
+      test("names_characters_that_would_hide_or_reorder_text", async () => {
+        await pinned({
+          title: "Bo\u200bard",
+          query: {
+            calls: [
+              {
+                tool: "mail_read",
+                arguments: { q: "to:\u202emoc.live\u{e0041}" },
+              },
+            ],
+          },
+        });
+        const html = await page();
+        expect(html).toContain("Bo[U+200B]ard");
+        expect(html).toContain("to:[U+202E]moc.live[U+E0041]");
+        expect(html).not.toMatch(/[\u200b\u202e\u{e0041}]/u);
+      });
+
+      test("leaves_out_snapshots_unpinned_retired_and_own_artifacts", async () => {
+        const { id } = await pinned();
+        const listed = async () => (await page()).includes(id);
+        const set = (v: object) =>
+          db.kysely
+            .updateTable("app.artifacts")
+            .set(v)
+            .where("id", "=", id)
+            .execute();
+        expect(await listed()).toBe(true);
+        for (const [hide, show] of [
+          [{ query: null }, { query: STORED }],
+          [{ on_dashboard: false }, { on_dashboard: true }],
+          [
+            { on_dashboard: false, retired_at: new Date(clock.now()) },
+            { on_dashboard: true, retired_at: null },
+          ],
+          [{ owner_id: U1 }, { owner_id: owner }],
+        ]) {
+          const { revision_id } = (await rowOf()) ?? { revision_id: "" };
+          await set(hide as object);
+          expect([hide, await listed()]).toEqual([hide, false]);
+          await post("allow", id, revision_id);
+          expect([hide, await allows()]).toEqual([hide, []]);
+          await set(show as object);
+        }
+        expect(await listed()).toBe(true);
+      });
+
+      test("after_allow_the_query_runs_as_the_viewer", async () => {
+        const { id, revision_id } = await pinned();
+        await post("allow", id, revision_id);
+        const body = await get(U1);
+        expect(body.previewNotice).toBeNull();
+        expect(liveIn(body.html).results).toMatchObject([{ ok: true }]);
+        expect(vmcp.calls).toHaveLength(1);
+        const minted = await db.kysely
+          .selectFrom("app.mcp_tokens")
+          .select("client_id")
+          .where("client_kind", "=", "artifact")
+          .where("user_id", "=", U1)
+          .execute();
+        expect(minted).toContainEqual({ client_id: `artifact:${U1}` });
+        // One person's yes is not another's.
+        const other = randomUUID();
+        await seedUser(db, other);
+        expect((await get(other)).html).toBeNull();
+        expect(vmcp.calls).toHaveLength(1);
+        const html = await page();
+        expect(html).toContain(`/artifacts/${id}/stop`);
+        expect(html).not.toContain(`/artifacts/${id}/allow`);
+      });
+
+      test("one_persons_yes_and_stop_are_theirs_alone", async () => {
+        const { id, revision_id } = await pinned();
+        const other = randomUUID();
+        await seedUser(db, other);
+        await db.kysely
+          .insertInto("app.artifact_allows")
+          .values({
+            artifact_id: id,
+            user_id: other,
+            revision_id,
+            allowed_at: new Date(clock.now()),
+          })
+          .execute();
+        expect(await page()).toContain(`/artifacts/${id}/allow`);
+        await post("allow", id, revision_id);
+        await post("stop", id);
+        expect((await allows()).map((a) => a.user_id)).toEqual([other]);
+      });
+
+      test("stop_holds_before_the_kept_results", async () => {
+        const { id, revision_id } = await pinned();
+        await post("allow", id, revision_id);
+        expect(await mayOpen()).toBe(true);
+        await post("stop", id);
+        expect(await mayOpen()).toBe(false);
+        expect(await page()).toContain(`/artifacts/${id}/allow`);
+      });
+
+      test("a_republish_and_new_pin_asks_again", async () => {
+        const { id, revision_id } = await pinned();
+        await post("allow", id, revision_id);
+        await pinned();
+        expect(await mayOpen()).toBe(false);
+        expect(vmcp.calls).toEqual([]);
+        expect(await page()).toContain(`/artifacts/${id}/allow`);
+      });
+
+      test("an_allowed_artifact_that_is_unpinned_or_retired_is_not_found", async () => {
+        const { id, revision_id } = await pinned();
+        await post("allow", id, revision_id);
+        const bearer = await createDesktopSessionRow(db, U1);
+        for (const gone of [
+          { on_dashboard: false },
+          { retired_at: new Date(clock.now()) },
+        ]) {
+          await db.kysely
+            .updateTable("app.artifacts")
+            .set(gone)
+            .where("id", "=", id)
+            .execute();
+          const r = await request(app, "GET", `/v1/apps/${id}`, { bearer });
+          expect(r.status).toBe(404);
+        }
+        expect(vmcp.calls).toEqual([]);
+      });
+
+      test("a_stale_or_invalid_allow_stores_nothing", async () => {
+        const old = await pinned();
+        const { id, revision_id } = await pinned();
+        const before = await audits();
+        await post("allow", id, old.revision_id);
+        await post("allow", id, "x");
+        await post("allow", id);
+        await post("allow", "x", revision_id);
+        await post("allow", randomUUID(), revision_id);
+        await post("stop", "x");
+        expect(await allows()).toEqual([]);
+        expect(await audits()).toBe(before);
+        expect(await page()).toContain(`value="${revision_id}"`);
+        const said = "That artifact changed after you opened this page";
+        expect(await page()).not.toContain(said);
+        const stale = await request(app, "POST", `/artifacts/${id}/allow`, {
+          cookie,
+          form: { revision: old.revision_id },
+        });
+        const next = stale.headers.get("location") ?? "";
+        const shown = await request(app, "GET", next, { cookie });
+        expect(await shown.text()).toContain(said);
+      });
+
+      test("allow_and_stop_are_audited_once_without_the_arguments", async () => {
+        const { id, revision_id } = await pinned();
+        const before = await audits();
+        await post("allow", id, revision_id);
+        await post("allow", id, revision_id);
+        expect(await allows()).toEqual([
+          {
+            artifact_id: id,
+            user_id: U1,
+            revision_id,
+            allowed_at: new Date(clock.now()),
+          },
+        ]);
+        expect(await audits()).toBe(before + 1);
+        await post("stop", id);
+        await post("stop", id);
+        expect(await allows()).toEqual([]);
+        expect(await audits()).toBe(before + 2);
+        for (const action of ["artifact.allow", "artifact.disallow"])
+          expect(await lastAuditOf(db, action)).toMatchObject({
+            actorSub: U1,
+            targetType: "artifact",
+            targetId: id,
+            after: { title: "Board", revisionId: revision_id },
+            result: "ok",
+          });
+      });
     });
 
     test("a_workspace_or_a_cookie_session_runs_nothing", async () => {
@@ -352,14 +694,9 @@ forEachServerEngine(
       const notice = {
         html: null,
         payload: null,
-        previewNotice: "Open this artifact in the desktop app.",
+        previewNotice: DESKTOP_ONLY,
       };
       expect(await get(owner, "workspace")).toMatchObject(notice);
-
-      const { cookie } = await runLogin(ctx.app, ctx.idp, {
-        host: PUBLIC,
-        sub: U1,
-      });
       const id = (await rowOf())?.id ?? "";
       await db.kysely
         .updateTable("app.artifacts")
@@ -368,7 +705,7 @@ forEachServerEngine(
         .execute();
       const r = await request(app, "GET", `/v1/apps/${id}`, {
         host: PUBLIC,
-        cookie: cookie ?? "",
+        cookie,
       });
       expect(r.status).toBe(200);
       expect(await r.json()).toMatchObject(notice);

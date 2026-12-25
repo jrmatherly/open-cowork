@@ -56,9 +56,17 @@ export type E2eServer = {
 };
 
 /** An artifact's page as the desktop puts it in its sandboxed frame. */
-export const artifactPage = (html: string, data: unknown): string =>
+export const artifactPage = (
+  html: string,
+  data: unknown,
+  live?: unknown,
+): string =>
   secureMcpAppHtml({
-    html: servedHtml(html, JSON.stringify(data)),
+    html: servedHtml(
+      html,
+      JSON.stringify(data),
+      live === undefined ? undefined : JSON.stringify(live),
+    ),
     csp: {
       connectDomains: [],
       resourceDomains: [],

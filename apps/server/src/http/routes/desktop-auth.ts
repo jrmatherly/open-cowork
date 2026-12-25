@@ -157,6 +157,8 @@ export function desktopAuthRoutes(deps: ServerDeps): Hono<AppEnv> {
         workspaces: deps.workspaces !== undefined,
         cloudChats: deps.remoteSessions !== undefined,
         skills: memberSkillsOn(deps),
+        // Without the secret there are no member tools, so nobody can publish one.
+        liveArtifacts: config.mcp?.exchangeClientSecret !== undefined,
       }),
     );
   });
