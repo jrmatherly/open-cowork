@@ -116,7 +116,7 @@ MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that
 Before you add a page, read what it does:
 
 1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`, or the older `_meta["ui/resourceUri"]`. That value is the `ui://` address.
-2. Read the page itself, with `resources/read` on that address. Its HTML runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`, which is on the content that `resources/read` returns, not on the tool. It can also ask the app to open any web address, and that address can carry data out.
+2. Read the page itself, with `resources/read` on that address. Its HTML runs in the member's chat, in a sandboxed frame. It may load from and send to only the outside addresses it declares in `_meta.ui.csp`, which is on the content that `resources/read` returns, not on the tool. It can also ask OpenWork to open any web address, and that address can carry data out.
 3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any backend's tool that names no page and whose `_meta.ui.visibility` includes `app`. Each backend sets these marks itself, so check every backend, not only the page's own.
 4. Know how writes are approved. OpenWork shows no prompt. A call marked read-only runs at any time, without a click. Any other call runs when the member has just clicked in the page, and is refused otherwise. The backend sets the read-only mark too. Add pages only from a vendor you trust.
 
@@ -125,9 +125,9 @@ The pair fixes the address, not the content: the vendor can change the page late
 App pages open in the desktop app and in the browser workspace's chat, over HTTPS only. If `PUBLIC_URL` resolves to a private address, a desktop also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused. A workspace needs no activation.
 
 - **Your "ask before use" and deny rules.** In a workspace, a page can't call a tool that such a rule covers, even after a click. That includes the GitHub tools a workspace always asks about. A rule inside one agent's own `permission` doesn't hold for a page. In the desktop app those rules don't reach a page's own calls, so don't add a page whose tools you have set to ask or deny. A grant is what limits a page on both.
-- **`WORKSPACE_CONNECT_FENCE`.** With it on, a page in a workspace can't send requests to the outside addresses it declares. It can still load images from them.
+- **`WORKSPACE_CONNECT_FENCE`.** With it on, a page in a workspace can't use `fetch` or a similar call to reach the outside addresses it declares, so a page that needs live data from them fails. It can still load images, scripts, styles and frames from them, and the address of such a load can carry data out.
 - **Pages you have not added.** While the list is empty, a workspace shows only the tool's answer. Once it has a pair, any other connector's page shows "Interactive view unavailable" above the answer.
-- **When it takes effect.** A workspace picks up the first pair at its next start. After an update from a version without this, publish the policy once. Pages you vetted for desktops then open in workspaces too.
+- **When it takes effect.** A running workspace picks up the first pair at its next start or token cycle. If you update from a version whose workspaces did not open app pages, update the server and `WORKSPACE_IMAGE` together, then publish the policy once. Pages you vetted for desktops then open in workspaces too.
 
 Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, and a page that calls its tool by the vendor's own name is told that the tool was not found.
 
@@ -622,6 +622,7 @@ In the CLI and in workspaces, a member can also answer "Always allow", which sto
 
 - In a cloud task, an agent in another chat can reject an organization tool's prompt but cannot approve it. The member answers it.
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
+- A call that an [app page](#mcp-tools-toolhive-vmcp) makes never shows this prompt. A workspace refuses the call when an ask or deny rule covers the tool. The desktop app does not apply the rule to it.
 - A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI and in the desktop app, a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
 - These conversions apply to the top-level `permission` only. A `tools_` entry inside an agent's own `permission` stays an OpenCode rule: a deny there hides the tool instead of refusing it, and desktops do not receive it.
 - Deny an organization tool with a plain `"deny"`, or with a `*` pattern such as `"tools_docs_*": {"*": "deny"}`. OpenCode checks these tools against `*` only. Any other pattern under a `tools_` key matches nothing, and it is not rejected, so the tool stays allowed.

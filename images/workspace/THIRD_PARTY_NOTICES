@@ -46,7 +46,7 @@ patch-web-ui.mjs from the open-cowork repository.
     owner and managers to use the OpenWork desktop app.
 11. A connector's app page opens in the chat: the server reads the
     organization's tools entry from the workspace's managed configuration,
-    in place of a member's entry of that name. A page can't call a tool that
+    and no other server's, for these pages. A page can't call a tool that
     the configuration's rules for every agent ask about or deny.
 Nothing else in the web UI or in openwork-server is changed.
 

@@ -105,7 +105,7 @@ export function buildWorkspaceOpenCodeConfig(
     models: string[];
     published: object | null;
     toolsEnabled: boolean;
-    /** An app page is vetted. Without one, a tool's page would show the member an error card. */
+    /** An app page is vetted, so openwork's app page plugin may load. With none vetted it would only show error cards. */
     appPages?: boolean;
     /** The fetched org skill set, listed last: the later entry wins an id clash with a member's skill. */
     orgSkillsDir?: string;

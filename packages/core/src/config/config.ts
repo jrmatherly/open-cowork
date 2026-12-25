@@ -216,7 +216,7 @@ const list = (s: string) =>
     .split(",")
     .map((x) => x.trim())
     .filter((x) => x !== "");
-// Exact URIs only: a wildcard would open every backend's pages to the desktop. A backend is a Kubernetes name, so a typo stops the server.
+// Exact URIs only: a wildcard would open every backend's pages to desktops and workspaces. A backend is a Kubernetes name, so a typo stops the server.
 const APP_RESOURCE =
   /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?=ui:\/\/[A-Za-z0-9._~-]+(\/[A-Za-z0-9._~-]+)*$/;
 const ipOrCidr = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);

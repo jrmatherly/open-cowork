@@ -74,18 +74,17 @@ const EDITS = [
   { file: SERVER, name: "skill-read-only",
     anchor: /(throw new ApiError\(404, "skill_not_found", `Skill not found: \$\{trimmed\}`\);\n  \}\n)(  const skillDir = dirname)/g,
     to: '$1  if (item.path.startsWith("/.claude/skills/")) {\n    throw new ApiError(403, "skill_read_only", "This skill is provided by your organization, so it can\'t be removed here.");\n  }\n$2' },
-  // App pages: the host lists servers from the member's config only. The org's tools entry is in the managed one,
-  // its key in a file.
+  // App pages: the host lists servers from the member's config only. Our tools entry is in the managed one, its key
+  // in a file. It is the only server the engine may use, and the host matches names by prefix, so the rest go.
   { file: SERVER, name: "app-host-tools",
     anchor: /(  if \(!serverConfig\.desktopWorkspaceMcpApps\))\n    return items;/g,
     to: `$1 {
     const { readFileSync: read } = process.getBuiltinModule("node:fs");
-    const rest = items.filter((i) => i.name !== "tools");
     const tools = JSON.parse(read("/etc/opencode/opencode.json", "utf8")).mcp?.tools;
-    if (!tools) return rest;
+    if (!tools) return [];
     const headers = Object.fromEntries(Object.entries(tools.headers ?? {}).map(([k, v]) =>
       [k, v.replace(/\\{file:([^}]+)\\}/g, (_, f) => read(f, "utf8").trim())]));
-    return [...rest, { name: "tools", source: "config.global", config: { ...tools, headers } }];
+    return [{ name: "tools", source: "config.global", config: { ...tools, headers } }];
   }` },
   // A page's call never reaches the engine, so the org's ask and deny rules would not apply to it.
   { file: SERVER, name: "app-host-rules",
@@ -93,7 +92,7 @@ const EDITS = [
     to: `$1    if (input2.serverName === "tools") {
       const org = JSON.parse(process.getBuiltinModule("node:fs").readFileSync("/etc/opencode/opencode.json", "utf8"));
       const name = projectedMcpToolName("tools", tool.name);
-      const hit = (p) => new RegExp("^" + p.split(":")[0].replace(/ \\*$/, "*").split(/[*?]/).map(RegExp.escape).join(".*") + "$").test(name);
+      const hit = (p) => openCodeWildcardMatch(name, p.split(":")[0]);
       const all = typeof org.permission === "string" ? { "*": org.permission } : org.permission ?? {};
       const rule = Object.entries(all).filter(([p]) => hit(p)).at(-1)?.[1] ?? "allow";
       const policies = (action) => (org.policies ?? []).filter((p) => p.action === action && hit(p.resource));

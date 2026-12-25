@@ -89,7 +89,8 @@ COPY THIRD_PARTY_NOTICES /usr/share/licenses/open-cowork-workspace/THIRD_PARTY_N
 # ENGINE_V2_PREVIEW=chat routes chat to the bundled v2 engine (v1 still runs beside it). AUTO_UPGRADE=0 is a
 # no-op while the preview is set, and keeps an emptied preview from upgrading on its own.
 # The two DISABLE flags keep prompts off hosted OpenWork inference, outside the org's models and budgets.
-# ALLOW_PRIVATE_MCP_URLS: the org's tools address can be private. The agent's shell reaches the same network anyway.
+# ALLOW_PRIVATE_MCP_URLS: the org's tools address can be private. It lifts the client's address check for every MCP
+# server, not only ours; the agent's shell reaches the same network anyway.
 ENV HOME=/data \
     OPENWORK_OPENCODE_BIN=/usr/local/bin/opencode1 \
     OPENWORK_OPENCODE2_BIN=/usr/local/bin/opencode2 \

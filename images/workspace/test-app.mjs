@@ -12,6 +12,7 @@ const tools = [
   { name: "stub_page_write", ...app(["app"]) },
   { name: "stub_page_ask", ...read, ...app(["app"]) },
   { name: "stub_page.ask", ...read, ...app(["app"]) }, // rules name it with `_` for the dot
+  { name: "stub_page_pattern", ...read, ...app(["app"]) },
   { name: "stub_page_denied", ...read, ...app(["app"]) },
   // Under the config's own GitHub policy: it asks before a tool not named like a read.
   { name: "github_page_read", ...read, ...app(["app"]) },
