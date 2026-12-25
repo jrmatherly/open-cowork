@@ -506,7 +506,7 @@ export type DesktopRunnersTable = {
   id: Generated<string>;
   user_id: string;
   runner_ref: string;
-  /** The desktop session that registered it. The runner ends with that session. */
+  /** The desktop session that registered it. Deleting that session only nulls this; the server must end the runner (D92). */
   session_id: string | null;
   capabilities: string[];
   platform: "darwin" | "win32" | "linux";
@@ -521,7 +521,7 @@ export type DesktopRunnersTable = {
   revoked_at: NullableTimestamp;
 };
 
-/** `sha256` is the 32-byte hash of the whole runner token, its JSON head included. */
+/** `sha256` is the 32-byte hash of the whole runner token, its base64url JSON head included. */
 export type RunnerTokensTable = {
   sha256: Buffer;
   runner_id: string;
