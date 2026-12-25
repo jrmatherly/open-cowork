@@ -172,8 +172,8 @@ forEachServerEngine("mcp policy versions", ({ db }) => {
     const r = await row(version);
     expect(r.status).toBe("applied");
     expect(r.applied_at).not.toBeNull();
-    // The seed's 10, the context7 block forbid, the grant.
-    expect(cluster.bodies[0]?.policies).toHaveLength(12);
+    // The seed's 11, the context7 block forbid, the grant.
+    expect(cluster.bodies[0]?.policies).toHaveLength(13);
   });
 
   test("publish_adds_a_block_forbid_per_synced_backend_never_the_helper", async () => {

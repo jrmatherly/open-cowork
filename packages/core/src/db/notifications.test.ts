@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
-test("0030 is the latest migration", () => {
-  expect(latestMigration).toBe("0030_member_skills");
+test("0036 is the latest migration", () => {
+  expect(latestMigration).toBe("0036_live_artifacts");
 });
 
 forEachEngine("schema 0023 notifications", ({ db }) => {

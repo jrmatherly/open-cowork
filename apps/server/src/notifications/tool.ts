@@ -5,6 +5,7 @@ import {
 } from "@open-cowork/contract";
 import { z } from "zod";
 import { storable } from "../agents/view.js";
+import { HttpError } from "../http/errors.js";
 import type { MemberTool } from "../member-tools/mcp.js";
 import { sendNotification } from "./service.js";
 
@@ -51,6 +52,9 @@ export const notifyTool: MemberTool<typeof NotifyInput> = {
   readOnly: false,
   clients: ["desktop", "cli", "workspace", "automation"],
   async run(deps, caller, args) {
+    // `clients` already refuses it; this narrows the type.
+    if (caller.kind === "artifact")
+      throw new HttpError(403, "client_not_allowed");
     const { result } = await sendNotification(
       deps,
       {

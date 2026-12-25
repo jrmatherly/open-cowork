@@ -19,6 +19,12 @@ const TOKENS = {
     groups: ["cowork_users"],
   },
   "t-auto": { sub: "u-allow", client_id: "automation:a1", groups: member },
+  "t-artifact": {
+    sub: "u-allow",
+    client_id: "artifact:u-allow",
+    groups: member,
+    scope: "mcp:read",
+  },
   "t-ws": { sub: "u-allow", client_id: "workspace:w1", groups: member },
   // D47 block scopes, as introspection adds them to an agent's token.
   "t-block-tool": {

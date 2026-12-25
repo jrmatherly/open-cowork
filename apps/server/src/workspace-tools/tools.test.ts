@@ -122,6 +122,26 @@ forEachServerEngine("workspace tools", ({ db, config }) => {
       text: (body.result?.content?.[0]?.text ?? "") as string,
     };
   };
+  test("an_artifact_token_is_refused_by_every_member_tool", async () => {
+    const { userId } = await member();
+    const { token } = await mintMcpToken(db, {
+      userId,
+      clientKind: "artifact",
+      subjectRef: null,
+      scopes: ["mcp:read"],
+      now: new Date(clock.now()),
+    });
+    const tools = [...MEMBER_TOOLS, ...workspaceTools(deps)];
+    expect(tools).toHaveLength(MEMBER_TOOLS.length + WORKSPACE_TOOLS.length);
+    for (const { name } of tools) {
+      const r = await call(token, name, {});
+      expect([name, r.isError, r.text]).toEqual([
+        name,
+        true,
+        expect.stringMatching(/^This tool works only in /),
+      ]);
+    }
+  });
   const audits = (userId: string) =>
     db.kysely
       .selectFrom("app.audit_log")

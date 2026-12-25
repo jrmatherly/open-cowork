@@ -13,7 +13,7 @@ kind delete cluster --name thv-smoke
 
 To test another ToolHive release, pass it to `setup.sh` and set `TOOLHIVE_VERSION` for `run.ts`.
 
-`run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay`, `strict_probe_replay`, `helper_down_hides_composites`, `agent_index_through_vmcp`, `agent_read_exact_only`, `agent_index_not_shadowed`, `canary_reads_only_the_index` or `cedar_inprocess_parity` blocks the ToolHive pin.
+`run.ts` prints one `ITEM=<name> PASS|FAIL` line per check and exits 1 if any fails. A failing `t-auto`, `artifact_reads_only`, `action_names_negative`, `env_reaches_pod`, `operator_renders_composites`, `desktop_probe_replay`, `strict_probe_replay`, `helper_down_hides_composites`, `agent_index_through_vmcp`, `agent_read_exact_only`, `agent_index_not_shadowed`, `canary_reads_only_the_index` or `cedar_inprocess_parity` blocks the ToolHive pin.
 
 ## Patched or stock vMCP
 

@@ -97,7 +97,7 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
 
   const token = async (
     userId: string,
-    kind: "desktop" | "workspace" | "automation" = "desktop",
+    kind: "desktop" | "workspace" | "automation" | "artifact" = "desktop",
   ) =>
     (
       await mintMcpToken(db, {
@@ -261,6 +261,7 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     for (const t of [
       await token(U1, "workspace"),
       await token(U1, "automation"),
+      await token(U1, "artifact"),
       (await mintCliToken(db, U1)).token,
     ]) {
       expect(await refused("create", { prompt: "hi" }, t)).toBe(DESKTOP_ONLY);

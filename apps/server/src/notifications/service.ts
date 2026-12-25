@@ -67,7 +67,11 @@ function defaultTitle(message: string): string {
 
 export function sendNotification(
   deps: Deps,
-  from: { userId: string; clientKind: ClientKind; subjectRef: string | null },
+  from: {
+    userId: string;
+    clientKind: Exclude<ClientKind, "artifact">;
+    subjectRef: string | null;
+  },
   input: { message: string; title?: string; key?: string },
 ): Promise<{
   result: "delivered" | "duplicate";

@@ -68,6 +68,7 @@ const PLACE: Record<ClientKind, string> = {
   cli: "the OpenCode CLI",
   workspace: "your browser workspace",
   automation: "automations and personal agents",
+  artifact: "live artifacts",
 };
 const onlyIn = (kinds: readonly ClientKind[]) => {
   const places = kinds.map((k) => PLACE[k]);
