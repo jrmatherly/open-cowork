@@ -54,12 +54,12 @@ test("every_page_goes_inside_a_fixed_head_and_body", () => {
 
 test("the_page_allows_only_scripts_with_its_nonce", () => {
   const page = servedHtml(
-    '<script>1</script><SCRIPT type="module">2</SCRIPT><script/type=module>3</script><script\n>4</script><scripts>5</scripts>',
+    '<script>1</script><SCRIPT type="module">2</SCRIPT><script/type=module>3</script><script\n>4</script><script\t>5</script><script\f>6</script><script\r>7</script><scripts>8</scripts>',
     null,
   );
   const tag = `<script nonce=${nonceOf(page)} `;
   expect(page).toContain(
-    `<body>${tag}>1</script>${tag} type="module">2</SCRIPT>${tag}/type=module>3</script>${tag}\n>4</script><scripts>5</scripts></body>`,
+    `<body>${tag}>1</script>${tag} type="module">2</SCRIPT>${tag}/type=module>3</script>${tag}\n>4</script>${tag}\t>5</script>${tag}\f>6</script>${tag}\r>7</script><scripts>8</scripts></body>`,
   );
 });
 
