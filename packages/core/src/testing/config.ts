@@ -24,6 +24,7 @@ export const testConfig: Config = {
   port: 8080,
   clientIpHeader: "x-forwarded-for",
   clientIpTrustedProxies: [],
+  desktopRunners: false,
 };
 
 /** A `cpa` block for tests that turn models on; `testConfig` keeps it absent. */

@@ -5,6 +5,7 @@ export const TOKEN_PREFIX = {
   grant: "ocw_g_",
   mcp: "ocw_m_",
   key: "ocw_k_",
+  runner: "ocw_r_",
 } as const;
 
 export type TokenKind = keyof typeof TOKEN_PREFIX;
@@ -14,6 +15,7 @@ const SHAPE: Record<TokenKind, RegExp> = {
   grant: /^ocw_g_[A-Za-z0-9_-]{43}$/,
   mcp: /^ocw_m_[A-Za-z0-9_-]{43}$/,
   key: /^ocw_k_[A-Za-z0-9_-]{43}$/,
+  runner: /^ocw_r_[A-Za-z0-9_-]{43}$/,
 };
 
 /** SHA-256 of the UTF-8 token, prefix included. Only this hash is stored. */

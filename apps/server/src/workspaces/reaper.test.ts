@@ -1110,8 +1110,14 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       mcp: { ...mcp, exchangeClientSecret: "x" },
     };
     const onLog: string[] = [];
-    const on = buildDeps(full, db, (l) => onLog.push(l), kc);
+    const on = buildDeps(
+      { ...full, desktopRunners: true },
+      db,
+      (l) => onLog.push(l),
+      kc,
+    );
     expect(onLog.filter((l) => l.startsWith("remote-sessions:"))).toEqual([]);
+    expect(onLog.filter((l) => l.startsWith("desktop-runners:"))).toEqual([]);
     expect(on.remoteSessions).toBeDefined();
     expect(on.startRemoteSessions).toBeDefined();
     // After P7's own handler, which removes the pod first (S11).
@@ -1124,7 +1130,15 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     ]);
 
     const offLog: string[] = [];
-    const off = buildDeps({ ...full, mcp }, db, (l) => offLog.push(l), kc);
+    const off = buildDeps(
+      { ...full, mcp, desktopRunners: true },
+      db,
+      (l) => offLog.push(l),
+      kc,
+    );
+    expect(offLog).toContain(
+      "desktop-runners: on, but remote sessions are off, so no task can be queued",
+    );
     expect(offLog).toContain(
       "remote-sessions: off, needs the MCP exchange secret and the model (CPA) config",
     );
@@ -1134,9 +1148,15 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(off.accessRevoked.map((f) => f.name)).not.toContain(
       "endRemoteSessionsOnAccessEnd",
     );
+    const plainLog: string[] = [];
     expect(
-      buildDeps({ ...full, cpa: undefined }, db, () => {}, kc).remoteSessions,
+      buildDeps({ ...full, cpa: undefined }, db, (l) => plainLog.push(l), kc)
+        .remoteSessions,
     ).toBeUndefined();
+    // Remote sessions are off here too, but so is the switch.
+    expect(plainLog.filter((l) => l.startsWith("desktop-runners:"))).toEqual(
+      [],
+    );
     expect(
       buildDeps(full, db, () => {}, undefined).remoteSessions,
     ).toBeUndefined();

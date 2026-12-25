@@ -26,6 +26,15 @@ test("every kind mints a token under its own prefix that parses only as that kin
   }
 });
 
+test("a_runner_secret_has_its_own_prefix_and_shape", () => {
+  const secret = `ocw_r_${"a".repeat(43)}`;
+  expect(parseToken("runner", secret)).toBe(secret);
+  // The whole runner token has a JSON head before the secret; only the secret has this shape.
+  expect(parseToken("runner", `eyJ2IjoyfQ.${secret}`)).toBeNull();
+  for (const kind of ["session", "grant", "mcp", "key"] as const)
+    expect(parseToken(kind, secret), kind).toBeNull();
+});
+
 test("two mints differ", () => {
   expect(mintToken("mcp").token).not.toBe(mintToken("mcp").token);
 });

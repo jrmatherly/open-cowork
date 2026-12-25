@@ -721,3 +721,9 @@ test("catalog_text_problem_finds_substitutions_and_secrets", () => {
   expect(catalogTextProblem("${HOME} and ${{ secrets.X }}")).toBeUndefined();
   expect(catalogTextProblem("plain text")).toBeUndefined();
 });
+
+test("a_runner_token_in_org_config_is_refused", () => {
+  expect(errorsOf({ watcher: { a: `ocw_r_${"a".repeat(43)}` } })).toEqual([
+    { path: "$.watcher.a", message: SECRET },
+  ]);
+});
