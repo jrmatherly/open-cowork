@@ -1,4 +1,4 @@
-import { runInNewContext } from "node:vm";
+import { runInNewContext, Script } from "node:vm";
 import { accepts } from "@open-cowork/contract";
 import { expect, test, vi } from "vitest";
 import { servedHtml } from "./shim.js";
@@ -9,7 +9,7 @@ const WITH_HEAD =
 const NO_HEAD = "<html><body><p>B</p></body></html>";
 
 const firstScript = (page: string) =>
-  /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? "";
+  /<script nonce=[0-9a-f]{64} >([\s\S]*?)<\/script>/.exec(page)?.[1] ?? "";
 
 /** Runs the served page's shim with `window` as the global, as the frame would. */
 function runShim(page: string) {
@@ -38,16 +38,46 @@ function runShim(page: string) {
   };
 }
 
-const PREFIX = "<!doctype html><html><head><script>";
+const PREFIX =
+  /^<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-([0-9a-f]{64})'"><script nonce=\1 >/;
+const nonceOf = (page: string) => PREFIX.exec(page)?.[1];
 
 test("every_page_goes_inside_a_fixed_head_and_body", () => {
   for (const html of [FRAGMENT, WITH_HEAD, NO_HEAD]) {
     const page = servedHtml(html, null);
-    expect(page.startsWith(PREFIX), html).toBe(true);
+    expect(page, html).toMatch(PREFIX);
     expect(page.endsWith(`</script></head><body>${html}</body></html>`)).toBe(
       true,
     );
   }
+});
+
+test("the_page_allows_only_scripts_with_its_nonce", () => {
+  const page = servedHtml(
+    '<script>1</script><SCRIPT type="module">2</SCRIPT><script/type=module>3</script><script\n>4</script><scripts>5</scripts>',
+    null,
+  );
+  const tag = `<script nonce=${nonceOf(page)} `;
+  expect(page).toContain(
+    `<body>${tag}>1</script>${tag} type="module">2</SCRIPT>${tag}/type=module>3</script>${tag}\n>4</script><scripts>5</scripts></body>`,
+  );
+});
+
+test("a_script_tag_in_a_string_of_the_page_does_not_break_it", () => {
+  const page = servedHtml('<script>const t = "<script >";</script>', null);
+  const own = page.slice(page.indexOf("<body>"));
+  expect(firstScript(own)).toContain("const t =");
+  expect(() => new Script(firstScript(own))).not.toThrow();
+});
+
+test("the_same_page_and_data_serve_the_same_string", () => {
+  const page = servedHtml(FRAGMENT, '{"a":1}');
+  expect(servedHtml(FRAGMENT, '{"a":1}')).toBe(page);
+  const others = [
+    servedHtml(FRAGMENT, '{"a":2}'),
+    servedHtml(NO_HEAD, '{"a":1}'),
+  ];
+  expect(new Set([page, ...others].map(nonceOf)).size).toBe(3);
 });
 
 test("every_served_page_passes_the_client_check", () => {

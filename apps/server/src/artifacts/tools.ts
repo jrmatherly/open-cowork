@@ -42,7 +42,7 @@ const limitersFor = (now: () => number) => {
 export const publishArtifactTool: MemberTool<typeof PublishInput> = {
   name: "publish_artifact",
   description:
-    "Save a self-contained HTML page to the member's Artifacts page in OpenWork. It is a snapshot, not live: it shows what you put in it until you publish the same title again, which replaces it. Inline every script, style and image. The page cannot fetch or load anything from outside, so external URLs, CDNs, links and forms do not work. Optional `data` is a JSON value (an object or array), not a string containing JSON; the page's scripts read it as `window.openworkData`. Limits: 512 KiB of HTML, 256 KiB of data, 50 artifacts per member, 10 publishes a minute and 300 a day.",
+    "Save a self-contained HTML page to the member's Artifacts page in OpenWork. It is a snapshot, not live: it shows what you put in it until you publish the same title again, which replaces it. Inline every script, style and image. The page cannot fetch or load anything from outside, so external URLs, CDNs, links and forms do not work. Optional `data` is a JSON value (an object or array), not a string containing JSON; the page's scripts read it as `window.openworkData`. Attach events with addEventListener; inline handlers such as onclick, and script elements the page creates, do not run, and neither does a script tag with a nonce of its own. Pass fetched text in `data`, never inside the HTML, and show it with textContent. Limits: 512 KiB of HTML, 256 KiB of data, 50 artifacts per member, 10 publishes a minute and 300 a day.",
   input: PublishInput,
   readOnly: false,
   clients: ["desktop", "cli", "workspace", "automation"],
