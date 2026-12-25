@@ -42,7 +42,8 @@ patch-web-ui.mjs from the open-cowork repository.
    workspace, the Library's Models tab, and starting, renaming, deleting,
    duplicating and sharing an agent.
 10. An agent's schedule, tools, skills and budget are shown but cannot be
-    changed there. The page says to use the OpenWork desktop app.
+    changed there. For the schedule, tools and skills, the page tells the
+    owner and managers to use the OpenWork desktop app.
 Nothing else in the web UI or in openwork-server is changed.
 
 jsonc-parser 3.3.1 (npm), openwork-server's one dependency, is installed

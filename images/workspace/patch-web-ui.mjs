@@ -19,7 +19,7 @@ const SERVER = "../dist/openwork-server.mjs";
 
 const G = "globalThis.__OCW_ANALYTICS__";
 const ON_DESKTOP = "Change this in the OpenWork desktop app.";
-// Anchors are string literals only: minified names change with every upstream build.
+// Anchors use string literals and property names, never minified names: those change with every upstream build.
 const EDITS = [
   { file: ENTRY, name: "connect-status",
     anchor: /\?\{state:"needs_attention",label:"Needs attention",description:[^}]*\}:/g, to: "?null:" },
@@ -37,7 +37,9 @@ const EDITS = [
   // The default sign-in link opens this host, whose "/" is the org server's enter page, after any page load.
   { file: ENTRY, name: "sign-in-origin",
     anchor: /\([\w$]+\(\)\.baseUrl,"sign-up"\)/g, to: '(location.origin,"sign-up")' },
-  // Dead controls (D99): each leads off the workspace's origin or to a refusal, and no server answer hides it.
+  // Dead controls (D99): each leaves the workspace's origin, is refused, or says something untrue. A server field that
+  // hides one (`canShare`, `role`) makes the page say something false. `sign-in-origin` stays beside `default-base-origin`:
+  // a browser that signed out on an older page still stores the vendor's address.
   { file: ENTRY, name: "default-base-origin",
     anchor: /\.trim\(\)\|\|"https:\/\/app\.openworklabs\.com"/g, to: ".trim()||location.origin" },
   { file: ENTRY, name: "hide-environment-tab", anchor: /"shortcuts","environment"\]/g, to: '"shortcuts"]' },

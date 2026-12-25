@@ -120,7 +120,7 @@ export const enterPage = () =>
 export const ENTER_FAILED = "Couldn't sign you in. Reload to try again.";
 
 // The page's boot script seeds the shell's own preferences (`shell-config.tsx`, `openwork-models-promo.ts`
-// at v0.18.82) instead of editing the chunk. cloudSignin is left alone: false sends the sign-in button upstream.
+// at v0.18.82) instead of editing the chunk. cloudSignin is left alone: false hides the page's Sign in button.
 export const SHELL_SEED_JS = `try{const k="openwork.shell-config";let c={};try{c=JSON.parse(localStorage.getItem(k))||{}}catch{}
 localStorage.setItem(k,JSON.stringify({...c,docsButton:false,feedbackButton:false}));
 localStorage.setItem("openwork.openworkModelsPromo.hidden","1")}catch{}`;

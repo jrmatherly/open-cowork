@@ -584,6 +584,25 @@ forEachServerEngine(
           { canDecide: ["approve", "deny"], summary: "Remember a note." },
         ],
       });
+
+      // Still pending, but now it waits for the owner.
+      const { id } = await db.kysely
+        .selectFrom("app.agent_requests")
+        .select("id")
+        .where("agent_id", "=", agent.id)
+        .executeTakeFirstOrThrow();
+      const answer = await request(onApp, "POST", `${path}/${id}/decision`, {
+        host: PUBLIC,
+        bearer,
+        body: { decision: "approve" },
+      });
+      expect(answer.status).toBe(200);
+      const after = await inWorkspace("GET", path);
+      expect(await after.json()).toMatchObject({
+        items: [
+          { status: "pending", canDecide: [], summary: "Remember a note." },
+        ],
+      });
     });
 
     test("rejects encoded and traversal paths", async () => {

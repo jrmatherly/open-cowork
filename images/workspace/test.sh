@@ -79,7 +79,7 @@ sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web &&
   grep -qF "docsButton" assets/app-*.js &&
   grep -qF "feedbackButton" assets/app-*.js &&
   grep -qF "openwork.openworkModelsPromo.hidden" assets/app-*.js'
-# One line per edit: gone = the stock form is left, has = the edited form is missing.
+# One line per dead-control edit. gone: the stock form must be absent. has: the edited form must be there.
 sh_in "$image" -c 'cd /opt/openwork-server/node_modules/openwork-server/web/assets && f=$(ls app-*.js) && rc=0 && w="[A-Za-z0-9_\$]+"
   gone() { ! grep -qE "$2" "$f" || { echo "still in the page: $1"; rc=1; }; }
   has() { grep -qE "$2" "$f" || { echo "not in the page: $1"; rc=1; }; }
