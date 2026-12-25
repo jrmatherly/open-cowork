@@ -29,6 +29,7 @@ import * as agentShares from "./migrations/0025_agent_shares.js";
 import * as cloudChatRuns from "./migrations/0027_cloud_chat_runs.js";
 import * as agentSkillsImages from "./migrations/0028_agent_skills_images.js";
 import * as memberSkills from "./migrations/0030_member_skills.js";
+import * as desktopRunners from "./migrations/0032_desktop_runners.js";
 import * as liveArtifacts from "./migrations/0036_live_artifacts.js";
 import type { Database } from "./schema.js";
 
@@ -86,6 +87,8 @@ export const migrations: readonly Migration[] = [
   ["0028_agent_skills_images", agentSkillsImages.up],
   // new code: Wave 3 member skills (D84-D86).
   ["0030_member_skills", memberSkills.up],
+  // new code: Wave 3 desktop runners (D90-D92).
+  ["0032_desktop_runners", desktopRunners.up],
   // new code: Wave 3 live artifacts (D106).
   ["0036_live_artifacts", liveArtifacts.up],
 ];
