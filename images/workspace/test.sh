@@ -566,8 +566,13 @@ page_call stub_page_read '.content[0].text == "called stub_page_read"'
 page_call github_page_read '.content[0].text == "called github_page_read"'
 page_call stub_page_write '.code == "tool_requires_approval"'
 page_call stub_page_write '.content[0].text == "called stub_page_write"' ',"approved":true'
-# The org's ask and deny rules hold for a page too, a click or not.
-for t in stub_page_ask stub_page.ask stub_page_pattern stub_page_denied github_page_star; do page_call "$t" '.code == "tool_denied"' ',"approved":true'; done
+# A page knows its service's own names. Its service comes first, and another one's tool has no short name here.
+page_call page_read '.content[0].text == "called stub_page_read"'
+page_call page_write '.code == "tool_requires_approval"'
+page_call page_write '.content[0].text == "called stub_page_write"' ',"approved":true'
+for t in only page_star; do page_call "$t" '.code == "tool_not_found"'; done
+# The org's ask and deny rules hold for a page too, a click or not, under either name.
+for t in stub_page_ask stub_page.ask stub_page_pattern stub_page_denied github_page_star page_ask page.ask page_pattern page_denied; do page_call "$t" '.code == "tool_denied"' ',"approved":true'; done
 # One rule for every tool. The server reads the file at each call; a Mac's file share shows a rewrite late or cut off.
 rule_is() { docker exec ws cat /etc/opencode/opencode.json | jq -e --arg r "$1" '.permission == $r' >/dev/null 2>&1; }
 for r in ask deny; do

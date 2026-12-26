@@ -7,6 +7,9 @@ const URI = "ui://stub/view.html";
 const app = (visibility) => ({ inputSchema: { type: "object" }, _meta: { ui: { visibility } } });
 const read = { annotations: { readOnlyHint: true } };
 const tools = [
+  // Another service, `page`, with a tool `read`. A page of `stub` that asks for its own `page_read` must not get it.
+  { name: "page_read", ...read, ...app(["app"]) },
+  { name: "page_only", ...read, ...app(["app"]) },
   { name: "stub_view", ...read, inputSchema: { type: "object" }, _meta: { ui: { resourceUri: URI, visibility: ["model", "app"] } } },
   { name: "stub_page_read", ...read, ...app(["app"]) },
   { name: "stub_page_write", ...app(["app"]) },
@@ -18,6 +21,11 @@ const tools = [
   { name: "github_page_read", ...read, ...app(["app"]) },
   { name: "github_page_star", ...read, ...app(["app"]) },
 ];
+// As vMCP marks them: the service, and the tool's own name there.
+for (const t of tools) {
+  const [, backend, name] = /^([^_]+)_(.+)$/.exec(t.name);
+  t._meta["open-cowork/tool"] = { backend, name };
+}
 const answers = {
   initialize: (p) => ({ protocolVersion: p.protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "stub", version: "1" } }),
   "tools/list": () => ({ tools }),
