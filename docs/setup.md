@@ -64,7 +64,7 @@ Members of `POCKET_ID_USERS_GROUP` can sign in. Those who are also in `POCKET_ID
 
 ### A second client for workspaces
 
-Workspaces need their own confidential OIDC client; its id goes in `WORKSPACE_OIDC_CLIENT_ID`. Envoy Gateway signs users in at each workspace host and asks for the scopes `openid`, `profile`, `email`, `groups` and `offline_access`. Without `offline_access`, Pocket ID revokes the grant when the user's Pocket ID session ends, and the gateway's token refresh fails.
+Workspaces need their own confidential OIDC client; its id goes in `WORKSPACE_OIDC_CLIENT_ID`. Envoy Gateway signs users in at each workspace host and asks for the scopes `openid`, `profile`, `email` and `groups`. It does not ask for `offline_access`, so a workspace login ends within about an hour of the user's Pocket ID session: when they sign out there, when the session reaches its duration, or after 20 idle minutes if they did not choose to stay signed in. An open workspace then needs a reload. A user who signs in for the workspace and does not stay signed in has no Pocket ID session to end, so set this client's **Refresh token inactivity timeout** in Pocket ID as well, for example to 12 hours. The default is 30 days. A change reaches an existing login only when it next refreshes.
 
 The server sets no redirect URL, so Envoy Gateway uses its default, `/oauth2/callback` on the workspace host. Register `https://ws-<slug>.${SECRET_DOMAIN}/oauth2/callback` for the workspace hosts.
 
