@@ -39,6 +39,8 @@ Clients call models at CLIProxyAPI and tools at vMCP, not at the server. Your ga
 | `/mcp/agent` (exact) | vMCP, rewritten to `/mcp` | Desktops |
 | `/mcp/agent/connections/tools` (prefix) | vMCP, rewritten to `/mcp` | The OpenCode CLI, workspaces, automations, personal agents, and the server for its skills check and the agents' tools panel |
 
+Any other `/mcp/agent/connections/<backend>` goes to the server, like every path not in the table. Desktops call the tools of an [app page](#mcp-tools-toolhive-vmcp) there.
+
 - **Port 10444.** Workspaces, automations and personal agents call the public host on this port, which cannot be changed. The gateway needs a second listener there with the same certificate, and the first and third rows routed to it too.
 - **Inside the cluster.** The public host must resolve to that gateway for those pods. The server's own calls use the normal port of `PUBLIC_URL`, so its pod must reach that too.
 - **Timeouts.** Turn off the request timeout on the chat route, because a reply can stream for minutes. On the two vMCP routes, set it above vMCP's longest tool timeout. On the route to the server, allow at least 120 seconds, which [cloud chat files](#cloud-chat-files) need. Envoy's default of 15 seconds would cut all of these.
@@ -117,19 +119,20 @@ Before you add a page, read what it does:
 
 1. List the backend's tools and find the ones that carry `_meta.ui.resourceUri`, or the older `_meta["ui/resourceUri"]`. That value is the `ui://` address.
 2. Read the page itself, with `resources/read` on that address. Its HTML runs in the member's chat, in a sandboxed frame. Its ordinary requests reach only the outside addresses it declares in `_meta.ui.csp`, which is on the content that `resources/read` returns, not on the tool. WebRTC is not limited, so it can still send data anywhere. It can also ask OpenWork to open any web address, and that address can carry data out.
-3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any backend's tool that names no page and whose `_meta.ui.visibility` includes `app`. Each backend sets these marks itself, so check every backend, not only the page's own.
+3. Check which tools the page could call for a member who has the grant. These are the tools that name this same page, and any tool that names no page and whose `_meta.ui.visibility` includes `app`. On a desktop a page reaches only its own backend's tools. In a workspace it also reaches another backend's, by the full name, so check every backend. Each backend sets these marks itself.
 4. Know how writes are approved. OpenWork shows no prompt. A call marked read-only runs at any time, without a click. Any other call runs when the member has just clicked in the page, and is refused otherwise. The backend sets the read-only mark too. Add pages only from a vendor you trust.
 
 The pair fixes the address, not the content: the vendor can change the page later.
 
-App pages open in the desktop app and in the browser workspace's chat, over HTTPS only. If `PUBLIC_URL` resolves to a private address, a desktop also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused. A workspace needs no activation.
+App pages open in the desktop app and in the browser workspace's chat, over HTTPS only. A desktop also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused. A workspace needs no activation. No desktop opens a page of a backend whose name has a dot or starts with `tools`; the server's start log names such backends. On a desktop, an answer over about 60 KiB, or with an image or file in it, shows without its page. A page's call that takes over 60 seconds is reported as unanswered, although it may still have run.
 
-- **Your "ask before use" and deny rules.** In a workspace, a page can't call a tool that such a rule covers, even after a click. That includes the GitHub tools a workspace always asks about. A rule inside one agent's own `permission` doesn't hold for a page. In the desktop app those rules don't reach a page's own calls, so don't add a page whose tools you have set to ask or deny. A grant is what limits a page on both.
+- **Your "ask before use" and deny rules.** A page can't call a tool that such a rule covers, even after a click, in a workspace or in the desktop app. In a workspace that includes the GitHub tools it always asks about. A rule inside one agent's own `permission` doesn't hold for a page. A grant limits a page too.
 - **`WORKSPACE_CONNECT_FENCE`.** With it on, a page in a workspace can't use `fetch` or a similar call to reach the outside addresses it declares, so a page that needs live data from them fails. It can still load images, scripts, styles and frames from them. The address of such a load can carry data out, and so can WebRTC.
 - **Pages you have not added.** While the list is empty, a workspace shows only the tool's answer. Once it has a pair, any other connector's page shows "Interactive view unavailable" above the answer.
 - **When it takes effect.** A running workspace picks up the first pair at its next start or token cycle. If you update from a version whose workspaces did not open app pages, update the server and `WORKSPACE_IMAGE` together, then publish the policy once. Pages you vetted for desktops then open in workspaces too.
+- **Updating to a version whose desktops open app pages.** Leave the list empty until every server pod runs the new version. Then add the pages, publish the policy, and update the vMCP image last.
 
-Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, and a page that calls its tool by the vendor's own name is told that the tool was not found.
+Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, but a page can use the vendor's own names.
 
 The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin also adds each tool, or the whole backend, to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
@@ -405,7 +408,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Desktop notifications | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Artifacts | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, the vMCP `member-tools` entry, and a grant for `member-tools`. |
 | Live artifacts | The same as Artifacts | One policy publish after the update, and a grant for each tool a page calls. See [Live artifacts](#live-artifacts). |
-| App pages in the desktop app and the browser workspace | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. |
+| App pages in the desktop app and the browser workspace | `MCP_APP_RESOURCES` | MCP on, the patched vMCP image, a policy publish, and a grant for the backend's tools. Desktops also need activation. |
 | Connect card in the desktop chat | `MCP_EXCHANGE_CLIENT_SECRET` | MCP on, a token exchange on the vMCP helper entry, and a grant for the service. See [Desktop users](#desktop-users). |
 | Organization skills | `WORKSPACE_SKILLS_REPO` and `WORKSPACE_SKILLS_COMMIT` | Workspaces on. Desktops also need MCP on. See [Desktop users](#desktop-users). |
 | Members' own skills | `MEMBER_SKILLS` | MCP on, `MCP_EXCHANGE_CLIENT_SECRET`, and a token exchange on the vMCP helper entry. Sharing also needs workspaces on and `WORKSPACE_SKILLS_REPO`. See [Members' own skills](#members-own-skills). |
@@ -491,6 +494,8 @@ When a member asks their agent in the desktop chat to connect a service, the cha
 - the request names exactly one service, by its provider id, such as `github`;
 - an admin has enabled that service;
 - the member has a grant for it, and has not connected it or must reconnect.
+
+After connecting a service, the member quits OpenWork and opens it again. Until then the agent may not see the service's tools.
 
 Otherwise the member gets a text answer. The agent decides whether to send the intent, so your vMCP configuration needs two things. The composite tool `search_capabilities` must take the parameters `query` and `intent` and pass both to `0-openwork-helper`. Its description must tell the agent when to set `intent`. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. If `MEMBER_SKILLS` is on, it is already in place. If not, follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
 
@@ -637,7 +642,7 @@ In the CLI and in workspaces, a member can also answer "Always allow", which sto
 
 - In a cloud task, an agent in another chat can reject an organization tool's prompt but cannot approve it. The member answers it.
 - An approval is a prompt, not a limit. The grants on the **MCP Grants** page stay the hard allow and deny. An approval never gives a member a tool that the grants block.
-- A call that an [app page](#mcp-tools-toolhive-vmcp) makes never shows this prompt. A workspace refuses the call when an ask or deny rule covers the tool. The desktop app does not apply the rule to it.
+- A call that an [app page](#mcp-tools-toolhive-vmcp) makes never shows this prompt. The call is refused when an ask or deny rule covers the tool.
 - A [live artifact](#live-artifacts) never shows this prompt either. It can't call a tool that an ask or deny rule covers.
 - A `deny` on a `tools_` key reaches the CLI, workspaces and the desktop app as an OpenCode policy, not a rule. The member still sees the tool, and a call to it fails with "Blocked by configuration policy". An ask or an "Always allow" answer does not lift it. In the CLI and in the desktop app, a member's own config might add an allow policy that lifts it; this is not yet tested. The **MCP Grants** page stays the hard deny.
 - These conversions apply to the top-level `permission` only. A `tools_` entry inside an agent's own `permission` stays an OpenCode rule: a deny there hides the tool instead of refusing it, and desktops do not receive it.
