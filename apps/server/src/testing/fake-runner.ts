@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Hono } from "hono";
 import type { AppEnv } from "../deps.js";
 import { PUBLIC } from "./identity.js";
@@ -62,6 +63,27 @@ export function fakeRunner(app: Hono<AppEnv>, session: string) {
     },
     call: (method: string, path: string, body?: unknown) =>
       request(app, method, path, { host: PUBLIC, bearer: runner.token, body }),
+    /** Opens the event stream. */
+    events: async () => {
+      const r = await runner.call("GET", "/v1/automation-runners/events");
+      if (r.status !== 200 || r.body === null)
+        throw new Error(`events answered ${r.status}`);
+      const reader = r.body.getReader();
+      let reading: Promise<string | null> | undefined;
+      return {
+        header: (name: string) => r.headers.get(name),
+        /** The next text sent, null once the stream has ended, or "silent" after `ms` without either. */
+        next: async (ms = 1_000): Promise<string | null> => {
+          reading ??= reader
+            .read()
+            .then((x) => (x.done ? null : new TextDecoder().decode(x.value)));
+          const got = await Promise.race([reading, sleep(ms, "silent")]);
+          if (got !== "silent") reading = undefined;
+          return got;
+        },
+        cancel: () => reader.cancel(),
+      };
+    },
   };
   return runner;
 }

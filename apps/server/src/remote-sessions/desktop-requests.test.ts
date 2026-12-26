@@ -11,11 +11,15 @@ import {
   testWorkspacesConfig,
 } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { runnerHub } from "../desktop-runners/hub.js";
-import { listRunners, revokeRunner } from "../desktop-runners/registry.js";
-import type { RunnerCaller } from "../desktop-runners/tokens.js";
+import {
+  listRunners,
+  revokeRunner,
+  revokeRunnersOnAccessEnd,
+} from "../desktop-runners/registry.js";
+import { type RunnerCaller, runnerCaller } from "../desktop-runners/tokens.js";
 import { createApp } from "../http/app.js";
 import { fakeEngine } from "../testing/fake-engine.js";
 import { fakeRunner, inventory } from "../testing/fake-runner.js";
@@ -27,8 +31,10 @@ import {
   U1,
 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
+import { withUserLock } from "../workspaces/lock.js";
 import { type Caller, DesktopSessions } from "./desktop.js";
 import { newMessageId, newSessionId } from "./engine.js";
+import { createLock } from "./row.js";
 import { RemoteSessions } from "./service.js";
 import type { RemoteSessionRow } from "./view.js";
 
@@ -851,6 +857,100 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
       error_code: "revoked",
       error_message: gone.message,
     });
+  });
+
+  test("a_runner_revoked_just_before_the_call_waits_ends_it_at_once", async () => {
+    const r = await running();
+    let call: Promise<unknown> | undefined;
+    // The call has checked its runner and waits for the member's lock.
+    await withUserLock(createLock(U1), async () => {
+      call = svc.read(r, 10, phone);
+      await sleep(100);
+      await revokeRunner(on, mac.id, "device_removed");
+    });
+    expect(await Promise.race([call, sleep(1_000, "still waiting")])).toEqual({
+      error: "unknown_session",
+      message: "That computer was disconnected from your account.",
+    });
+  });
+
+  test("a_call_cut_off_by_a_restart_does_not_say_the_computer_is_gone", async () => {
+    const r = await running();
+    vi.spyOn(runnerHub, "waitFor").mockResolvedValueOnce("stopping");
+    expect(await svc.stop(r, undefined, phone)).toMatchObject({
+      error: "desktop_request_pending",
+    });
+    // The computer can still take the stop once the server is back.
+    expect((await row(r.id)).state).toBe("running");
+    expect((await take()).action).toBe("stop");
+  });
+
+  test("the_stream_announces_tasks_and_follow_ups", async () => {
+    const stream = await mac.events();
+    const { id } = await queued();
+    expect(await stream.next()).toContain("remote_session_work_available");
+    await mac.call("POST", cmd(id, "claim"));
+    // Stopped while it starts there: the stop is queued as it is delivered, and lives 30 s, less than the poll.
+    await svc.stop(await row(id), undefined, phone);
+    await deliver(id);
+    expect(await stream.next()).toContain("remote_session_work_available");
+    expect((await take()).action).toBe("stop");
+    await stream.cancel();
+  });
+
+  test("a_new_stream_announces_work_that_already_waits", async () => {
+    const idle = await mac.events();
+    expect(await idle.next(50)).toBe("silent");
+    await idle.cancel();
+    await queued();
+    const stream = await mac.events();
+    expect(await stream.next()).toContain("remote_session_work_available");
+    await stream.cancel();
+  });
+
+  test("open_tasks_of_a_revoked_runner_end_revoked", async () => {
+    const [started, waiting] = [await running(), await queued()];
+    const kept = await svc.create(U1, { prompt: "go", computerId: other.id });
+    if ("error" in kept) throw new Error(kept.error);
+    await svc.pass();
+    expect((await row(started.id)).state).toBe("running");
+    await revokeRunner(on, mac.id, "session_ended");
+    await svc.pass();
+    for (const { id, version } of [started, waiting])
+      expect(await row(id)).toMatchObject({
+        state: "error",
+        error_code: "revoked",
+        error_message: "That computer was disconnected from your account.",
+        queued_text: null,
+        version: version + 1,
+      });
+    expect((await row(kept.id)).state).toBe("starting");
+  });
+
+  test("access_end_revokes_every_runner_of_the_member", async () => {
+    const r = await running();
+    await revokeRunnersOnAccessEnd(on)(U1);
+    for (const runner of [mac, other])
+      expect(
+        (await runner.call("GET", "/v1/automation-runner/work")).status,
+      ).toBe(401);
+    await svc.pass();
+    expect((await row(r.id)).error_code).toBe("revoked");
+  });
+
+  test("after_revocation_progress_answers_command_session_retired", async () => {
+    const r = await running();
+    const caller = await runnerCaller(on, mac.token);
+    if (caller === null) throw new Error("no caller");
+    await revokeRunner(on, mac.id, "device_removed");
+    await svc.pass();
+    // A report that passed the token check just before.
+    await expect(
+      svc.desktop.reportProgress(caller, r.id, {
+        status: "running",
+        observedAt: clock.now(),
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "command_session_retired" });
   });
 
   test("a_task_that_ended_with_a_disconnect_asks_its_computer_nothing", async () => {

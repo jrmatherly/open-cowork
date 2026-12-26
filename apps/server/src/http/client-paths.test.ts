@@ -50,7 +50,6 @@ const UNSERVED = new Set([
   "POST /api/auth/email-otp/send-verification-otp", // sign-in is Pocket ID OIDC; no email OTP
   "POST /api/auth/email-otp/verify-email",
   "POST /api/auth/sign-in/email", // email sign-in is not offered; Pocket ID only
-  "GET /v1/automation-runners/events",
   "POST /v1/automation-runners/token",
   "POST /v1/automation-runs/:p/claim",
   "POST /v1/automation-runs/:p/complete",
@@ -176,6 +175,12 @@ async function sweep(
             : bearer,
       }),
     });
+    // The event stream never ends by itself.
+    if (r.headers.get("content-type") === "text/event-stream") {
+      await r.body?.cancel();
+      served.add(call);
+      continue;
+    }
     // Better Auth answers every /api/auth/* path, with a 404 for one it lacks.
     const unrouted =
       r.headers.get("x-unrouted") === "1" ||
@@ -230,6 +235,35 @@ forEachServerEngine(
         listed: true,
         served: false,
       });
+    });
+
+    test("the_session_runner_paths_are_served", () => {
+      const calls = [
+        "GET /v1/automation-runner/work",
+        "GET /v1/automation-runners/events",
+        "PUT /v1/automation-runner/inventory",
+        "PUT /v1/session-runners/sessions",
+        "POST /v1/session-runners/token",
+        "POST /v1/remote-session-commands/:p/claim",
+        "POST /v1/remote-session-commands/:p/complete",
+        "POST /v1/remote-session-commands/:p/session",
+        "GET /v1/remote-session-requests/pending",
+        "POST /v1/remote-session-requests/:p/claim",
+        "POST /v1/remote-session-requests/:p/complete",
+      ];
+      expect(calls.filter((c) => !served.has(c))).toEqual([]);
+    });
+
+    test("the_picker_and_live_sync_paths_stay_unserved", () => {
+      const calls = [
+        "GET /v1/sessions",
+        "GET /v1/remote-sessions/bound",
+        "GET /v1/remote-sessions/stream",
+        "GET /v1/remote-sessions/tail/:p",
+      ];
+      expect(calls.filter((c) => !UNSERVED.has(c) || served.has(c))).toEqual(
+        [],
+      );
     });
 
     test("the runner-only run paths stay unserved", async () => {

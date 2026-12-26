@@ -1,9 +1,16 @@
 import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
-import { registerRunner, saveAccess, saveInventory } from "./registry.js";
+import { runnerHub } from "./hub.js";
+import {
+  liveRunner,
+  registerRunner,
+  saveAccess,
+  saveInventory,
+} from "./registry.js";
 import {
   mintRunnerToken,
   type RunnerCaller,
@@ -21,6 +28,9 @@ import {
 
 /** On every answer that can carry it: one work answer without it makes the computer take tasks its owner never allowed (measured). */
 export const SESSION_ACCESS = { ceiling: "created", optIn: true } as const;
+
+/** Under the usual idle limits of what is between us and the computer. */
+const KEEP_ALIVE_MS = 25_000;
 
 /** Room for the client's 256 KiB result and what is around it. */
 const RESULT_BODY_MAX = 300_000;
@@ -80,6 +90,46 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
       sessionAccess: SESSION_ACCESS,
     }),
   );
+
+  // The computer reads its work on each event, and every 60 s without one.
+  app.get("/v1/automation-runners/events", runner, (c) => {
+    // Hono answers a HEAD through its GET and drops the body, so nothing would ever end the stream.
+    if (c.req.method === "HEAD") return c.body(null, 405, { allow: "GET" });
+    const r = c.var.runner as RunnerCaller;
+    const res = streamSSE(c, async (stream) => {
+      let cursor = 0;
+      const wake = () => {
+        const type = "remote_session_work_available";
+        const data = JSON.stringify({ type, cursor: String(++cursor) });
+        void stream.writeSSE({ event: type, data });
+      };
+      const { promise: over, resolve: end } = Promise.withResolvers<void>();
+      const unsubscribe = runnerHub.subscribe(r.runnerId, wake, end);
+      stream.onAbort(end);
+      const timer = setInterval(
+        () => void stream.write(":\n\n"),
+        KEEP_ALIVE_MS,
+      );
+      try {
+        // Only now: a revocation since the token check closed the streams it found.
+        if ((await liveRunner(deps, r.userId, r.runnerId)) === null) return;
+        // Queued while no stream was open; a stop would expire before the next poll.
+        if ((await deps.remoteSessions?.desktop.work(r))?.length) wake();
+        await over;
+      } catch (e) {
+        // The headers are sent, so all that is left is to end it: the computer opens another.
+        deps.log(
+          `error: desktop-runners events ${e instanceof Error ? e.name : "error"}`,
+        );
+      } finally {
+        clearInterval(timer);
+        unsubscribe();
+      }
+    });
+    // Compressed, the events would wait in the gateway for a full block.
+    res.headers.set("cache-control", "no-store, no-transform");
+    return res;
+  });
 
   // Before the body is read, so a server without remote sessions answers 404 to any.
   const tasks = (missing = "command_not_found") => {

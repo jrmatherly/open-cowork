@@ -5,12 +5,13 @@ type Subscriber = { onWake: () => void; onClose: () => void };
 // shortcut: in memory, one replica; a second replica would miss wake-ups and results, falling back to the desktop's 60 s poll and the 30 s wait. Move to LISTEN/NOTIFY before running two.
 const subscribers = new Map<string, Set<Subscriber>>();
 
-type Outcome = RequestComplete | "timeout" | "closed";
+type Outcome = RequestComplete | "timeout" | "closed" | "stopping";
 /** Calls waiting for a computer's answer, by request id. */
 const waiting = new Map<
   string,
   { runnerId: string; end: (o: Outcome) => void }
 >();
+let stopped = false;
 
 function close(runnerId: string): void {
   const subs = subscribers.get(runnerId);
@@ -32,6 +33,10 @@ export const runnerHub = {
     onWake: () => void,
     onClose: () => void,
   ): () => void {
+    if (stopped) {
+      onClose();
+      return () => {};
+    }
     const sub = { onWake, onClose };
     const subs = subscribers.get(runnerId) ?? new Set();
     subscribers.set(runnerId, subs.add(sub));
@@ -41,8 +46,9 @@ export const runnerHub = {
         subscribers.delete(runnerId);
     };
   },
-  /** The computer's answer to a request; "closed" when its runner ends first. */
+  /** The computer's answer to a request; "closed" when its runner ends first, "stopping" when this server does. */
   waitFor(runnerId: string, requestId: string, ms: number): Promise<Outcome> {
+    if (stopped) return Promise.resolve("stopping");
     return new Promise((resolve) => {
       const end = (o: Outcome) => {
         clearTimeout(timer);
@@ -58,8 +64,10 @@ export const runnerHub = {
     waiting.get(requestId)?.end(outcome);
   },
   close,
-  closeAll(): void {
+  /** For the server's shutdown: ends every stream and wait, and each that a request under way still opens. */
+  stop(): void {
+    stopped = true;
+    for (const w of [...waiting.values()]) w.end("stopping");
     for (const id of [...subscribers.keys()]) close(id);
-    for (const w of [...waiting.values()]) w.end("closed");
   },
 };
