@@ -50,7 +50,6 @@ const UNSERVED = new Set([
   "POST /api/auth/email-otp/send-verification-otp", // sign-in is Pocket ID OIDC; no email OTP
   "POST /api/auth/email-otp/verify-email",
   "POST /api/auth/sign-in/email", // email sign-in is not offered; Pocket ID only
-  "GET /v1/automation-runner/work",
   "GET /v1/automation-runners/events",
   "POST /v1/automation-runners/token",
   "POST /v1/automation-runs/:p/claim",
@@ -123,9 +122,6 @@ const UNSERVED = new Set([
   "GET /v1/remote-devices/:p",
   "PATCH /v1/remote-devices/:p",
   "POST /v1/remote-devices/:p/disconnect",
-  "POST /v1/remote-session-commands/:p/claim",
-  "POST /v1/remote-session-commands/:p/complete",
-  "POST /v1/remote-session-commands/:p/session",
   "POST /v1/remote-session-requests/:p/claim",
   "POST /v1/remote-session-requests/:p/complete",
   "GET /v1/remote-session-requests/pending",

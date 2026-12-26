@@ -6,7 +6,8 @@ import { accessOf } from "../identity/access.js";
 import { parsed, type Reply, toolsRpc } from "../mcp/helper-rpc.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
 import { newMessageId } from "./engine.js";
-import type { ActionResult, RemoteSessions } from "./service.js";
+import type { ActionResult } from "./row.js";
+import type { RemoteSessions } from "./service.js";
 import { threadOf, unknownThread } from "./view.js";
 
 /** The agent tools behind vMCP's `remote-session` backend (C3, S1-S3). */

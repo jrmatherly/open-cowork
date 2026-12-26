@@ -218,13 +218,21 @@ forEachServerEngine(
         await seedDesktopSession(db, U1),
         ["mcp:read"],
       );
-      for (const path of [INVENTORY, REPORT])
+      const command = "/v1/remote-session-commands/x";
+      for (const [method, path] of [
+        ["PUT", INVENTORY],
+        ["PUT", REPORT],
+        ["GET", "/v1/automation-runner/work"],
+        ["POST", `${command}/claim`],
+        ["POST", `${command}/session`],
+        ["POST", `${command}/complete`],
+      ] as const)
         for (const bearer of [undefined, session, mcp.token]) {
-          const r = await request(app, "PUT", path, { host: PUBLIC, bearer });
-          expect([
-            r.status,
-            ((await r.json()) as { error: string }).error,
-          ]).toEqual([401, "invalid_token"]);
+          const r = await request(app, method, path, { host: PUBLIC, bearer });
+          expect(
+            [r.status, ((await r.json()) as { error: string }).error],
+            path,
+          ).toEqual([401, "invalid_token"]);
         }
     });
 

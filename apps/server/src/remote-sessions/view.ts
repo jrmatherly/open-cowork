@@ -131,6 +131,7 @@ const TEXT_MAX = 20_000;
 const QUESTIONS_MAX = 10;
 const OPTIONS_MAX = 50;
 const ITEMS_MAX = 5;
+const DETAIL_MAX = 2_000;
 const UNSUPPORTED = new Set(["boolean", "number", "integer", "external"]);
 
 // UTF-16 units, as the client's limits count them; never ends on half a surrogate pair.
@@ -147,7 +148,7 @@ const customOf = (f: EngineField) =>
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 /** Cut to the contract's limit and made storable in jsonb; "" for a non-string. */
-const clip = (v: unknown, n: number) =>
+export const clip = (v: unknown, n: number) =>
   typeof v === "string" ? storable(cut(v, n)) : "";
 
 function fieldOf(f: Record<string, unknown>): EngineField | null {
@@ -222,6 +223,42 @@ export function pendingOf(
     id,
     title: clip(p.title, 240),
     fields: fields.slice(0, QUESTIONS_MAX + 1),
+  };
+}
+
+/** A request as the member's computer reports it, clipped, in the shape `pendingView` reads back. */
+export function pendingFromDesktop(p: Pending): EnginePending {
+  const id = p.requestId;
+  if (p.kind === "permission") {
+    // Whole, whatever the detail's length: it is what the member approves.
+    const command =
+      p.command === undefined ? "" : `\n${clip(p.command, DETAIL_MAX - 1)}`;
+    return {
+      kind: p.kind,
+      id,
+      title: clip(p.title, 240),
+      detail: clip(p.detail, DETAIL_MAX - command.length) + command,
+    };
+  }
+  return {
+    kind: p.kind,
+    id,
+    title: "",
+    fields: p.questions.slice(0, QUESTIONS_MAX).map((q, i) => ({
+      key: String(i),
+      type: q.multiple ? "multiselect" : "select",
+      title: clip(q.header, 240),
+      description: clip(q.question, 2000),
+      options: q.options.slice(0, OPTIONS_MAX).map((o) => {
+        const label = clip(o.label, 240);
+        return {
+          value: label,
+          label,
+          description: clip(o.description, 1000),
+        };
+      }),
+      custom: q.custom,
+    })),
   };
 }
 
