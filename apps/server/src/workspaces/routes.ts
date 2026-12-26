@@ -17,6 +17,7 @@ import { workspaceIdTokens } from "./id-token.js";
 import { DEN_DASHBOARD_PATHS } from "./render.js";
 import type { WorkspaceState } from "./service.js";
 import {
+  ENDED_JS,
   ENTER_JS,
   enterPage,
   REFUSALS,
@@ -113,7 +114,7 @@ export function workspaceHostRoutes(
             host: analytics.posthogHost,
           })
         : "null"
-    };\n${SHELL_SEED_JS}`,
+    };\n${SHELL_SEED_JS}\n${ENDED_JS}`,
   };
 
   /**

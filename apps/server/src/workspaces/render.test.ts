@@ -173,7 +173,7 @@ test("security policy admits only the owner's sub, from the id-token cookie", ()
   expect(sp.spec.oidc.clientSecret).toEqual({ name: "ws-oidc" });
 });
 
-test("a workspace login does not outlive the Pocket ID session", () => {
+test("the security policy does not ask for offline_access", () => {
   const sp = j(renderWorkspace(input).securityPolicy);
   expect(sp.spec.oidc.scopes).toEqual(["openid", "profile", "email", "groups"]);
 });

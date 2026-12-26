@@ -158,3 +158,36 @@ export const ENTER_JS = `"use strict";
   note.textContent = ${JSON.stringify(ENTER_FAILED)};
 })();
 `;
+
+export const ENDED =
+  "Your sign-in has ended. Copy any message that wasn't sent, then reload to sign in again. ";
+
+// Follows the seed in /_cowork/analytics.js, which the web UI's page loads first. Without it the page looks
+// normal once the gateway's sign-in has ended, and a message sent then is lost on the reload.
+export const ENDED_JS = `(() => {
+  const real = window.fetch;
+  let shown = false;
+  window.fetch = async (...args) => {
+    const res = await real(...args);
+    // The gateway's 401 is plain text; the workspace's and ours are JSON.
+    if (
+      !shown &&
+      res.status === 401 &&
+      res.url.startsWith(location.origin + "/") &&
+      !(res.headers.get("content-type") ?? "").startsWith("application/json")
+    ) {
+      shown = true;
+      const bar = document.createElement("div");
+      bar.setAttribute("role", "alert");
+      bar.style.cssText = "position:fixed;inset:0 0 auto;z-index:2147483647;padding:10px;text-align:center;background:#7a2e0e;color:#fff;font:14px system-ui";
+      bar.textContent = ${JSON.stringify(ENDED)};
+      const reload = document.createElement("button");
+      reload.textContent = "Reload";
+      reload.style.cssText = "color:inherit;text-decoration:underline";
+      reload.onclick = () => location.reload();
+      bar.append(reload);
+      document.body.append(bar);
+    }
+    return res;
+  };
+})();`;
