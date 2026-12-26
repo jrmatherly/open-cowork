@@ -344,6 +344,7 @@ function securityPolicyOf(i: WorkspaceInput): object {
         logoutPath: "/_cowork/logout",
         // No offline_access: with it, Pocket ID keeps this login after the member signs out there. Without it, Envoy's
         // hourly refresh fails once their session has ended, and the next page load asks for a sign-in.
+        // A login that belongs to no session outlives it (docs/setup.md).
         scopes: ["openid", "profile", "email", "groups"],
         // Each redirected background request leaves an OauthNonce/CodeVerifier cookie pair; past Envoy's
         // 100-header limit the sign-in callback resets. Background requests get 401; navigations and
