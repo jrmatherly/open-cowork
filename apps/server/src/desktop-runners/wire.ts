@@ -115,6 +115,56 @@ export const Progress = z.object({
 });
 export type Progress = z.infer<typeof Progress>;
 
+// Relayed to the member's app as it came, so only what the app can't do without is checked.
+const ReadResult = z
+  .looseObject({
+    title: z.string().max(240).nullable(),
+    status: z.enum(["running", "waiting", "idle", "error"]),
+    waitingFor: z.enum(["permission", "question"]).nullable(),
+    lastError: ComputerError.nullable(),
+    messageCount: z.int().min(0),
+    from: z.enum(["start", "end"]),
+    messages: z
+      .array(z.looseObject({ id: z.string(), text: z.string() }))
+      .max(100),
+    nextCursor: z.string().max(160).nullable(),
+  })
+  // Our callers tell a refusal by this key.
+  .refine((r) => !("error" in r));
+
+/** What a computer says of a follow-up it claimed. */
+export const RequestComplete = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("done"),
+    outcome: z.discriminatedUnion("action", [
+      z.object({ action: z.literal("read"), result: ReadResult }),
+      z.object({
+        action: z.literal("send"),
+        result: z.object({
+          messageId: text(160).nullable(),
+          alreadyPresent: z.boolean(),
+        }),
+      }),
+      z.object({
+        action: z.literal("stop"),
+        result: z.object({
+          stopped: z.boolean(),
+          reason: z.literal("different_turn").nullable(),
+        }),
+      }),
+      z.object({
+        action: z.literal("answer"),
+        result: z.object({
+          requestId: z.string().max(240),
+          alreadyAnswered: z.boolean(),
+        }),
+      }),
+    ]),
+  }),
+  z.object({ status: z.literal("failed"), error: ComputerError }),
+]);
+export type RequestComplete = z.infer<typeof RequestComplete>;
+
 /** We never offer `all`, so it counts as `created`, and the sessions it lists are not read. */
 export const SessionReport = z
   .object({

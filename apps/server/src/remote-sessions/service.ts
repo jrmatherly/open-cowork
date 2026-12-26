@@ -18,7 +18,7 @@ import {
   type WorkspaceState,
   workspaceRow,
 } from "../workspaces/service.js";
-import { type Caller, DesktopSessions } from "./desktop.js";
+import { type Caller, DesktopSessions, UNNAMED } from "./desktop.js";
 import {
   type Engine,
   EngineError,
@@ -192,9 +192,9 @@ export class RemoteSessions {
 
   constructor(
     private readonly deps: RemoteSessionDeps,
-    private readonly opts: { timeoutMs?: number } = {},
+    private readonly opts: { timeoutMs?: number; requestWaitMs?: number } = {},
   ) {
-    this.desktop = new DesktopSessions(deps);
+    this.desktop = new DesktopSessions(deps, opts.requestWaitMs);
   }
 
   /** In the member's workspace, or on their computer `computerId`. */
@@ -206,7 +206,7 @@ export class RemoteSessions {
       computerId?: string;
       workspaceId?: string;
     },
-    by: Caller = { source: "tool", desktopSessionId: null },
+    by: Caller = UNNAMED,
   ): Promise<ActionResult<RemoteSessionRow>> {
     const title = cut(
       input.title?.trim() || input.prompt.split("\n")[0]?.trim() || "Task",
@@ -368,7 +368,10 @@ export class RemoteSessions {
     messageId: string,
     turn?: CloudTurn,
     opts: { gateHeld?: boolean } = {},
+    by: Caller = UNNAMED,
   ): Promise<ActionResult<{ messageId: string; alreadyPresent: boolean }>> {
+    if (row.target === "desktop")
+      return this.desktop.send(row, prompt, messageId, by);
     const files = turn?.files ?? [];
     const early = sendRefusal(row, messageId);
     if (early !== undefined) return early;
@@ -511,9 +514,16 @@ export class RemoteSessions {
   async stop(
     row: RemoteSessionRow,
     messageId?: string,
+    by: Caller = UNNAMED,
   ): Promise<
     ActionResult<{ stopped: boolean; reason: "different_turn" | null }>
   > {
+    if (row.target === "desktop")
+      return this.desktop.request(
+        row,
+        { action: "stop", input: { messageId: messageId ?? null } },
+        by,
+      );
     const done = { stopped: true, reason: null };
     return withUserLock(rowLock(row.id), async () => {
       const cur = await this.owned(row.user_id, row.id);
@@ -543,8 +553,14 @@ export class RemoteSessions {
   async answer(
     row: RemoteSessionRow,
     a: RemoteSessionAnswer,
-    { byAgent = false } = {},
+    by?: Caller,
   ): Promise<ActionResult<{ requestId: string; alreadyAnswered: boolean }>> {
+    if (row.target === "desktop")
+      return this.desktop.request(
+        row,
+        { action: "answer", input: a },
+        by ?? UNNAMED,
+      );
     return withUserLock(rowLock(row.id), async () => {
       const cur = await this.owned(row.user_id, row.id);
       if (cur === null || isTerminal(cur)) return UNKNOWN;
@@ -565,7 +581,7 @@ export class RemoteSessions {
         if (p === undefined) return;
         // An organization tool's prompt is there for the member; an agent may only turn it down.
         if (
-          byAgent &&
+          by?.source === "tool" &&
           p.kind === "permission" &&
           a.kind === "permission" &&
           a.decision !== "reject" &&
@@ -618,8 +634,15 @@ export class RemoteSessions {
   async read(
     row: RemoteSessionRow,
     limit: number,
+    by: Caller = UNNAMED,
   ): Promise<ActionResult<ReadResult>> {
     const n = Math.min(limit, 100);
+    if (row.target === "desktop")
+      return this.desktop.request(
+        row,
+        { action: "read", input: { from: "end", cursor: null, limit: n } },
+        by,
+      );
     // Nothing to read until the first delivery creates the engine session.
     if (!row.engine_created) return readResult(row, [], n);
     const ws = await this.deps.workspaces.status(row.user_id);

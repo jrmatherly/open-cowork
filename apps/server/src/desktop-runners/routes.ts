@@ -15,11 +15,15 @@ import {
   Inventory,
   Progress,
   Registration,
+  RequestComplete,
   SessionReport,
 } from "./wire.js";
 
 /** On every answer that can carry it: one work answer without it makes the computer take tasks its owner never allowed (measured). */
 export const SESSION_ACCESS = { ceiling: "created", optIn: true } as const;
+
+/** Room for the client's 256 KiB result and what is around it. */
+const RESULT_BODY_MAX = 300_000;
 
 /** What a member's computer calls to take work. Always mounted: with `DESKTOP_RUNNERS` off, each call is refused. */
 export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -78,9 +82,8 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
   );
 
   // Before the body is read, so a server without remote sessions answers 404 to any.
-  const tasks = () => {
-    if (deps.remoteSessions === undefined)
-      throw new HttpError(404, "command_not_found");
+  const tasks = (missing = "command_not_found") => {
+    if (deps.remoteSessions === undefined) throw new HttpError(404, missing);
     return deps.remoteSessions.desktop;
   };
 
@@ -110,6 +113,38 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
       await readBody(c, Progress),
     );
     return c.json({ ok: true });
+  });
+
+  app.get("/v1/remote-session-requests/pending", runner, async (c) =>
+    c.json({
+      items:
+        (await deps.remoteSessions?.desktop.pendingRequests(
+          c.var.runner as RunnerCaller,
+        )) ?? [],
+    }),
+  );
+
+  app.post("/v1/remote-session-requests/:id/claim", runner, async (c) =>
+    c.json({
+      assignment: await tasks("request_not_found").claimRequest(
+        c.var.runner as RunnerCaller,
+        c.req.param("id"),
+      ),
+    }),
+  );
+
+  app.post("/v1/remote-session-requests/:id/complete", runner, async (c) => {
+    const desktop = tasks("request_not_found");
+    // On this 400 the computer reports the request as failed instead.
+    if ((await c.req.arrayBuffer()).byteLength > RESULT_BODY_MAX)
+      throw new HttpError(400, "invalid_request");
+    return c.json({
+      request: await desktop.completeRequest(
+        c.var.runner as RunnerCaller,
+        c.req.param("id"),
+        await readBody(c, RequestComplete),
+      ),
+    });
   });
 
   return app;

@@ -5,6 +5,7 @@ import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import { parsed, type Reply, toolsRpc } from "../mcp/helper-rpc.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
+import { UNNAMED } from "./desktop.js";
 import { newMessageId } from "./engine.js";
 import type { ActionResult } from "./row.js";
 import type { RemoteSessions } from "./service.js";
@@ -66,7 +67,9 @@ const INPUT = {
     kind: z.enum(["permission", "question", "dismiss"]),
     decision: z.enum(["once", "reject"]).optional(),
     answers: z
-      .array(z.array(z.string().trim().min(1).max(2000)).max(50))
+      .array(
+        z.array(z.string().trim().min(1).max(2000).refine(storable)).max(50),
+      )
       .min(1)
       .max(10)
       .optional(),
@@ -201,7 +204,7 @@ async function callTool(
       const row = await owned(p.data.sessionId);
       if (row === null) return refusal(NO_SUCH);
       const r = await svc.stop(row);
-      return result("error" in r ? r : cloud(row.id, { stopped: true }));
+      return result("error" in r ? r : cloud(row.id, { stopped: r.stopped }));
     }
     case "answer": {
       const p = INPUT.answer.safeParse(value);
@@ -211,7 +214,7 @@ async function callTool(
       if (row === null) return refusal(NO_SUCH);
       const a = answerOf(p.data);
       if ("error" in a) return result(a);
-      const r = await svc.answer(row, a, { byAgent: true });
+      const r = await svc.answer(row, a, UNNAMED);
       return result(
         "error" in r
           ? r

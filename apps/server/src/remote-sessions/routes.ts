@@ -79,7 +79,7 @@ const ACTIONS = {
   }),
   stop: z.object({
     sessionId: SessionId,
-    messageId: z.string().max(160).optional(),
+    messageId: z.string().trim().min(1).max(160).refine(storable).optional(),
     cloudChat: z.literal(true).optional(),
   }),
   answer: z.discriminatedUnion("kind", [
@@ -88,7 +88,9 @@ const ACTIONS = {
       kind: z.literal("question"),
       requestId: RequestId,
       answers: z
-        .array(z.array(z.string().trim().min(1).max(2000)).max(50))
+        .array(
+          z.array(z.string().trim().min(1).max(2000).refine(storable)).max(50),
+        )
         .min(1)
         .max(10),
     }),

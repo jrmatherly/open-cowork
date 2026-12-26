@@ -1078,6 +1078,17 @@ forEachServerEngine(
           act("answer"),
           { sessionId: s, kind: "dismiss", requestId: "frm_\u0000" },
         ],
+        [
+          act("answer"),
+          {
+            sessionId: s,
+            kind: "question",
+            requestId: "f",
+            answers: [["a\u0000b"]],
+          },
+        ],
+        [act("stop"), { sessionId: s, messageId: "a\u0000b" }],
+        [act("stop"), { sessionId: s, messageId: " " }],
         [act("stop"), { sessionId: s, messageId: 5 }],
         [act("stop"), { sessionId: s, messageId: "m".repeat(161) }],
         [

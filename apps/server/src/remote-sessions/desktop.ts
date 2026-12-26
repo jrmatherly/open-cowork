@@ -1,6 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { type Tx, withTx } from "@open-cowork/core";
+import type {
+  RemoteSessionAnswerInput,
+  RemoteSessionReadResult,
+} from "@open-cowork/contract";
+import {
+  type AuditEvent,
+  appendAudit,
+  type Tx,
+  withTx,
+} from "@open-cowork/core";
 import { auditedWrite } from "../admin/audit-write.js";
 import type { ServerDeps } from "../deps.js";
 import { runnerHub } from "../desktop-runners/hub.js";
@@ -10,6 +19,7 @@ import type {
   CommandComplete,
   Inventory,
   Progress,
+  RequestComplete,
 } from "../desktop-runners/wire.js";
 import { HttpError } from "../http/errors.js";
 import { slidingWindow } from "../http/rate-limit.js";
@@ -24,6 +34,7 @@ import {
   atOpenMax,
   createLock,
   errorSet,
+  OPEN,
   QUEUE_CLEARED,
   type Refusal,
   SESSION_LIMIT,
@@ -35,7 +46,29 @@ export type Caller = {
   source: "tool" | "app";
   desktopSessionId: string | null;
 };
-export type WorkItem = { kind: "remote_session_create"; commandId: string };
+/** A caller that didn't say who it is gets an agent's rights, the narrower ones. */
+export const UNNAMED: Caller = { source: "tool", desktopSessionId: null };
+
+type RequestItem = { kind: "remote_session_request"; requestId: string };
+export type WorkItem =
+  | { kind: "remote_session_create"; commandId: string }
+  | RequestItem;
+
+/** Each follow-up's input as the computer reads it. */
+type Inputs = {
+  read: { from: "end"; cursor: null; limit: number };
+  send: { prompt: string; messageId: string; model: null };
+  stop: { messageId: string | null };
+  answer: RemoteSessionAnswerInput;
+};
+type Results = {
+  read: RemoteSessionReadResult;
+  send: { messageId: string | null; alreadyPresent: boolean };
+  stop: { stopped: boolean; reason: "different_turn" | null };
+  answer: { requestId: string; alreadyAnswered: boolean };
+};
+type Action = keyof Inputs;
+type Call = { [A in Action]: { action: A; input: Inputs[A] } }[Action];
 
 const MIN = 60_000;
 export const COMMAND_EXPIRY_MS = 10 * MIN;
@@ -43,6 +76,14 @@ const QUEUE_MAX = 5;
 const CREATES_PER_MIN = 5;
 const CREATES_PER_DAY = 100;
 const WORK_MAX = 20;
+const REQUEST_EXPIRY_MS = 30_000;
+const REQUEST_WAIT_MS = REQUEST_EXPIRY_MS;
+/** How long past its expiry a request the computer took may still report. */
+const REQUEST_GRACE_MS = MIN;
+const REQUESTS_PER_MIN = 60;
+/** The client's limit on one list of requests. */
+const REQUEST_ITEMS_MAX = 5;
+const DAY_MS = 24 * 60 * MIN;
 
 const UNKNOWN_COMPUTER: Refusal = {
   error: "unknown_computer",
@@ -89,6 +130,48 @@ const BUSY: Refusal = {
   error: "desktop_busy",
   message: `That computer already has ${QUEUE_MAX} tasks waiting. Try again in a moment.`,
 };
+const DISCONNECTED: Refusal = {
+  error: "unknown_session",
+  message: "That computer was disconnected from your account.",
+};
+const TASKS_OWN_COMPUTER: Refusal = {
+  error: "own_computer",
+  message: "This task runs on the computer you are using. Work with it there.",
+};
+const NEEDS_PERSON: Refusal = {
+  error: "permission_needs_person",
+  message:
+    "A permission on a computer can be answered only by a person, at that computer or in the OpenWork app.",
+};
+const NOT_YET: Refusal = {
+  error: "session_starting",
+  message: "That computer hasn't started the task yet. Try again in a moment.",
+  retryable: true,
+};
+const TOO_MANY_REQUESTS: Refusal = {
+  error: "rate_limited",
+  message: "Too many requests to your computers. Try again in a minute.",
+};
+const UNCONFIRMED: Refusal = {
+  error: "desktop_request_pending",
+  message:
+    "That computer hasn't confirmed yet. Check the task before sending it again.",
+};
+const UNREACHABLE = {
+  error: "desktop_unreachable",
+  message:
+    "That computer didn't answer, so the task may still be running there. It no longer counts toward your limit.",
+} satisfies Refusal;
+/** The client's codes for a computer that takes nothing more for the task. */
+const OUT_OF_REACH = new Set([
+  "remote_access_off",
+  "unknown_receipt",
+  "command_session_retired",
+]);
+const NOT_CONTROLLED =
+  "That computer no longer takes requests for this task, so it may still be running there. It no longer counts toward your limit.";
+const STOPPED: Results["stop"] = { stopped: true, reason: null };
+
 /** Codes that say our server ended the row. It acts on them, so a computer can't write one. */
 const OUR_CODES = new Set([
   "revoked",
@@ -131,10 +214,19 @@ export class DesktopSessions {
   readonly #perDay = slidingWindow(
     () => this.deps.now(),
     CREATES_PER_DAY,
-    24 * 60 * MIN,
+    DAY_MS,
   );
 
-  constructor(private readonly deps: Omit<ServerDeps, "workspaces">) {}
+  readonly #requests = slidingWindow(
+    () => this.deps.now(),
+    REQUESTS_PER_MIN,
+    MIN,
+  );
+
+  constructor(
+    private readonly deps: Omit<ServerDeps, "workspaces">,
+    private readonly requestWaitMs = REQUEST_WAIT_MS,
+  ) {}
 
   async create(
     userId: string,
@@ -181,24 +273,8 @@ export class DesktopSessions {
       const now = new Date(this.deps.now());
       return auditedWrite(
         this.deps,
-        {
-          actorSub: userId,
-          actorKind: "user",
-          action: "remote_session.create",
-          targetType: "remote_session",
-          targetId: id,
-          // Never the title: it defaults to the prompt's first line.
-          after: {
-            target: "desktop",
-            runnerId: runner.id,
-            source: by.source,
-            callerSession: by.desktopSessionId,
-            promptSha256: createHash("sha256")
-              .update(input.prompt)
-              .digest("hex"),
-            promptBytes: Buffer.byteLength(input.prompt),
-          },
-        },
+        // Never the title: it defaults to the prompt's first line.
+        auditOf("create", id, userId, runner.id, by, promptFacts(input.prompt)),
         async (trx) =>
           (await trx
             .insertInto("app.remote_sessions")
@@ -226,7 +302,7 @@ export class DesktopSessions {
     return made;
   }
 
-  /** What the computer has not claimed yet, oldest first. */
+  /** What the computer has not claimed yet: new tasks, then follow-ups, each oldest first. */
   async work(r: RunnerCaller): Promise<WorkItem[]> {
     const rows = await this.#unclaimed(r.runnerId)
       .where("queued_at", ">", this.#expired())
@@ -235,10 +311,13 @@ export class DesktopSessions {
       .orderBy("id")
       .limit(WORK_MAX)
       .execute();
-    return rows.map(({ id }) => ({
-      kind: "remote_session_create",
-      commandId: id,
-    }));
+    return [
+      ...rows.map(({ id }) => ({
+        kind: "remote_session_create" as const,
+        commandId: id,
+      })),
+      ...(await this.pendingRequests(r)),
+    ];
   }
 
   /** Gives the command to the computer, once. */
@@ -280,14 +359,18 @@ export class DesktopSessions {
   }
 
   /** The computer's outcome of a command it claimed; a repeat answers the stored one. */
-  completeCommand(r: RunnerCaller, commandId: string, body: CommandComplete) {
+  async completeCommand(
+    r: RunnerCaller,
+    commandId: string,
+    body: CommandComplete,
+  ) {
     const failed = {
       id: commandId,
       status: "failed" as const,
       sessionId: null,
       workspaceId: null,
     };
-    return withTx(this.deps.db, async (t) => {
+    const command = await withTx(this.deps.db, async (t) => {
       const row = await this.#ofRunner(t, r, commandId);
       const delivered = (sessionId: string) => ({
         id: commandId,
@@ -310,6 +393,12 @@ export class DesktopSessions {
       }
       if (body.workspaceId !== row.desktop_workspace_id)
         throw new HttpError(400, "invalid_request");
+      // The member stopped it while it was starting there, so it is stopped now that it can be.
+      if (row.error_code === "interrupted")
+        await this.#queue(t, commandId, {
+          action: "stop",
+          input: { messageId: null },
+        });
       await this.#set(t, commandId, {
         ...QUEUE_CLEARED,
         state: "running",
@@ -323,6 +412,9 @@ export class DesktopSessions {
       });
       return delivered(body.sessionId);
     });
+    // It may have a stop waiting.
+    runnerHub.notify(r.runnerId);
+    return command;
   }
 
   /** The row follows what its computer says. The refusals are the codes the client reads. */
@@ -387,9 +479,211 @@ export class DesktopSessions {
     });
   }
 
-  /** Ends the tasks their computer did not start in time; says how many. */
+  /** A message the computer already has is not sent again. */
+  async send(
+    row: RemoteSessionRow,
+    prompt: string,
+    messageId: string,
+    by: Caller,
+  ): Promise<ActionResult<{ messageId: string; alreadyPresent: boolean }>> {
+    const r = await this.request(
+      row,
+      { action: "send", input: { prompt, messageId, model: null } },
+      by,
+    );
+    return "error" in r ? r : { ...r, messageId: r.messageId ?? messageId };
+  }
+
+  /** Asks the task's computer, and waits for its answer. Nothing it answers is stored but the task's state. */
+  async request<C extends Call>(
+    row: RemoteSessionRow,
+    call: C,
+    by: Caller,
+  ): Promise<ActionResult<Results[C["action"]]>> {
+    return (await this.#request(row, call, by)) as ActionResult<
+      Results[C["action"]]
+    >;
+  }
+
+  async #request(
+    row: RemoteSessionRow,
+    call: Call,
+    by: Caller,
+  ): Promise<ActionResult<Results[Action]>> {
+    const runner = this.deps.config.desktopRunners
+      ? await liveRunner(this.deps, row.user_id, row.runner_id ?? "")
+      : null;
+    if (runner === null) {
+      await this.#end(row.id, "revoked", DISCONNECTED.message as string);
+      return DISCONNECTED;
+    }
+    if (
+      call.action !== "stop" &&
+      by.desktopSessionId !== null &&
+      by.desktopSessionId === runner.session_id
+    )
+      return TASKS_OWN_COMPUTER;
+    let cur = await this.#fresh(row.id);
+    if (
+      call.action === "answer" &&
+      (by.source !== "app" || by.desktopSessionId === null) &&
+      answersPermission(cur ?? row, call.input)
+    )
+      return NEEDS_PERSON;
+    if (cur?.desktop_session_id === null) {
+      if (call.action !== "stop")
+        return cur.state === "starting" ? NOT_YET : endOf(cur);
+      if (await this.#stopStarting(cur, runner.id, by)) return STOPPED;
+      cur = await this.#fresh(row.id);
+    }
+    if (cur === null) return DISCONNECTED;
+    if (call.action === "stop" && !isOpen(cur) && !(await this.#mayRun(cur)))
+      return STOPPED;
+    if (call.action === "send" && call.input.messageId === cur.last_message_id)
+      return { messageId: cur.last_message_id, alreadyPresent: true };
+    if (this.#requests(row.user_id) > 0) return TOO_MANY_REQUESTS;
+
+    const id = newRequestId();
+    const answer = await withUserLock(createLock(row.user_id), async () => {
+      if ((await this.#waiting(runner.id)) >= QUEUE_MAX) return BUSY;
+      // Before the request can be seen, so no answer finds nobody waiting.
+      const answered = runnerHub.waitFor(runner.id, id, this.requestWaitMs);
+      const queue = (t: Tx) => this.#queue(t, row.id, call, id);
+      try {
+        // A read is not audited (DR22).
+        await (call.action === "read"
+          ? withTx(this.deps.db, queue)
+          : auditedWrite(
+              this.deps,
+              auditOf(
+                call.action,
+                row.id,
+                row.user_id,
+                runner.id,
+                by,
+                factsOf(call),
+              ),
+              queue,
+            ));
+      } catch (e) {
+        runnerHub.settle(id, "closed");
+        throw e;
+      }
+      // Boxed, so the lock is not held while the computer works.
+      return { answered };
+    });
+    if ("error" in answer) return answer;
+    runnerHub.notify(runner.id);
+    const outcome = await answer.answered;
+    if (outcome === "closed") return DISCONNECTED;
+    if (outcome === "timeout") {
+      if (call.action !== "stop") return UNCONFIRMED;
+      if (await this.#end(row.id, UNREACHABLE.error, UNREACHABLE.message))
+        return UNREACHABLE;
+      // Its own report may have ended the task meanwhile.
+      const now = await this.#fresh(row.id);
+      return now !== null && (await this.#mayRun(now)) ? UNREACHABLE : STOPPED;
+    }
+    if (outcome.status === "failed") {
+      const { code, message } = clippedError(outcome.error);
+      // No report will come either, so nothing else would ever free its place.
+      if (call.action === "stop" && OUT_OF_REACH.has(code))
+        await this.#end(row.id, UNREACHABLE.error, NOT_CONTROLLED);
+      return { error: code, message };
+    }
+    return outcome.outcome.result as Results[Action];
+  }
+
+  /** The follow-ups this runner has not claimed, oldest first. */
+  async pendingRequests(r: RunnerCaller): Promise<RequestItem[]> {
+    const rows = await this.#openRequests(r.runnerId)
+      .select("q.id")
+      .orderBy("q.created_at")
+      .orderBy("q.id")
+      .limit(REQUEST_ITEMS_MAX)
+      .execute();
+    return rows.map(({ id }) => ({
+      kind: "remote_session_request",
+      requestId: id,
+    }));
+  }
+
+  /** Gives the request to the computer, once. The session it names is always the one its own row holds. */
+  async claimRequest(r: RunnerCaller, requestId: string) {
+    const now = new Date(this.deps.now());
+    const q = await this.deps.db.kysely
+      .updateTable("app.remote_session_requests as q")
+      .from("app.remote_sessions as s")
+      .set({ status: "claimed", claimed_at: now })
+      .whereRef("s.id", "=", "q.session_id")
+      .where("q.id", "=", requestId)
+      .where("s.runner_id", "=", r.runnerId)
+      .where("s.error_code", "is distinct from", "revoked")
+      .where("q.status", "=", "queued")
+      .where("q.expires_at", ">", now)
+      .returning([
+        "q.session_id",
+        "q.action",
+        "q.input",
+        "q.expires_at",
+        "s.desktop_session_id",
+        "s.desktop_workspace_id",
+      ])
+      .executeTakeFirst();
+    if (q === undefined) {
+      await withTx(this.deps.db, (t) => this.#requestOf(t, r, requestId));
+      throw new HttpError(409, "request_claimed");
+    }
+    return {
+      requestId,
+      kind: "remote_session_request" as const,
+      commandId: q.session_id,
+      sessionId: q.desktop_session_id,
+      workspaceId: q.desktop_workspace_id,
+      engine: null,
+      expiresAt: q.expires_at.getTime(),
+      action: q.action,
+      input: q.input,
+    };
+  }
+
+  /** The computer's answer to a request it claimed: moves the row and wakes the caller. A repeat changes nothing. */
+  async completeRequest(
+    r: RunnerCaller,
+    requestId: string,
+    body: RequestComplete,
+  ) {
+    const { status, fresh } = await withTx(this.deps.db, async (t) => {
+      const q = await this.#requestOf(t, r, requestId);
+      if (q.status === "done" || q.status === "failed")
+        return { status: q.status, fresh: false };
+      if (q.claimed_at === null)
+        throw new HttpError(409, "request_not_claimed");
+      if (body.status === "done" && body.outcome.action !== q.action)
+        throw new HttpError(400, "invalid_request");
+      const now = new Date(this.deps.now());
+      await t
+        .updateTable("app.remote_session_requests")
+        .set({ status: body.status, input: null, completed_at: now })
+        .where("id", "=", requestId)
+        .execute();
+      if (body.status === "done") {
+        const row = await this.#ofRunner(t, r, q.session_id);
+        const set = effectOf(row, body.outcome, q.input, now);
+        if (set !== null && row.error_code !== "revoked")
+          // Dated, so a report from before it can't undo it.
+          await this.#set(t, row.id, { ...set, observed_at: now });
+      }
+      return { status: body.status, fresh: true };
+    });
+    if (fresh) runnerHub.settle(requestId, body);
+    return { id: requestId, status };
+  }
+
+  /** Ends the tasks their computer did not start in time, and says how many. Clears requests nobody waits for. */
   async pass(): Promise<number> {
     const now = new Date(this.deps.now());
+    await this.#clearRequests();
     const { numUpdatedRows } = await this.deps.db.kysely
       .updateTable("app.remote_sessions")
       .set((eb) => ({
@@ -426,19 +720,169 @@ export class DesktopSessions {
     );
   }
 
+  #openRequests(runnerId: string) {
+    return this.deps.db.kysely
+      .selectFrom("app.remote_session_requests as q")
+      .innerJoin("app.remote_sessions as s", "s.id", "q.session_id")
+      .where("s.runner_id", "=", runnerId)
+      .where("s.error_code", "is distinct from", "revoked")
+      .where("q.status", "=", "queued")
+      .where("q.expires_at", ">", new Date(this.deps.now()));
+  }
+
+  async #clearRequests(): Promise<void> {
+    const at = this.deps.now();
+    await this.deps.db.kysely
+      .updateTable("app.remote_session_requests")
+      .set({ status: "expired", input: null })
+      .where((eb) =>
+        eb.or([
+          eb("status", "=", "queued").and("expires_at", "<=", new Date(at)),
+          eb("status", "=", "claimed").and(
+            "expires_at",
+            "<=",
+            new Date(at - REQUEST_GRACE_MS),
+          ),
+        ]),
+      )
+      .execute();
+    await this.deps.db.kysely
+      .deleteFrom("app.remote_session_requests")
+      .where("created_at", "<=", new Date(at - DAY_MS))
+      .execute();
+  }
+
+  async #queue(
+    t: Tx,
+    sessionId: string,
+    { action, input }: Call,
+    id = newRequestId(),
+  ): Promise<void> {
+    const at = this.deps.now();
+    await t
+      .insertInto("app.remote_session_requests")
+      .values({
+        id,
+        session_id: sessionId,
+        action,
+        input: JSON.stringify(input),
+        status: "queued",
+        created_at: new Date(at),
+        expires_at: new Date(at + REQUEST_EXPIRY_MS),
+      })
+      .execute();
+  }
+
+  /** Ends the row if it is still open; says whether it was. */
+  async #end(id: string, code: string, message: string): Promise<boolean> {
+    const { numUpdatedRows } = await this.deps.db.kysely
+      .updateTable("app.remote_sessions")
+      .set((eb) => ({
+        ...errorSet(new Date(this.deps.now()), code, message),
+        version: eb("version", "+", 1),
+      }))
+      .where("id", "=", id)
+      .where("state", "in", OPEN)
+      .executeTakeFirst();
+    return numUpdatedRows > 0n;
+  }
+
+  /** Whether a row that is not open may still have work on its computer. */
+  async #mayRun(row: RemoteSessionRow): Promise<boolean> {
+    if (row.error_code === UNREACHABLE.error) return true;
+    const send = await this.deps.db.kysely
+      .selectFrom("app.remote_session_requests")
+      .select("id")
+      .where("session_id", "=", row.id)
+      .where("action", "=", "send")
+      .where((eb) =>
+        eb.or([
+          eb("status", "=", "claimed"),
+          eb("status", "=", "queued").and(
+            "expires_at",
+            ">",
+            new Date(this.deps.now()),
+          ),
+        ]),
+      )
+      .limit(1)
+      .executeTakeFirst();
+    return send !== undefined;
+  }
+
+  /** Stops a task its computer has not started, or took and may yet start; false when it has, or it ended. */
+  async #stopStarting(
+    row: RemoteSessionRow,
+    runnerId: string,
+    by: Caller,
+  ): Promise<boolean> {
+    const line = await withTx(this.deps.db, async (t) => {
+      const { numUpdatedRows } = await t
+        .updateTable("app.remote_sessions")
+        .set((eb) => ({
+          ...errorSet(new Date(this.deps.now()), "interrupted", STOPPED_TEXT),
+          version: eb("version", "+", 1),
+        }))
+        .where("id", "=", row.id)
+        .where("desktop_session_id", "is", null)
+        .where((eb) =>
+          eb.or([
+            eb("state", "=", "starting"),
+            eb("error_code", "=", "desktop_timeout").and(
+              "claimed_at",
+              "is not",
+              null,
+            ),
+          ]),
+        )
+        .executeTakeFirst();
+      if (numUpdatedRows === 0n) return null;
+      return appendAudit(t, {
+        ...auditOf("stop", row.id, row.user_id, runnerId, by),
+        result: "ok",
+      });
+    });
+    if (line !== null) this.deps.log(line);
+    return line !== null;
+  }
+
+  async #fresh(id: string): Promise<RemoteSessionRow | null> {
+    const row = await this.deps.db.kysely
+      .selectFrom("app.remote_sessions")
+      .selectAll()
+      .where("id", "=", id)
+      .executeTakeFirst();
+    return (row as RemoteSessionRow | undefined) ?? null;
+  }
+
+  /** The request, locked; another runner's reads as no such request. */
+  async #requestOf(t: Tx, r: RunnerCaller, requestId: string) {
+    const q = await t
+      .selectFrom("app.remote_session_requests as q")
+      .innerJoin("app.remote_sessions as s", "s.id", "q.session_id")
+      .select([
+        "q.session_id",
+        "q.action",
+        "q.input",
+        "q.status",
+        "q.claimed_at",
+      ])
+      .where("q.id", "=", requestId)
+      .where("s.runner_id", "=", r.runnerId)
+      .forUpdate("q")
+      .executeTakeFirst();
+    if (q === undefined) throw new HttpError(404, "request_not_found");
+    return q;
+  }
+
   /** Commands and follow-ups the runner has not taken yet. */
   async #waiting(runnerId: string): Promise<number> {
     const [commands, requests] = await Promise.all([
       this.#unclaimed(runnerId)
         .select((eb) => eb.fn.countAll<number>().as("n"))
         .executeTakeFirstOrThrow(),
-      this.deps.db.kysely
-        .selectFrom("app.remote_session_requests as q")
-        .innerJoin("app.remote_sessions as s", "s.id", "q.session_id")
+      this.#openRequests(runnerId)
         .select((eb) => eb.fn.countAll<number>().as("n"))
-        .where("s.runner_id", "=", runnerId)
-        .where("q.status", "=", "queued")
-        .where("q.expires_at", ">", new Date(this.deps.now()))
         .executeTakeFirstOrThrow(),
     ]);
     return Number(commands.n) + Number(requests.n);
@@ -466,7 +910,7 @@ export class DesktopSessions {
     id: string,
     values: Partial<
       Omit<RemoteSessionRow, "pending" | "version" | "created_at">
-    > & { pending?: null },
+    > & { pending?: string | null },
   ): Promise<void> {
     await t
       .updateTable("app.remote_sessions")
@@ -476,12 +920,107 @@ export class DesktopSessions {
   }
 }
 
+const STOPPED_TEXT = "Stopped.";
+const newRequestId = () => `req_${randomBytes(16).toString("hex")}`;
+const isOpen = (r: RemoteSessionRow) =>
+  (OPEN as readonly string[]).includes(r.state);
+
+/** How a task that never started on its computer ended. */
+const endOf = (r: RemoteSessionRow): Refusal => ({
+  error: r.error_code ?? "desktop_error",
+  message: r.error_message ?? undefined,
+});
+
+/** By the answer's kind, or by the request it names: a dismissal must not decide a permission either. */
+const answersPermission = (r: RemoteSessionRow, a: RemoteSessionAnswerInput) =>
+  a.kind === "permission" ||
+  (r.pending ?? []).some(
+    (p) => p.kind === "permission" && p.id === a.requestId,
+  );
+
+const promptFacts = (prompt: string) => ({
+  promptSha256: createHash("sha256").update(prompt).digest("hex"),
+  promptBytes: Buffer.byteLength(prompt),
+});
+
+const factsOf = (call: Call): object =>
+  call.action === "send"
+    ? promptFacts(call.input.prompt)
+    : call.action === "answer"
+      ? { kind: call.input.kind, requestId: call.input.requestId }
+      : {};
+
+/** DR22: never the prompt, the title, an answer's text or anything the computer said. */
+const auditOf = (
+  action: "create" | "send" | "stop" | "answer",
+  id: string,
+  userId: string,
+  runnerId: string,
+  by: Caller,
+  facts: object = {},
+): Omit<AuditEvent, "result"> => ({
+  actorSub: userId,
+  actorKind: "user",
+  action: `remote_session.${action}`,
+  targetType: "remote_session",
+  targetId: id,
+  after: {
+    target: "desktop",
+    runnerId,
+    source: by.source,
+    callerSession: by.desktopSessionId,
+    ...facts,
+  },
+});
+
+/** What a follow-up the computer carried out changes in the row; null when nothing. */
+function effectOf(
+  row: RemoteSessionRow,
+  { action, result }: Extract<RequestComplete, { status: "done" }>["outcome"],
+  input: unknown,
+  now: Date,
+) {
+  if (action === "send" && !result.alreadyPresent)
+    return {
+      state: "running" as const,
+      last_message_id:
+        result.messageId ?? (input as Inputs["send"] | null)?.messageId,
+      error_code: null,
+      error_message: null,
+      waiting_for: null,
+      pending: null,
+      waiting_since: null,
+      updated_at: now,
+    };
+  // A finished task stays finished; one the computer already reported as failed was the member's stop.
+  if (action === "stop" && result.stopped && row.state !== "idle")
+    return errorSet(now, "interrupted", STOPPED_TEXT);
+  if (action === "answer") {
+    const left = row.pending?.filter((p) => p.id !== result.requestId) ?? [];
+    // A report may have moved the row on already.
+    if (left.length === (row.pending?.length ?? 0)) return null;
+    return {
+      state: left.length === 0 ? ("running" as const) : row.state,
+      waiting_for: left[0]?.kind ?? null,
+      pending: left.length === 0 ? null : JSON.stringify(left),
+      waiting_since: left.length === 0 ? null : row.waiting_since,
+      updated_at: now,
+    };
+  }
+  return null;
+}
+
 /** The computer's own words, clipped and storable. The client refuses a blank one. */
-function computerError(e: Progress["error"]) {
-  const code = clip(e?.code, 60).trim();
+function clippedError(e: Progress["error"]) {
   return {
-    code: code === "" || OUR_CODES.has(code) ? "desktop_error" : code,
+    code: clip(e?.code, 60).trim() || "desktop_error",
     message:
       clip(e?.message, 2_000).trim() || "The task failed on that computer.",
   };
+}
+
+/** The same for the row, whose own codes a computer can't write. */
+function computerError(e: Progress["error"]) {
+  const { code, message } = clippedError(e);
+  return { code: OUR_CODES.has(code) ? "desktop_error" : code, message };
 }
