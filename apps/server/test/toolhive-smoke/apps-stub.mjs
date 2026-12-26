@@ -49,19 +49,20 @@ function rpc(body, sid) {
       return ok({});
     case "tools/list": {
       const caps = sessions.get(sid) ?? null;
-      const app = (name) => ({
+      const app = (name, page = URI) => ({
         name,
         description: `MCP App ${name}.`,
         inputSchema: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
         _meta: {
-          ui: { resourceUri: URI, visibility: ["model", "app"] },
-          "ui/resourceUri": URI,
+          ui: { resourceUri: page, visibility: ["model", "app"] },
+          "ui/resourceUri": page,
         },
       });
       return ok({
         tools: [
           app("view_always"),
+          app("view_other", OTHER_URI),
           ...(caps?.extensions?.[EXT] ? [app("view_gated")] : []),
           {
             name: "caps_seen",

@@ -1,6 +1,6 @@
 # The open-cowork-vmcp image
 
-This image is ToolHive's vMCP, built from an upstream release tag plus one patch file, `ocw-mcp-apps.patch`. Stock vMCP drops the metadata that MCP Apps need, so a backend's app never renders in the desktop app or the browser workspace. The patch passes that metadata through, and limits what an app can reach. It also keeps one client's cached tool list from being served to the same member's other clients. Only the vMCP image is ours: the ToolHive operator stays stock and picks this image up from its chart value `operator.vmcpImage`. The image is built by the open-cowork project and is not a Stacklok release.
+This image is ToolHive's vMCP, built from an upstream release tag plus one patch file, `ocw-mcp-apps.patch`. Stock vMCP drops the metadata that MCP Apps need, so a backend's app never renders in the desktop app or the browser workspace. The patch passes that metadata through, and limits what an app can reach. It works around a fault in the desktop app that drops a page's address. It also keeps one client's cached tool list from being served to the same member's other clients. Only the vMCP image is ours: the ToolHive operator stays stock and picks this image up from its chart value `operator.vmcpImage`. The image is built by the open-cowork project and is not a Stacklok release.
 
 ## What the patch changes
 
@@ -13,12 +13,26 @@ This image is ToolHive's vMCP, built from an upstream release tag plus one patch
 | 5 | A tool that declares no UI is listed as model-only (`_meta.ui.visibility: ["model"]`) | ours |
 | 6 | A resource's backend reaches the Cedar check on `resources/read`, the resource and template lists, and template completion, as a tool's backend does | ours |
 | 7 | The 30-second capability cache is keyed by the caller's `client_id` too | ours |
+| 8 | A result of a tool with an app page names that page for the desktop app, and `tools/list` names each tool's backend and its own name there | ours |
 
 Part 5 is there because OpenWork, in the desktop app and the browser workspace alike, lets a rendered app call any tool on the same MCP entry unless the tool's `visibility` leaves out `"app"`. vMCP puts every backend behind one entry, so without part 5 an app could call the member's whole tool catalogue. A tool with a `ui://` resource, or whose backend set `visibility`, keeps what it declared, on any backend: an unvetted backend can make its own tools callable from an app. Cedar still applies per member. OpenWork shows no prompt for a page's call: one that is not marked read-only runs only when the member has just clicked in the page.
 
 Part 6 is there because vMCP keeps the first backend when two serve the same URI. The org server's read permit names the backend the operator vetted (`resource in Backend::"<backend>"`), so a page from any other backend is refused. A read decision now needs the aggregated view, as a tool call's does. While the aggregation fails (no backend answers), a permit that names a backend refuses the read with a 403. A policy that names no backend decides as it does on the stock image, and the read then fails. No upstream issue or pull request for this was found on 2026-12-17.
 
 Part 7 is there because our token service can refuse a vendor to an automation and give it to the same member's desktop. Stock vMCP keys the cached view by issuer and subject. So when the automation's session came first, the desktop's session opened without that vendor's tools. It had not got them back after 60 seconds: an open session rebuilds its list only when a backend changes. Two clients of one member now build a view each. A session that opened without a vendor's tools, because the member had not connected yet, still needs a new session.
+
+Part 8 is there because the OpenWork desktop app (0.18.82, and 0.18.83) drops a page's address on the way to the chat. One of its plugins wraps every tool and hides the mark that another plugin needs. The app also takes the address from `launch` in a result's structured part, so vMCP puts it there. It does so only when:
+
+- the caller's `client_id` is `openwork-desktop`, and the result is not an error;
+- the tool's own backend serves the page, the tool does not hide it from apps (`visibility` without `"app"`), and the policy lets this caller read it;
+- the backend's name has only letters, digits, `_` and `-`, which is what the app accepts;
+- the result holds only text, is at most 60 KiB with the call's arguments, and does not already use a field that the note needs. Over 60 KiB the text is left out if there is a structured part.
+
+In every other case vMCP adds nothing. The text and the structured part go beside `launch`, because the app reads only the structured part once there is one. The vendor's own fields stay at the top too, for a script that reads them. `launch.connectionId` is the backend's name, and `launch.toolName` is the tool's name on that backend.
+
+For the desktop app, vMCP also drops a `launch` that a backend wrote itself, and the same under `_meta["openwork/mcpApp"]` in the structured part. The app does not check who wrote one, so a backend could otherwise open another service's page with data of its choice.
+
+The mark is `_meta["open-cowork/tool"]`, with `backend` and `name`. An advertised name does not say where the backend's prefix ends, and a page calls its tools by the vendor's names. `tools/list` drops the key when a backend sends it. The one exception is a list made with a call-bound token, which our server never issues.
 
 Upstream closed #7660 in favour of [#7546](https://github.com/stacklok/toolhive/pull/7546), which fixes the same issue and covers part 3 too. #7546 is the pull request to watch.
 
@@ -75,7 +89,7 @@ The git tag `vmcp-v<toolhive>-ocw.<n>` on `main`, such as `vmcp-v0.80.0-ocw.1`, 
 
 ## Exit
 
-Parts 1 to 4, 6 and 7 go away one by one as upstream ships the same behaviour. Part 5 is our own policy, described below. Run these at each ToolHive bump, with the new tag for `<tag>`:
+Parts 1 to 4, 6 and 7 go away one by one as upstream ships the same behaviour. Parts 5 and 8 are our own, described below. Run these at each ToolHive bump, with the new tag for `<tag>`:
 
 ```bash
 gh pr view 7546 -R stacklok/toolhive --json state,mergedAt      # parts 1 and 3; open on 2026-12-17
@@ -99,4 +113,6 @@ Without part 6 every app page is denied, because the org server's permit names a
 
 Without part 7 a desktop can lack a vendor's tools, depending on which of the member's clients opened first. The count shows only our own wording, so read `cacheKey` in the release too. Drop the part when the client is in the key for an introspected token.
 
-When a release carries one of parts 1 to 4, 6 or 7 (its count reaches the patched value, or its pull request is merged in that release), drop that part's hunks. With no hunk left, set `operator.vmcpImage` back to the chart default first. Then delete `images/vmcp`, its workflow and Renovate entries, the `NOTICE` section and the smoke test's `VMCP_IMAGE` mode, and keep the smoke's `tool_meta_kept` and `refused_client_hides_nothing` as the checks on the stock image.
+Part 8 depends on the desktop app, not on ToolHive, so no ToolHive release replaces it. The note can go when the pinned desktop app keeps a page's address without it and a page can call its tools by the vendor's names. The mark stays as long as something on our side reads it.
+
+When a release carries one of parts 1 to 4, 6 or 7 (its count reaches the patched value, or its pull request is merged in that release), drop that part's hunks. If parts 5 and 8 are dropped too and no hunk is left, set `operator.vmcpImage` back to the chart default first. Then delete `images/vmcp`, its workflow and Renovate entries, the `NOTICE` section and the smoke test's `VMCP_IMAGE` mode, take the mark out of the smoke's `tool_meta_kept`, and keep that check and `refused_client_hides_nothing` for the stock image.

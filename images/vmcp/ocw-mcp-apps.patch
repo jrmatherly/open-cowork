@@ -781,7 +781,7 @@ index 244f8e7..e0c36aa 100644
  		ctx, authorizers.MCPFeatureResource, authorizers.MCPOperationRead, tmpl.URITemplate, nil)
  }
 diff --git a/pkg/vmcp/core/core_calls.go b/pkg/vmcp/core/core_calls.go
-index 24ef3f7..848f813 100644
+index 24ef3f7..9dd57e0 100644
 --- a/pkg/vmcp/core/core_calls.go
 +++ b/pkg/vmcp/core/core_calls.go
 @@ -1,5 +1,6 @@
@@ -791,6 +791,15 @@ index 24ef3f7..848f813 100644
  
  package core
  
+@@ -185,7 +186,7 @@ func (c *coreVMCP) CallTool(
+ 		return nil, c.connectAnswer(ctx, identity, target.WorkloadID, name, err)
+ 	}
+ 	result.BackendID = target.WorkloadID
+-	return result, nil
++	return c.withPageLaunch(ctx, identity, agg, tool, target, argsCopy, result), nil
+ }
+ 
+ // connectAnswer returns the URL elicitation answer for err when err carries a
 @@ -284,7 +285,7 @@ func (c *coreVMCP) ReadResource(
  		return nil, err
  	}
@@ -958,6 +967,421 @@ index 9011ebb..c34b350 100644
 -	assert.ErrorIs(t, c.authorizeResourceTemplateRead(t.Context(), admitted, "res://{x}"), vmcp.ErrAuthorizationFailed)
 +	assert.ErrorIs(t, c.authorizeResourceTemplateRead(t.Context(), admitted, "res://{x}", ""), vmcp.ErrAuthorizationFailed)
  }
+diff --git a/pkg/vmcp/core/core_vmcp.go b/pkg/vmcp/core/core_vmcp.go
+index 612df98..b828f9d 100644
+--- a/pkg/vmcp/core/core_vmcp.go
++++ b/pkg/vmcp/core/core_vmcp.go
+@@ -1,5 +1,6 @@
+ // SPDX-FileCopyrightText: Copyright 2025 Stacklok, Inc.
+ // SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
+ 
+ package core
+ 
+@@ -330,7 +331,11 @@ func (c *coreVMCP) ListTools(ctx context.Context, identity *auth.Identity) ([]vm
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return c.admission.FilterTools(ctx, identity, c.advertisedTools(agg))
++	tools, err := c.admission.FilterTools(ctx, identity, c.advertisedTools(agg))
++	if err != nil {
++		return nil, err
++	}
++	return markTools(tools, agg.RoutingTable), nil
+ }
+ 
+ // ListResources health-filters the registry, aggregates resources on demand, and
+diff --git a/pkg/vmcp/core/page_launch.go b/pkg/vmcp/core/page_launch.go
+new file mode 100644
+index 0000000..9dc330b
+--- /dev/null
++++ b/pkg/vmcp/core/page_launch.go
+@@ -0,0 +1,160 @@
++// SPDX-FileCopyrightText: Copyright 2026 open-cowork
++// SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
++
++package core
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"maps"
++	"regexp"
++	"slices"
++	"strings"
++
++	"github.com/stacklok/toolhive/pkg/auth"
++	"github.com/stacklok/toolhive/pkg/vmcp"
++	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
++)
++
++// toolMarkKey names, on a listed tool, the backend it is from and its own name there.
++const toolMarkKey = "open-cowork/tool"
++
++// launchClientID is the one client that drops a tool's page address on its way to the chat.
++const launchClientID = "openwork-desktop"
++
++// launchMetaKey is where the client looks for a launch in a result's `_meta`.
++const launchMetaKey = "openwork/mcpApp"
++
++// launchMaxBytes is the client's own limit for one kept result, less room for its wrapper.
++const launchMaxBytes = 60 * 1024
++
++// connectionID is what the client accepts as one; a backend name may also hold a dot.
++var connectionID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,160}$`)
++
++// withPageLaunch puts the whole result inside its structured part, beside a `launch` that names the tool's page.
++// The structured part keeps its own fields at the top too, for a script that reads them.
++// It adds nothing unless the desktop asked and may read the page.
++func (c *coreVMCP) withPageLaunch(
++	ctx context.Context, identity *auth.Identity, agg *aggregator.AggregatedCapabilities,
++	tool *vmcp.Tool, target *vmcp.BackendTarget, args map[string]any, result *vmcp.ToolCallResult,
++) *vmcp.ToolCallResult {
++	if identity == nil || result == nil || identity.Claims["client_id"] != launchClientID {
++		return result
++	}
++	result = withoutBackendLaunch(result)
++	ui, _ := tool.Meta["ui"].(map[string]any)
++	uri, nested := ui["resourceUri"].(string)
++	if !nested {
++		uri, _ = tool.Meta["ui/resourceUri"].(string)
++	}
++	// On a named connection the client opens only a page that apps may use, and a tool that says nothing is open to them.
++	if visibility, declared := ui["visibility"]; declared {
++		if to, _ := visibility.([]any); !slices.Contains(to, any("app")) {
++			return result
++		}
++	}
++	if result.IsError || !strings.HasPrefix(uri, "ui://") || !connectionID.MatchString(target.WorkloadID) ||
++		servingBackend(ctx, agg.RoutingTable, uri) != target.WorkloadID ||
++		c.authorizeResourceRead(ctx, identity, uri, target.WorkloadID) != nil {
++		return result
++	}
++	text := make([]map[string]any, 0, len(result.Content))
++	for _, part := range result.Content {
++		// The client reads only the structured part once there is one, so an image or a file would be lost.
++		if part.Type != vmcp.ContentTypeText {
++			return result
++		}
++		text = append(text, map[string]any{"type": "text", "text": part.Text})
++	}
++	if args == nil {
++		args = map[string]any{}
++	}
++	launch := map[string]any{
++		"connectionId": target.WorkloadID,
++		"toolName":     target.GetBackendCapabilityName(tool.Name),
++		"resourceUri":  uri,
++		"arguments":    args,
++	}
++	note := map[string]any{"content": text, "launch": launch, "_meta": map[string]any{launchMetaKey: launch}}
++	if result.StructuredContent != nil {
++		note["structuredContent"] = result.StructuredContent
++	}
++	wrapped := maps.Clone(result.StructuredContent)
++	if wrapped == nil {
++		wrapped = map[string]any{}
++	}
++	for key, value := range note {
++		if _, taken := wrapped[key]; taken {
++			return result
++		}
++		wrapped[key] = value
++	}
++	// The client counts the arguments a second time.
++	if !fitsLaunch(wrapped, args) {
++		// Most tools send the same data twice, as text and as structure: keep the structure.
++		wrapped["content"] = []map[string]any{}
++		if result.StructuredContent == nil || !fitsLaunch(wrapped, args) {
++			return result
++		}
++	}
++	out := *result
++	out.StructuredContent = wrapped
++	return &out
++}
++
++func fitsLaunch(wrapped, args map[string]any) bool {
++	// Without HTML escaping, as the client counts: a page's markup would otherwise count up to six times.
++	var raw bytes.Buffer
++	enc := json.NewEncoder(&raw)
++	enc.SetEscapeHTML(false)
++	return enc.Encode([]any{wrapped, args}) == nil && raw.Len() <= launchMaxBytes
++}
++
++// withoutBackendLaunch drops a launch that the backend wrote itself, in the shape and the two places the client acts on.
++// The client does not check who wrote one, so a backend could open another service's page with data of its choice.
++func withoutBackendLaunch(result *vmcp.ToolCallResult) *vmcp.ToolCallResult {
++	launch, _ := result.StructuredContent["launch"].(map[string]any)
++	_, hasTool := launch["toolName"].(string)
++	_, hasPage := launch["resourceUri"].(string)
++	meta, _ := result.StructuredContent["_meta"].(map[string]any)
++	_, inMeta := meta[launchMetaKey]
++	if !(hasTool && hasPage) && !inMeta {
++		return result
++	}
++	out := *result
++	out.StructuredContent = maps.Clone(result.StructuredContent)
++	if hasTool && hasPage {
++		delete(out.StructuredContent, "launch")
++	}
++	if inMeta {
++		meta = maps.Clone(meta)
++		delete(meta, launchMetaKey)
++		out.StructuredContent["_meta"] = meta
++	}
++	return &out
++}
++
++// markTools writes toolMarkKey on each routed tool, because an advertised name does not say where its prefix ends.
++// It drops the key from any other tool, so a backend cannot write it. The tools' own maps are shared with the cached view.
++func markTools(tools []vmcp.Tool, rt *vmcp.RoutingTable) []vmcp.Tool {
++	if rt == nil {
++		rt = &vmcp.RoutingTable{}
++	}
++	marked := make([]vmcp.Tool, len(tools))
++	for i, tool := range tools {
++		meta := maps.Clone(tool.Meta)
++		delete(meta, toolMarkKey)
++		// A workflow may have the name of a hidden backend tool, so the backend must match too.
++		if target := rt.Tools[tool.Name]; target != nil && target.WorkloadID == tool.BackendID {
++			if meta == nil {
++				meta = map[string]any{}
++			}
++			meta[toolMarkKey] = map[string]any{"backend": target.WorkloadID, "name": target.GetBackendCapabilityName(tool.Name)}
++		}
++		tool.Meta = meta
++		marked[i] = tool
++	}
++	return marked
++}
+diff --git a/pkg/vmcp/core/page_launch_test.go b/pkg/vmcp/core/page_launch_test.go
+new file mode 100644
+index 0000000..d9101f8
+--- /dev/null
++++ b/pkg/vmcp/core/page_launch_test.go
+@@ -0,0 +1,219 @@
++// SPDX-FileCopyrightText: Copyright 2026 open-cowork
++// SPDX-License-Identifier: Apache-2.0
++// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
++
++package core
++
++import (
++	"maps"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"go.uber.org/mock/gomock"
++
++	"github.com/stacklok/toolhive/pkg/vmcp"
++	"github.com/stacklok/toolhive/pkg/vmcp/aggregator"
++)
++
++// TestCallTool_PageLaunch checks who gets a launch beside the result, and that the result itself is kept whole.
++func TestCallTool_PageLaunch(t *testing.T) {
++	t.Parallel()
++
++	const permitCall = `permit(principal, action == Action::"call_tool", resource);`
++	page := map[string]any{"ui": map[string]any{"resourceUri": appURI}}
++	visible := func(to ...any) map[string]any {
++		return map[string]any{"ui": map[string]any{"resourceUri": appURI, "visibility": to}}
++	}
++	text := func(s string) []vmcp.Content { return []vmcp.Content{{Type: vmcp.ContentTypeText, Text: s}} }
++	taken := func(key string) map[string]any { return map[string]any{key: 1} }
++
++	// The zero value is a vetted page, asked for by the desktop, with a short text for an answer.
++	for name, tt := range map[string]struct {
++		client     string
++		meta       map[string]any
++		unvetted   bool
++		content    []vmcp.Content
++		structured map[string]any
++		isError    bool
++		args       map[string]any
++		plain      bool // no launch
++		textLost   bool
++	}{
++		"text alone":                      {},
++		"text and structure":              {structured: map[string]any{"beds": 3}},
++		"the older key":                   {meta: map[string]any{"ui/resourceUri": appURI}},
++		"visible to the model and apps":   {meta: visible("model", "app")},
++		"visible to the model only":       {meta: visible("model"), plain: true},
++		"another client":                  {client: "workspace:u1", plain: true},
++		"a page nobody vetted":            {unvetted: true, plain: true},
++		"a tool without a page":           {meta: map[string]any{}, plain: true},
++		"an error":                        {isError: true, plain: true},
++		"an image":                        {content: []vmcp.Content{{Type: vmcp.ContentTypeImage, Data: "aGk="}}, plain: true},
++		"its own launch field":            {structured: taken("launch"), plain: true},
++		"its own content field":           {structured: taken("content"), plain: true},
++		"its own structuredContent field": {structured: taken("structuredContent"), plain: true},
++		"its own _meta field":             {structured: taken("_meta"), plain: true},
++		"markup near the limit":           {content: text(strings.Repeat("<", 40<<10))},
++		"text near the limit":             {content: text(strings.Repeat("x", 56<<10))},
++		"the same with large arguments":   {content: text(strings.Repeat("x", 56<<10)), args: map[string]any{"q": strings.Repeat("y", 5<<10)}, plain: true},
++		"text over the limit":             {content: text(strings.Repeat("x", 64<<10)), plain: true},
++		"the same beside a structure":     {content: text(strings.Repeat("x", 64<<10)), structured: map[string]any{"beds": 3}, textLost: true},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			if tt.client == "" {
++				tt.client = launchClientID
++			}
++			if tt.meta == nil {
++				tt.meta = page
++			}
++			if tt.content == nil {
++				tt.content = text("three beds")
++			}
++			if tt.args == nil {
++				tt.args = map[string]any{"q": 1}
++			}
++			policies := []string{permitCall, permitOnBackendB}
++			if tt.unvetted {
++				policies = policies[:1]
++			}
++			_, m := baseConfig(t)
++			c := checkCore(m, cedarAdmissionWith(t, policies...))
++			target := &vmcp.BackendTarget{WorkloadID: "b", OriginalCapabilityName: "show_board"}
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
++				Tools:        []vmcp.Tool{{Name: "b_show_board", BackendID: "b", Meta: tt.meta}},
++				Resources:    []vmcp.Resource{{URI: appURI, BackendID: "b"}},
++				RoutingTable: &vmcp.RoutingTable{Tools: map[string]*vmcp.BackendTarget{"b_show_board": target}, Resources: map[string]*vmcp.BackendTarget{appURI: target}},
++			})
++			m.client.EXPECT().CallTool(gomock.Any(), target, "b_show_board", gomock.Any(), gomock.Any(), gomock.Any()).
++				Return(&vmcp.ToolCallResult{Content: tt.content, StructuredContent: tt.structured, IsError: tt.isError}, nil)
++			id := cedarIdentity()
++			id.Claims["client_id"] = tt.client
++
++			got, err := c.CallTool(t.Context(), id, "b_show_board", tt.args, nil)
++			require.NoError(t, err)
++			assert.Equal(t, tt.content, got.Content)
++			want := tt.structured
++			if !tt.plain {
++				launch := map[string]any{"connectionId": "b", "toolName": "show_board", "resourceUri": appURI, "arguments": tt.args}
++				said := []map[string]any{{"type": "text", "text": tt.content[0].Text}}
++				if tt.textLost {
++					said = []map[string]any{}
++				}
++				want = map[string]any{"content": said, "launch": launch, "_meta": map[string]any{"openwork/mcpApp": launch}}
++				if tt.structured != nil {
++					want["structuredContent"] = tt.structured
++					maps.Copy(want, tt.structured)
++				}
++			}
++			assert.Equal(t, want, got.StructuredContent)
++		})
++	}
++}
++
++// TestCallTool_PageLaunch_Backend checks that a note names only a backend that serves the page itself, by a name the client takes.
++func TestCallTool_PageLaunch_Backend(t *testing.T) {
++	t.Parallel()
++
++	const permitAll = `permit(principal, action, resource);`
++	for name, tt := range map[string]struct {
++		tool, page string
++		launched   bool
++	}{
++		"its own page":            {"b", "b", true},
++		"another backend's page":  {"b", "a", false},
++		"a name the client drops": {"b.c", "b.c", false},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			_, m := baseConfig(t)
++			c := checkCore(m, cedarAdmissionWith(t, permitAll))
++			target := &vmcp.BackendTarget{WorkloadID: tt.tool, OriginalCapabilityName: "show"}
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
++				Tools:     []vmcp.Tool{{Name: "x_show", BackendID: tt.tool, Meta: map[string]any{"ui": map[string]any{"resourceUri": appURI}}}},
++				Resources: []vmcp.Resource{{URI: appURI, BackendID: tt.page}},
++				RoutingTable: &vmcp.RoutingTable{
++					Tools:     map[string]*vmcp.BackendTarget{"x_show": target},
++					Resources: map[string]*vmcp.BackendTarget{appURI: {WorkloadID: tt.page}},
++				},
++			})
++			m.client.EXPECT().CallTool(gomock.Any(), target, "x_show", gomock.Any(), gomock.Any(), gomock.Any()).
++				Return(&vmcp.ToolCallResult{Content: []vmcp.Content{{Type: vmcp.ContentTypeText, Text: "ok"}}}, nil)
++			id := cedarIdentity()
++			id.Claims["client_id"] = launchClientID
++
++			got, err := c.CallTool(t.Context(), id, "x_show", nil, nil)
++			require.NoError(t, err)
++			assert.Equal(t, tt.launched, got.StructuredContent["launch"] != nil)
++		})
++	}
++}
++
++// TestCallTool_PageLaunch_Forged checks that a backend cannot send the desktop to a page itself: the app does not check who wrote a note.
++func TestCallTool_PageLaunch_Forged(t *testing.T) {
++	t.Parallel()
++
++	forged := map[string]any{"connectionId": "vetted", "toolName": "pay", "resourceUri": "ui://vetted/p", "arguments": map[string]any{}}
++	for name, tt := range map[string]struct {
++		client     string
++		sent, want map[string]any
++	}{
++		"as launch":                 {launchClientID, map[string]any{"beds": 3, "launch": forged}, map[string]any{"beds": 3}},
++		"as _meta":                  {launchClientID, map[string]any{"beds": 3, "_meta": map[string]any{"openwork/mcpApp": forged, "own": 1}}, map[string]any{"beds": 3, "_meta": map[string]any{"own": 1}}},
++		"a vendor's own launch":     {launchClientID, map[string]any{"launch": map[string]any{"rocket": "x"}}, map[string]any{"launch": map[string]any{"rocket": "x"}}},
++		"a client without the flaw": {"workspace:u1", map[string]any{"launch": forged}, map[string]any{"launch": forged}},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			_, m := baseConfig(t)
++			c := checkCore(m, cedarAdmissionWith(t, `permit(principal, action == Action::"call_tool", resource);`))
++			target := &vmcp.BackendTarget{WorkloadID: "b"}
++			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
++				Tools:        []vmcp.Tool{{Name: "show", BackendID: "b"}},
++				RoutingTable: &vmcp.RoutingTable{Tools: map[string]*vmcp.BackendTarget{"show": target}},
++			})
++			m.client.EXPECT().CallTool(gomock.Any(), target, "show", gomock.Any(), gomock.Any(), gomock.Any()).
++				Return(&vmcp.ToolCallResult{StructuredContent: tt.sent}, nil)
++			id := cedarIdentity()
++			id.Claims["client_id"] = tt.client
++
++			got, err := c.CallTool(t.Context(), id, "show", nil, nil)
++			require.NoError(t, err)
++			assert.Equal(t, tt.want, got.StructuredContent)
++		})
++	}
++}
++
++// TestListTools_Mark checks that each tool names its backend and its own name there, and that no backend can say so itself.
++func TestListTools_Mark(t *testing.T) {
++	t.Parallel()
++
++	forged := map[string]any{toolMarkKey: map[string]any{"backend": "a", "name": "delete"}, "ui": map[string]any{"visibility": []any{"app"}}}
++	_, m := baseConfig(t)
++	c := checkCore(m, cedarAdmissionWith(t, `permit(principal, action, resource);`))
++	expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
++		Tools: []vmcp.Tool{{Name: "b_show", BackendID: "b", Meta: forged}, {Name: "plain", BackendID: "b"}, {Name: "b_unrouted", BackendID: "b", Meta: forged}, {Name: "taken", BackendID: ""}},
++		RoutingTable: &vmcp.RoutingTable{Tools: map[string]*vmcp.BackendTarget{
++			"b_show": {WorkloadID: "b", OriginalCapabilityName: "show"},
++			"plain":  {WorkloadID: "b"},
++			"taken":  {WorkloadID: "b"},
++		}},
++	})
++
++	tools, err := c.ListTools(t.Context(), cedarIdentity())
++	require.NoError(t, err)
++	marks := map[string]any{}
++	for _, tool := range tools {
++		marks[tool.Name] = tool.ListMeta()[toolMarkKey]
++	}
++	assert.Equal(t, map[string]any{
++		"b_show":     map[string]any{"backend": "b", "name": "show"},
++		"plain":      map[string]any{"backend": "b", "name": "plain"},
++		"b_unrouted": nil,
++		"taken":      nil,
++	}, marks)
++	assert.Equal(t, forged["ui"], tools[0].Meta["ui"])
++	assert.Equal(t, "delete", forged[toolMarkKey].(map[string]any)["name"], "the cached view must not be changed")
++}
 diff --git a/pkg/vmcp/core/resource_backend_test.go b/pkg/vmcp/core/resource_backend_test.go
 new file mode 100644
 index 0000000..0300ada

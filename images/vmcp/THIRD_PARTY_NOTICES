@@ -6,8 +6,9 @@ Apache License 2.0, in LICENSE next to this file.
 Copyright 2025 Stacklok, Inc.
 
 Modified in this image: the build applies ocw-mcp-apps.patch from the
-open-cowork repository (images/vmcp), so MCP Apps pass through vMCP and one
-client's tool list is not served to another. Each changed file carries a "Modified by open-cowork" notice.
+open-cowork repository (images/vmcp), so MCP Apps pass through vMCP and open
+in the OpenWork desktop app, and one client's tool list is not served to
+another. Each changed file carries a "Modified by open-cowork" notice.
 1. A backend tool's _meta is read at discovery and published in tools/list,
    without the reserved keys. From stacklok/toolhive pull request #7660 by
    RealBhupesh.
@@ -21,6 +22,9 @@ client's tool list is not served to another. Each changed file carries a "Modifi
 6. A resource read or listing passes the resource's backend to the Cedar
    policy check, as a tool call does.
 7. The capability cache is also keyed by the caller's client_id.
+8. A tool result names the tool's app page for the OpenWork desktop app, and
+   drops a launch the backend wrote itself. tools/list names each tool's
+   backend and its own name there.
 Nothing else in vMCP is changed.
 
 This image is built by the open-cowork project. It is not a Stacklok release.
