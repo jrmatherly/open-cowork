@@ -544,6 +544,30 @@ forEachServerEngine("tasks on a computer", ({ db, config, deps, clock }) => {
     });
   });
 
+  test("a_command_too_long_to_show_says_it_is_cut", async () => {
+    const id = await running();
+    const shown = async (command: string) => {
+      await report(id, {
+        status: "waiting",
+        waitingFor: "permission",
+        pending: {
+          kind: "permission",
+          requestId: "p",
+          title: "bash",
+          detail: "",
+          command,
+        },
+      });
+      const { pendingDetail } = threadOf(await row(id), true);
+      expect(accepts.remoteSessionPending(pendingDetail)).toBe(true);
+      return pendingDetail?.kind === "permission" ? pendingDetail.detail : "";
+    };
+    expect(await shown("c".repeat(1_999))).toBe(`\n${"c".repeat(1_999)}`);
+    expect(await shown("c".repeat(2_000))).toMatch(
+      /c\n\[Cut here\. See the whole command on that computer\.\]$/,
+    );
+  });
+
   test("progress_updates_the_row_and_its_version", async () => {
     const id = await running();
     const step = async (body: object) => {
