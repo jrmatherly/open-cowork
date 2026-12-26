@@ -173,15 +173,9 @@ test("security policy admits only the owner's sub, from the id-token cookie", ()
   expect(sp.spec.oidc.clientSecret).toEqual({ name: "ws-oidc" });
 });
 
-test("the security policy keeps refresh grants past the Pocket ID session", () => {
+test("a workspace login does not outlive the Pocket ID session", () => {
   const sp = j(renderWorkspace(input).securityPolicy);
-  expect(sp.spec.oidc.scopes).toEqual([
-    "openid",
-    "profile",
-    "email",
-    "groups",
-    "offline_access",
-  ]);
+  expect(sp.spec.oidc.scopes).toEqual(["openid", "profile", "email", "groups"]);
 });
 
 test("the security policy sends only navigations to sign-in", () => {

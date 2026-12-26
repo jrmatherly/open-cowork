@@ -342,9 +342,9 @@ function securityPolicyOf(i: WorkspaceInput): object {
         clientID: i.oidcClientId,
         clientSecret: { name: "ws-oidc" },
         logoutPath: "/_cowork/logout",
-        // Without offline_access, Pocket ID v3 revokes the grant when the member's Pocket ID session ends
-        // (20 minutes idle), so Envoy's hourly refresh fails with invalid_grant.
-        scopes: ["openid", "profile", "email", "groups", "offline_access"],
+        // No offline_access: with it, Pocket ID keeps this login after the member signs out there. Without it, Envoy's
+        // hourly refresh fails once their session has ended, and the next page load asks for a sign-in.
+        scopes: ["openid", "profile", "email", "groups"],
         // Each redirected background request leaves an OauthNonce/CodeVerifier cookie pair; past Envoy's
         // 100-header limit the sign-in callback resets. Background requests get 401; navigations and
         // requests without the header still go to sign-in.
