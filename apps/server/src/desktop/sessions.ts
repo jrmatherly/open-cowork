@@ -1,4 +1,10 @@
-import { hashToken, mintToken, parseToken, type Tx } from "@open-cowork/core";
+import {
+  hashToken,
+  mintToken,
+  parseToken,
+  type Tx,
+  withTx,
+} from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 
 export const DESKTOP_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -152,14 +158,27 @@ export async function resolveDesktopSession(
   };
 }
 
+/**
+ * Ends the session and the MCP tokens minted from it. The desktop keeps its tokens over a sign-out and asks
+ * for a new pair only when the main one is refused, so one left alive keeps a dead page credential in use.
+ */
 export async function revokeDesktopSession(
   deps: Pick<ServerDeps, "db" | "now">,
   sessionId: string,
 ): Promise<void> {
-  await deps.db.kysely
-    .updateTable("app.sessions_desktop")
-    .set({ revoked_at: new Date(deps.now()) })
-    .where("id", "=", sessionId)
-    .where("revoked_at", "is", null)
-    .execute();
+  const now = new Date(deps.now());
+  await withTx(deps.db, async (t) => {
+    await t
+      .updateTable("app.sessions_desktop")
+      .set({ revoked_at: now })
+      .where("id", "=", sessionId)
+      .where("revoked_at", "is", null)
+      .execute();
+    await t
+      .updateTable("app.mcp_tokens")
+      .set({ revoked_at: now })
+      .where("subject_ref", "=", sessionId)
+      .where("revoked_at", "is", null)
+      .execute();
+  });
 }

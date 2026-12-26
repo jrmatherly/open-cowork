@@ -217,7 +217,7 @@ export async function findActiveMcpToken(
       .executeTakeFirst();
     if (key === undefined) return null;
   }
-  // Signing out revokes the session alone, and this kind outlives a desktop token by weeks.
+  // A token minted while its session was being signed out misses that revocation, and this kind lives for weeks.
   if (row.client_kind === "app-host") {
     const session = await db.kysely
       .selectFrom("app.sessions_desktop")
