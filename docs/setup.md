@@ -37,7 +37,7 @@ Clients call models at CLIProxyAPI and tools at vMCP, not at the server. Your ga
 |---|---|---|
 | `POST /llm/v1/chat/completions`, `GET /llm/v1/models` (exact) | CLIProxyAPI, with `/llm/v1` rewritten to `/v1` | Desktops, the OpenCode CLI, workspaces, automations and personal agents |
 | `/mcp/agent` (exact) | vMCP, rewritten to `/mcp` | Desktops |
-| `/mcp/agent/connections/tools` (prefix) | vMCP, rewritten to `/mcp` | The OpenCode CLI, workspaces, automations, personal agents, and the server for its skills check and the agents' tools panel |
+| `/mcp/agent/connections/tools` (prefix) | vMCP, rewritten to `/mcp` | The OpenCode CLI, workspaces, automations, personal agents, and the server for its skills check, the agents' tools panel, live artifacts and desktop app pages |
 
 Any other `/mcp/agent/connections/<backend>` goes to the server, like every path not in the table. Desktops call the tools of an [app page](#mcp-tools-toolhive-vmcp) there.
 
@@ -111,9 +111,9 @@ Every variable can also be given as a file: set `NAME_FILE` to a path, and the s
 | `MCP_EXCHANGE_CLIENT_SECRET` | No | | Turns on the token exchange endpoint on the internal port, which vMCP uses to reach upstream services as the user. |
 | `MEMBER_SKILLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets members keep [skills of their own](#members-own-skills). Needs `MCP_INTROSPECTION_CLIENT_SECRET` and `MCP_EXCHANGE_CLIENT_SECRET`; without both the server refuses to start. |
 | `INTERNAL_PORT` | No | `8081` | The internal listener for vMCP. |
-| `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets desktops and browser workspaces load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member; only its tools need a grant. |
+| `MCP_APP_RESOURCES` | No | empty | Comma-separated `<backend>=ui://…` pairs. Each lets desktops and browser workspaces load that one MCP App page from that backend; anything else stays denied. Adding or removing a pair takes effect at the next policy publish, and the backend must be synced. On a desktop, a removed page also closes as soon as the server restarts without the pair. Needs the patched vMCP image (`images/vmcp`); on the stock image every page stays denied. A vetted page is readable by every member; only its tools need a grant. |
 
-MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed.
+MCP Apps need the ToolHive operator chart value `operator.vmcpImage` set to that image. When two backends list the same `ui://` address, vMCP asks the one whose name sorts first. If that is not the backend in the pair, the page fails to load; the other backend's page is never shown. The admin portal warns about unvetted backends that sort before a vetted one. To withdraw a page, remove its pair and publish. Re-applying an older policy version brings back the pages that version allowed, but only in workspaces: a desktop also needs the pair in `MCP_APP_RESOURCES`. If that version was published before desktops could open app pages, no page opens on a desktop until you publish again. The server then logs `app pages not_ready` when a desktop asks for a token.
 
 Before you add a page, read what it does:
 
@@ -124,13 +124,13 @@ Before you add a page, read what it does:
 
 The pair fixes the address, not the content: the vendor can change the page later.
 
-App pages open in the desktop app and in the browser workspace's chat, over HTTPS only. A desktop also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused. A workspace needs no activation. No desktop opens a page of a backend whose name has a dot or starts with `tools`; the server's start log names such backends. On a desktop, an answer over about 60 KiB, or with an image or file in it, shows without its page. A page's call that takes over 60 seconds is reported as unanswered, although it may still have run.
+App pages open in the desktop app and in the browser workspace's chat, over HTTPS only. A desktop also needs the activation step in [Desktop users](#desktop-users). Without it, the tool still runs and the page is refused. A workspace needs no activation. No desktop opens a page of a backend whose name has a dot or starts with `tools`; the server's start log names such backends. On a desktop, an answer with an image or file in it shows without its page. So does one over about 60 KiB, counted with the call's arguments, unless it also has structured data that fits: then the page opens and the answer's text is left out. A page's call that takes over 60 seconds is reported as unanswered, although it may still have run.
 
 - **Your "ask before use" and deny rules.** A page can't call a tool that such a rule covers, even after a click, in a workspace or in the desktop app. In a workspace that includes the GitHub tools it always asks about. A rule inside one agent's own `permission` doesn't hold for a page. A grant limits a page too.
 - **`WORKSPACE_CONNECT_FENCE`.** With it on, a page in a workspace can't use `fetch` or a similar call to reach the outside addresses it declares, so a page that needs live data from them fails. It can still load images, scripts, styles and frames from them. The address of such a load can carry data out, and so can WebRTC.
 - **Pages you have not added.** While the list is empty, a workspace shows only the tool's answer. Once it has a pair, any other connector's page shows "Interactive view unavailable" above the answer.
 - **When it takes effect.** A running workspace picks up the first pair at its next start or token cycle. If you update from a version whose workspaces did not open app pages, update the server and `WORKSPACE_IMAGE` together, then publish the policy once. Pages you vetted for desktops then open in workspaces too.
-- **Updating to a version whose desktops open app pages.** Leave the list empty until every server pod runs the new version. Then add the pages, publish the policy, and update the vMCP image last.
+- **Updating to a version whose desktops open app pages.** Keep the list empty, or empty it first, until every server pod runs the new version. Then add the pages, publish the policy, and update the vMCP image last.
 
 Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, but a page can use the vendor's own names.
 
@@ -495,9 +495,9 @@ When a member asks their agent in the desktop chat to connect a service, the cha
 - an admin has enabled that service;
 - the member has a grant for it, and has not connected it or must reconnect.
 
-After connecting a service, the member quits OpenWork and opens it again. Until then the agent may not see the service's tools.
+When any of these is not true, the member gets a text answer. The agent decides whether to send the intent, so your vMCP configuration needs two things. The composite tool `search_capabilities` must take the parameters `query` and `intent` and pass both to `0-openwork-helper`. Its description must tell the agent when to set `intent`. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. If `MEMBER_SKILLS` is on, it is already in place. If not, follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
 
-Otherwise the member gets a text answer. The agent decides whether to send the intent, so your vMCP configuration needs two things. The composite tool `search_capabilities` must take the parameters `query` and `intent` and pass both to `0-openwork-helper`. Its description must tell the agent when to set `intent`. vMCP's `0-openwork-helper` entry needs a token exchange, whether `MEMBER_SKILLS` is on or off. If `MEMBER_SKILLS` is on, it is already in place. If not, follow steps 1 to 3 of [Members' own skills](#members-own-skills) in that order.
+After connecting a service, the member quits OpenWork and opens it again. Until then the agent may not see the service's tools.
 
 Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMIT`. Workspaces fetch them at start, and the desktop agent reads the same pinned skills through the organization's cloud tools (`list_skills` and `get_skill`). Three limits apply:
 
