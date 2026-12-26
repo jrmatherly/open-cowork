@@ -300,7 +300,7 @@ describe("shell seed", () => {
 
 describe("ended sign-in notice", () => {
   const ORIGIN = "https://ws-x.example.test";
-  /** Runs ENDED_JS on a fake page whose next answers are `answers`, one fetch each; returns the bars it added. */
+  /** Runs ENDED_JS on a fake page whose next answers are `answers`, one fetch each; returns the bars it shows after them. */
   async function page(
     ...answers: [status: number, type: string, url?: string][]
   ) {
@@ -318,22 +318,27 @@ describe("ended sign-in notice", () => {
         },
         append: (...c: { onclick?: () => void }[]) =>
           void el.children.push(...c),
+        remove: () => {},
       };
       return el;
     };
     const body = {
-      append: (el: ReturnType<typeof element>) =>
-        void bars.push({
+      append: (el: ReturnType<typeof element>) => {
+        const bar = {
           role: el.attrs.role,
           text: el.textContent,
           reload: () => el.children[0]?.onclick?.(),
-        }),
+        };
+        bars.push(bar);
+        el.remove = () => void bars.splice(bars.indexOf(bar), 1);
+      },
     };
     const window = {
       fetch: async () => {
         const [status, type, url = `${ORIGIN}/x`] = answers.shift() ?? [];
         return {
           status,
+          ok: status === 200,
           url,
           headers: new Headers({ "content-type": type ?? "" }),
         };
@@ -350,7 +355,7 @@ describe("ended sign-in notice", () => {
     return { bars, got, reloads: () => reloads };
   }
 
-  test("the gateway's plain 401 shows one notice that reloads, and the page still gets its answer", async () => {
+  test("the gateway's plain 401 shows one notice that reloads", async () => {
     const p = await page(
       [200, "application/json"],
       [401, "text/plain"],
@@ -361,6 +366,45 @@ describe("ended sign-in notice", () => {
     expect(p.bars[0]).toMatchObject({ role: "alert", text: ENDED });
     p.bars[0]?.reload();
     expect(p.reloads()).toBe(1);
+  });
+
+  test("the notice goes once the sign-in works again, and comes back if it ends again", async () => {
+    const recovered = await page([401, "text/plain"], [200, "text/html"]);
+    expect(recovered.bars).toEqual([]);
+    const again = await page(
+      [401, "text/plain"],
+      [200, "text/html"],
+      [401, "text/plain"],
+    );
+    expect(again.bars).toHaveLength(1);
+  });
+
+  test("an answer that says nothing about the sign-in leaves the notice", async () => {
+    const p = await page(
+      [401, "text/plain"],
+      [200, "text/plain", "https://ph.example.test/ingest"],
+      [503, "text/plain"],
+    );
+    expect(p.bars).toHaveLength(1);
+  });
+
+  test("the page's own requests and answers pass through unchanged", async () => {
+    const calls: unknown[][] = [];
+    const res = new Response("hi");
+    const window = {
+      fetch: async (...args: unknown[]) => {
+        calls.push(args);
+        return res;
+      },
+    };
+    new Function("window", "location", "document", ENDED_JS)(
+      window,
+      { origin: ORIGIN },
+      {},
+    );
+    const init = { method: "POST", body: "hi" };
+    expect(await window.fetch("/session", init)).toBe(res);
+    expect(calls).toEqual([["/session", init]]);
   });
 
   test("a 401 of the workspace, our server or another site shows nothing", async () => {
