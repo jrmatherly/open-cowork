@@ -352,7 +352,7 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     const t = await token(U1);
     for (let i = 0; i < 5; i++) await open(U1);
     expect(await refused("create", { prompt: "sixth" }, t)).toBe(
-      "You already have 5 cloud tasks running. Stop one or wait for one to finish.",
+      "You already have 5 tasks running. Stop one or wait for one to finish.",
     );
     // S5: read never wakes a pod.
     const id = await open(U1, { state: "idle" });

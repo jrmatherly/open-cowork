@@ -711,6 +711,20 @@ forEachServerEngine("tasks on a computer", ({ db, config, deps, clock }) => {
     ).toBe(200);
   });
 
+  test("only_a_waiting_report_leaves_a_request_waiting", async () => {
+    const id = await running();
+    await report(id, {
+      status: "idle",
+      waitingFor: "question",
+      pending: { kind: "permission", requestId: "p", title: "t", detail: "d" },
+    });
+    expect(await row(id)).toMatchObject({
+      state: "idle",
+      waiting_for: null,
+      pending: null,
+    });
+  });
+
   test("a_report_after_a_stop_keeps_the_task_stopped", async () => {
     const id = await running();
     await db.kysely

@@ -387,6 +387,8 @@ export class DesktopSessions {
       if (row.state !== "starting" && !endedByUs(row)) return failed;
       const now = new Date(this.deps.now());
       if (body.status === "failed") {
+        // It never started, so the member's stop stands.
+        if (row.error_code === "interrupted") return failed;
         const { code, message } = computerError(body.error);
         await this.#set(t, commandId, errorSet(now, code, message));
         return failed;
@@ -444,10 +446,12 @@ export class DesktopSessions {
             row.error_code === "interrupted"
             ? { code: row.error_code, message: row.error_message }
             : computerError(body.error);
+      const waiting = body.status === "waiting";
       const seen = {
         state: body.status,
-        waiting_for: body.waitingFor ?? null,
-        pending: body.pending ? [pendingFromDesktop(body.pending)] : null,
+        waiting_for: (waiting && body.waitingFor) || null,
+        pending:
+          waiting && body.pending ? [pendingFromDesktop(body.pending)] : null,
         message_count: body.messageCount ?? row.message_count,
         preview: body.finalText ? clip(body.finalText, 280) : row.preview,
         latest_step:
@@ -468,8 +472,7 @@ export class DesktopSessions {
           ...(changed && {
             ...seen,
             pending: seen.pending && JSON.stringify(seen.pending),
-            waiting_since:
-              body.status === "waiting" ? (row.waiting_since ?? now) : null,
+            waiting_since: waiting ? (row.waiting_since ?? now) : null,
             version: eb("version", "+", 1),
             updated_at: now,
           }),
@@ -536,7 +539,8 @@ export class DesktopSessions {
       if (await this.#stopStarting(cur, runner.id, by)) return STOPPED;
       cur = await this.#fresh(row.id);
     }
-    if (cur === null) return DISCONNECTED;
+    // A revoked task stays so though its computer is back: none of its requests reach it.
+    if (cur === null || cur.error_code === "revoked") return DISCONNECTED;
     if (call.action === "stop" && !isOpen(cur) && !(await this.#mayRun(cur)))
       return STOPPED;
     if (call.action === "send" && call.input.messageId === cur.last_message_id)
