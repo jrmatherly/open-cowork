@@ -4,7 +4,13 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
 import { endAccess } from "../identity/access.js";
 import { seedPolicy } from "../testing/fake-vmcp.js";
-import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
+import {
+  seedDesktopSession,
+  seedModelKey,
+  seedUser,
+  U1,
+  U2,
+} from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import {
   ARTIFACT_READ_ONLY,
@@ -565,9 +571,16 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
   });
 
   test("desktop_successor_first_use_bounds_older_same_session", async () => {
-    const t1 = await mintDesktopToken(db, U1, "A", [...BOTH], T0);
-    const t2 = await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
-    const t3 = await mintDesktopToken(db, U1, "B", [...BOTH], at(2000));
+    const A = await seedDesktopSession(db, U1);
+    const t1 = await mintDesktopToken(db, U1, A, [...BOTH], T0);
+    const t2 = await mintDesktopToken(db, U1, A, [...BOTH], at(1000));
+    const t3 = await mintDesktopToken(
+      db,
+      U1,
+      await seedDesktopSession(db, U1),
+      [...BOTH],
+      at(2000),
+    );
     expect(
       (await introspectionResponse(db, cfg(), t1.token, at(16 * MIN))).active,
     ).toBe(true);
@@ -587,8 +600,9 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
   });
 
   test("older_token_survives_when_successor_never_used", async () => {
-    const t1 = await mintDesktopToken(db, U1, "A", [...BOTH], T0);
-    await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    const A = await seedDesktopSession(db, U1);
+    const t1 = await mintDesktopToken(db, U1, A, [...BOTH], T0);
+    await mintDesktopToken(db, U1, A, [...BOTH], at(1000));
     await introspectionResponse(db, cfg(), t1.token, at(2000));
     expect(
       (await introspectionResponse(db, cfg(), t1.token, at(71 * 60 * MIN)))
@@ -597,8 +611,9 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
   });
 
   test("cap_runs_once_per_token", async () => {
-    const t1 = await mintDesktopToken(db, U1, "A", [...BOTH], T0);
-    const t2 = await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    const A = await seedDesktopSession(db, U1);
+    const t1 = await mintDesktopToken(db, U1, A, [...BOTH], T0);
+    const t2 = await mintDesktopToken(db, U1, A, [...BOTH], at(1000));
     await introspectionResponse(db, cfg(), t2.token, at(2000));
     await introspectionResponse(db, cfg(), t2.token, at(2000 + 2 * MIN));
     expect((await expiresOf(t1.tokenId)).expires_at.getTime()).toBe(
@@ -607,25 +622,26 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
   });
 
   test("first_use_bound_skips_cli_workload_and_other_users", async () => {
+    const A = await seedDesktopSession(db, U1);
     const cli = await mintMcpToken(db, {
       userId: U1,
       clientKind: "cli",
-      subjectRef: "A",
+      subjectRef: A,
       scopes: [...BOTH],
       now: T0,
     });
     const ws = await mintMcpToken(db, {
       userId: U1,
       clientKind: "workspace",
-      subjectRef: "A",
+      subjectRef: A,
       scopes: [...BOTH],
       now: T0,
     });
-    const other = await mintDesktopToken(db, U2, "A", [...BOTH], T0);
+    const other = await mintDesktopToken(db, U2, A, [...BOTH], T0);
     const before = await Promise.all(
       [cli, ws, other].map((t) => expiresOf(t.tokenId)),
     );
-    const t2 = await mintDesktopToken(db, U1, "A", [...BOTH], at(1000));
+    const t2 = await mintDesktopToken(db, U1, A, [...BOTH], at(1000));
     await introspectionResponse(db, cfg(), t2.token, at(2000));
     const after = await Promise.all(
       [cli, ws, other].map((t) => expiresOf(t.tokenId)),

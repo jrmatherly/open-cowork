@@ -5,6 +5,7 @@ import { clientIp } from "../http/client-ip.js";
 import { HttpError } from "../http/errors.js";
 import { ended, type Principal, requireUser } from "../http/principal.js";
 import { pageBackends } from "./cedar/compile.js";
+import { appHostForbidIsLive } from "./policy/versions.js";
 import {
   MCP_SCOPES,
   type McpScope,
@@ -104,6 +105,9 @@ export function tokenRoute(deps: ServerDeps): Hono<AppEnv> {
       return { minted, page, line };
     });
     deps.log(line);
+    // Until then introspection answers inactive for the page credential, and the member only sees that no page opens.
+    if (page !== null && !(await appHostForbidIsLive(deps.db)))
+      deps.log("warn: app pages not_ready: publish the tool policy");
     return c.json({
       token: minted.token,
       expiresAt: minted.expiresAt.toISOString(),

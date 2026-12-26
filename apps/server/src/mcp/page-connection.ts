@@ -30,6 +30,8 @@ import { MCP_SCOPES, MCP_TOOLS_URL, mintMcpToken } from "./tokens.js";
 export const ASKED =
   "Your organization asks before this tool runs, so a page can't use it. Ask in the chat instead.";
 const UNREACHABLE = "The service could not be reached. Try again.";
+const NO_TOOLS =
+  "This service is not available right now. Check that it is connected, then try again.";
 const UNSURE =
   "No answer came back. The action may have run, so check before you try again.";
 
@@ -68,6 +70,13 @@ class Refused extends Error {
   }
 }
 
+/** No answer we can use. `code` is safe to log. */
+class Unusable extends Error {
+  constructor(readonly code: string) {
+    super();
+  }
+}
+
 type Ask = (
   method: string,
   params: { name?: string; uri?: string; [k: string]: unknown },
@@ -99,14 +108,19 @@ async function asDesktop(
       signal,
     );
     const body = await cappedBytes(res, ANSWER_MAX_BYTES);
-    const reply = parsePayload(new TextDecoder().decode(body));
-    if (!isRecord(reply)) throw new Error("no reply");
+    let reply: unknown;
+    try {
+      reply = parsePayload(new TextDecoder().decode(body));
+    } catch {}
+    if (!isRecord(reply)) throw new Unusable(`http_${res.status}`);
     // vMCP answers a refusal under 400 or 403, with the reason in the body.
     const refused = RpcError.safeParse(reply.error);
-    // Under -32603 the text is Go's own, and can name an address inside the cluster.
-    if (refused.success && refused.data.code !== -32603)
+    if (refused.success) {
+      // Under -32603 the text is Go's own, and can name an address inside the cluster.
+      if (refused.data.code === -32603) throw new Unusable("rpc_-32603");
       throw new Refused(refused.data);
-    if (!isRecord(reply.result)) throw new Error("no result");
+    }
+    if (!isRecord(reply.result)) throw new Unusable(`http_${res.status}`);
     return reply.result;
   };
 }
@@ -168,6 +182,13 @@ export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
     return caller.userId;
   }
 
+  /** vMCP leaves a service that is down, or that the member can't use, out of a list that succeeds. */
+  async function listed(ask: Ask, backend: string) {
+    const own = await toolsOf(ask, backend);
+    if (own.length === 0) deps.log(`warn: page ${backend} no_tools`);
+    return own;
+  }
+
   async function call(
     ask: Ask,
     backend: string,
@@ -175,9 +196,10 @@ export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
     params: Record<string, unknown>,
   ): Promise<Reply> {
     const [own, rules] = await Promise.all([
-      toolsOf(ask, backend),
+      listed(ask, backend),
       publishedRules(deps),
     ]);
+    if (own.length === 0) return fail(id, -32603, NO_TOOLS);
     const found = own.find((t) => t.tool.name === params.name);
     if (found === undefined) return fail(id, -32602, "Unknown tool");
     // Quoted: the vendor chose the name, and a line break in it would start a forged log line.
@@ -220,7 +242,7 @@ export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
       switch (method) {
         case "tools/list":
           return ok(id, {
-            tools: (await toolsOf(await ask(), backend)).map((t) => t.tool),
+            tools: (await listed(await ask(), backend)).map((t) => t.tool),
           });
         case "resources/read": {
           // vMCP gives an address that two services share to the first by name.
@@ -284,6 +306,8 @@ export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
 const codeOf = (e: unknown): string =>
   e instanceof Refused
     ? `refused_${e.error.code}`
-    : e instanceof Error
-      ? e.name
-      : "error";
+    : e instanceof Unusable
+      ? e.code
+      : e instanceof Error
+        ? e.name
+        : "error";

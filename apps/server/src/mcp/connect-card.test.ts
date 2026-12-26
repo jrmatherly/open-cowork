@@ -24,7 +24,7 @@ forEachServerEngine("connect card", ({ db, config }) => {
       await mintMcpToken(db, {
         userId,
         clientKind,
-        subjectRef: "s",
+        subjectRef: clientKind === "desktop" ? null : "s",
         scopes: ["mcp:read"],
       })
     ).token;

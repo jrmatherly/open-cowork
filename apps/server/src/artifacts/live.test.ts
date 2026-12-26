@@ -98,7 +98,7 @@ forEachServerEngine(
       const { token } = await mintMcpToken(db, {
         userId: user,
         clientKind: kind,
-        subjectRef: "s",
+        subjectRef: kind === "desktop" ? null : "s",
         scopes: ["mcp:read", "mcp:write"],
       });
       const reply = await memberToolsRpc(deps, token, {

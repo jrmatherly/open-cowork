@@ -103,7 +103,8 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
       await mintMcpToken(db, {
         userId,
         clientKind: kind,
-        subjectRef: kind === "workspace" ? userId : "s",
+        subjectRef:
+          kind === "desktop" ? null : kind === "workspace" ? userId : "s",
         scopes: ["mcp:read", "mcp:write"],
       })
     ).token;

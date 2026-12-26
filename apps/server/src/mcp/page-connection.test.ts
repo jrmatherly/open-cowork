@@ -15,6 +15,8 @@ import {
 import {
   ADMIN,
   createDesktopSessionRow,
+  PUBLIC,
+  seedDesktopSession,
   seedUser,
   sessionRow,
 } from "../testing/identity.js";
@@ -478,6 +480,19 @@ forEachServerEngine("a page's connection", ({ db, config }) => {
     const { error } = await call("count");
     expect(error.code).toBe(-32603);
     expect(error.message).not.toContain("svc");
+    expect(logs.join("\n")).toContain('page: a "count" rpc_-32603');
+  });
+
+  // vMCP leaves such a service out of a list that still succeeds.
+  test("a_service_that_is_down_is_not_an_unknown_tool", async () => {
+    vmcp.tools.set("tools/list", lists(listed("a_b", "add")));
+    expect((await call("count")).error).toEqual({
+      code: -32603,
+      message:
+        "This service is not available right now. Check that it is connected, then try again.",
+    });
+    expect(await ownNames()).toEqual([]);
+    expect(logs.filter((l) => l === "warn: page a no_tools")).toHaveLength(2);
   });
 
   test("an_address_two_services_share_opens_only_the_first_ones_page", async () => {
@@ -501,10 +516,67 @@ forEachServerEngine("a page's connection", ({ db, config }) => {
     await vi.waitFor(() => expect(held).toHaveLength(16), 10_000);
     const ping = () => post({ jsonrpc: "2.0", id: 1, method: "ping" });
     expect((await ping()).status).toBe(429);
+    const other = randomUUID();
+    await seedUser(db, other);
+    const now = new Date(clock.now());
+    const { token } = await mintAppHostToken(
+      db,
+      other,
+      await seedDesktopSession(db, other),
+      new Date(clock.now() + 3_600_000),
+      now,
+    );
+    const theirs = () =>
+      post({ jsonrpc: "2.0", id: 1, method: "ping" }, AT, token);
+    expect((await theirs()).status).toBe(200);
     for (const go of held) go();
     await Promise.all(open);
     expect((await ping()).status).toBe(200);
-  }, 20_000);
+    // The limit per minute is each member's own too.
+    let last = 200;
+    for (let i = 0; i < 700 && last === 200; i++) last = (await ping()).status;
+    expect(last).toBe(429);
+    expect((await theirs()).status).toBe(200);
+  }, 30_000);
+
+  test("a_call_ends_when_the_page_closes_or_after_60_seconds", async () => {
+    const closed = vi.fn();
+    vmcp.tools.set("a_count", (res) => {
+      res.on("close", closed);
+    });
+    const page = new AbortController();
+    const body = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "count" },
+    };
+    const open = app.request(new URL(AT, config.publicUrl), {
+      method: "POST",
+      signal: page.signal,
+      headers: {
+        host: PUBLIC,
+        authorization: `Bearer ${bearer}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    await vi.waitFor(() => expect(asked()).toContain("a_count"));
+    expect(closed).not.toHaveBeenCalled();
+    page.abort();
+    await vi.waitFor(() => expect(closed).toHaveBeenCalled());
+    await Promise.resolve(open).catch(() => {});
+
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(AbortSignal.abort());
+    try {
+      expect((await call("count")).error.code).toBe(-32603);
+      expect(timeout).toHaveBeenCalledWith(60_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 
   test("it_is_closed_until_the_forbid_is_live", async () => {
     await seedPolicy(db, compilePolicy([], []).text, "pending");
@@ -553,7 +625,7 @@ forEachServerEngine("a page's connection", ({ db, config }) => {
     await call("count", { q: "SECRET-ARG" });
     const text = logs.join("\n");
     expect(text).toContain('page: a "count" ok');
-    expect(text).toContain('page: a "count" SyntaxError');
+    expect(text).toContain('page: a "count" http_200');
     expect(text).not.toMatch(/SECRET|ocw_m_/);
     // A vendor chooses its tools' names.
     vmcp.tools.set("tools/list", lists(listed("a", "x\npage: forged")));

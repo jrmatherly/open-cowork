@@ -50,7 +50,11 @@ forEachServerEngine("member-tools backend", ({ db, config }) => {
   const token = async (
     userId: string,
     kind: "desktop" | "workspace" | "automation" = "desktop",
-    subjectRef: string | null = kind === "workspace" ? userId : "s",
+    subjectRef: string | null = kind === "desktop"
+      ? null
+      : kind === "workspace"
+        ? userId
+        : "s",
   ) =>
     (
       await mintMcpToken(db, {
@@ -223,7 +227,7 @@ forEachServerEngine("member-tools backend", ({ db, config }) => {
     const revoked = await mintMcpToken(db, {
       userId: U1,
       clientKind: "desktop",
-      subjectRef: "s",
+      subjectRef: null,
       scopes: ["mcp:read"],
     });
     await revokeMcpToken(db, revoked.tokenId);

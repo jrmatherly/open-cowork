@@ -55,7 +55,7 @@ forEachServerEngine("private skills", ({ db, config }) => {
       await mintMcpToken(db, {
         userId,
         clientKind,
-        subjectRef: clientKind === "cli" ? null : "s",
+        subjectRef: ["cli", "desktop"].includes(clientKind) ? null : "s",
         scopes: ["mcp:read"],
         now: new Date(clock.now()),
       })

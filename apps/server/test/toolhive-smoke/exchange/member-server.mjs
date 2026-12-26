@@ -89,7 +89,7 @@ app.post("/smoke/member", async (c) => {
         user_id: sub,
         client_kind: kind,
         client_id: kind,
-        subject_ref: "smoke",
+        subject_ref: kind === "desktop" ? null : "smoke",
         scopes: ["mcp:read", "mcp:write"],
         created_at: new Date(),
         expires_at: new Date(Date.now() + 3_600_000),

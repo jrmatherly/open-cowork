@@ -6,7 +6,12 @@ import { compilePolicy, type Grant } from "../mcp/cedar/compile.js";
 import { internalApp } from "../mcp/internal-app.js";
 import { mintCliToken, mintDesktopToken, mintMcpToken } from "../mcp/tokens.js";
 import { type FakeDriveFile, fakeGoogle } from "../testing/fake-google.js";
-import { seedModelKey, seedUser, U1 } from "../testing/identity.js";
+import {
+  seedDesktopSession,
+  seedModelKey,
+  seedUser,
+  U1,
+} from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { seedProviders } from "../upstream/providers.js";
 import { saveConnection, storeDepsOf } from "../upstream/store.js";
@@ -162,7 +167,12 @@ forEachServerEngine("cowork-files backend", ({ db, config }) => {
       scopes: [],
       account: { id: null, label: null },
     });
-    ({ token: bearer } = await mintDesktopToken(db, U1, "s1", ["mcp:read"]));
+    ({ token: bearer } = await mintDesktopToken(
+      db,
+      U1,
+      await seedDesktopSession(db, U1),
+      ["mcp:read"],
+    ));
   });
 
   test("tools_list_has_one_tool_with_model_visibility", async () => {

@@ -4,6 +4,7 @@ import { testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createApp } from "../http/app.js";
 import { buildDeps } from "../main.js";
+import { seedPolicy } from "../testing/fake-vmcp.js";
 import {
   createDesktopSessionRow,
   lastAuditOf,
@@ -14,6 +15,7 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
+import { compilePolicy } from "./cedar/compile.js";
 import { findActiveMcpToken } from "./tokens.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
@@ -146,6 +148,26 @@ forEachServerEngine(
       const audit = await lastAuditOf(db, "mcp.token.mint");
       expect(audit?.after).toMatchObject({ appHostTokenId: rows[0]?.id });
       expect(JSON.stringify(audit)).not.toContain(body.appHostToken);
+    });
+
+    test("the_log_says_when_the_policy_is_not_ready_for_pages", async () => {
+      const logs: string[] = [];
+      const deps = makeTestDeps(
+        { db, config: { ...config, mcp: { ...MCP, appResources: [BOARD] } } },
+        { log: (l) => logs.push(l) },
+      );
+      const warned = async () => {
+        logs.length = 0;
+        const on = createApp(deps);
+        await request(on, "POST", "/v1/mcp/token", { bearer, body: {} });
+        return logs.includes(
+          "warn: app pages not_ready: publish the tool policy",
+        );
+      };
+      expect(await warned()).toBe(true);
+      await seedPolicy(db, compilePolicy([], [], [BOARD]).text);
+      expect(await warned()).toBe(false);
+      await db.kysely.deleteFrom("app.mcp_policy_versions").execute();
     });
 
     test("a_workspace_session_gets_no_page_credential", async () => {
@@ -286,6 +308,30 @@ forEachServerEngine(
         true,
         true,
       ]);
+    });
+
+    // The revocation at a sign-out is a second write, so it can fail alone.
+    test("a_token_whose_session_ended_is_dead_though_nothing_revoked_it", async () => {
+      const live = async (o: { bearer?: string; cookie?: string }) => {
+        const { token } = await json(
+          await request(app, "POST", "/v1/mcp/token", {
+            ...o,
+            headers: { origin: config.publicUrl },
+            body: {},
+          }),
+        );
+        return async () => (await findActiveMcpToken(db, token)) !== null;
+      };
+      const browser = await live({ cookie: await signInCookie() });
+      const desktop = await live({ bearer });
+      expect([await browser(), await desktop()]).toEqual([true, true]);
+      await sql`delete from auth.session`.execute(db.kysely);
+      expect([await browser(), await desktop()]).toEqual([false, true]);
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ revoked_at: new Date() })
+        .execute();
+      expect(await desktop()).toBe(false);
     });
 
     test("the_start_log_names_the_backends_whose_pages_no_desktop_opens", () => {
