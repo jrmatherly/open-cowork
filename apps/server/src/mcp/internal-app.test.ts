@@ -66,6 +66,46 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     expect(await other.json()).toEqual({ error: "not_found" });
   });
 
+  test("the_helper_serves_the_page_index_while_a_page_is_vetted", async () => {
+    const uri = "openwork://connect/mcp-servers/index.json";
+    const base = withMcp(config);
+    const mcp = base.mcp as NonNullable<Config["mcp"]>;
+    const read = async (backends: string[]) => {
+      const appResources = backends.map((backend) => ({
+        backend,
+        uri: "ui://x/v.html",
+      }));
+      const app = internalApp(
+        makeTestDeps({
+          db,
+          config: { ...base, mcp: { ...mcp, appResources } },
+        }),
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+      const ask = async (method: string): Promise<any> =>
+        (
+          await request(app, "POST", "/mcp/helper", {
+            host: INTERNAL,
+            body: { jsonrpc: "2.0", id: 1, method, params: { uri } },
+          })
+        ).json();
+      const listed = (await ask("resources/list")).result.resources.some(
+        (r: { uri: string }) => r.uri === uri,
+      );
+      const text = (await ask("resources/read")).result?.contents[0].text;
+      return [
+        listed,
+        text && JSON.parse(text).servers.map((s: { url: string }) => s.url),
+      ];
+    };
+    const origin = new URL(config.publicUrl).origin;
+    expect(await read(["board", "a.b", "board"])).toEqual([
+      true,
+      [`${origin}/mcp/agent/connections/board`],
+    ]);
+    expect(await read(["a.b"])).toEqual([false, undefined]);
+  });
+
   test("internal_app_answers_skills_and_agents_from_the_catalog", async () => {
     const markdown = "---\nname: tdd\n---\nTDD-BODY";
     const catalog: SkillCatalog = {

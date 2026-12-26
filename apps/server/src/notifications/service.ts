@@ -3,7 +3,7 @@ import { sql, withTx } from "@open-cowork/core";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
-import type { ClientKind } from "../mcp/tokens.js";
+import type { MemberClientKind } from "../mcp/tokens.js";
 
 export const PER_MINUTE = 10;
 export const PER_DAY = 30;
@@ -69,7 +69,7 @@ export function sendNotification(
   deps: Deps,
   from: {
     userId: string;
-    clientKind: Exclude<ClientKind, "artifact">;
+    clientKind: MemberClientKind;
     subjectRef: string | null;
   },
   input: { message: string; title?: string; key?: string },

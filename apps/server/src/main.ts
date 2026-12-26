@@ -33,6 +33,7 @@ import type { PocketClaims } from "./identity/claims.js";
 import { ensureOrg, recordLogin } from "./identity/login.js";
 import { createPocketIdAdmin } from "./identity/pocket-id.js";
 import { startDirectorySync } from "./identity/sync.js";
+import { pageBackends } from "./mcp/cedar/compile.js";
 import { internalApp } from "./mcp/internal-app.js";
 import { k8sPolicyCluster, type PolicyCluster } from "./mcp/policy/k8s.js";
 import {
@@ -220,6 +221,15 @@ export function buildDeps(
   if (config.desktopRunners && deps.remoteSessions === undefined)
     log(
       "desktop-runners: on, but remote sessions are off, so no task can be queued",
+    );
+  // new code: Wave 3 app pages on the desktop (D108).
+  const forDesktops = pageBackends(config.mcp?.appResources);
+  const noDesktop = (config.mcp?.appResources ?? [])
+    .map((r) => r.backend)
+    .filter((b) => !forDesktops.includes(b));
+  if (noDesktop.length > 0)
+    log(
+      `app-pages: no desktop can open a page of ${[...new Set(noDesktop)].join(", ")}; the backend's name has a dot or starts with "tools"`,
     );
   // new code: P8's automations, after P5's block so the key is already revoked when access ends.
   const { models } = deps;

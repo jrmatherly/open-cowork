@@ -17,7 +17,7 @@ type CallerDeps = Pick<ServerDeps, "db" | "config" | "now">;
 
 /**
  * S1, S2: the bearer's member when it is a live desktop token; `"desktop_only"` for a live
- * member token of another kind, which the STS echoes too; null otherwise.
+ * member token of another kind, which the STS echoes too unless it is a page credential; null otherwise.
  */
 export async function remoteSessionCaller(
   deps: CallerDeps,

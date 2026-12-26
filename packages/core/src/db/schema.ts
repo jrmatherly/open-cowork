@@ -197,7 +197,13 @@ export type McpTokensTable = {
   id: Generated<string>;
   sha256: Buffer;
   user_id: string;
-  client_kind: "desktop" | "cli" | "workspace" | "automation" | "artifact";
+  client_kind:
+    | "desktop"
+    | "cli"
+    | "workspace"
+    | "automation"
+    | "artifact"
+    | "app-host";
   client_id: string;
   subject_ref: string | null;
   scopes: Generated<string[]>;

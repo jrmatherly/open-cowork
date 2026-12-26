@@ -38,6 +38,10 @@ That case was measured on 2026-12-23. An automation whose exchange is refused op
 
 The helper now gets an exchange too, for the audience `urn:open-cowork:helper`, so that it knows whose private skills to serve. Our token service answers that audience for every token, because a refusal would hide the composite tools. `composites_beside_exchange_backends` and `all_backends_fail` now check that they stay.
 
+## Later change (2026-12-25)
+
+The desktop now also gets a credential that only opens app pages (client kind `app-host`). The exchange refuses it for every vendor and for our own backends, and answers it only for the helper. On the patched vMCP image the refusal hides nothing from the member's desktop, because the client id is in the cache key. On the stock image no app page opens, so leave `MCP_APP_RESOURCES` empty there: the server then mints no such credential.
+
 ## Fallbacks taken
 
 None. Every item that had a fallback passed, so the token service answers `invalid_grant` for a user who has not connected, uses plain HTTP, and needs no shared-credential backend.

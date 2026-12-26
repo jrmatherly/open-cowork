@@ -10,7 +10,8 @@ import type { OrgSkill, SkillCatalog } from "../skills/catalog.js";
  * `get_skill` and `list_skills` answer from the caller's catalog, the org's
  * skills plus their own private ones, which is also served as `skill://`
  * resources for the desktop's native skill sync.
- * `agent://index.json` gives the desktop the org's agents.
+ * `agent://index.json` gives the desktop the org's agents, and `PAGE_INDEX_URI` the
+ * services whose app pages it may open.
  */
 
 export const HELPER_PROTOCOL_VERSIONS = [
@@ -211,6 +212,8 @@ function executeCapability(
 
 const INDEX_URI = "skill://index.json";
 const AGENT_INDEX_URI = "agent://index.json";
+/** Where the client's app host looks for the servers it may open a page on (D108). */
+export const PAGE_INDEX_URI = "openwork://connect/mcp-servers/index.json";
 const INDEX_SCHEMA =
   "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
 
@@ -257,6 +260,32 @@ export function agentIndex(catalog: SkillCatalog): string {
   });
 }
 
+/** One server of the page index; the client requires `name` and `description`, null included. */
+export type PageServer = {
+  connectionId: string;
+  name: string;
+  description: null;
+  url: string;
+  exposeDirectly: false;
+};
+
+/** `backends` as the page index lists them, each at its own address on `publicUrl`'s origin. */
+export const pageServers = (
+  publicUrl: string,
+  backends: readonly string[],
+): PageServer[] =>
+  backends.map((b) => ({
+    connectionId: b,
+    name: b,
+    description: null,
+    url: `${new URL(publicUrl).origin}/mcp/agent/connections/${b}`,
+    // true would also give the model the service's tools a second time.
+    exposeDirectly: false,
+  }));
+
+const pageIndex = (servers: readonly PageServer[]) =>
+  JSON.stringify({ schemaVersion: "openwork.connect/mcp-servers/1", servers });
+
 /**
  * vMCP fixes a session's resource list when the session opens; a template also
  * reaches a skill added later. When several backends' templates match, the first
@@ -268,11 +297,24 @@ const TEMPLATES = [
   { uriTemplate: "skill://{name}/{+path}", name: "skill file" },
 ];
 
-function listResources(catalog: SkillCatalog): object[] {
+function listResources(
+  catalog: SkillCatalog,
+  pages: readonly PageServer[],
+): object[] {
   return [
     { uri: INDEX_URI, name: "index.json", mimeType: "application/json" },
     // Always listed: no template matches it, and vMCP routes a read only to a backend that offers the URI.
     { uri: AGENT_INDEX_URI, name: "agents.json", mimeType: "application/json" },
+    // For every caller, as vMCP routes by this list; the policy alone says who may read it.
+    ...(pages.length > 0
+      ? [
+          {
+            uri: PAGE_INDEX_URI,
+            name: "pages.json",
+            mimeType: "application/json",
+          },
+        ]
+      : []),
     ...catalog.skills.flatMap((s) => [
       { uri: s.url, name: s.name, mimeType: "text/markdown" },
       ...s.files.map((f) => ({ uri: f.url, name: f.path })),
@@ -280,11 +322,17 @@ function listResources(catalog: SkillCatalog): object[] {
   ];
 }
 
-function readResource(uri: unknown, catalog: SkillCatalog): object | null {
+function readResource(
+  uri: unknown,
+  catalog: SkillCatalog,
+  pages: readonly PageServer[],
+): object | null {
   if (uri === INDEX_URI)
     return { uri, mimeType: "application/json", text: skillIndex(catalog) };
   if (uri === AGENT_INDEX_URI)
     return { uri, mimeType: "application/json", text: agentIndex(catalog) };
+  if (uri === PAGE_INDEX_URI && pages.length > 0)
+    return { uri, mimeType: "application/json", text: pageIndex(pages) };
   for (const s of catalog.skills) {
     if (uri === s.url)
       return { uri, mimeType: "text/markdown", text: s.markdown };
@@ -317,6 +365,7 @@ export function helperRpc(
   body: unknown,
   catalog: SkillCatalog = EMPTY,
   card?: ConnectionActionPayload,
+  pages: readonly PageServer[] = [],
 ): Reply {
   if (
     !isRecord(body) ||
@@ -343,11 +392,11 @@ export function helperRpc(
     case "tools/list":
       return ok(id, { tools: TOOLS });
     case "resources/list":
-      return ok(id, { resources: listResources(catalog) });
+      return ok(id, { resources: listResources(catalog, pages) });
     case "resources/templates/list":
       return ok(id, { resourceTemplates: TEMPLATES });
     case "resources/read": {
-      const content = readResource(params.uri, catalog);
+      const content = readResource(params.uri, catalog, pages);
       return content === null
         ? fail(id, -32002, "Resource not found")
         : ok(id, { contents: [content] });

@@ -69,8 +69,8 @@ function rows(db: EngineCtx["db"]) {
   return { agent, share, turn, image, images };
 }
 
-test("latest_migration_is_0036_live_artifacts", () => {
-  expect(latestMigration).toBe("0036_live_artifacts");
+test("latest_migration_is_0037_app_host_tokens", () => {
+  expect(latestMigration).toBe("0037_app_host_tokens");
 });
 
 forEachEngine("schema 0028 agent images", ({ db }) => {

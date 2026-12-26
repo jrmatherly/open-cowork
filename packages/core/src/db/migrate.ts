@@ -31,6 +31,7 @@ import * as agentSkillsImages from "./migrations/0028_agent_skills_images.js";
 import * as memberSkills from "./migrations/0030_member_skills.js";
 import * as desktopRunners from "./migrations/0032_desktop_runners.js";
 import * as liveArtifacts from "./migrations/0036_live_artifacts.js";
+import * as appHostTokens from "./migrations/0037_app_host_tokens.js";
 import type { Database } from "./schema.js";
 
 type Migration = [
@@ -91,6 +92,8 @@ export const migrations: readonly Migration[] = [
   ["0032_desktop_runners", desktopRunners.up],
   // new code: Wave 3 live artifacts (D106).
   ["0036_live_artifacts", liveArtifacts.up],
+  // new code: Wave 3 app pages on the desktop (D108).
+  ["0037_app_host_tokens", appHostTokens.up],
 ];
 
 /** The last migration's name. `/readyz` answers 503 until the database records it. */

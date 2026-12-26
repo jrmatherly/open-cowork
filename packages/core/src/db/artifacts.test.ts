@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { countWhere, forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
-test("latest_migration_is_0036_live_artifacts", () => {
-  expect(latestMigration).toBe("0036_live_artifacts");
+test("latest_migration_is_0037_app_host_tokens", () => {
+  expect(latestMigration).toBe("0037_app_host_tokens");
 });
 
 forEachEngine("schema 0024 and 0036 artifacts", ({ db }) => {
@@ -118,7 +118,7 @@ forEachEngine("schema 0024 and 0036 artifacts", ({ db }) => {
     );
   });
 
-  test("only_a_token_may_have_the_artifact_kind", async () => {
+  test("only_a_token_may_have_the_artifact_or_app_host_kind", async () => {
     const u = await user();
     const token = (client_kind: string) =>
       insert(db, "app.mcp_tokens", {
@@ -130,20 +130,21 @@ forEachEngine("schema 0024 and 0036 artifacts", ({ db }) => {
       });
     for (const kind of ["desktop", "cli", "workspace", "automation"])
       await token(kind);
-    await token("artifact");
+    for (const kind of ["artifact", "app-host"]) await token(kind);
     await expect(token("other")).rejects.toThrow(
       /mcp_tokens_client_kind_check/,
     );
-    await expect(
-      insert(db, "app.notifications", {
-        user_id: u,
-        title: "T",
-        message: "M",
-        dedupe: "k",
-        source: "tool",
-        client_kind: "artifact",
-        created_at: new Date(),
-      }),
-    ).rejects.toThrow(/notifications_client_kind_check/);
+    for (const client_kind of ["artifact", "app-host"])
+      await expect(
+        insert(db, "app.notifications", {
+          user_id: u,
+          title: "T",
+          message: "M",
+          dedupe: "k",
+          source: "tool",
+          client_kind,
+          created_at: new Date(),
+        }),
+      ).rejects.toThrow(/notifications_client_kind_check/);
   });
 });

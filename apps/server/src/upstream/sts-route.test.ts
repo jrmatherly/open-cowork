@@ -6,6 +6,7 @@ import {
   canaryToken,
   findActiveMcpToken,
   MCP_TOKEN_TTL_MS,
+  mintAppHostToken,
   mintCliToken,
   mintMcpToken,
   revokeMcpToken,
@@ -13,7 +14,14 @@ import {
 import { MEMBER_TOOLS_AUDIENCE } from "../member-tools/mcp.js";
 import { REMOTE_SESSION_AUDIENCE } from "../remote-sessions/mcp.js";
 import { HELPER_AUDIENCE } from "../skills/private.js";
-import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
+import {
+  createDesktopSessionRow,
+  seedModelKey,
+  seedUser,
+  U1,
+  U2,
+  U3,
+} from "../testing/identity.js";
 import {
   fakeClock,
   forEachServerEngine,
@@ -448,6 +456,34 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     expect((await json(await exchange(asUser(t)))).access_token).toBe(
       `linear-${U1}`,
     );
+  });
+
+  test("the_token_exchange_refuses_a_page_credential_for_vendors_and_our_backends_but_not_the_helper", async () => {
+    await grant();
+    await connect(U1);
+    await createDesktopSessionRow(db, U1);
+    const session = await db.kysely
+      .selectFrom("app.sessions_desktop")
+      .select(["id", "expires_at"])
+      .where("user_id", "=", U1)
+      .executeTakeFirstOrThrow();
+    const t = (await mintAppHostToken(db, U1, session.id, session.expires_at))
+      .token;
+    for (const audience of [
+      "urn:open-cowork:upstream:linear",
+      REMOTE_SESSION_AUDIENCE,
+      COWORK_FILES_AUDIENCE,
+      MEMBER_TOOLS_AUDIENCE,
+    ]) {
+      const res = await exchange({ ...asUser(t), audience });
+      expect([audience, res.status, await json(res)]).toEqual([
+        audience,
+        400,
+        { error: "invalid_grant" },
+      ]);
+    }
+    const helper = await exchange({ ...asUser(t), audience: HELPER_AUDIENCE });
+    expect((await json(helper)).access_token).toBe(t);
   });
 
   test("client_credentials_probe_returns_non_secret_probe_token", async () => {

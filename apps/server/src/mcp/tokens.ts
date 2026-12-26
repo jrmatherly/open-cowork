@@ -14,7 +14,10 @@ export type ClientKind =
   | "cli"
   | "workspace"
   | "automation"
-  | "artifact";
+  | "artifact"
+  | "app-host";
+/** The kinds that act for a member: a grant can name them, and a notification can come from them. */
+export type MemberClientKind = Exclude<ClientKind, "artifact" | "app-host">;
 export type McpScope = "mcp:read" | "mcp:write";
 
 export const MCP_SCOPES: readonly McpScope[] = ["mcp:read", "mcp:write"];
@@ -84,6 +87,8 @@ export function clientIdFor(row: {
       return `automation:${row.subject_ref}`;
     case "artifact":
       return `artifact:${row.user_id}`;
+    case "app-host":
+      return `app-host:${row.user_id}`;
   }
 }
 
@@ -140,6 +145,27 @@ export function mintDesktopToken(
   });
 }
 
+/**
+ * What a desktop's app host opens app pages with (D108). It ends with its desktop session, and at the
+ * expiry the session had here: the desktop never renews it (openwork#7917), so a newer one shortens no other.
+ */
+export function mintAppHostToken(
+  db: Db,
+  userId: string,
+  sessionId: string,
+  expiresAt: Date,
+  now: Date = new Date(),
+): Promise<MintedToken> {
+  return mintMcpToken(db, {
+    userId,
+    clientKind: "app-host",
+    subjectRef: sessionId,
+    scopes: ["mcp:read"],
+    now,
+    ttlMs: expiresAt.getTime() - now.getTime(),
+  });
+}
+
 /** OpenCode v1 reads its remote config once per instance, so an earlier CLI token stays in use: this shortens nothing. */
 export function mintCliToken(
   db: Db | Tx,
@@ -155,7 +181,7 @@ export function mintCliToken(
   });
 }
 
-/** The live row for `token`, or null when malformed, unknown, revoked, expired, or a CLI token whose owner has no active model key. */
+/** The live row for `token`, or null when malformed, unknown, revoked, expired, a CLI token whose owner has no active model key, or an app host token whose desktop session has ended. */
 export async function findActiveMcpToken(
   db: Db,
   token: string,
@@ -190,6 +216,18 @@ export async function findActiveMcpToken(
       .where("status", "=", "active")
       .executeTakeFirst();
     if (key === undefined) return null;
+  }
+  // Signing out revokes the session alone, and this kind outlives a desktop token by weeks.
+  if (row.client_kind === "app-host") {
+    const session = await db.kysely
+      .selectFrom("app.sessions_desktop")
+      .select("id")
+      .where("id", "=", row.subject_ref)
+      .where("user_id", "=", row.user_id)
+      .where("revoked_at", "is", null)
+      .where("expires_at", ">", now)
+      .executeTakeFirst();
+    if (session === undefined) return null;
   }
   return row;
 }

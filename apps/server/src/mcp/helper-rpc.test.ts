@@ -11,6 +11,7 @@ import {
 import {
   HELPER_PROTOCOL_VERSIONS,
   helperRpc,
+  pageServers,
   type Reply,
 } from "./helper-rpc.js";
 
@@ -422,6 +423,37 @@ test("resources_list_has_both_indexes_each_skill_and_each_file", () => {
     mimeType: "application/json",
   });
   expect(resources[2].mimeType).toBe("text/markdown");
+});
+
+test("the_index_lists_each_vetted_backend_once", () => {
+  const uri = "openwork://connect/mcp-servers/index.json";
+  const pages = pageServers("https://cowork.example.com/", ["board", "notion"]);
+  const ask = (method: string, params: object, p?: typeof pages) =>
+    // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+    helperRpc({ jsonrpc: "2.0", id: 1, method, params }, CATALOG, undefined, p)
+      .body as any;
+  const uris = (p?: typeof pages) =>
+    ask("resources/list", {}, p).result.resources.map(
+      (r: { uri: string }) => r.uri,
+    );
+  expect(uris(pages).filter((u: string) => u === uri)).toHaveLength(1);
+  for (const none of [undefined, []]) {
+    expect(uris(none)).not.toContain(uri);
+    expect(ask("resources/read", { uri }, none).error.code).toBe(-32002);
+  }
+  const [content] = ask("resources/read", { uri }, pages).result.contents;
+  expect(content.mimeType).toBe("application/json");
+  // The client's schema: `name` and a null `description` are required.
+  expect(JSON.parse(content.text)).toEqual({
+    schemaVersion: "openwork.connect/mcp-servers/1",
+    servers: ["board", "notion"].map((b) => ({
+      connectionId: b,
+      name: b,
+      description: null,
+      url: `https://cowork.example.com/mcp/agent/connections/${b}`,
+      exposeDirectly: false,
+    })),
+  });
 });
 
 test("every_caller_gets_the_same_two_templates", () => {
