@@ -5,7 +5,7 @@ import type { AppEnv } from "../deps.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
 import { AGENT_PATHS } from "../testing/agents.js";
 import { fullFeatureApp } from "../testing/full-app.js";
-import { PUBLIC, U1 } from "../testing/identity.js";
+import { PUBLIC, seedDesktopSession, U1 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
 import { createApp } from "./app.js";
 
@@ -194,7 +194,12 @@ forEachServerEngine(
     let failed: string[];
     beforeAll(async () => {
       const { app, bearer } = await fullFeatureApp(ctx);
-      const { token } = await mintDesktopToken(ctx.db, U1, "s1", ["mcp:read"]);
+      const { token } = await mintDesktopToken(
+        ctx.db,
+        U1,
+        await seedDesktopSession(ctx.db, U1),
+        ["mcp:read"],
+      );
       ({ served, failed } = await sweep(app, bearer, token));
     });
 

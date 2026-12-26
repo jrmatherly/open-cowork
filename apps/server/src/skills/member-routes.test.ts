@@ -13,7 +13,14 @@ import { createDesktopSession } from "../desktop/sessions.js";
 import { createApp } from "../http/app.js";
 import { helperRpc } from "../mcp/helper-rpc.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
-import { lastAuditOf, PUBLIC, seedUser, U1, U2 } from "../testing/identity.js";
+import {
+  lastAuditOf,
+  PUBLIC,
+  seedDesktopSession,
+  seedUser,
+  U1,
+  U2,
+} from "../testing/identity.js";
 import {
   fakeClock,
   forEachServerEngine,
@@ -244,7 +251,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     const { token } = await mintDesktopToken(
       db,
       U1,
-      "s",
+      await seedDesktopSession(db, U1),
       ["mcp:read"],
       new Date(clock.now()),
     );
@@ -353,7 +360,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     const { token } = await mintDesktopToken(
       db,
       U1,
-      "s",
+      await seedDesktopSession(db, U1),
       ["mcp:read"],
       new Date(clock.now()),
     );
@@ -481,7 +488,7 @@ forEachServerEngine("member skill routes", ({ db, config }) => {
     const { token } = await mintDesktopToken(
       db,
       U1,
-      "s",
+      await seedDesktopSession(db, U1),
       ["mcp:read"],
       new Date(clock.now()),
     );

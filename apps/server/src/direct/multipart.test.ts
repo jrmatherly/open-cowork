@@ -10,7 +10,7 @@ import { createApp } from "../http/app.js";
 import { compilePolicy, type Grant } from "../mcp/cedar/compile.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
 import { fakeGoogle } from "../testing/fake-google.js";
-import { seedUser, U1 } from "../testing/identity.js";
+import { seedDesktopSession, seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { seedProviders } from "../upstream/providers.js";
 import { saveConnection, storeDepsOf } from "../upstream/store.js";
@@ -158,7 +158,12 @@ forEachServerEngine("direct Google multipart", ({ db, config }) => {
       scopes: [],
       account: { id: null, label: null },
     });
-    ({ token: bearer } = await mintDesktopToken(db, U1, "s1", ["mcp:read"]));
+    ({ token: bearer } = await mintDesktopToken(
+      db,
+      U1,
+      await seedDesktopSession(db, U1),
+      ["mcp:read"],
+    ));
   });
   afterEach(() => void vi.restoreAllMocks());
 

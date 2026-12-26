@@ -15,7 +15,11 @@ import { mintCliToken, mintMcpToken } from "../mcp/tokens.js";
 import { MEMBER_TOOLS, memberToolsRpc } from "../member-tools/mcp.js";
 import { fakeEngine, seedWorkspace } from "../testing/fake-engine.js";
 import { fakeWorkspaces } from "../testing/fake-workspaces.js";
-import { seedModelKey, seedUser } from "../testing/identity.js";
+import {
+  seedDesktopSession,
+  seedModelKey,
+  seedUser,
+} from "../testing/identity.js";
 import {
   fakeClock,
   forEachServerEngine,
@@ -89,7 +93,7 @@ forEachServerEngine("workspace tools", ({ db, config }) => {
       fake.pod(slug);
       ws.set(userId, "ready");
     } else ws.set(userId, "absent");
-    const session = randomUUID();
+    const session = await seedDesktopSession(db, userId);
     if (opts.applied !== false)
       recordAppliedConfig(session, await currentHash());
     const token = (

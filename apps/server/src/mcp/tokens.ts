@@ -5,9 +5,11 @@ import {
   type Keyring,
   mintToken,
   parseToken,
+  sql,
   TOKEN_PREFIX,
   type Tx,
 } from "@open-cowork/core";
+import { isUuid } from "../http/uuid.js";
 
 export type ClientKind = "desktop" | "cli" | "workspace" | "automation";
 export type McpScope = "mcp:read" | "mcp:write";
@@ -148,7 +150,22 @@ export function mintCliToken(
   });
 }
 
-/** The live row for `token`, or null when malformed, unknown, revoked, expired, or a CLI token whose owner has no active model key. */
+/** Whether the desktop or browser session a token was minted from is live. A sign-out deletes a browser session's row. */
+async function sessionIsLive(
+  db: Db,
+  { subject_ref: id, user_id: userId }: McpTokenRow,
+  now: Date,
+): Promise<boolean> {
+  const { rows } = await (id !== null && isUuid(id)
+    ? sql`select 1 from app.sessions_desktop
+          where id = ${id} and user_id = ${userId} and revoked_at is null and expires_at > ${now}`
+    : sql`select 1 from auth.session
+          where id = ${id} and "expiresAt" > ${now}`
+  ).execute(db.kysely);
+  return rows.length > 0;
+}
+
+/** The live row for `token`, or null when malformed, unknown, revoked, expired, a CLI token whose owner has no active model key, or a desktop token whose session has ended. */
 export async function findActiveMcpToken(
   db: Db,
   token: string,
@@ -184,6 +201,13 @@ export async function findActiveMcpToken(
       .executeTakeFirst();
     if (key === undefined) return null;
   }
+  // Checked at every use: nothing revokes a token when its session is signed out or runs out.
+  if (
+    row.client_kind === "desktop" &&
+    row.subject_ref !== null &&
+    !(await sessionIsLive(db, row, now))
+  )
+    return null;
   return row;
 }
 

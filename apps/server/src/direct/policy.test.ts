@@ -2,7 +2,13 @@ import { type Config, listAudit } from "@open-cowork/core";
 import { beforeEach, expect, test } from "vitest";
 import { compilePolicy, type Grant } from "../mcp/cedar/compile.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
-import { seedUser, U1, U2, U3 } from "../testing/identity.js";
+import {
+  seedDesktopSession,
+  seedUser,
+  U1,
+  U2,
+  U3,
+} from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { seedProviders } from "../upstream/providers.js";
 import {
@@ -46,7 +52,12 @@ forEachServerEngine("direct policy", ({ db, config }) => {
   const connections = () => `${new URL(config.publicUrl).origin}/connections`;
 
   const callerFor = async (userId: string) => {
-    const { token } = await mintDesktopToken(db, userId, "s1", ["mcp:read"]);
+    const { token } = await mintDesktopToken(
+      db,
+      userId,
+      await seedDesktopSession(db, userId),
+      ["mcp:read"],
+    );
     return directCaller(depsAt(), `Bearer ${token}`);
   };
 

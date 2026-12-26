@@ -127,7 +127,7 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     const { token } = await mintMcpToken(db, {
       userId: U1,
       clientKind: "desktop",
-      subjectRef: "s",
+      subjectRef: null,
       scopes: ["mcp:read"],
     });
     const id = `plg_${"a".repeat(32)}`;
@@ -301,7 +301,7 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     const { token } = await mintMcpToken(db, {
       userId: U1,
       clientKind: "desktop",
-      subjectRef: "s",
+      subjectRef: null,
       scopes: ["mcp:read"],
     });
     memberTools.push({
@@ -381,7 +381,7 @@ forEachServerEngine("internal :8081 app", ({ db, config, app }) => {
     const { token } = await mintMcpToken(db, {
       userId: U1,
       clientKind: "desktop",
-      subjectRef: "s",
+      subjectRef: null,
       scopes: ["mcp:read"],
     });
     const call = (message: string) =>

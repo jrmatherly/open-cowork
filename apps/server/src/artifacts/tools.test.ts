@@ -39,7 +39,7 @@ forEachServerEngine("artifact member tools", ({ db, config }) => {
   const token = async (
     userId: string,
     kind: "desktop" | "automation" = "desktop",
-    subjectRef = "s",
+    subjectRef = kind === "desktop" ? null : "s",
   ) =>
     (
       await mintMcpToken(db, {

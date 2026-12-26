@@ -11,7 +11,7 @@ import {
   type FakeDriveFile,
   fakeGoogle,
 } from "../testing/fake-google.js";
-import { seedUser, U1, U2 } from "../testing/identity.js";
+import { seedDesktopSession, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { seedProviders } from "../upstream/providers.js";
 import { disconnect, saveConnection, storeDepsOf } from "../upstream/store.js";
@@ -159,7 +159,12 @@ forEachServerEngine("direct Google transfers", ({ db, config }) => {
     app = createApp(deps);
     await publish();
     await connect();
-    ({ token: bearer } = await mintDesktopToken(db, U1, "s1", ["mcp:read"]));
+    ({ token: bearer } = await mintDesktopToken(
+      db,
+      U1,
+      await seedDesktopSession(db, U1),
+      ["mcp:read"],
+    ));
     runs += 1;
     pdf = `pdf-${runs}`;
     add(pdf, { bytes: PDF_BYTES, headRevisionId: "rev1" });
