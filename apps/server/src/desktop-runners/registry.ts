@@ -166,7 +166,8 @@ export async function registerRunner(
         "too_many_runners",
         "This sign-in has connected too many computers. Sign out of OpenWork and in again.",
       );
-    if (old !== undefined) await endRunner(t, old.id, now);
+    // Null as well when the upkeep pass ended it first, and audited that.
+    const replaced = old === undefined ? null : await endRunner(t, old.id, now);
     const runner: RunnerRow = await t
       .insertInto("app.desktop_runners")
       .values({
@@ -186,7 +187,7 @@ export async function registerRunner(
       { quota: false, trx: t },
     );
     const lines: string[] = [];
-    if (old !== undefined)
+    if (old !== undefined && replaced !== null)
       lines.push(await auditRevoke(t, old.id, p.userId, "replaced", ip));
     lines.push(
       await appendAudit(t, {
