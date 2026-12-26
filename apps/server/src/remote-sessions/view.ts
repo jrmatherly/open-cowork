@@ -132,6 +132,7 @@ const QUESTIONS_MAX = 10;
 const OPTIONS_MAX = 50;
 const ITEMS_MAX = 5;
 const DETAIL_MAX = 2_000;
+const COMMAND_CUT = "\n[Cut here. See the whole command on that computer.]";
 const UNSUPPORTED = new Set(["boolean", "number", "integer", "external"]);
 
 // UTF-16 units, as the client's limits count them; never ends on half a surrogate pair.
@@ -230,9 +231,14 @@ export function pendingOf(
 export function pendingFromDesktop(p: Pending): EnginePending {
   const id = p.requestId;
   if (p.kind === "permission") {
-    // Whole, whatever the detail's length: it is what the member approves.
+    // Ahead of the detail, since it is what the member approves; one that doesn't fit says so.
+    const room = DETAIL_MAX - 1;
     const command =
-      p.command === undefined ? "" : `\n${clip(p.command, DETAIL_MAX - 1)}`;
+      p.command === undefined
+        ? ""
+        : p.command.length <= room
+          ? `\n${clip(p.command, room)}`
+          : `\n${clip(p.command, room - COMMAND_CUT.length)}${COMMAND_CUT}`;
     return {
       kind: p.kind,
       id,
