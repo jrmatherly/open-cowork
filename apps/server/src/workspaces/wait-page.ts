@@ -166,18 +166,16 @@ export const ENDED =
 // normal once the gateway's sign-in has ended, and a message sent then is lost on the reload.
 export const ENDED_JS = `(() => {
   const real = window.fetch;
-  let shown = false;
+  let bar;
   window.fetch = async (...args) => {
     const res = await real(...args);
+    if (!res.url.startsWith(location.origin + "/")) return res;
     // The gateway's 401 is plain text; the workspace's and ours are JSON.
-    if (
-      !shown &&
+    const ended =
       res.status === 401 &&
-      res.url.startsWith(location.origin + "/") &&
-      !(res.headers.get("content-type") ?? "").startsWith("application/json")
-    ) {
-      shown = true;
-      const bar = document.createElement("div");
+      !(res.headers.get("content-type") ?? "").startsWith("application/json");
+    if (ended && !bar) {
+      bar = document.createElement("div");
       bar.setAttribute("role", "alert");
       bar.style.cssText = "position:fixed;inset:0 0 auto;z-index:2147483647;padding:10px;text-align:center;background:#7a2e0e;color:#fff;font:14px system-ui";
       bar.textContent = ${JSON.stringify(ENDED)};
@@ -187,6 +185,10 @@ export const ENDED_JS = `(() => {
       reload.onclick = () => location.reload();
       bar.append(reload);
       document.body.append(bar);
+    } else if (res.ok && bar) {
+      // Signed in again in another tab, or the gateway's refresh had only failed once.
+      bar.remove();
+      bar = undefined;
     }
     return res;
   };
