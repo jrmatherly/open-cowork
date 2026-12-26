@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { storable } from "../agents/view.js";
+import { MAX_INT4 } from "../http/version-param.js";
 import { ACCEPTED_CAPABILITIES, REQUIRED_CAPABILITIES } from "./tokens.js";
 
 // What a computer sends, bounded as the client's own schemas are (packages/contract automations.ts). Unknown fields are dropped.
@@ -60,6 +61,59 @@ export const Inventory = z.object({
     .max(50),
 });
 export type Inventory = z.infer<typeof Inventory>;
+
+const ComputerError = z.object({ code: z.string(), message: z.string() });
+
+/** What a computer says of a command it claimed. Its own words are clipped where they are stored, not refused. */
+export const CommandComplete = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("delivered"),
+    sessionId: text(240),
+    workspaceId: text(240),
+  }),
+  z.object({ status: z.literal("failed"), error: ComputerError }),
+]);
+export type CommandComplete = z.infer<typeof CommandComplete>;
+
+const Pending = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("permission"),
+    requestId: text(240),
+    title: z.string(),
+    detail: z.string(),
+    command: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("question"),
+    requestId: text(240),
+    questions: z
+      .array(
+        z.object({
+          header: z.string(),
+          question: z.string(),
+          options: z.array(
+            z.object({ label: z.string(), description: z.string() }),
+          ),
+          multiple: z.boolean(),
+          custom: z.boolean(),
+        }),
+      )
+      .min(1),
+  }),
+]);
+
+/** A task's state on its computer. The transcript it may carry as `tail` is dropped unread. */
+export const Progress = z.object({
+  status: z.enum(["running", "waiting", "idle", "error"]),
+  waitingFor: z.enum(["permission", "question"]).nullish(),
+  finalText: z.string().optional(),
+  error: ComputerError.nullish(),
+  messageCount: z.int().min(0).max(MAX_INT4).optional(),
+  latestStep: z.string().nullish(),
+  pending: Pending.nullish(),
+  observedAt: z.int().min(0),
+});
+export type Progress = z.infer<typeof Progress>;
 
 /** We never offer `all`, so it counts as `created`, and the sessions it lists are not read. */
 export const SessionReport = z

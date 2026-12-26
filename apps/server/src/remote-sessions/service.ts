@@ -18,6 +18,7 @@ import {
   type WorkspaceState,
   workspaceRow,
 } from "../workspaces/service.js";
+import { type Caller, DesktopSessions } from "./desktop.js";
 import {
   type Engine,
   EngineError,
@@ -30,6 +31,16 @@ import {
   newSessionId,
 } from "./engine.js";
 import {
+  type ActionResult,
+  atOpenMax,
+  createLock,
+  errorSet,
+  OPEN,
+  QUEUE_CLEARED,
+  type Refusal,
+  SESSION_LIMIT,
+} from "./row.js";
+import {
   asleepPage,
   type EnginePending,
   endStatusOf,
@@ -41,11 +52,6 @@ import {
   runsView,
   summaryOf,
 } from "./view.js";
-
-export type ActionResult<T> =
-  | T
-  | { error: string; message?: string; retryable?: boolean };
-type Refusal = Exclude<ActionResult<never>, never>;
 
 /** A cloud chat turn's agent, model (D61; the bare offered id) and files (D62). */
 export type CloudTurn = {
@@ -72,14 +78,8 @@ export type RemoteSessionDeps = Omit<ServerDeps, "workspaces"> & {
   workspaces: Pick<WorkspaceService, "ensure" | "status">;
 };
 
-const OPEN_MAX = 5;
-const OPEN = ["starting", "running", "waiting"] as const;
 const PENDING_MAX = 5;
 
-const SESSION_LIMIT: Refusal = {
-  error: "session_limit",
-  message: `You already have ${OPEN_MAX} cloud tasks running. Stop one or wait for one to finish.`,
-};
 const SESSION_STARTING: Refusal = {
   error: "session_starting",
   message: "Your cloud computer is still starting. Try again in a moment.",
@@ -179,6 +179,8 @@ const decodedBytes = (files: EngineFile[]) =>
 export class RemoteSessions {
   /** F3: shared by sends, deliveries and downloads. */
   readonly fileGate = new FileGate();
+  /** Sessions on the member's own computers, which no pod code may touch. */
+  readonly desktop: DesktopSessions;
   readonly #ensuring = new Map<string, Promise<void>>();
   /** F3: when each row's last file delivery failed. */
   readonly #fileFailedAt = new Map<string, number>();
@@ -191,51 +193,60 @@ export class RemoteSessions {
   constructor(
     private readonly deps: RemoteSessionDeps,
     private readonly opts: { timeoutMs?: number } = {},
-  ) {}
+  ) {
+    this.desktop = new DesktopSessions(deps);
+  }
 
+  /** In the member's workspace, or on their computer `computerId`. */
   async create(
     userId: string,
-    input: { prompt: string; title?: string },
+    input: {
+      prompt: string;
+      title?: string;
+      computerId?: string;
+      workspaceId?: string;
+    },
+    by: Caller = { source: "tool", desktopSessionId: null },
   ): Promise<ActionResult<RemoteSessionRow>> {
     const title = cut(
       input.title?.trim() || input.prompt.split("\n")[0]?.trim() || "Task",
       120,
     );
-    const made = await withUserLock(
-      `remote-session-create:${userId}`,
-      async () => {
-        if (await this.#atOpenMax(userId)) return SESSION_LIMIT;
-        const id = newSessionId();
-        const now = this.#now();
-        return auditedWrite(
-          this.deps,
-          {
-            actorSub: userId,
-            actorKind: "user",
-            action: "remote_session.create",
-            targetType: "remote_session",
-            targetId: id,
-            after: { title },
-          },
-          async (trx) =>
-            (await trx
-              .insertInto("app.remote_sessions")
-              .values({
-                id,
-                user_id: userId,
-                title,
-                state: "starting",
-                queued_text: input.prompt,
-                queued_message_id: newMessageId(),
-                queued_at: now,
-                created_at: now,
-                updated_at: now,
-              })
-              .returningAll()
-              .executeTakeFirstOrThrow()) as RemoteSessionRow,
-        );
-      },
-    );
+    const { computerId } = input;
+    if (computerId !== undefined)
+      return this.desktop.create(userId, { ...input, title, computerId }, by);
+    const made = await withUserLock(createLock(userId), async () => {
+      if (await atOpenMax(this.deps.db, userId)) return SESSION_LIMIT;
+      const id = newSessionId();
+      const now = this.#now();
+      return auditedWrite(
+        this.deps,
+        {
+          actorSub: userId,
+          actorKind: "user",
+          action: "remote_session.create",
+          targetType: "remote_session",
+          targetId: id,
+          after: { title },
+        },
+        async (trx) =>
+          (await trx
+            .insertInto("app.remote_sessions")
+            .values({
+              id,
+              user_id: userId,
+              title,
+              state: "starting",
+              queued_text: input.prompt,
+              queued_message_id: newMessageId(),
+              queued_at: now,
+              created_at: now,
+              updated_at: now,
+            })
+            .returningAll()
+            .executeTakeFirstOrThrow()) as RemoteSessionRow,
+      );
+    });
     if (!("error" in made)) this.#wake(userId);
     return made;
   }
@@ -473,10 +484,10 @@ export class RemoteSessions {
       // shortcut: process-local lock, one replica; move the count into the update's where clause before running two.
       const queued =
         cur.cloud_chat && !isOpen(cur)
-          ? await withUserLock(
-              `remote-session-create:${cur.user_id}`,
-              async () =>
-                (await this.#atOpenMax(cur.user_id)) ? SESSION_LIMIT : queue(),
+          ? await withUserLock(createLock(cur.user_id), async () =>
+              (await atOpenMax(this.deps.db, cur.user_id))
+                ? SESSION_LIMIT
+                : queue(),
             )
           : await queue();
       if (queued === undefined) return SESSION_STARTING;
@@ -705,7 +716,7 @@ export class RemoteSessions {
     await this.deps.db.kysely
       .updateTable("app.remote_sessions")
       .set((eb) => ({
-        ...this.#errorSet("revoked", REVOKED_MESSAGE),
+        ...errorSet(this.#now(), "revoked", REVOKED_MESSAGE),
         version: eb("version", "+", 1),
       }))
       .where("user_id", "=", userId)
@@ -718,6 +729,7 @@ export class RemoteSessions {
     const rows = (await this.deps.db.kysely
       .selectFrom("app.remote_sessions")
       .selectAll()
+      .where("target", "=", "cloud")
       .where("state", "in", OPEN)
       .orderBy("created_at")
       .execute()) as RemoteSessionRow[];
@@ -730,6 +742,7 @@ export class RemoteSessions {
       if (d.status === "fulfilled") changed += d.value;
       else this.deps.log(`remote-sessions: pass ${errName(d.reason)}`);
     await this.#sweep();
+    changed += await this.desktop.pass();
     // F2: files whose message is no longer queued: delivered elsewhere, or the queue ended.
     await sql`delete from app.cloud_chat_files f using app.remote_sessions r
       where r.id = f.session_id
@@ -749,6 +762,7 @@ export class RemoteSessions {
     const rows = await this.deps.db.kysely
       .selectFrom("app.remote_sessions")
       .select(["id", "user_id"])
+      .where("target", "=", "cloud")
       .where("state", "=", "error")
       .where("error_code", "in", ["interrupted", "request_expired"])
       .where("engine_created", "=", true)
@@ -1069,7 +1083,7 @@ export class RemoteSessions {
       const r = await trx
         .updateTable("app.remote_sessions")
         .set((eb) => ({
-          ...this.#errorSet("request_expired", EXPIRED_MESSAGE),
+          ...errorSet(this.#now(), "request_expired", EXPIRED_MESSAGE),
           observed_at: this.#now(),
           version: eb("version", "+", 1),
         }))
@@ -1196,11 +1210,7 @@ export class RemoteSessions {
           state: "running",
           last_message_id: row.queued_message_id,
           delivered_at: now,
-          queued_text: null,
-          queued_message_id: null,
-          queued_at: null,
-          queued_agent: null,
-          queued_model: null,
+          ...QUEUE_CLEARED,
           error_code: null,
           error_message: null,
           waiting_for: null,
@@ -1274,10 +1284,11 @@ export class RemoteSessions {
           await this.deps.db.kysely
             .updateTable("app.remote_sessions")
             .set((eb) => ({
-              ...this.#errorSet("workspace_full", FULL_MESSAGE),
+              ...errorSet(this.#now(), "workspace_full", FULL_MESSAGE),
               version: eb("version", "+", 1),
             }))
             .where("user_id", "=", userId)
+            .where("target", "=", "cloud")
             .where("queued_text", "is not", null)
             .execute();
       } catch (e) {
@@ -1300,7 +1311,7 @@ export class RemoteSessions {
     let q = this.deps.db.kysely
       .updateTable("app.remote_sessions")
       .set((eb) => ({
-        ...this.#errorSet(code, message),
+        ...errorSet(this.#now(), code, message),
         version: eb("version", "+", 1),
       }))
       .where("id", "=", row.id);
@@ -1314,38 +1325,6 @@ export class RemoteSessions {
           )
         : q.where("state", "in", from);
     await q.execute();
-  }
-
-  /**
-   * F5: every move to `error` clears the queue, or send would answer session_starting for good;
-   * and any request, which ended with the turn.
-   */
-  #errorSet(code: string, message: string) {
-    return {
-      state: "error" as const,
-      error_code: code,
-      error_message: message,
-      queued_text: null,
-      queued_message_id: null,
-      queued_at: null,
-      queued_agent: null,
-      queued_model: null,
-      waiting_for: null,
-      pending: null,
-      waiting_since: null,
-      updated_at: this.#now(),
-    };
-  }
-
-  /** S4; call it under the member's create lock, so no other count races the write after it. */
-  async #atOpenMax(userId: string): Promise<boolean> {
-    const { n } = await this.deps.db.kysely
-      .selectFrom("app.remote_sessions")
-      .select((eb) => eb.fn.countAll<number>().as("n"))
-      .where("user_id", "=", userId)
-      .where("state", "in", OPEN)
-      .executeTakeFirstOrThrow();
-    return Number(n) >= OPEN_MAX;
   }
 
   #now(): Date {

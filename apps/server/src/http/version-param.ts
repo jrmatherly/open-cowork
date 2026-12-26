@@ -1,6 +1,7 @@
 import { HttpError } from "./errors.js";
 
-const MAX_INT4 = 2_147_483_647;
+/** The most a PostgreSQL integer holds. */
+export const MAX_INT4 = 2_147_483_647;
 
 /** A `:version` path segment as an int4 id; anything else is 404, since Postgres refuses a larger bind with a 500. */
 export function versionParam(raw: string | undefined): number {

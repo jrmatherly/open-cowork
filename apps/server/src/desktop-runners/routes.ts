@@ -10,7 +10,13 @@ import {
   requireRunner,
   tokenHead,
 } from "./tokens.js";
-import { Inventory, Registration, SessionReport } from "./wire.js";
+import {
+  CommandComplete,
+  Inventory,
+  Progress,
+  Registration,
+  SessionReport,
+} from "./wire.js";
 
 /** On every answer that can carry it: one work answer without it makes the computer take tasks its owner never allowed (measured). */
 export const SESSION_ACCESS = { ceiling: "created", optIn: true } as const;
@@ -58,6 +64,52 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
       updatedAt: deps.now(),
       sessionAccess: SESSION_ACCESS,
     });
+  });
+
+  // A failure here is a 500, which leaves the computer's last policy in place.
+  app.get("/v1/automation-runner/work", runner, async (c) =>
+    c.json({
+      items:
+        (await deps.remoteSessions?.desktop.work(
+          c.var.runner as RunnerCaller,
+        )) ?? [],
+      sessionAccess: SESSION_ACCESS,
+    }),
+  );
+
+  // Before the body is read, so a server without remote sessions answers 404 to any.
+  const tasks = () => {
+    if (deps.remoteSessions === undefined)
+      throw new HttpError(404, "command_not_found");
+    return deps.remoteSessions.desktop;
+  };
+
+  app.post("/v1/remote-session-commands/:id/claim", runner, async (c) =>
+    c.json({
+      assignment: await tasks().claimCommand(
+        c.var.runner as RunnerCaller,
+        c.req.param("id"),
+      ),
+    }),
+  );
+
+  app.post("/v1/remote-session-commands/:id/complete", runner, async (c) => {
+    return c.json({
+      command: await tasks().completeCommand(
+        c.var.runner as RunnerCaller,
+        c.req.param("id"),
+        await readBody(c, CommandComplete),
+      ),
+    });
+  });
+
+  app.post("/v1/remote-session-commands/:id/session", runner, async (c) => {
+    await tasks().reportProgress(
+      c.var.runner as RunnerCaller,
+      c.req.param("id"),
+      await readBody(c, Progress),
+    );
+    return c.json({ ok: true });
   });
 
   return app;

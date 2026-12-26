@@ -7,7 +7,7 @@ import { z } from "zod";
 // new code: the body shape is `{error, message?}`, not AI-OS's `{error: {code, message}}`.
 export type ErrorBody = { error: string; message?: string } & Record<
   string,
-  string
+  string | number
 >;
 
 /** An error whose code and message are fixed, so they may reach the client. */
@@ -18,7 +18,7 @@ export class HttpError extends Error {
     readonly code: string,
     message?: string,
     // new code: fixed fields a client reads beside `error`, such as run-now's `status`.
-    readonly fields: Record<string, string> = {},
+    readonly fields: Record<string, string | number> = {},
   ) {
     super(message);
   }
