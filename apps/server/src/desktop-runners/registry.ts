@@ -3,6 +3,7 @@ import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import type { Principal } from "../http/principal.js";
 import { isUuid } from "../http/uuid.js";
+import { desktopSessionLive } from "../mcp/tokens.js";
 import { sendNotification } from "../notifications/service.js";
 import { runnerHub } from "./hub.js";
 import type { RunnerCaller } from "./tokens.js";
@@ -48,6 +49,8 @@ export type RevokeReason =
 
 const PLATFORM = { darwin: "Mac", win32: "Windows", linux: "Linux" } as const;
 const WEEK_MS = 7 * 86_400_000;
+/** Live runners of one sign-in. The desktop uses two ids at most, and each new one costs the member a notice. */
+const RUNNERS_MAX = 4;
 
 const notice = (r: RunnerRow) => {
   // The computer chose this text, so anything but a plain version stays out of a message we sign.
@@ -134,7 +137,7 @@ export async function registerRunner(
     const old = await t
       .selectFrom("app.desktop_runners as r")
       .leftJoin("app.sessions_desktop as s", "s.id", "r.session_id")
-      .select(["r.id", "r.session_id", "s.revoked_at", "s.expires_at"])
+      .select(["r.id", "r.session_id", desktopSessionLive(now).as("live")])
       .where("r.user_id", "=", p.userId)
       .where("r.runner_ref", "=", reg.runnerId)
       .where("r.revoked_at", "is", null)
@@ -148,8 +151,21 @@ export async function registerRunner(
         .executeTakeFirstOrThrow();
       return { runner, created: false, lines: [], ended: null };
     }
-    if (old?.expires_at && old.revoked_at === null && old.expires_at > now)
+    if (old?.live)
       throw new HttpError(409, "automation_runner_identity_conflict");
+    const { n } = await t
+      .selectFrom("app.desktop_runners")
+      .select((eb) => eb.fn.countAll<number>().as("n"))
+      .where("user_id", "=", p.userId)
+      .where("session_id", "=", p.sessionId)
+      .where("revoked_at", "is", null)
+      .executeTakeFirstOrThrow();
+    if (Number(n) >= RUNNERS_MAX)
+      throw new HttpError(
+        409,
+        "too_many_runners",
+        "This sign-in has connected too many computers. Sign out of OpenWork and in again.",
+      );
     if (old !== undefined) await endRunner(t, old.id, now);
     const runner: RunnerRow = await t
       .insertInto("app.desktop_runners")
@@ -298,10 +314,18 @@ export async function saveAccess(
   return line !== null;
 }
 
-/** The runner pass that needs no remote sessions: deletes tokens dead for over a week and says how many. */
-export async function runnerUpkeep(
-  deps: Pick<ServerDeps, "db" | "now">,
-): Promise<number> {
+/** The runner pass that needs no remote sessions: ends the runners whose desktop session has ended and deletes tokens dead for over a week. Says how many of both. */
+export async function runnerUpkeep(deps: ServerDeps): Promise<number> {
+  const left = await deps.db.kysely
+    .selectFrom("app.desktop_runners as r")
+    .leftJoin("app.sessions_desktop as s", "s.id", "r.session_id")
+    .select("r.id")
+    .where("r.revoked_at", "is", null)
+    .where(desktopSessionLive(new Date(deps.now())), "is not", true)
+    .execute();
+  let ended = 0;
+  for (const { id } of left)
+    if (await revokeRunner(deps, id, "session_ended")) ended++;
   const cutoff = new Date(deps.now() - WEEK_MS);
   const r = await deps.db.kysely
     .deleteFrom("app.runner_tokens")
@@ -309,5 +333,5 @@ export async function runnerUpkeep(
       eb.or([eb("expires_at", "<", cutoff), eb("revoked_at", "<", cutoff)]),
     )
     .executeTakeFirst();
-  return Number(r.numDeletedRows);
+  return ended + Number(r.numDeletedRows);
 }

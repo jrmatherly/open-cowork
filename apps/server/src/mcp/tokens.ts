@@ -183,6 +183,10 @@ export function mintCliToken(
   });
 }
 
+/** SQL: the `app.sessions_desktop` row aliased `s` is live. Not true when a left join found none. */
+export const desktopSessionLive = (now: Date) =>
+  sql<boolean>`(s.revoked_at is null and s.expires_at > ${now})`;
+
 /** Whether the desktop or browser session a token was minted from is live. A sign-out deletes a browser session's row. */
 async function sessionIsLive(
   db: Db,
@@ -191,8 +195,8 @@ async function sessionIsLive(
 ): Promise<boolean> {
   if (id === null) return false;
   const { rows } = await (isUuid(id)
-    ? sql`select 1 from app.sessions_desktop
-          where id = ${id} and user_id = ${userId} and revoked_at is null and expires_at > ${now}`
+    ? sql`select 1 from app.sessions_desktop s
+          where s.id = ${id} and s.user_id = ${userId} and ${desktopSessionLive(now)}`
     : sql`select 1 from auth.session
           where id = ${id} and "expiresAt" > ${now}`
   ).execute(db.kysely);

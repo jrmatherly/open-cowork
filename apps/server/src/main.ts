@@ -27,6 +27,7 @@ import {
 } from "./automations/reconcile.js";
 import { AutomationService } from "./automations/service.js";
 import type { ServerDeps } from "./deps.js";
+import { runnerHub } from "./desktop-runners/hub.js";
 import {
   revokeRunnersOnAccessEnd,
   runnerUpkeep,
@@ -423,6 +424,8 @@ export async function run(): Promise<void> {
     stopAgents();
     stopRemoteSessions();
     stopDesktopRunners();
+    // new code: its event streams never end by themselves and would hold the close for the whole grace.
+    runnerHub.stop();
     // new code: the usage drain gets the same grace as the reaper.
     const usageStopped = Promise.race([
       stopUsage(),

@@ -1,6 +1,11 @@
-import { accepts } from "@open-cowork/contract";
+import {
+  accepts,
+  automationRunnerNotificationSchema,
+} from "@open-cowork/contract";
+import { hashToken, sql } from "@open-cowork/core";
+import { forEachPostgresPair } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { createApp } from "../http/app.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
@@ -17,13 +22,15 @@ import {
   seedUser,
   U1,
 } from "../testing/identity.js";
-import { forEachServerEngine, request } from "../testing/kit.js";
-import { listRunners, runnerUpkeep } from "./registry.js";
+import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
+import { runnerHub } from "./hub.js";
+import { listRunners, revokeRunner, runnerUpkeep } from "./registry.js";
 import { REQUIRED_CAPABILITIES } from "./tokens.js";
 
 const POLICY = { ceiling: "created", optIn: true };
 const REPORT = "/v1/session-runners/sessions";
 const INVENTORY = "/v1/automation-runner/inventory";
+const EVENTS = "/v1/automation-runners/events";
 
 forEachServerEngine(
   "desktop runner routes",
@@ -232,6 +239,7 @@ forEachServerEngine(
         ["PUT", INVENTORY],
         ["PUT", REPORT],
         ["GET", "/v1/automation-runner/work"],
+        ["GET", EVENTS],
         ["POST", `${command}/claim`],
         ["POST", `${command}/session`],
         ["POST", `${command}/complete`],
@@ -256,6 +264,175 @@ forEachServerEngine(
         ["POST", "/v1/session-runners/token"],
       ] as const)
         expect((await runner.call(method, path)).status, path).toBe(401);
+    });
+
+    test("a_stream_sends_only_its_own_runners_wakes", async () => {
+      const mac = await connect();
+      const { id } = await row();
+      const other = fakeRunner(app, session);
+      await other.mint({ runnerId: "desktop-runner-2" });
+      const [mine, theirs] = [await mac.events(), await other.events()];
+      expect(mine.header("content-type")).toBe("text/event-stream");
+      expect(mine.header("cache-control")).toBe("no-store, no-transform");
+      runnerHub.notify(id);
+      runnerHub.notify(id);
+      const sent = `${await mine.next()}${await mine.next()}`;
+      const events = sent.split("\n\n").filter(Boolean);
+      expect(events).toHaveLength(2);
+      for (const e of events) {
+        const [event, data] = e.split("\n");
+        expect(event).toBe("event: remote_session_work_available");
+        expect(
+          automationRunnerNotificationSchema.parse(
+            JSON.parse(data?.replace(/^data: /, "") ?? ""),
+          ).type,
+        ).toBe("remote_session_work_available");
+      }
+      expect(await theirs.next(50)).toBe("silent");
+      await mine.cancel();
+      await theirs.cancel();
+    });
+
+    test("a_stream_leaves_the_hub_when_the_computer_goes_away", async () => {
+      const mac = await connect();
+      const { subscribe } = runnerHub;
+      const left = vi.fn();
+      const spy = vi
+        .spyOn(runnerHub, "subscribe")
+        .mockImplementation((...args) => {
+          const unsubscribe = subscribe(...args);
+          return () => {
+            left();
+            unsubscribe();
+          };
+        });
+      try {
+        const stream = await mac.events();
+        expect(left).not.toHaveBeenCalled();
+        await stream.cancel();
+        await vi.waitFor(() => expect(left).toHaveBeenCalledOnce());
+        // A HEAD has no body to cancel, so it must not subscribe at all.
+        const head = await mac.call("HEAD", EVENTS);
+        expect([head.status, head.headers.get("allow")]).toEqual([405, "GET"]);
+        expect(spy).toHaveBeenCalledOnce();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    test("a_quiet_stream_says_something_every_25_seconds", async () => {
+      const mac = await connect();
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const stream = await mac.events();
+        expect(await stream.next(50)).toBe("silent");
+        vi.advanceTimersByTime(25_000);
+        // A comment, which the desktop skips.
+        expect(await stream.next()).toMatch(/^:.*\n\n$/);
+        await stream.cancel();
+        await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("the_stream_needs_a_live_runner_token", async () => {
+      const status = async (r: ReturnType<typeof fakeRunner>) =>
+        (await r.call("GET", EVENTS)).status;
+      const mac = await connect();
+      const { token } = mac;
+      mac.token = `${token[0] === "e" ? "f" : "e"}${token.slice(1)}`;
+      expect(await status(mac)).toBe(401);
+      mac.token = token;
+      const off = createApp({ ...deps, config });
+      expect(
+        (await request(off, "GET", EVENTS, { host: PUBLIC, bearer: token }))
+          .status,
+      ).toBe(401);
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "disabled" })
+        .where("id", "=", U1)
+        .execute();
+      expect(await status(mac)).toBe(401);
+      await db.kysely
+        .updateTable("app.users")
+        .set({ status: "active" })
+        .where("id", "=", U1)
+        .execute();
+      const stream = await mac.events();
+      await stream.cancel();
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ revoked_at: new Date(clock.now()) })
+        .execute();
+      expect(await status(mac)).toBe(401);
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ revoked_at: null })
+        .execute();
+      await revokeRunner(deps, (await row()).id, "device_removed");
+      expect(await status(mac)).toBe(401);
+    });
+
+    test("revoking_a_runner_closes_its_stream", async () => {
+      const mac = await connect();
+      const stream = await mac.events();
+      await revokeRunner(deps, (await row()).id, "device_removed");
+      expect(await stream.next()).toBeNull();
+    });
+
+    test("upkeep_ends_the_runners_of_a_session_that_ended", async () => {
+      const mac = await connect();
+      const { id } = await row();
+      const stream = await mac.events();
+      const kept = await createDesktopSessionRow(db, U1);
+      await fakeRunner(app, kept).mint({ runnerId: "desktop-runner-2" });
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ revoked_at: new Date(clock.now()) })
+        .where("sha256", "=", hashToken(session))
+        .execute();
+      expect(await runnerUpkeep(deps)).toBe(1);
+      expect(await runnerUpkeep(deps)).toBe(0);
+      expect(await stream.next()).toBeNull();
+      expect((await listRunners(deps, U1)).map((r) => r.runner_ref)).toEqual([
+        "desktop-runner-2",
+      ]);
+      const audits = await db.kysely
+        .selectFrom("app.audit_log")
+        .select("after")
+        .where("action", "=", "desktop_runner.revoke")
+        .where("target_id", "=", id)
+        .execute();
+      expect(audits).toEqual([{ after: { reason: "session_ended" } }]);
+      // An expired session and a deleted one leave theirs behind too.
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ expires_at: new Date(clock.now()) })
+        .where("sha256", "=", hashToken(kept))
+        .execute();
+      expect(await runnerUpkeep(deps)).toBe(1);
+      session = await createDesktopSessionRow(db, U1);
+      await connect();
+      await db.kysely.deleteFrom("app.sessions_desktop").execute();
+      expect(await runnerUpkeep(deps)).toBe(1);
+      expect(await listRunners(deps, U1)).toEqual([]);
+    });
+
+    test("one_session_connects_at_most_four_runners", async () => {
+      const mint = (n: number) =>
+        fakeRunner(app, session).mint({ runnerId: `desktop-runner-${n}` });
+      for (const n of [1, 2, 3, 4]) expect((await mint(n)).status).toBe(200);
+      expect(await mint(5)).toEqual({
+        status: 409,
+        body: expect.objectContaining({ error: "too_many_runners" }),
+      });
+      expect(await listRunners(deps, U1)).toHaveLength(4);
+      // The four still refresh, and another sign-in has its own four.
+      expect((await mint(4)).status).toBe(200);
+      session = await createDesktopSessionRow(db, U1);
+      expect((await mint(5)).status).toBe(200);
     });
 
     test("upkeep_deletes_tokens_dead_for_a_week", async () => {
@@ -286,3 +463,40 @@ forEachServerEngine(
     });
   },
 );
+
+forEachPostgresPair("the event stream on PostgreSQL", ({ a, b, config }) => {
+  test("a_runner_revoked_as_its_stream_opens_gets_no_stream", async () => {
+    await seedUser(a, U1);
+    let at = Date.now();
+    const deps = {
+      ...makeTestDeps({ db: b, config: { ...config, desktopRunners: true } }),
+      now: () => at,
+    };
+    const mac = fakeRunner(
+      createApp(deps),
+      await createDesktopSessionRow(a, U1),
+    );
+    expect((await mac.mint()).status).toBe(200);
+    // Past a minute the token check stamps the runner's row, which the revocation holds until it commits.
+    at += 61_000;
+    let opening: ReturnType<typeof mac.events> | undefined;
+    await a.kysely.transaction().execute(async (t) => {
+      await t
+        .updateTable("app.desktop_runners")
+        .set({ revoked_at: new Date(at) })
+        .execute();
+      opening = mac.events();
+      await expect
+        .poll(async () => {
+          const { rows } = await sql`select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`.execute(
+            t,
+          );
+          return rows.length;
+        })
+        .toBe(1);
+    });
+    const stream = await opening;
+    expect(await stream?.next()).toBeNull();
+  });
+});

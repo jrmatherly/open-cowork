@@ -5,6 +5,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
 import { BEARER, ended } from "../http/principal.js";
 import { accessOf } from "../identity/access.js";
+import { desktopSessionLive } from "../mcp/tokens.js";
 
 /** Without all of these the computer's owner could not turn it off, or its requests would skip the journal. */
 export const REQUIRED_CAPABILITIES = [
@@ -132,8 +133,7 @@ export async function runnerCaller(
     .where("t.revoked_at", "is", null)
     .where("t.expires_at", ">", now)
     .where("r.revoked_at", "is", null)
-    .where("s.revoked_at", "is", null)
-    .where("s.expires_at", ">", now)
+    .where(desktopSessionLive(now))
     .where("s.via", "in", ["handoff", "device"])
     .executeTakeFirst();
   if (row === undefined) return null;

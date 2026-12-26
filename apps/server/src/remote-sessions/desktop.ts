@@ -573,6 +573,9 @@ export class DesktopSessions {
         runnerHub.settle(id, "closed");
         throw e;
       }
+      // A revocation since the check above closed only the calls that waited by then.
+      if ((await liveRunner(this.deps, row.user_id, runner.id)) === null)
+        runnerHub.settle(id, "closed");
       // Boxed, so the lock is not held while the computer works.
       return { answered };
     });
@@ -580,6 +583,8 @@ export class DesktopSessions {
     runnerHub.notify(runner.id);
     const outcome = await answer.answered;
     if (outcome === "closed") return DISCONNECTED;
+    // Its request stays queued, and the computer may still take it.
+    if (outcome === "stopping") return UNCONFIRMED;
     if (outcome === "timeout") {
       if (call.action !== "stop") return UNCONFIRMED;
       if (await this.#end(row.id, UNREACHABLE.error, UNREACHABLE.message))
@@ -684,10 +689,25 @@ export class DesktopSessions {
     return { id: requestId, status };
   }
 
-  /** Ends the tasks their computer did not start in time, and says how many. Clears requests nobody waits for. */
+  /** Ends the tasks of disconnected computers and those not started in time, and says how many. Clears requests nobody waits for. */
   async pass(): Promise<number> {
     const now = new Date(this.deps.now());
     await this.#clearRequests();
+    const revoked = await this.deps.db.kysely
+      .updateTable("app.remote_sessions")
+      .set((eb) => ({
+        ...errorSet(now, "revoked", DISCONNECTED.message as string),
+        version: eb("version", "+", 1),
+      }))
+      .where("target", "=", "desktop")
+      .where("state", "in", OPEN)
+      .where("runner_id", "in", (eb) =>
+        eb
+          .selectFrom("app.desktop_runners")
+          .select("id")
+          .where("revoked_at", "is not", null),
+      )
+      .executeTakeFirst();
     const { numUpdatedRows } = await this.deps.db.kysely
       .updateTable("app.remote_sessions")
       .set((eb) => ({
@@ -704,7 +724,7 @@ export class DesktopSessions {
       .where("state", "=", "starting")
       .where("queued_at", "<=", this.#expired())
       .executeTakeFirst();
-    return Number(numUpdatedRows);
+    return Number(revoked.numUpdatedRows + numUpdatedRows);
   }
 
   /** Commands queued at or before this are too old to start. */
