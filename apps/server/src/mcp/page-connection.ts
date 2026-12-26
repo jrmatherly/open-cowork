@@ -109,9 +109,20 @@ async function asDesktop(
   };
 }
 
+/** As the client decides it: a tool that says nothing is open to a page. One we can't read is not. */
+const isForPages = (ui: unknown): boolean =>
+  ui === undefined ||
+  (isRecord(ui) &&
+    (ui.visibility === undefined ||
+      (Array.isArray(ui.visibility) && ui.visibility.includes("app"))));
+
 /** `backend`'s tools, each with the full name vMCP and the organization's rules know it by. */
 async function toolsOf(ask: Ask, backend: string) {
-  const own: { fullName: string; tool: { name: string } }[] = [];
+  const own: {
+    fullName: string;
+    forPages: boolean;
+    tool: { name: string };
+  }[] = [];
   let cursor: string | undefined;
   do {
     const page = Listing.parse(
@@ -120,7 +131,11 @@ async function toolsOf(ask: Ask, backend: string) {
     for (const t of page.tools) {
       const mark = t._meta?.[MARK];
       if (mark?.backend === backend)
-        own.push({ fullName: t.name, tool: { ...t, name: mark.name } });
+        own.push({
+          fullName: t.name,
+          forPages: isForPages(t._meta?.ui),
+          tool: { ...t, name: mark.name },
+        });
     }
     cursor = page.nextCursor;
   } while (cursor !== undefined);
@@ -168,6 +183,11 @@ export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
     // Quoted: the vendor chose the name, and a line break in it would start a forged log line.
     const name = JSON.stringify(found.tool.name);
     const log = (code: string) => deps.log(`page: ${backend} ${name} ${code}`);
+    // The client checks this too, but a stolen credential comes without the client.
+    if (!found.forPages) {
+      log("not_for_pages");
+      return fail(id, -32602, "This tool is not available to pages");
+    }
     if (isRestricted(found.fullName, rules)) {
       log("rule");
       return ok(id, text(ASKED, true));
