@@ -657,6 +657,7 @@ try {
       const show = tools.find((t) => t.name === "resource-stub_show_app");
       return isDeepStrictEqual(show?._meta, {
         ui: { resourceUri: "ui://stub/app.html" },
+        "open-cowork/tool": { backend: "resource-stub", name: "show_app" },
       })
         ? true
         : `resource-stub_show_app: ${JSON.stringify(show)}`;
@@ -1365,6 +1366,52 @@ try {
         (t) => t.name === "apps-stub_caps_seen",
       );
       return modelOnly(tool) ? true : `caps_seen: ${JSON.stringify(tool)}`;
+    });
+
+    const callApp = async (token: string, tool: string) => {
+      const { r, body } = await (await desktop(token)).call("tools/call", {
+        name: `apps-stub_${tool}`,
+        arguments: {},
+      });
+      const result = body?.result as
+        | { content?: unknown; structuredContent?: Record<string, unknown> }
+        | undefined;
+      if (result?.content === undefined)
+        throw new Error(`${token} ${tool}: ${r.status} ${r.text}`);
+      return result;
+    };
+
+    await check("page_launch_for_desktop_only", async () => {
+      const got = await callApp("t-allow", "view_always");
+      const launch = {
+        connectionId: "apps-stub",
+        toolName: "view_always",
+        resourceUri: VIEW,
+        arguments: {},
+      };
+      const bad: string[] = [];
+      if (
+        !isDeepStrictEqual(got.structuredContent, {
+          content: got.content,
+          launch,
+          _meta: { "openwork/mcpApp": launch },
+        })
+      )
+        bad.push(`t-allow: ${JSON.stringify(got)}`);
+      const ws = await callApp("t-ws", "view_always");
+      if (ws.structuredContent !== undefined)
+        bad.push(`t-ws: ${JSON.stringify(ws)}`);
+      return bad.length === 0 ? true : bad.join("; ");
+    });
+
+    // Only t-other may read this tool's page, so its note shows that the policy alone keeps it from t-allow.
+    await check("page_launch_needs_the_permit", async () => {
+      const denied = await callApp("t-allow", "view_other");
+      const probe = await callApp("t-other", "view_other");
+      return denied.structuredContent === undefined &&
+        probe.structuredContent?.launch !== undefined
+        ? true
+        : `t-allow: ${JSON.stringify(denied)}, t-other: ${JSON.stringify(probe)}`;
     });
 
     await check("apps_item_meta_kept", async () => {
