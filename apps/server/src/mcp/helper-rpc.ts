@@ -361,34 +361,47 @@ export const fail = (
   body: { jsonrpc: "2.0", id, error: { code, message } },
 });
 
+/** The part every stateless server answers alike, or the request that is left for `server` itself. */
+export function opened(
+  server: string,
+  capabilities: object,
+  body: unknown,
+): Reply | { id: Id; method: string; params: Record<string, unknown> } {
+  if (
+    !isRecord(body) ||
+    body.jsonrpc !== "2.0" ||
+    typeof body.method !== "string"
+  )
+    return fail(null, -32600, "Invalid Request", 400);
+  if (!("id" in body)) return { status: 202, body: null };
+  const id = body.id as Id;
+  const params = isRecord(body.params) ? body.params : {};
+  switch (body.method) {
+    case "initialize":
+      return ok(id, {
+        protocolVersion:
+          HELPER_PROTOCOL_VERSIONS.find((v) => v === params.protocolVersion) ??
+          "2025-06-18",
+        capabilities,
+        serverInfo: { name: server, version: "1" },
+      });
+    case "ping":
+      return ok(id, {});
+    default:
+      return { id, method: body.method, params };
+  }
+}
+
 export function helperRpc(
   body: unknown,
   catalog: SkillCatalog = EMPTY,
   card?: ConnectionActionPayload,
   pages: readonly PageServer[] = [],
 ): Reply {
-  if (
-    !isRecord(body) ||
-    body.jsonrpc !== "2.0" ||
-    typeof body.method !== "string"
-  ) {
-    return fail(null, -32600, "Invalid Request", 400);
-  }
-  if (!("id" in body)) return { status: 202, body: null };
-  const id = body.id as Id;
-  const params = isRecord(body.params) ? body.params : {};
-  switch (body.method) {
-    case "initialize": {
-      const asked = params.protocolVersion;
-      const version = HELPER_PROTOCOL_VERSIONS.find((v) => v === asked);
-      return ok(id, {
-        protocolVersion: version ?? "2025-06-18",
-        capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: "openwork-helper", version: "1" },
-      });
-    }
-    case "ping":
-      return ok(id, {});
+  const asked = opened("openwork-helper", { tools: {}, resources: {} }, body);
+  if ("status" in asked) return asked;
+  const { id, method, params } = asked;
+  switch (method) {
     case "tools/list":
       return ok(id, { tools: TOOLS });
     case "resources/list":
@@ -433,27 +446,10 @@ export async function toolsRpc(
   body: unknown,
   call: (name: string, args: unknown) => Promise<object>,
 ): Promise<Reply> {
-  if (
-    !isRecord(body) ||
-    body.jsonrpc !== "2.0" ||
-    typeof body.method !== "string"
-  )
-    return fail(null, -32600, "Invalid Request", 400);
-  if (!("id" in body)) return { status: 202, body: null };
-  const id = body.id as Id;
-  const params = isRecord(body.params) ? body.params : {};
-  switch (body.method) {
-    case "initialize": {
-      const asked = params.protocolVersion;
-      return ok(id, {
-        protocolVersion:
-          HELPER_PROTOCOL_VERSIONS.find((v) => v === asked) ?? "2025-06-18",
-        capabilities: { tools: {} },
-        serverInfo: { name: server, version: "1" },
-      });
-    }
-    case "ping":
-      return ok(id, {});
+  const asked = opened(server, { tools: {} }, body);
+  if ("status" in asked) return asked;
+  const { id, method, params } = asked;
+  switch (method) {
     case "tools/list":
       return ok(id, { tools });
     case "tools/call": {

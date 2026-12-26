@@ -122,6 +122,17 @@ const restricts = (rule: unknown): boolean =>
     rule !== null &&
     Object.values(rule).some(restricts));
 
+/** Whether an organization rule asks about `tool`, a full name as vMCP lists it, or denies it. */
+export function isRestricted(tool: string, orgConfig: object | null): boolean {
+  const permission = (orgConfig as { permission?: unknown } | null)?.permission;
+  const action = `${OCW_TOOLS_MCP_ID}_${tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  return typeof permission === "object" && permission !== null
+    ? Object.entries(permission).some(
+        ([key, rule]) => restricts(rule) && covers(key, action),
+      )
+    : restricts(permission);
+}
+
 /** Why a live artifact may not call `tool`, or null. Nobody is there to answer an organization's "ask". */
 export function callProblem(
   tool: string,
@@ -132,15 +143,7 @@ export function callProblem(
     return `${tool} can't run in a live artifact. Name the service's own tool, as <service>_<tool>.`;
   if (backendOf(tool, backends) === undefined)
     return `${tool} is not a tool of any service here. Name it as <service>_<tool>.`;
-  const permission = (orgConfig as { permission?: unknown } | null)?.permission;
-  const action = `${OCW_TOOLS_MCP_ID}_${tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-  const refused =
-    typeof permission === "object" && permission !== null
-      ? Object.entries(permission).some(
-          ([key, rule]) => restricts(rule) && covers(key, action),
-        )
-      : restricts(permission);
-  return refused
+  return isRestricted(tool, orgConfig)
     ? `${tool} can't run in a live artifact, because your organization's rules ask about it or deny it.`
     : null;
 }

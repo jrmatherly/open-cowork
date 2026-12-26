@@ -6,7 +6,7 @@ import {
   artifactForbidIsLive,
   grantableBackends,
 } from "../mcp/policy/versions.js";
-import { parsePayload } from "../mcp/session.js";
+import { parsePayload, singleRequest } from "../mcp/session.js";
 import { MCP_TOOLS_URL, mintMcpToken } from "../mcp/tokens.js";
 import { cappedBytes, EngineError } from "../remote-sessions/engine.js";
 import {
@@ -25,7 +25,6 @@ export type LiveRun = { results: LiveResult[] } | { notice: string };
 type Row = { id: string; revision_id: string; query: ArtifactQuery };
 type Runner = (viewerId: string, row: Row) => Promise<LiveRun>;
 
-const MCP_VERSION = "2026-07-28";
 // The desktop gives up on a saved app after 12 seconds.
 const RUN_MS = 9_000;
 // The whole run, so a stuck database is not a page that never answers.
@@ -60,6 +59,22 @@ const Reply = z.object({
 
 let warnedVersion: number | undefined;
 
+/** The published organization config, for its rules: null for none. */
+export async function publishedRules(
+  deps: Pick<ServerDeps, "db" | "config" | "log">,
+): Promise<object | null> {
+  const published = await getValidPublished(deps.db, deps.config.org.id, {
+    origin: deps.config.publicUrl,
+  });
+  if (published === null) return null;
+  // A published config that no longer validates has rules we can't read, so every tool counts as asked about.
+  if (published.config === null && warnedVersion !== published.version) {
+    warnedVersion = published.version;
+    deps.log(`org_config_invalid version=${published.version}`);
+  }
+  return published.config ?? { permission: "ask" };
+}
+
 /** Checks a tool against what is synced and published now; the publish and every run ask it. */
 export async function toolRules(
   deps: Pick<ServerDeps, "db" | "config" | "log">,
@@ -67,19 +82,10 @@ export async function toolRules(
   backends: ReadonlySet<string>;
   problem: (tool: string) => string | null;
 }> {
-  const [backends, published] = await Promise.all([
+  const [backends, config] = await Promise.all([
     grantableBackends(deps.db),
-    getValidPublished(deps.db, deps.config.org.id, {
-      origin: deps.config.publicUrl,
-    }),
+    publishedRules(deps),
   ]);
-  // A published config that no longer validates has rules we can't read, so every tool counts as asked about.
-  if (published?.config === null && warnedVersion !== published.version) {
-    warnedVersion = published.version;
-    deps.log(`org_config_invalid version=${published.version}`);
-  }
-  const config =
-    published === null ? null : (published.config ?? { permission: "ask" });
   return { backends, problem: (tool) => callProblem(tool, backends, config) };
 }
 
@@ -186,7 +192,7 @@ function makeRunner(deps: ServerDeps): Runner {
       : `Connect ${provider.display_name} on ${new URL("/connections", deps.config.publicUrl).href} to see this.`;
   }
 
-  /** One `tools/call` without a session, so nothing is opened, shared or closed. */
+  /** One call of the query, as an entry of the page's results. */
   async function call(
     viewerId: string,
     token: string,
@@ -201,37 +207,14 @@ function makeRunner(deps: ServerDeps): Runner {
     };
     const tooBig = `${tool} returned more than ${RESULT_MAX_BYTES / 1024} KiB.`;
     try {
-      const res = await (deps.fetch ?? fetch)(
+      const res = await singleRequest(
         MCP_TOOLS_URL(deps.config.publicUrl),
-        {
-          method: "POST",
-          signal,
-          headers: {
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${token}`,
-            "content-type": "application/json",
-            "mcp-protocol-version": MCP_VERSION,
-            "mcp-method": "tools/call",
-            "mcp-name": tool,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name: tool,
-              arguments: args,
-              _meta: {
-                "io.modelcontextprotocol/protocolVersion": MCP_VERSION,
-                "io.modelcontextprotocol/clientInfo": {
-                  name: "open-cowork-live-artifact",
-                  version: "1",
-                },
-                "io.modelcontextprotocol/clientCapabilities": {},
-              },
-            },
-          }),
-        },
+        token,
+        deps.fetch ?? fetch,
+        "open-cowork-live-artifact",
+        "tools/call",
+        { name: tool, arguments: args },
+        signal,
       );
       if (res.status !== 200) {
         await res.body?.cancel();

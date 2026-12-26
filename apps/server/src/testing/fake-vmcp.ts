@@ -35,7 +35,7 @@ export const refuses =
   };
 export const hangs: Answer = () => {};
 
-/** vMCP over real HTTP, so an aborted or dropped answer behaves as in production. `tools` sets each tool's answer. */
+/** vMCP over real HTTP, so an aborted or dropped answer behaves as in production. `tools` sets the answer by tool name, page address or, for a list, method. */
 export async function startFakeVmcp() {
   const calls: VmcpCall[] = [];
   const tools = new Map<string, Answer>();
@@ -51,7 +51,8 @@ export async function startFakeVmcp() {
     });
     const timer = setTimeout(() => res.destroy(), GIVE_UP_MS);
     res.on("close", () => clearTimeout(timer));
-    (tools.get(body?.params?.name) ?? refuses(403))(res);
+    const { name, uri } = body?.params ?? {};
+    (tools.get(name ?? uri ?? body?.method) ?? refuses(403))(res);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as AddressInfo;
