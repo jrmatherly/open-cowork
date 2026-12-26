@@ -320,10 +320,26 @@ forEachServerEngine(
             body: {},
           }),
         );
-        return async () => (await findActiveMcpToken(db, token)) !== null;
+        return async (at?: Date) =>
+          (await findActiveMcpToken(db, token, at)) !== null;
       };
       const browser = await live({ cookie: await signInCookie() });
       const desktop = await live({ bearer });
+      expect([await browser(), await desktop()]).toEqual([true, true]);
+      // An expiry revokes nothing either. Both sessions now end before their tokens do.
+      const soon = new Date(Date.now() + 3_600_000);
+      const after = new Date(soon.getTime() + 1);
+      await sql`update auth.session set "expiresAt" = ${soon}`.execute(
+        db.kysely,
+      );
+      await db.kysely
+        .updateTable("app.sessions_desktop")
+        .set({ expires_at: soon })
+        .execute();
+      expect([await browser(after), await desktop(after)]).toEqual([
+        false,
+        false,
+      ]);
       expect([await browser(), await desktop()]).toEqual([true, true]);
       await sql`delete from auth.session`.execute(db.kysely);
       expect([await browser(), await desktop()]).toEqual([false, true]);
