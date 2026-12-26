@@ -16,6 +16,7 @@ import { artifactPageRoutes } from "../artifacts/browser-routes.js";
 import { artifactRoutes } from "../artifacts/routes.js";
 import { automationMemberRoutes } from "../automations/member-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { desktopRunnerRoutes } from "../desktop-runners/routes.js";
 import { googleDirectRoutes } from "../direct/routes.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
 import { pageConnectionRoutes } from "../mcp/page-connection.js";
@@ -251,6 +252,8 @@ export function createApp(
   app.route("/", remoteSessionRoutes(deps));
   // new code: Wave 2 cloud chats.
   app.route("/", cloudChatRoutes(deps));
+  // new code: Wave 3 desktop runners.
+  app.route("/", desktopRunnerRoutes(deps));
   // new code: Wave 2 notifications.
   app.route("/", notificationRoutes(deps));
   // new code: Wave 2 saved artifacts.

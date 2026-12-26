@@ -4,6 +4,7 @@ import { beforeAll, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
 import { AGENT_PATHS } from "../testing/agents.js";
+import { fakeRunner } from "../testing/fake-runner.js";
 import { fullFeatureApp } from "../testing/full-app.js";
 import { PUBLIC, seedDesktopSession, U1 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
@@ -40,7 +41,6 @@ const TOLERATED = new Set([
   "POST /v1/remote-devices", // lib/den.ts:3447, deliberate 404 feature_disabled; the client shows our message
   "PUT /v1/remote-devices/this-computer", // lib/den.ts:3471, deliberate 404 feature_disabled; device-report.ts:106,175 stops reporting
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync. Not served (D77): an empty snapshot would queue a "removed" change for every org provider in the member's workspace
-  "POST /v1/session-runners/token", // automation-runner-bridge.tsx:102-105: a 404 disconnects the runner
   "POST /v1/shared-automations/:p/copy", // lib/den.ts:3919, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
 ]);
 
@@ -50,7 +50,6 @@ const UNSERVED = new Set([
   "POST /api/auth/email-otp/send-verification-otp", // sign-in is Pocket ID OIDC; no email OTP
   "POST /api/auth/email-otp/verify-email",
   "POST /api/auth/sign-in/email", // email sign-in is not offered; Pocket ID only
-  "PUT /v1/automation-runner/inventory",
   "GET /v1/automation-runner/work",
   "GET /v1/automation-runners/events",
   "POST /v1/automation-runners/token",
@@ -134,7 +133,6 @@ const UNSERVED = new Set([
   "POST /v1/remote-sessions/registered", // lib/den.ts:4306; needs org feature "computers", off
   "GET /v1/remote-sessions/stream",
   "GET /v1/remote-sessions/tail/:p",
-  "PUT /v1/session-runners/sessions",
   "GET /v1/sessions",
   "GET /v1/tool-approvals",
   "POST /v1/tool-approvals/:p/decision",
@@ -155,8 +153,17 @@ const SWEEP_ID: Record<string, string> = {
   "GET /v1/inference/analytics/:p": "settings",
 };
 
-/** Each client call, signed in as `bearer` (the built-in transfers as `mcpToken`, as the desktop sends them): `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
-async function sweep(app: Hono<AppEnv>, bearer: string, mcpToken: string) {
+// The paths a desktop calls with its runner token.
+const RUNNER_PATH =
+  /^\/v1\/(automation-runner\/|automation-runners\/events$|session-runners\/sessions$|remote-session-(commands|requests)\/)/;
+
+/** Each client call, signed in as `bearer` (the built-in transfers as `mcpToken` and the runner's calls as `runnerToken`, as the desktop sends them): `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
+async function sweep(
+  app: Hono<AppEnv>,
+  bearer: string,
+  mcpToken: string,
+  runnerToken: string,
+) {
   // Only an unrouted request reaches this handler; a route's own 404 does not.
   app.notFound((c) =>
     c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
@@ -169,7 +176,11 @@ async function sweep(app: Hono<AppEnv>, bearer: string, mcpToken: string) {
     const r = await request(app, method, path.replaceAll(":p", id), {
       host: PUBLIC,
       ...(path.startsWith("/v1/") && {
-        bearer: path.startsWith("/v1/direct-") ? mcpToken : bearer,
+        bearer: path.startsWith("/v1/direct-")
+          ? mcpToken
+          : RUNNER_PATH.test(path)
+            ? runnerToken
+            : bearer,
       }),
     });
     // Better Auth answers every /api/auth/* path, with a 404 for one it lacks.
@@ -200,7 +211,9 @@ forEachServerEngine(
         await seedDesktopSession(ctx.db, U1),
         ["mcp:read"],
       );
-      ({ served, failed } = await sweep(app, bearer, token));
+      const runner = fakeRunner(app, bearer);
+      await runner.mint();
+      ({ served, failed } = await sweep(app, bearer, token, runner.token));
     });
 
     test("no swept call is refused for its session or rate, or fails", () => {

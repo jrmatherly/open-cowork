@@ -1126,8 +1126,10 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
       "revokeModelKeyOnAccessEnd",
       "revokeWorkspaceOnAccessEnd",
       "endRemoteSessionsOnAccessEnd",
+      "revokeRunnersOnAccessEnd",
       "revokeUpstreamOnAccessEnd",
     ]);
+    expect(on.startDesktopRunners).toBeDefined();
 
     const offLog: string[] = [];
     const off = buildDeps(
@@ -1145,8 +1147,18 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(off.workspaces).toBeDefined();
     expect(off.remoteSessions).toBeUndefined();
     expect(off.startRemoteSessions).toBeUndefined();
+    // Plan 7 uses runners without remote sessions.
+    expect(off.startDesktopRunners).toBeDefined();
+    expect(off.accessRevoked.map((f) => f.name)).toContain(
+      "revokeRunnersOnAccessEnd",
+    );
     expect(off.accessRevoked.map((f) => f.name)).not.toContain(
       "endRemoteSessionsOnAccessEnd",
+    );
+    const unset = buildDeps(full, db, () => {}, kc);
+    expect(unset.startDesktopRunners).toBeUndefined();
+    expect(unset.accessRevoked.map((f) => f.name)).not.toContain(
+      "revokeRunnersOnAccessEnd",
     );
     const plainLog: string[] = [];
     expect(

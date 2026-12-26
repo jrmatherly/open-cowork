@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { sql, withTx } from "@open-cowork/core";
+import { sql, type Tx, withTx } from "@open-cowork/core";
 import { z } from "zod";
 import type { ServerDeps } from "../deps.js";
 import { HttpError } from "../http/errors.js";
@@ -24,6 +24,10 @@ export type NotificationView = {
   createdAt: string;
 };
 
+type Sent = {
+  result: "delivered" | "duplicate";
+  notification: NotificationView;
+};
 type Deps = Pick<ServerDeps, "db" | "now">;
 type Row = {
   id: string;
@@ -73,10 +77,9 @@ export function sendNotification(
     subjectRef: string | null;
   },
   input: { message: string; title?: string; key?: string },
-): Promise<{
-  result: "delivered" | "duplicate";
-  notification: NotificationView;
-}> {
+  /** `quota: false` is for the server's own security notices: a filled quota must not hide one. `trx` sends within the caller's transaction. */
+  opts: { quota?: false; trx?: Tx } = {},
+): Promise<Sent> {
   const title = input.title ?? defaultTitle(input.message);
   const dedupe =
     input.key !== undefined
@@ -84,7 +87,7 @@ export function sendNotification(
       : `m:${createHash("sha256")
           .update(JSON.stringify([title, input.message]))
           .digest("hex")}`;
-  return withTx(deps.db, async (trx) => {
+  const insert = async (trx: Tx): Promise<Sent> => {
     await sql`select pg_advisory_xact_lock(hashtext('notifications.send'), hashtext(${from.userId}))`.execute(
       trx,
     );
@@ -114,14 +117,14 @@ export function sendNotification(
         count(*) filter (where created_at > ${new Date(now - DAY_MS)}) as day
       from app.notifications where user_id = ${from.userId}`.execute(trx);
     const counts = r.rows[0];
-    if (Number(counts?.minute) >= PER_MINUTE) {
+    if (opts.quota !== false && Number(counts?.minute) >= PER_MINUTE) {
       throw new HttpError(
         429,
         "rate_limited",
         "Too many notifications in the last minute. Wait a minute before sending another.",
       );
     }
-    if (Number(counts?.day) >= PER_DAY) {
+    if (opts.quota !== false && Number(counts?.day) >= PER_DAY) {
       throw new HttpError(
         429,
         "rate_limited",
@@ -144,7 +147,8 @@ export function sendNotification(
       .returning([...COLUMNS])
       .executeTakeFirstOrThrow();
     return { result: "delivered", notification: view(row) };
-  });
+  };
+  return opts.trx === undefined ? withTx(deps.db, insert) : insert(opts.trx);
 }
 
 export async function listNotifications(
