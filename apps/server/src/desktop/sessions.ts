@@ -6,6 +6,7 @@ import {
   withTx,
 } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
+import { revokeSessionTokens } from "../mcp/tokens.js";
 
 export const DESKTOP_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 /** Extend at most once a day, so a busy client does not write on every request. */
@@ -174,11 +175,6 @@ export async function revokeDesktopSession(
       .where("id", "=", sessionId)
       .where("revoked_at", "is", null)
       .execute();
-    await t
-      .updateTable("app.mcp_tokens")
-      .set({ revoked_at: now })
-      .where("subject_ref", "=", sessionId)
-      .where("revoked_at", "is", null)
-      .execute();
+    await revokeSessionTokens(t, sessionId, now);
   });
 }

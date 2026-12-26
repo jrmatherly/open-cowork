@@ -1,9 +1,9 @@
-import { appendAudit, withTx } from "@open-cowork/core";
+import { appendAudit, sql, type Tx, withTx } from "@open-cowork/core";
 import { Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError } from "../http/errors.js";
-import { type Principal, requireUser } from "../http/principal.js";
+import { ended, type Principal, requireUser } from "../http/principal.js";
 import { pageBackends } from "./cedar/compile.js";
 import {
   MCP_SCOPES,
@@ -39,25 +39,28 @@ async function requestedScopes(req: {
   return MCP_SCOPES.filter((s) => scopes.includes(s));
 }
 
-/** The page credential of a desktop's sign-in, or null while no page is vetted and for any other session. */
-async function pageCredential(deps: ServerDeps, p: Principal, now: Date) {
-  if (
-    p.via !== "desktop" ||
-    pageBackends(deps.config.mcp?.appResources).length === 0
-  )
+/**
+ * Holds the caller's session row until the mint commits, and answers a desktop session's expiry. A sign-out
+ * waits for this transaction and then revokes its tokens; one that came first is a 401 here.
+ */
+async function holdSession(t: Tx, p: Principal): Promise<Date | null> {
+  if (p.via === "browser") {
+    const { rows } =
+      await sql`select 1 from auth.session where id = ${p.sessionId} for share`.execute(
+        t,
+      );
+    if (rows.length === 0) throw ended("unauthorized");
     return null;
-  const session = await deps.db.kysely
+  }
+  const session = await t
     .selectFrom("app.sessions_desktop")
     .select("expires_at")
     .where("id", "=", p.sessionId)
-    .executeTakeFirstOrThrow();
-  return mintAppHostToken(
-    deps.db,
-    p.userId,
-    p.sessionId,
-    session.expires_at,
-    now,
-  );
+    .where("revoked_at", "is", null)
+    .forShare()
+    .executeTakeFirst();
+  if (session === undefined) throw ended("session_revoked");
+  return session.expires_at;
 }
 
 /** `POST /v1/mcp/token`: the desktop's and plugin's org MCP token, keyed to the caller's session. */
@@ -67,16 +70,24 @@ export function tokenRoute(deps: ServerDeps): Hono<AppEnv> {
     const p = c.var.principal as Principal;
     const scopes = await requestedScopes(c.req);
     const now = new Date(deps.now());
-    const minted = await mintDesktopToken(
-      deps.db,
-      p.userId,
-      p.sessionId,
-      scopes,
-      now,
-    );
-    const page = await pageCredential(deps, p, now);
-    const line = await withTx(deps.db, (t) =>
-      appendAudit(t, {
+    // Only a desktop opens app pages, and only while one is vetted.
+    const pages =
+      p.via === "desktop" &&
+      pageBackends(deps.config.mcp?.appResources).length > 0;
+    const { minted, page, line } = await withTx(deps.db, async (t) => {
+      const expiresAt = await holdSession(t, p);
+      const minted = await mintDesktopToken(
+        t,
+        p.userId,
+        p.sessionId,
+        scopes,
+        now,
+      );
+      const page =
+        pages && expiresAt !== null
+          ? await mintAppHostToken(t, p.userId, p.sessionId, expiresAt, now)
+          : null;
+      const line = await appendAudit(t, {
         actorSub: p.userId,
         actorKind: "user",
         action: "mcp.token.mint",
@@ -89,8 +100,9 @@ export function tokenRoute(deps: ServerDeps): Hono<AppEnv> {
         },
         ip: clientIp(c, deps.config),
         result: "ok",
-      }),
-    );
+      });
+      return { minted, page, line };
+    });
     deps.log(line);
     return c.json({
       token: minted.token,

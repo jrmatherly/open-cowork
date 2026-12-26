@@ -405,7 +405,7 @@ forEachServerEngine("a page's connection", ({ db, config }) => {
       .execute();
     expect(await status(bearer)).toBe(200);
     vmcp.calls.length = 0;
-    // The desktop signs out.
+    // The session has ended, and its token was not revoked with it.
     await db.kysely
       .updateTable("app.sessions_desktop")
       .set({ revoked_at: new Date(clock.now()) })
