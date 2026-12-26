@@ -535,9 +535,14 @@ forEachServerEngine("a page's connection", ({ db, config }) => {
       const { error } = await call("count");
       expect(error.code).toBe(-32603);
       expect(error.message).not.toContain("SECRET");
+      // The vendor may have done it, so nothing here may invite a second try.
+      expect(error.message).toContain("may have run");
     }
     vmcp.tools.set("tools/list", (res) => res.destroy());
-    expect((await rpc("tools/list")).error.code).toBe(-32603);
+    expect((await rpc("tools/list")).error).toEqual({
+      code: -32603,
+      message: "The service could not be reached. Try again.",
+    });
   });
 
   test("no_log_line_holds_an_argument_or_a_result", async () => {

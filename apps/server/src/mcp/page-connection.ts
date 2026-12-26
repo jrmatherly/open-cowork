@@ -30,6 +30,8 @@ import { MCP_SCOPES, MCP_TOOLS_URL, mintMcpToken } from "./tokens.js";
 export const ASKED =
   "Your organization asks before this tool runs, so a page can't use it. Ask in the chat instead.";
 const UNREACHABLE = "The service could not be reached. Try again.";
+const UNSURE =
+  "No answer came back. The action may have run, so check before you try again.";
 
 // One page call is three requests: the tool list, the page and the call.
 const REQUESTS_PER_MINUTE = 700;
@@ -146,9 +148,7 @@ async function toolsOf(ask: Ask, backend: string) {
 function withoutNote(result: Record<string, unknown>) {
   const { structuredContent: s, ...rest } = result;
   if (!isRecord(s) || !isRecord(s._meta) || !(NOTE in s._meta)) return result;
-  return "structuredContent" in s
-    ? { ...rest, structuredContent: s.structuredContent }
-    : rest;
+  return { ...rest, structuredContent: s.structuredContent };
 }
 
 export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -201,7 +201,8 @@ export function pageConnectionRoutes(deps: ServerDeps): Hono<AppEnv> {
       return ok(id, withoutNote(result));
     } catch (e) {
       log(codeOf(e));
-      throw e;
+      if (e instanceof Refused) throw e;
+      return fail(id, -32603, UNSURE);
     }
   }
 

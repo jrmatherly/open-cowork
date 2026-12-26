@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { forEachServerEngine, request } from "../testing/kit.js";
 
-// The gateway routes /mcp/agent and /mcp/agent/connections/tools to vMCP; a
-// handler here would only ever be reached on the paths the route leaves out.
-forEachServerEngine("no public MCP endpoint", ({ app }) => {
+// The gateway routes these to vMCP, so a handler here would never be reached.
+// Only a vetted service's own address is ours (page-connection.ts).
+forEachServerEngine("vMCP's public paths are not ours", ({ app }) => {
   test.each([
     ["POST", "/mcp/agent"],
     ["GET", "/mcp/agent/"],
