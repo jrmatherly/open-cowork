@@ -1161,10 +1161,10 @@ index 0000000..e96cab5
 +}
 diff --git a/pkg/vmcp/core/page_launch_test.go b/pkg/vmcp/core/page_launch_test.go
 new file mode 100644
-index 0000000..db5244b
+index 0000000..324e798
 --- /dev/null
 +++ b/pkg/vmcp/core/page_launch_test.go
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,228 @@
 +// SPDX-FileCopyrightText: Copyright 2026 open-cowork
 +// SPDX-License-Identifier: Apache-2.0
 +// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
@@ -1218,6 +1218,7 @@ index 0000000..db5244b
 +		"a tool without a page":           {meta: map[string]any{}, plain: true},
 +		"an error":                        {isError: true, plain: true},
 +		"an image":                        {content: []vmcp.Content{{Type: vmcp.ContentTypeImage, Data: "aGk="}}, plain: true},
++		"text and an image":               {content: append(text("hi"), vmcp.Content{Type: vmcp.ContentTypeImage, Data: "aGk="}), plain: true},
 +		"its own launch field":            {structured: taken("launch"), plain: true},
 +		"its own content field":           {structured: taken("content"), plain: true},
 +		"its own structuredContent field": {structured: taken("structuredContent"), plain: true},
@@ -1226,6 +1227,8 @@ index 0000000..db5244b
 +		"text near the limit":             {content: text(strings.Repeat("x", 56<<10))},
 +		"the same with large arguments":   {content: text(strings.Repeat("x", 56<<10)), args: map[string]any{"q": strings.Repeat("y", 5<<10)}, plain: true},
 +		"text over the limit":             {content: text(strings.Repeat("x", 64<<10)), plain: true},
++		"a structure over the limit":      {structured: map[string]any{"d": strings.Repeat("x", 64<<10)}, plain: true},
++		"over only with both copies":      {content: text(strings.Repeat("x", 48<<10)), args: map[string]any{"q": strings.Repeat("y", 5<<10)}, plain: true},
 +		"the same beside a structure":     {content: text(strings.Repeat("x", 64<<10)), structured: map[string]any{"beds": 3}, textLost: true},
 +	} {
 +		t.Run(name, func(t *testing.T) {
@@ -1333,24 +1336,29 @@ index 0000000..db5244b
 +		"a vendor's own launch":     {launchClientID, map[string]any{"launch": map[string]any{"rocket": "x"}}, map[string]any{"launch": map[string]any{"rocket": "x"}}},
 +		"a client without the flaw": {"workspace:u1", map[string]any{"launch": forged}, map[string]any{"launch": forged}},
 +	} {
-+		t.Run(name, func(t *testing.T) {
-+			t.Parallel()
-+			_, m := baseConfig(t)
-+			c := checkCore(m, cedarAdmissionWith(t, `permit(principal, action == Action::"call_tool", resource);`))
-+			target := &vmcp.BackendTarget{WorkloadID: "b"}
-+			expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
-+				Tools:        []vmcp.Tool{{Name: "show", BackendID: "b"}},
-+				RoutingTable: &vmcp.RoutingTable{Tools: map[string]*vmcp.BackendTarget{"show": target}},
-+			})
-+			m.client.EXPECT().CallTool(gomock.Any(), target, "show", gomock.Any(), gomock.Any(), gomock.Any()).
-+				Return(&vmcp.ToolCallResult{StructuredContent: tt.sent}, nil)
-+			id := cedarIdentity()
-+			id.Claims["client_id"] = tt.client
++		for kind, meta := range map[string]map[string]any{
++			"without a page": nil,
++			"with a page":    {"ui": map[string]any{"resourceUri": "ui://b/p"}},
++		} {
++			t.Run(name+" "+kind, func(t *testing.T) {
++				t.Parallel()
++				_, m := baseConfig(t)
++				c := checkCore(m, cedarAdmissionWith(t, `permit(principal, action == Action::"call_tool", resource);`))
++				target := &vmcp.BackendTarget{WorkloadID: "b"}
++				expectAggregationAnyTimes(m, &aggregator.AggregatedCapabilities{
++					Tools:        []vmcp.Tool{{Name: "show", BackendID: "b", Meta: meta}},
++					RoutingTable: &vmcp.RoutingTable{Tools: map[string]*vmcp.BackendTarget{"show": target}},
++				})
++				m.client.EXPECT().CallTool(gomock.Any(), target, "show", gomock.Any(), gomock.Any(), gomock.Any()).
++					Return(&vmcp.ToolCallResult{StructuredContent: tt.sent}, nil)
++				id := cedarIdentity()
++				id.Claims["client_id"] = tt.client
 +
-+			got, err := c.CallTool(t.Context(), id, "show", nil, nil)
-+			require.NoError(t, err)
-+			assert.Equal(t, tt.want, got.StructuredContent)
-+		})
++				got, err := c.CallTool(t.Context(), id, "show", nil, nil)
++				require.NoError(t, err)
++				assert.Equal(t, tt.want, got.StructuredContent)
++			})
++		}
 +	}
 +}
 +
