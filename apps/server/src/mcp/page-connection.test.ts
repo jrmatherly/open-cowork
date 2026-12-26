@@ -323,6 +323,28 @@ forEachServerEngine("a page's connection", ({ db, config }) => {
     expect((await call("count")).result).toEqual(said("3 beds"));
   });
 
+  test("a_tool_that_is_not_for_pages_is_not_called", async () => {
+    const withUi = (name: string, ui?: unknown) =>
+      listed("a", name, { _meta: { [MARK]: { backend: "a", name }, ui } });
+    vmcp.tools.set(
+      "tools/list",
+      lists(
+        withUi("model", { visibility: ["model"] }),
+        withUi("nobody", { visibility: [] }),
+        withUi("odd", { visibility: "app" }),
+        withUi("text", "app"),
+        withUi("open", { resourceUri: VIEW }),
+        withUi("silent"),
+      ),
+    );
+    for (const name of ["model", "nobody", "odd", "text", "open", "silent"])
+      vmcp.tools.set(`a_${name}`, answers(said("ran")));
+    for (const name of ["model", "nobody", "odd", "text"])
+      expect((await call(name)).error.code, name).toBe(-32602);
+    for (const name of ["open", "silent"])
+      expect((await call(name)).result, name).toEqual(said("ran"));
+  });
+
   test("an_unvetted_backend_is_404", async () => {
     const wants404 = async (path: string) => {
       const r = await post({ jsonrpc: "2.0", id: 1, method: "ping" }, path);
