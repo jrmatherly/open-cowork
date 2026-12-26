@@ -18,6 +18,7 @@ import { automationMemberRoutes } from "../automations/member-routes.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { googleDirectRoutes } from "../direct/routes.js";
 import { introspectRoutes } from "../mcp/introspect-route.js";
+import { pageConnectionRoutes } from "../mcp/page-connection.js";
 import { policyAdminRoutes } from "../mcp/policy/admin-routes.js";
 import { tokenRoute } from "../mcp/token-route.js";
 import { notificationRoutes } from "../notifications/routes.js";
@@ -60,8 +61,9 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const ADMIN_API = /^\/api\/admin(\/|$)/;
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
 
-// new code: Better Auth checks its own routes' origin; /v1 and /oauth clients send a bearer and no Origin.
-const ORIGIN_EXEMPT = /^\/(api\/auth|v1|oauth)(\/|$)/;
+// new code: Better Auth checks its own routes' origin; /v1, /oauth and page connection clients send a bearer and no Origin.
+const ORIGIN_EXEMPT =
+  /^\/(api\/auth|v1|oauth)(\/|$)|^\/mcp\/agent\/connections\/[^/]+$/;
 
 // new code: the paths that read a body before they know who sent it.
 const SIGN_IN = /^\/(api\/auth|v1\/auth|device)(\/|$)/;
@@ -83,8 +85,8 @@ const SECURITY_HEADERS = {
 /**
  * Route groups mount in a fixed order, and later plans insert theirs by
  * position: the admin host's / (P6), health, public (P2), desktopAuth (P2), /api/auth/*, v1 (P2, P4,
- * P5), admin (P6), static /admin/*, then the 404. Nothing here serves /mcp:
- * the gateway sends it to vMCP (P4).
+ * P5), admin (P6), static /admin/*, then the 404. Of /mcp only the page connections
+ * (D108) are ours: the gateway sends the rest to vMCP (P4).
  */
 export function createApp(
   deps: ServerDeps,
@@ -231,6 +233,8 @@ export function createApp(
   // P4, P5: the rest of v1.
   app.route("/", tokenRoute(deps));
   app.route("/", introspectRoutes(deps));
+  // new code: D108's app pages on desktops.
+  app.route("/", pageConnectionRoutes(deps));
   app.route("/", connectionsRoute(deps));
   app.route("/", browserRoutes(deps));
   app.route("/", llmProvidersRoute(deps));

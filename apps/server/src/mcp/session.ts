@@ -19,6 +19,49 @@ export function parsePayload(raw: string): unknown {
 
 const payloadOf = async (res: Response) => parsePayload(await res.text());
 
+const SINGLE_VERSION = "2026-07-28";
+
+/** One request to vMCP at `url` without a session, so nothing is opened, shared or closed. */
+export function singleRequest(
+  url: string,
+  bearer: string,
+  fetchImpl: typeof fetch,
+  clientName: string,
+  method: string,
+  params: { name?: string; uri?: string; [k: string]: unknown },
+  signal: AbortSignal,
+): Promise<Response> {
+  const name = params.name ?? params.uri;
+  return fetchImpl(url, {
+    method: "POST",
+    signal,
+    headers: {
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${bearer}`,
+      "content-type": "application/json",
+      "mcp-protocol-version": SINGLE_VERSION,
+      "mcp-method": method,
+      ...(name !== undefined && { "mcp-name": name }),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": SINGLE_VERSION,
+          "io.modelcontextprotocol/clientInfo": {
+            name: clientName,
+            version: "1",
+          },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
+}
+
 /** One request in the session: the reply on HTTP 200, else the status. */
 export type Rpc = (
   id: number,
