@@ -72,6 +72,15 @@ forEachServerEngine(
       expect(status).toBe(200);
     });
 
+    test("a_second_live_sign_in_gets_the_refusal_the_desktop_retries_on", async () => {
+      await connect();
+      const second = await createDesktopSessionRow(db, U1);
+      expect(await fakeRunner(app, second).mint()).toEqual({
+        status: 409,
+        body: { error: "automation_runner_identity_conflict" },
+      });
+    });
+
     test("a_registration_without_recovery_or_choice_is_refused", async () => {
       const runner = fakeRunner(app, session);
       for (const missing of REQUIRED_CAPABILITIES) {

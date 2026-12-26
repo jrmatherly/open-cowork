@@ -20,7 +20,7 @@ export const ACCEPTED_CAPABILITIES = [
   "remote_session_access_v1",
   "computer_shell_v1",
 ] as const;
-/** What the desktop reads from the token itself. More would pass its 512 characters. */
+/** What the desktop reads from the token itself. `remote_session_access_v1` stays out, a second lock on the `all` choice we don't offer; all seven would also come close to its 512 characters. */
 export const HEAD_CAPABILITIES: readonly string[] = [
   "remote_session_control_v1",
   "remote_session_recovery_v1",
