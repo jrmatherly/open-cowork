@@ -54,6 +54,8 @@ export async function startFakeVmcp() {
     const { name, uri } = body?.params ?? {};
     (tools.get(name ?? uri ?? body?.method) ?? refuses(403))(res);
   });
+  // Else a busy test's next fetch can take a kept socket the server has just closed (ECONNRESET).
+  server.keepAliveTimeout = 0;
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as AddressInfo;
   return {
