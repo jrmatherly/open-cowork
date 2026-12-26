@@ -5,7 +5,11 @@ import { forEachPostgresPair } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { lastAuditOf } from "../../testing/identity.js";
 import { forEachServerEngine } from "../../testing/kit.js";
-import { ARTIFACT_READ_ONLY, compilePolicy } from "../cedar/compile.js";
+import {
+  ARTIFACT_READ_ONLY,
+  compilePolicy,
+  HELPER_BACKEND_ID,
+} from "../cedar/compile.js";
 import type {
   ClusterBackend,
   PolicyCluster,
@@ -16,7 +20,6 @@ import {
   applyPolicyVersion,
   artifactForbidIsLive,
   createPolicyVersion,
-  HELPER_BACKEND_ID,
   listPolicyVersions,
   markInterruptedApplies,
   POLICY_APPLY_LOCK,

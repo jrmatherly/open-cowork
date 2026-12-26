@@ -69,6 +69,7 @@ const PLACE: Record<ClientKind, string> = {
   workspace: "your browser workspace",
   automation: "automations and personal agents",
   artifact: "live artifacts",
+  "app-host": "app pages",
 };
 const onlyIn = (kinds: readonly ClientKind[]) => {
   const places = kinds.map((k) => PLACE[k]);

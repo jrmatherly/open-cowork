@@ -9,6 +9,7 @@ import {
   SKILL_CANARY_ONLY_PREVIOUS,
 } from "./cedar/compile.js";
 import {
+  appHostForbidIsLive,
   appliedCedar,
   artifactForbidIsLive,
   grantableBackends,
@@ -77,6 +78,7 @@ async function recordUse(db: Db, row: McpTokenRow, now: Date): Promise<void> {
       touched === undefined ||
       kind === "cli" ||
       kind === "artifact" ||
+      kind === "app-host" ||
       row.subject_ref === null ||
       (last !== null && kind !== "workspace")
     ) {
@@ -156,6 +158,8 @@ export async function introspectionResponse(
   if (row === null) return INACTIVE;
   // The policy can change after the mint, and only its forbid keeps this kind to reading.
   if (row.client_kind === "artifact" && !(await artifactForbidIsLive(db)))
+    return INACTIVE;
+  if (row.client_kind === "app-host" && !(await appHostForbidIsLive(db)))
     return INACTIVE;
   const access = await accessOf(db, config, row.user_id);
   if (access === null || !access.isMember) return INACTIVE;

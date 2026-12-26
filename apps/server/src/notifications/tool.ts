@@ -52,8 +52,8 @@ export const notifyTool: MemberTool<typeof NotifyInput> = {
   readOnly: false,
   clients: ["desktop", "cli", "workspace", "automation"],
   async run(deps, caller, args) {
-    // `clients` already refuses it; this narrows the type.
-    if (caller.kind === "artifact")
+    // `clients` already refuses them; this narrows the type.
+    if (caller.kind === "artifact" || caller.kind === "app-host")
       throw new HttpError(403, "client_not_allowed");
     const { result } = await sendNotification(
       deps,

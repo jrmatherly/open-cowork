@@ -25,6 +25,13 @@ const TOKENS = {
     groups: member,
     scope: "mcp:read",
   },
+  // A desktop's page credential (D108).
+  "t-page": {
+    sub: "u-allow",
+    client_id: "app-host:u-allow",
+    groups: member,
+    scope: "mcp:read",
+  },
   "t-ws": { sub: "u-allow", client_id: "workspace:w1", groups: member },
   // D47 block scopes, as introspection adds them to an agent's token.
   "t-block-tool": {

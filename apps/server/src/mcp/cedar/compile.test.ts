@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { isAuthorized } from "@cedar-policy/cedar-wasm/nodejs";
 import { expect, test } from "vitest";
+import { CANARY_CLIENT_ID } from "../tokens.js";
 import { CEDAR_ACTIONS } from "./actions.js";
 import {
+  APP_HOST_ONLY,
   ARTIFACT_READ_ONLY_ID,
   AUTOMATION_GUARDRAIL_ID,
   COMPOSITE_TOOLS,
@@ -11,6 +13,7 @@ import {
   GrantError,
   NAMED_ONLY_TOOLS,
   ORG_AGENTS_READ_ID,
+  pageBackends,
   SKILL_CANARY_ONLY,
   SKILL_CANARY_ONLY_ID,
   SKILL_CANARY_ONLY_PREVIOUS,
@@ -173,7 +176,7 @@ const asker =
   (text: string) =>
   (
     who: { sub: string; clientId: string; groups?: string[] },
-    action: "read_resource" | "call_tool",
+    action: "read_resource" | "call_tool" | "read_tool",
     id: string,
     backend?: string,
   ) => {
@@ -246,6 +249,83 @@ test("app_ui_read_absent_by_default", () => {
   expect(text).not.toContain("app-ui-read");
 });
 
+test("without_a_page_for_desktops_the_policy_says_nothing_of_page_credentials", () => {
+  for (const pages of [[], [{ backend: "a.b", uri: "ui://a/v.html" }]])
+    expect(compilePolicy([g()], ["a.b"], pages).text).not.toContain("app-host");
+});
+
+test("a_backend_with_a_dot_or_named_tools_is_left_out", () => {
+  const uri = "ui://x/v.html";
+  const named = (...names: string[]) =>
+    pageBackends(names.map((backend) => ({ backend, uri })));
+  expect(
+    named("notion", "a.b", "tools", "tools-x", "board", "notion", "my-tools"),
+  ).toEqual(["board", "my-tools", "notion"]);
+  expect(pageBackends(undefined)).toEqual([]);
+});
+
+test("the_forbid_stops_every_tool_and_read_but_the_index", async () => {
+  const open = '@id("open") permit(principal, action, resource);';
+  const compiled = compilePolicy(
+    [
+      g({ subjectType: "all", subject: null, backend: "apps-stub" }),
+      g({ id: "g2", subjectType: "user", subject: "u1", backend: "github" }),
+    ],
+    ["apps-stub", "github"],
+    [APP_VIEW],
+  );
+  expect(compiled.policies).toContain(APP_HOST_ONLY);
+  expect((await validateCedar(compiled.text)).ok).toBe(true);
+  const HELPER = "0-openwork-helper";
+  const INDEX = "openwork://connect/mcp-servers/index.json";
+  for (const text of [compiled.text, `${compiled.text}\n${open}`]) {
+    const ask = asker(text);
+    const page = { sub: "u1", clientId: "app-host:u1" };
+    expect(ask(page, "read_resource", INDEX, HELPER)).toBe("allow");
+    // A backend that serves the index itself, and stock vMCP, which names none.
+    expect(ask(page, "read_resource", INDEX, "github")).toBe("deny");
+    expect(ask(page, "read_resource", INDEX)).toBe("deny");
+    for (const uri of [
+      "skill://index.json",
+      "agent://index.json",
+      "skill://x/SKILL.md",
+      `${INDEX}/x`,
+    ])
+      expect([uri, ask(page, "read_resource", uri, HELPER)]).toEqual([
+        uri,
+        "deny",
+      ]);
+    expect(ask(page, "read_resource", APP_VIEW.uri, "apps-stub")).toBe("deny");
+    for (const action of ["call_tool", "read_tool"] as const) {
+      for (const t of COMPOSITE_TOOLS)
+        expect([t, ask(page, action, t)]).toEqual([t, "deny"]);
+      expect(ask(page, action, "apps-stub_show", "apps-stub")).toBe("deny");
+      expect(ask(page, action, "github_x", "github")).toBe("deny");
+    }
+  }
+});
+
+test("only_a_page_credential_reads_the_index", () => {
+  const ask = asker(compilePolicy([], ["apps-stub"], [APP_VIEW]).text);
+  for (const clientId of [
+    "openwork-desktop",
+    "workspace:u1",
+    "opencode-cli",
+    "automation:a1",
+    "artifact:u1",
+    CANARY_CLIENT_ID,
+  ])
+    expect([
+      clientId,
+      ask(
+        { sub: "u1", clientId },
+        "read_resource",
+        "openwork://connect/mcp-servers/index.json",
+        "0-openwork-helper",
+      ),
+    ]).toEqual([clientId, "deny"]);
+});
+
 test("app_ui_read_exact_text_for_synced_backends_only", () => {
   const { policies } = compilePolicy(
     [],
@@ -253,8 +333,10 @@ test("app_ui_read_exact_text_for_synced_backends_only", () => {
     [APP_VIEW, { backend: "gone", uri: "ui://gone/v.html" }],
   );
   const agents = policies.indexOf(SEED[6] as string);
-  expect(policies.slice(agents + 1, agents + 3)).toEqual([
+  expect(policies.slice(agents + 1, agents + 5)).toEqual([
     '@id("app-ui-read-apps-stub") permit(principal, action == Action::"read_resource", resource in Backend::"apps-stub") when { principal has thv_client_id && (principal.thv_client_id == "openwork-desktop" || principal.thv_client_id like "workspace:*") && resource has uri && (resource.uri == "ui://apps-stub/view.html") };',
+    '@id("page-index-read") permit(principal, action == Action::"read_resource", resource) when { principal has thv_client_id && principal.thv_client_id like "app-host:*" && resource in Backend::"0-openwork-helper" && resource has uri && resource.uri == "openwork://connect/mcp-servers/index.json" };',
+    '@id("app-host-only") forbid(principal, action, resource) when { principal has thv_client_id && principal.thv_client_id like "app-host:*" } unless { action == Action::"read_resource" && resource in Backend::"0-openwork-helper" && resource has uri && resource.uri == "openwork://connect/mcp-servers/index.json" };',
     SKILL_CANARY_ONLY,
   ]);
   expect(

@@ -101,7 +101,9 @@ export async function exchangeForUpstream(
 ): Promise<Answer> {
   const now = new Date(deps.now());
   const row = await findActiveMcpToken(deps.db, input.subjectToken, now);
-  if (row === null) return refuse(400, "invalid_grant");
+  // A page credential reads the helper's index and reaches no service (D108).
+  if (row === null || row.client_kind === "app-host")
+    return refuse(400, "invalid_grant");
   const access = await accessOf(deps.db, deps.config, row.user_id);
   if (access === null || !access.isMember) return refuse(400, "invalid_grant");
   const p = providerFromAudience(input.audience);
@@ -171,7 +173,7 @@ const echo = (subjectToken: string, expiresIn: number): Answer => ({
 });
 
 /**
- * S1, S2: any live member token, answered back with at most 300 s left. A refusal here
+ * S1, S2: any live member token but a page credential, answered back with at most 300 s left. A refusal here
  * would hide the backend from the member's desktop for stock vMCP's shared cache window.
  */
 async function echoMemberToken(
@@ -180,7 +182,8 @@ async function echoMemberToken(
 ): Promise<Answer> {
   const now = deps.now();
   const row = await findActiveMcpToken(deps.db, subjectToken, new Date(now));
-  if (row === null) return refuse(400, "invalid_grant");
+  if (row === null || row.client_kind === "app-host")
+    return refuse(400, "invalid_grant");
   const access = await accessOf(deps.db, deps.config, row.user_id);
   if (access === null || !access.isMember) return refuse(400, "invalid_grant");
   const left = Math.floor((row.expires_at.getTime() - now) / 1000);

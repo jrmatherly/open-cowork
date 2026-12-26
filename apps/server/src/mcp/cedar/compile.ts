@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { PAGE_INDEX_URI } from "../helper-rpc.js";
 import {
   ABSENT_SKILL_URI,
   CANARY_CLIENT_ID,
-  type ClientKind,
+  type MemberClientKind,
 } from "../tokens.js";
 import { CEDAR_ACTIONS } from "./actions.js";
 
@@ -15,13 +16,24 @@ export type Grant = {
   effect: "permit" | "forbid";
   actions: ("call" | "read")[];
   conditions: {
-    clientKind?: Exclude<ClientKind, "artifact">;
+    clientKind?: MemberClientKind;
     readOnlyOnly?: boolean;
   };
 };
 
 /** One MCP App page desktops and workspaces may read, vetted by the operator in MCP_APP_RESOURCES. */
 export type McpAppResource = { backend: string; uri: string };
+
+/**
+ * The backends whose pages a desktop can open, sorted: the client refuses a connection id with a dot,
+ * and the gateway sends `/mcp/agent/connections/tools…` to vMCP instead of to us.
+ */
+export const pageBackends = (
+  appResources: readonly McpAppResource[] = [],
+): string[] =>
+  [...new Set(appResources.map((r) => r.backend))]
+    .filter((b) => /^(?!tools)[A-Za-z0-9_-]{1,160}$/.test(b))
+    .sort();
 
 export class GrantError extends Error {
   override name = "GrantError";
@@ -32,6 +44,14 @@ export class GrantError extends Error {
     super(message);
   }
 }
+
+/**
+ * vMCP's hidden backend for the composite tools; never grantable. vMCP keeps
+ * the first backend by byte-sorted name for a listed resource URI, so the leading
+ * `0-` keeps the helper's `skill://` catalog ahead of letter-first backends.
+ * Templates go by their own text instead (`TEMPLATES` in helper-rpc.ts).
+ */
+export const HELPER_BACKEND_ID = "0-openwork-helper";
 
 /** vMCP's composite tools, sorted. They have no Backend parent, so only their own permits cover them. */
 export const COMPOSITE_TOOLS = [
@@ -80,6 +100,13 @@ const IS_ARTIFACT = 'principal.thv_client_id like "artifact:*"';
 const READ_ONLY = "resource has readOnlyHint && resource.readOnlyHint == true";
 // A live artifact runs with nobody there to ask, so it only reads, and never through a composite (D106).
 export const ARTIFACT_READ_ONLY = `@id("${ARTIFACT_READ_ONLY_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource) when { principal has thv_client_id && ${IS_ARTIFACT} } unless { resource in MCP::"tools" && ${READ_ONLY} && !(resource in [${COMPOSITE_TOOLS.map((t) => `Tool::"${t}"`).join(", ")}]) };`;
+const IS_APP_HOST =
+  'principal has thv_client_id && principal.thv_client_id like "app-host:*"';
+// The backend too, so no other one can serve a desktop its own list of servers. Only the patched vMCP names it.
+const PAGE_INDEX = `resource in Backend::"${HELPER_BACKEND_ID}" && resource has uri && resource.uri == "${PAGE_INDEX_URI}"`;
+const PAGE_INDEX_READ = `@id("page-index-read") permit(principal, action == Action::"${CEDAR_ACTIONS.readResource}", resource) when { ${IS_APP_HOST} && ${PAGE_INDEX} };`;
+// It outlives a desktop token by weeks, so a stolen one must open nothing through vMCP (D108).
+export const APP_HOST_ONLY = `@id("app-host-only") forbid(principal, action, resource) when { ${IS_APP_HOST} } unless { action == Action::"${CEDAR_ACTIONS.readResource}" && ${PAGE_INDEX} };`;
 export const NAME = /^[A-Za-z0-9_.-]+$/;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects.
@@ -98,7 +125,7 @@ function name(grantId: string, s: string, what: string): string {
 }
 
 const IS_DESKTOP = 'principal.thv_client_id == "openwork-desktop"';
-const CLIENT_CONDITION: Record<Exclude<ClientKind, "artifact">, string> = {
+const CLIENT_CONDITION: Record<MemberClientKind, string> = {
   // An artifact reads what its viewer's desktop may, so a desktop grant or block holds for both (D106).
   desktop: `(${IS_DESKTOP} || ${IS_ARTIFACT})`,
   cli: 'principal.thv_client_id == "opencode-cli"',
@@ -206,7 +233,8 @@ function appUiRead(
 /**
  * `mcp_grants` → Cedar, one statement per entry: the default-deny anchor, the
  * composite permits, the org skills and org agents read permits, one app page
- * read permit per backend in both `appResources` and `backends`, the skill
+ * read permit per backend in both `appResources` and `backends`, the page index
+ * permit and the page credential forbid while a desktop can open a page (D108), the skill
  * canary forbid, the automation guardrail (P8 R14), the artifact read-only
  * forbid (D106), the agent tool block forbid and one block forbid per name in
  * `backends` (D47), then the grants by id.
@@ -248,6 +276,9 @@ export function compilePolicy(
     ...named
       .filter((b) => appResources.some((r) => r.backend === b))
       .map((b) => appUiRead(b, appResources)),
+    ...(pageBackends(appResources).length > 0
+      ? [PAGE_INDEX_READ, APP_HOST_ONLY]
+      : []),
     SKILL_CANARY_ONLY,
     `@id("${AUTOMATION_GUARDRAIL_ID}") forbid(principal, action == Action::"${CEDAR_ACTIONS.call}", resource in MCP::"tools") when { ${IS_AUTOMATION} } unless { (${READ_ONLY}) || ${exempt.map(resourceTerm).join(" || ")} };`,
     ARTIFACT_READ_ONLY,

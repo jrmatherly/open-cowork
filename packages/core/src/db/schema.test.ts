@@ -682,5 +682,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0036_live_artifacts");
+  expect(latestMigration).toBe("0037_app_host_tokens");
 });

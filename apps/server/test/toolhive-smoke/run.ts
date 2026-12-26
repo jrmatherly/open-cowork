@@ -1459,6 +1459,45 @@ try {
         : `t-allow: ${member}, t-ws: ${ws}, t-auto: ${auto}`;
     });
 
+    // D108: a stolen page credential must open nothing through vMCP. The live policy grants its member apps-stub.
+    await check("a_page_credential_reads_only_the_index", async () => {
+      const INDEX = "openwork://connect/mcp-servers/index.json";
+      const bad: string[] = [];
+      const page = await desktop("t-page");
+      const index = await readUri(page, INDEX);
+      const { servers } = JSON.parse(
+        index.result?.contents?.[0]?.text ?? "{}",
+      ) as { servers?: { connectionId: string }[] };
+      if (servers?.[0]?.connectionId !== "apps-stub")
+        bad.push(`index ${index.status} ${JSON.stringify(servers)}`);
+      for (const uri of [
+        VIEW,
+        "skill://index.json",
+        "agent://index.json",
+        "skill://smoke-skill/SKILL.md",
+      ]) {
+        const got = await readUri(page, uri);
+        if (got.status !== 403) bad.push(`${uri} ${got.status}`);
+      }
+      const { body } = await page.call("resources/list");
+      const listed = (
+        body?.result as { resources?: { uri: string }[] } | undefined
+      )?.resources?.map((r) => r.uri);
+      if (!isDeepStrictEqual(listed, [INDEX]))
+        bad.push(`resources ${JSON.stringify(listed)}`);
+      const names = await page.toolNames();
+      if (names.length > 0) bad.push(`lists ${names.join(",")}`);
+      for (const name of ["apps-stub_view_always", "search_capabilities"]) {
+        const { r } = await page.call("tools/call", { name, arguments: {} });
+        if (r.status !== 403) bad.push(`${name} ${r.status}`);
+      }
+      for (const token of ["t-allow", "t-ws", "t-auto"]) {
+        const got = await readUri(await desktop(token), INDEX);
+        if (got.status !== 403) bad.push(`${token} index ${got.status}`);
+      }
+      return bad.length === 0 ? true : bad.join("; ");
+    });
+
     // "0-apps-decoy" sorts before "apps-stub", so vMCP routes the shared URI to it; the permit names apps-stub.
     await check("apps_ui_shadow", async () => {
       const bad: string[] = [];

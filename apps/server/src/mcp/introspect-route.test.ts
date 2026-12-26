@@ -1,7 +1,8 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "../http/app.js";
+import { endAccess } from "../identity/access.js";
 import { seedPolicy } from "../testing/fake-vmcp.js";
 import { seedModelKey, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
@@ -21,6 +22,7 @@ import {
   CANARY_CLIENT_ID,
   canaryToken,
   findActiveMcpToken,
+  mintAppHostToken,
   mintCliToken,
   mintDesktopToken,
   mintMcpToken,
@@ -459,6 +461,101 @@ forEachServerEngine("POST /oauth/introspect", ({ db, config, app }) => {
     await seedPolicy(db, text, "applied", T0);
     await seedPolicy(db, without, "applied", at(500));
     expect(await active()).toBe(false);
+  });
+
+  const BOARD = { backend: "board", uri: "ui://board/v.html" };
+  const pagePolicy = () => compilePolicy([], ["board"], [BOARD]);
+  const liveSession = async (expires = at(60 * MIN)) =>
+    (
+      await db.kysely
+        .insertInto("app.sessions_desktop")
+        .values({
+          sha256: randomBytes(32),
+          user_id: U1,
+          org_id: config.org.id,
+          via: "handoff",
+          created_at: T0,
+          last_used_at: T0,
+          expires_at: expires,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+  test("introspection_is_inactive_until_the_forbid_is_live", async () => {
+    const session = await liveSession();
+    const { token } = await mintAppHostToken(db, U1, session, at(60 * MIN), T0);
+    const answer = () => introspectionResponse(db, cfg(), token, at(1000));
+    expect((await answer()).active).toBe(false);
+    // Published with no page: the policy has no such forbid.
+    await seedPolicy(db, compilePolicy([], []).text, "applied", T0);
+    expect((await answer()).active).toBe(false);
+    await seedPolicy(db, pagePolicy().text, "applied", at(500));
+    expect(await answer()).toMatchObject({
+      active: true,
+      sub: U1,
+      client_id: `app-host:${U1}`,
+      scope: "mcp:read",
+    });
+    await seedPolicy(db, compilePolicy([], []).text, "pending");
+    expect((await answer()).active).toBe(false);
+  });
+
+  test("a_page_credential_is_dead_when_the_session_or_the_access_ends", async () => {
+    const live = async (token: string, now = at(1000)) =>
+      (await findActiveMcpToken(db, token, now)) !== null;
+    const mint = async (session: string) =>
+      (await mintAppHostToken(db, U1, session, at(60 * MIN), T0)).token;
+    const revoked = await liveSession();
+    const swept = await liveSession();
+    const kept = await liveSession();
+    const [a, b, c] = [
+      await mint(revoked),
+      await mint(swept),
+      await mint(kept),
+    ];
+    expect([await live(a), await live(b), await live(c)]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    await db.kysely
+      .updateTable("app.sessions_desktop")
+      .set({ revoked_at: T0 })
+      .where("id", "=", revoked)
+      .execute();
+    await db.kysely
+      .deleteFrom("app.sessions_desktop")
+      .where("id", "=", swept)
+      .execute();
+    expect([await live(a), await live(b), await live(c)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    // It ends with the expiry it was given, though the session slides on.
+    await db.kysely
+      .updateTable("app.sessions_desktop")
+      .set({ expires_at: at(600 * MIN) })
+      .where("id", "=", kept)
+      .execute();
+    expect(await live(c, at(59 * MIN))).toBe(true);
+    expect(await live(c, at(61 * MIN))).toBe(false);
+    await endAccess(makeTestDeps({ db, config: cfg() }), U1, "removed");
+    expect(await live(c)).toBe(false);
+  });
+
+  test("a_newer_page_credential_does_not_shorten_an_older_one", async () => {
+    await seedPolicy(db, pagePolicy().text, "applied", T0);
+    const session = await liveSession();
+    const mint = (now: Date) =>
+      mintAppHostToken(db, U1, session, at(60 * MIN), now);
+    const older = await mint(T0);
+    const newer = await mint(at(1000));
+    expect(
+      (await introspectionResponse(db, cfg(), newer.token, at(2000))).active,
+    ).toBe(true);
+    expect((await expiresOf(older.tokenId)).expires_at).toEqual(at(60 * MIN));
   });
 
   test("jwks_is_empty_key_set", async () => {

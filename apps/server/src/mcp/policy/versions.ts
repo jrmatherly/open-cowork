@@ -2,10 +2,12 @@ import { ApiException } from "@kubernetes/client-node";
 import { appendAudit, type Db, sql, type Tx, withTx } from "@open-cowork/core";
 import { HttpError } from "../../http/errors.js";
 import {
+  APP_HOST_ONLY,
   ARTIFACT_READ_ONLY,
   compilePolicy,
   type Grant,
   GrantError,
+  HELPER_BACKEND_ID,
   type McpAppResource,
 } from "../cedar/compile.js";
 import { validateCedar } from "../cedar/validate.js";
@@ -40,14 +42,6 @@ export type ApplyOpts = {
 
 /** Session advisory lock: one apply at a time across replicas (roadmap ledger). */
 export const POLICY_APPLY_LOCK = 7_301_006;
-/**
- * vMCP's hidden backend for the composite tools; never grantable. vMCP keeps
- * the first backend by byte-sorted name for a listed resource URI, so the leading
- * `0-` keeps the helper's `skill://` catalog ahead of letter-first backends.
- * Templates go by their own text instead (`TEMPLATES` in helper-rpc.ts).
- */
-export const HELPER_BACKEND_ID = "0-openwork-helper";
-
 /** A backend vMCP would ask before the helper for a `skill://` URI, so it could replace the catalog. */
 // Backend IDs are Kubernetes names (ASCII), so JS `<` matches vMCP's byte order.
 export const sortsBeforeHelper = (id: string) => id < HELPER_BACKEND_ID;
@@ -145,12 +139,12 @@ export async function appliedCedar(db: Db): Promise<string> {
 }
 
 /**
- * Whether vMCP holds live artifacts to reading (D106): the newest applied
- * policy has the forbid, and so has any pending or unknown one, which vMCP may
+ * Whether vMCP holds a client kind to what `forbid` leaves it: the newest applied
+ * policy has that statement, and so has any pending or unknown one, which vMCP may
  * run without a row that says applied. Unlike `appliedCedar` there is no fallback:
  * before the first publish vMCP runs a seed we can't read.
  */
-export async function artifactForbidIsLive(db: Db): Promise<boolean> {
+async function forbidIsLive(db: Db, forbid: string): Promise<boolean> {
   const rows = await db.kysely
     .selectFrom("app.mcp_policy_versions")
     .select(["status", "cedar_text"])
@@ -162,10 +156,16 @@ export async function artifactForbidIsLive(db: Db): Promise<boolean> {
   return (
     applied !== undefined &&
     [applied, ...unsettled].every((r) =>
-      r.cedar_text.split("\n").includes(ARTIFACT_READ_ONLY),
+      r.cedar_text.split("\n").includes(forbid),
     )
   );
 }
+
+/** A live artifact only reads (D106). */
+export const artifactForbidIsLive = (db: Db) =>
+  forbidIsLive(db, ARTIFACT_READ_ONLY);
+/** A page credential reads the page index and nothing else (D108). */
+export const appHostForbidIsLive = (db: Db) => forbidIsLive(db, APP_HOST_ONLY);
 
 /** The current grants, and the backends that get an agent block forbid. */
 async function currentGrants(

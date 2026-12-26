@@ -1,7 +1,7 @@
 // Serves the real built helper (dist/mcp/helper-rpc.js), so the smoke test exercises Task 10's logic, not a copy.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { helperRpc } from "./helper-rpc.js";
+import { helperRpc, pageServers } from "./helper-rpc.js";
 
 // A full OrgSkill by hand: the ConfigMap ships only these two files, so catalog.js is not here to import.
 const markdown =
@@ -42,6 +42,8 @@ const CATALOG = {
   skippedAgents: [],
 };
 
+const PAGES = pageServers("https://cowork.example.com", ["apps-stub"]);
+
 createServer((req, res) => {
   if (req.url !== "/mcp/helper") {
     res.writeHead(404, { "content-type": "application/json" });
@@ -62,7 +64,7 @@ createServer((req, res) => {
     } catch {
       body = undefined;
     }
-    const reply = helperRpc(body, CATALOG);
+    const reply = helperRpc(body, CATALOG, undefined, PAGES);
     res.writeHead(
       reply.status,
       reply.body === null ? {} : { "content-type": "application/json" },

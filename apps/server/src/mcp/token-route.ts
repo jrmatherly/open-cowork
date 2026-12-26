@@ -4,7 +4,13 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError } from "../http/errors.js";
 import { type Principal, requireUser } from "../http/principal.js";
-import { MCP_SCOPES, type McpScope, mintDesktopToken } from "./tokens.js";
+import { pageBackends } from "./cedar/compile.js";
+import {
+  MCP_SCOPES,
+  type McpScope,
+  mintAppHostToken,
+  mintDesktopToken,
+} from "./tokens.js";
 
 const isScope = (s: unknown): s is McpScope =>
   MCP_SCOPES.includes(s as McpScope);
@@ -33,19 +39,42 @@ async function requestedScopes(req: {
   return MCP_SCOPES.filter((s) => scopes.includes(s));
 }
 
+/** The page credential of a desktop's sign-in, or null while no page is vetted and for any other session. */
+async function pageCredential(deps: ServerDeps, p: Principal, now: Date) {
+  if (
+    p.via !== "desktop" ||
+    pageBackends(deps.config.mcp?.appResources).length === 0
+  )
+    return null;
+  const session = await deps.db.kysely
+    .selectFrom("app.sessions_desktop")
+    .select("expires_at")
+    .where("id", "=", p.sessionId)
+    .executeTakeFirstOrThrow();
+  return mintAppHostToken(
+    deps.db,
+    p.userId,
+    p.sessionId,
+    session.expires_at,
+    now,
+  );
+}
+
 /** `POST /v1/mcp/token`: the desktop's and plugin's org MCP token, keyed to the caller's session. */
 export function tokenRoute(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.post("/v1/mcp/token", requireUser(deps), async (c) => {
     const p = c.var.principal as Principal;
     const scopes = await requestedScopes(c.req);
+    const now = new Date(deps.now());
     const minted = await mintDesktopToken(
       deps.db,
       p.userId,
       p.sessionId,
       scopes,
-      new Date(deps.now()),
+      now,
     );
+    const page = await pageCredential(deps, p, now);
     const line = await withTx(deps.db, (t) =>
       appendAudit(t, {
         actorSub: p.userId,
@@ -53,7 +82,11 @@ export function tokenRoute(deps: ServerDeps): Hono<AppEnv> {
         action: "mcp.token.mint",
         targetType: "mcp_token",
         targetId: minted.tokenId,
-        after: { clientKind: "desktop", scopes },
+        after: {
+          clientKind: "desktop",
+          scopes,
+          ...(page !== null && { appHostTokenId: page.tokenId }),
+        },
         ip: clientIp(c, deps.config),
         result: "ok",
       }),
@@ -66,6 +99,11 @@ export function tokenRoute(deps: ServerDeps): Hono<AppEnv> {
       resource: `${new URL(deps.config.publicUrl).origin}/mcp`,
       scopes,
       tokenType: "Bearer",
+      // The client drops one without the other.
+      ...(page !== null && {
+        appHostToken: page.token,
+        appHostExpiresAt: page.expiresAt.toISOString(),
+      }),
     });
   });
   return app;

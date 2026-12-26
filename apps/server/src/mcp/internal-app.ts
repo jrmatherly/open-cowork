@@ -13,8 +13,9 @@ import { catalogFor } from "../skills/private.js";
 import { stsRoute } from "../upstream/sts-route.js";
 // new code: Wave 3 workspace tools.
 import { workspaceTools } from "../workspace-tools/tools.js";
+import { pageBackends } from "./cedar/compile.js";
 import { connectCard, connectQuery } from "./connect-card.js";
-import { helperRpc, isRecord, type Reply } from "./helper-rpc.js";
+import { helperRpc, isRecord, pageServers, type Reply } from "./helper-rpc.js";
 
 const bodyOf = (c: Context<AppEnv>): Promise<unknown> =>
   c.req.json().catch(() => undefined);
@@ -39,11 +40,18 @@ const notAllowed = (c: Context<AppEnv>) =>
 export function internalApp(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
+  const pages = pageServers(
+    deps.config.publicUrl,
+    pageBackends(deps.config.mcp?.appResources),
+  );
   let warned = false;
   app.post("/mcp/helper", async (c) => {
     const body = await bodyOf(c);
     if (!isRecord(body) || !OWN_CATALOG.has(body.method))
-      return answer(c, helperRpc(body, deps.skills?.current()));
+      return answer(
+        c,
+        helperRpc(body, deps.skills?.current(), undefined, pages),
+      );
     const bearer = bearerOf(c);
     const query = connectQuery(body.params);
     // Without the exchange every private skill and connect card is missing and nothing else says why. Once: each index read comes here.
@@ -61,7 +69,7 @@ export function internalApp(deps: ServerDeps): Hono<AppEnv> {
       catalogFor(deps, bearer),
       connectCard(deps, bearer, query),
     ]);
-    return answer(c, helperRpc(body, catalog, card));
+    return answer(c, helperRpc(body, catalog, card, pages));
   });
   app.on(["GET", "DELETE"], "/mcp/helper", notAllowed);
   // The STS exists only with Part C's secret; the helper runs without it.

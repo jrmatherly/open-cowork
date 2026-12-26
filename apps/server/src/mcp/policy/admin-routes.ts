@@ -7,11 +7,11 @@ import { clientIp } from "../../http/client-ip.js";
 import { HttpError, readBody } from "../../http/errors.js";
 import { type Principal, requireAdmin } from "../../http/principal.js";
 import { versionParam } from "../../http/version-param.js";
+import { HELPER_BACKEND_ID } from "../cedar/compile.js";
 import { dryRunAsUser } from "./dry-run.js";
 import type { PolicyCluster } from "./k8s.js";
 import {
   getPolicyVersion,
-  HELPER_BACKEND_ID,
   listPolicyVersions,
   type PolicyVersionRow,
   type StartResult,
