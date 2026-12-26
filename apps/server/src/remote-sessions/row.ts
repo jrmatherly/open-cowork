@@ -11,7 +11,7 @@ const OPEN_MAX = 5;
 export const OPEN = ["starting", "running", "waiting"] as const;
 export const SESSION_LIMIT: Refusal = {
   error: "session_limit",
-  message: `You already have ${OPEN_MAX} cloud tasks running. Stop one or wait for one to finish.`,
+  message: `You already have ${OPEN_MAX} tasks running. Stop one or wait for one to finish.`,
 };
 
 /** The member's lock for whatever opens a session, so the cap holds across both targets. */

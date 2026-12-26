@@ -738,6 +738,23 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
     });
   });
 
+  test("a_task_stopped_while_it_was_starting_stays_stopped_when_the_start_fails", async () => {
+    const r = await queued();
+    await mac.call("POST", cmd(r.id, "claim"));
+    await svc.stop(r, undefined, phone);
+    const failed = await mac.call("POST", cmd(r.id, "complete"), {
+      status: "failed",
+      error: { code: "boom", message: "it broke" },
+    });
+    expect(await failed.json()).toMatchObject({
+      command: { status: "failed" },
+    });
+    expect(await row(r.id)).toMatchObject({
+      error_code: "interrupted",
+      error_message: "Stopped.",
+    });
+  });
+
   test("send_stop_and_answer_are_audited_with_hash_and_source_and_a_read_is_not", async () => {
     const r = await waitingFor("question");
     const prompt = "PROMPTMARK";
@@ -834,6 +851,26 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
       error_code: "revoked",
       error_message: gone.message,
     });
+  });
+
+  test("a_task_that_ended_with_a_disconnect_asks_its_computer_nothing", async () => {
+    const r = await running();
+    // The switch went off, a follow-up ended the task, and the switch came back on.
+    on.config = { ...on.config, desktopRunners: false };
+    await service().read(r, 10, phone);
+    on.config = { ...on.config, desktopRunners: true };
+    expect((await row(r.id)).error_code).toBe("revoked");
+    expect(
+      await service({ requestWaitMs: 20 }).send(
+        r,
+        "hi",
+        newMessageId(),
+        undefined,
+        {},
+        phone,
+      ),
+    ).toMatchObject({ error: "unknown_session" });
+    expect(await requests()).toEqual([]);
   });
 
   test("request_routes_answer_nothing_without_remote_sessions", async () => {

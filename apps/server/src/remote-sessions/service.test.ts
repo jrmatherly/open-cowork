@@ -26,7 +26,7 @@ import {
 const SLOW_STORE_MS = 30_000;
 const SLUG = "0123456789";
 const LIMIT =
-  "You already have 5 cloud tasks running. Stop one or wait for one to finish.";
+  "You already have 5 tasks running. Stop one or wait for one to finish.";
 const POD_MODEL =
   "Your cloud computer doesn't have this model yet. It gets the org's current models the next time it starts. Try again later, or ask an admin to restart it.";
 const offered = (ids: string[]) =>
