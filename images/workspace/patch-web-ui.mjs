@@ -1,4 +1,4 @@
-// Patches the web UI built in the Dockerfile's `web` stage, and three server edits (THIRD_PARTY_NOTICES says what changes and why).
+// Patches the web UI built in the Dockerfile's `web` stage, and four server edits (THIRD_PARTY_NOTICES says what changes and why).
 // Usage: node patch-web-ui.mjs <openwork-server package dir>. Any miss exits 1 and fails the image build.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
@@ -86,6 +86,16 @@ const EDITS = [
       [k, v.replace(/\\{file:([^}]+)\\}/g, (_, f) => read(f, "utf8").trim())]));
     return [{ name: "tools", source: "config.global", config: { ...tools, headers } }];
   }` },
+  // A page asks for its service's own tool names, and our vMCP lists them prefixed, with a mark that says both. The page's own
+  // service comes first: its short name can be another service's full one. All that follows, the call too, uses the full name.
+  // A refresh was checked above by the full name of the tool it launched, so it keeps to that.
+  { file: SERVER, name: "app-host-names",
+    anchor: /    const tool = (tools\.find\(\(candidate\) => candidate\.name === input2\.name\);\n)(?=    if \(!tool\)\n      throw new McpAppHostError\("tool_not_found", "The requested same-server)/g,
+    to: `    const markOf = (candidate) => candidate._meta?.["open-cowork/tool"];
+    const service = markOf(original)?.backend;
+    const tool = (expectedResourceDigest === undefined && service && tools.find((candidate) => markOf(candidate)?.backend === service && markOf(candidate).name === input2.name)) || $1    if (tool)
+      input2 = { ...input2, name: tool.name };
+` },
   // A page's call never reaches the engine, so the org's ask and deny rules would not apply to it.
   { file: SERVER, name: "app-host-rules",
     anchor: /(throw new McpAppHostError\("tool_not_found", "The requested same-server MCP tool was not found\."\);\n)(    if \(!toolVisibility\(tool, "app"\)\))/g,
