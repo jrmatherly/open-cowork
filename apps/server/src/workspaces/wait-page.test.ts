@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  ENDED,
+  ENDED_JS,
   ENTER_FAILED,
   ENTER_JS,
   SHELL_SEED_JS,
@@ -293,5 +295,80 @@ describe("shell seed", () => {
     expect(SHELL_SEED_JS).not.toMatch(
       /cloudSignin|analyticsEnabled|identify|__OCW_ANALYTICS__/,
     );
+  });
+});
+
+describe("ended sign-in notice", () => {
+  const ORIGIN = "https://ws-x.example.test";
+  /** Runs ENDED_JS on a fake page whose next answers are `answers`, one fetch each; returns the bars it added. */
+  async function page(
+    ...answers: [status: number, type: string, url?: string][]
+  ) {
+    const bars: { role?: string; text: string; reload(): void }[] = [];
+    let reloads = 0;
+    const got: number[] = [];
+    const element = () => {
+      const el = {
+        style: {},
+        attrs: {} as Record<string, string>,
+        textContent: "",
+        children: [] as { onclick?: () => void }[],
+        setAttribute: (k: string, v: string) => {
+          el.attrs[k] = v;
+        },
+        append: (...c: { onclick?: () => void }[]) =>
+          void el.children.push(...c),
+      };
+      return el;
+    };
+    const body = {
+      append: (el: ReturnType<typeof element>) =>
+        void bars.push({
+          role: el.attrs.role,
+          text: el.textContent,
+          reload: () => el.children[0]?.onclick?.(),
+        }),
+    };
+    const window = {
+      fetch: async () => {
+        const [status, type, url = `${ORIGIN}/x`] = answers.shift() ?? [];
+        return {
+          status,
+          url,
+          headers: new Headers({ "content-type": type ?? "" }),
+        };
+      },
+    };
+    const n = answers.length;
+    new Function("window", "location", "document", ENDED_JS)(
+      window,
+      { origin: ORIGIN, reload: () => void reloads++ },
+      { createElement: element, body },
+    );
+    for (let i = 0; i < n; i++)
+      got.push((await window.fetch()).status as number);
+    return { bars, got, reloads: () => reloads };
+  }
+
+  test("the gateway's plain 401 shows one notice that reloads, and the page still gets its answer", async () => {
+    const p = await page(
+      [200, "application/json"],
+      [401, "text/plain"],
+      [401, "text/plain"],
+    );
+    expect(p.got).toEqual([200, 401, 401]);
+    expect(p.bars).toHaveLength(1);
+    expect(p.bars[0]).toMatchObject({ role: "alert", text: ENDED });
+    p.bars[0]?.reload();
+    expect(p.reloads()).toBe(1);
+  });
+
+  test("a 401 of the workspace, our server or another site shows nothing", async () => {
+    const p = await page(
+      [401, "application/json; charset=utf-8"],
+      [401, "text/plain", "https://ph.example.test/ingest"],
+      [403, "text/plain"],
+    );
+    expect(p.bars).toEqual([]);
   });
 });

@@ -25,7 +25,13 @@ import { runLogin } from "../testing/mock-idp.js";
 import { fakeKube, fakeModels } from "../testing/workspaces.js";
 import { slugFor } from "./render.js";
 import { createWorkspaceService, type WorkspaceService } from "./service.js";
-import { ENTER_JS, SHELL_SEED_JS, SLOW, WAIT_JS } from "./wait-page.js";
+import {
+  ENDED_JS,
+  ENTER_JS,
+  SHELL_SEED_JS,
+  SLOW,
+  WAIT_JS,
+} from "./wait-page.js";
 
 forEachServerEngine(
   "workspace routes",
@@ -523,11 +529,11 @@ forEachServerEngine(
     });
 
     const ANALYTICS_PREFIX = "window.__OCW_ANALYTICS__=";
-    const NULL_BODY = `${ANALYTICS_PREFIX}null;\n${SHELL_SEED_JS}`;
+    const NULL_BODY = `${ANALYTICS_PREFIX}null;\n${SHELL_SEED_JS}\n${ENDED_JS}`;
 
     /** Runs the whole analytics.js body against a bare window and a Map-backed store. */
     function evalScript(body: string) {
-      const window: Record<string, unknown> = {};
+      const window: Record<string, unknown> = { fetch };
       const store = new Map<string, string>();
       new Function("window", "localStorage", body)(window, {
         getItem: (k: string) => store.get(k) ?? null,
@@ -564,7 +570,7 @@ forEachServerEngine(
         key: analytics.posthogKey,
         host: analytics.posthogHost,
       });
-      expect(Object.keys(window)).toEqual(["__OCW_ANALYTICS__"]);
+      expect(Object.keys(window)).toEqual(["fetch", "__OCW_ANALYTICS__"]);
       expect(store.get("openwork.openworkModelsPromo.hidden")).toBe("1");
     });
 
