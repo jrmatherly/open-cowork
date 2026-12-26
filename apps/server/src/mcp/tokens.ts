@@ -5,9 +5,11 @@ import {
   type Keyring,
   mintToken,
   parseToken,
+  sql,
   TOKEN_PREFIX,
   type Tx,
 } from "@open-cowork/core";
+import { isUuid } from "../http/uuid.js";
 
 export type ClientKind =
   | "desktop"
@@ -181,7 +183,23 @@ export function mintCliToken(
   });
 }
 
-/** The live row for `token`, or null when malformed, unknown, revoked, expired, a CLI token whose owner has no active model key, or an app host token whose desktop session has ended. */
+/** Whether `id` names a desktop session nobody ended, or a browser session, whose row a sign-out deletes. */
+async function sessionExists(db: Db, id: string): Promise<boolean> {
+  if (!isUuid(id)) {
+    const { rows } =
+      await sql`select 1 from auth.session where id = ${id}`.execute(db.kysely);
+    return rows.length > 0;
+  }
+  const row = await db.kysely
+    .selectFrom("app.sessions_desktop")
+    .select("id")
+    .where("id", "=", id)
+    .where("revoked_at", "is", null)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** The live row for `token`, or null when malformed, unknown, revoked, expired, a CLI token whose owner has no active model key, or a desktop or app host token whose session has ended. */
 export async function findActiveMcpToken(
   db: Db,
   token: string,
@@ -217,6 +235,13 @@ export async function findActiveMcpToken(
       .executeTakeFirst();
     if (key === undefined) return null;
   }
+  // A sign-out revokes its session's tokens in a second write, which can fail. A page call's own token names no session.
+  if (
+    row.client_kind === "desktop" &&
+    row.subject_ref !== null &&
+    !(await sessionExists(db, row.subject_ref))
+  )
+    return null;
   // This kind lives for weeks, so it does not rely on the revocation at sign-out alone.
   if (row.client_kind === "app-host") {
     const session = await db.kysely

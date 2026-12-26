@@ -226,6 +226,10 @@ export function sessionRow(db: Db, token: string) {
     .executeTakeFirstOrThrow();
 }
 
+/** A live desktop session for `userId`; returns its id, which a desktop token needs as its subject. */
+export const seedDesktopSession = async (db: Db, userId: string) =>
+  (await sessionRow(db, await createDesktopSessionRow(db, userId))).id;
+
 /** How many unrevoked desktop sessions `userId` has. */
 export async function liveDesktopSessions(
   db: Db,

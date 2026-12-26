@@ -1,13 +1,21 @@
 import { beforeEach, expect, test } from "vitest";
 import { mintCliToken, mintDesktopToken } from "../mcp/tokens.js";
-import { seedModelKey, seedUser, U1 } from "../testing/identity.js";
+import {
+  seedDesktopSession,
+  seedModelKey,
+  seedUser,
+  U1,
+} from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import { directCaller } from "./caller.js";
 import { COPY } from "./copy.js";
 
 forEachServerEngine("direct caller", ({ db, deps }) => {
-  const desktop = () =>
-    mintDesktopToken(db, U1, "s1", ["mcp:read", "mcp:write"]);
+  const desktop = async () =>
+    mintDesktopToken(db, U1, await seedDesktopSession(db, U1), [
+      "mcp:read",
+      "mcp:write",
+    ]);
   const ask = (token: string) => directCaller(deps, `Bearer ${token}`);
   const ended = {
     status: 401,

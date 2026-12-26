@@ -29,7 +29,11 @@ forEachServerEngine("notify member tool", ({ db, config }) => {
 
   const token = async (
     kind: "desktop" | "workspace" | "automation" = "desktop",
-    subjectRef: string = kind === "workspace" ? U1 : "s",
+    subjectRef: string | null = kind === "desktop"
+      ? null
+      : kind === "workspace"
+        ? U1
+        : "s",
   ) =>
     (
       await mintMcpToken(db, {

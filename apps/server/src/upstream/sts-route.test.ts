@@ -127,7 +127,7 @@ forEachServerEngine("internal STS", ({ db, config }) => {
         userId,
         clientKind: kind,
         subjectRef: {
-          desktop: "s",
+          desktop: null,
           workspace: userId,
           automation: "a1",
           artifact: null,
@@ -565,7 +565,7 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     const late = await mintMcpToken(db, {
       userId: U1,
       clientKind: "desktop",
-      subjectRef: "s",
+      subjectRef: null,
       scopes: ["mcp:read"],
       now: new Date(Date.now() - MCP_TOKEN_TTL_MS + 100_000),
     });
@@ -616,7 +616,7 @@ forEachServerEngine("internal STS", ({ db, config }) => {
     const revoked = await mintMcpToken(db, {
       userId: U1,
       clientKind: "desktop",
-      subjectRef: "s",
+      subjectRef: null,
       scopes: ["mcp:read"],
     });
     await revokeMcpToken(db, revoked.tokenId);
