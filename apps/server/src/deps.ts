@@ -7,6 +7,7 @@ import type { TurnRunner } from "./agents/turns.js";
 import type { Auth } from "./auth/auth.js";
 import type { AutomationCluster } from "./automations/k8s.js";
 import type { AutomationService } from "./automations/service.js";
+import type { RunnerCaller } from "./desktop-runners/tokens.js";
 import type { Principal } from "./http/principal.js";
 import type { PocketIdAdmin } from "./identity/pocket-id.js";
 import type { PolicyCluster } from "./mcp/policy/k8s.js";
@@ -69,5 +70,10 @@ export type AppEnv = {
   // wsOwner: the user whose ws- host this request reached, set only by that host's dispatch.
   Bindings: { wsOwner?: string };
   // new code: `unrouted` is set when no route answered, so the log line can say so.
-  Variables: { principal?: Principal; unrouted?: true };
+  Variables: {
+    principal?: Principal;
+    unrouted?: true;
+    // new code: Wave 3 desktop runners. Set by requireRunner.
+    runner?: RunnerCaller;
+  };
 };

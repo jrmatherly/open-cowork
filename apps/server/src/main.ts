@@ -27,6 +27,10 @@ import {
 } from "./automations/reconcile.js";
 import { AutomationService } from "./automations/service.js";
 import type { ServerDeps } from "./deps.js";
+import {
+  revokeRunnersOnAccessEnd,
+  runnerUpkeep,
+} from "./desktop-runners/registry.js";
 import { createApp } from "./http/app.js";
 import { closeWithin, trackRequests } from "./http/close.js";
 import type { PocketClaims } from "./identity/claims.js";
@@ -49,6 +53,7 @@ import { listOfferedModels } from "./models/offered.js";
 import type { ModelsDeps } from "./models/plans.js";
 import { startReconciler } from "./models/reconcile.js";
 import { buildModels } from "./models/wiring.js";
+import { startPassLoop } from "./pass-loop.js";
 import {
   RemoteSessions,
   startRemoteSessionLoop,
@@ -95,6 +100,9 @@ type BuiltDeps = ServerDeps & {
   startAgents?: () => () => void;
   // new code: C3's remote-session observer loop; returns its stop.
   startRemoteSessions?: () => () => void;
+  // new code: Wave 3 desktop runners.
+  /** The runner upkeep loop; returns its stop. */
+  startDesktopRunners?: () => () => void;
 };
 
 /** The deployed wiring. */
@@ -222,6 +230,11 @@ export function buildDeps(
     log(
       "desktop-runners: on, but remote sessions are off, so no task can be queued",
     );
+  if (config.desktopRunners) {
+    deps.startDesktopRunners = () =>
+      startPassLoop(() => runnerUpkeep(deps), 60_000, "desktop-runners", log);
+    deps.accessRevoked.push(revokeRunnersOnAccessEnd(deps));
+  }
   // new code: Wave 3 app pages on the desktop (D108).
   const forDesktops = pageBackends(config.mcp?.appResources);
   const noDesktop = (config.mcp?.appResources ?? [])
@@ -393,6 +406,8 @@ export async function run(): Promise<void> {
   const stopAgents = deps.startAgents?.() ?? (() => {});
   // new code: C3's remote-session observer loop.
   const stopRemoteSessions = deps.startRemoteSessions?.() ?? (() => {});
+  // new code: Wave 3 desktop runners.
+  const stopDesktopRunners = deps.startDesktopRunners?.() ?? (() => {});
   // new code: Phase B's skill catalog canary.
   const stopCanary = deps.skillCanary?.start() ?? (() => {});
   const stop = () => {
@@ -407,6 +422,7 @@ export async function run(): Promise<void> {
     stopAutomations();
     stopAgents();
     stopRemoteSessions();
+    stopDesktopRunners();
     // new code: the usage drain gets the same grace as the reaper.
     const usageStopped = Promise.race([
       stopUsage(),

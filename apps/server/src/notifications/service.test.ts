@@ -170,6 +170,22 @@ forEachServerEngine("notifications service", ({ db, deps, clock }) => {
     ).toBe("delivered");
   });
 
+  test("a_notice_outside_the_quota_is_stored_and_deduplicated", async () => {
+    for (let i = 0; i < 10; i++) {
+      await sendNotification(deps, tool(U1), { message: `m${i}` });
+    }
+    const send = () =>
+      sendNotification(
+        deps,
+        tool(U1),
+        { message: "notice", key: "k" },
+        { quota: false },
+      );
+    expect((await send()).result).toBe("delivered");
+    expect((await send()).result).toBe("duplicate");
+    expect((await listNotifications(deps, U1, 1))[0]?.message).toBe("notice");
+  });
+
   test("old_rows_are_pruned_and_never_listed", async () => {
     const old = new Date(clock.now() - KEEP_MS - 1);
     const base = {

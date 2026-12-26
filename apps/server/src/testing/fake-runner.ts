@@ -1,0 +1,67 @@
+import type { Hono } from "hono";
+import type { AppEnv } from "../deps.js";
+import { PUBLIC } from "./identity.js";
+import { request } from "./kit.js";
+
+/** What a stock 0.18.82 desktop registers with first (measured). */
+export const STOCK_CAPABILITIES = [
+  "remote_session_v1",
+  "remote_session_control_v1",
+  "remote_session_recovery_v1",
+  "remote_session_answer_v1",
+  "remote_session_access_v1",
+  "remote_session_choice_v1",
+  "remote_session_only_v1",
+];
+
+export const registration = (over: Record<string, unknown> = {}) => ({
+  runnerId: "desktop-runner-1",
+  protocolVersion: 1,
+  supportedExecutionTargets: ["desktop"],
+  capabilities: STOCK_CAPABILITIES,
+  appVersion: "0.18.82",
+  platform: "darwin",
+  concurrency: 1,
+  ...over,
+});
+
+export const inventory = (over: Record<string, unknown> = {}) => ({
+  computer: { label: "Studio", platform: "darwin", appVersion: "0.18.82" },
+  workspaces: [
+    {
+      workspaceId: "ws_1",
+      name: "Notes",
+      active: true,
+      engine: "v2",
+      defaultModel: null,
+      models: [
+        { providerId: "lpr_ocw_llms", modelId: "m1", name: "Model One" },
+      ],
+    },
+  ],
+  ...over,
+});
+
+/** Plays the desktop: `session` is its sign-in's bearer, and `token` the runner token it minted last. */
+export function fakeRunner(app: Hono<AppEnv>, session: string) {
+  const runner = {
+    token: "",
+    mint: async (over: Record<string, unknown> = {}) => {
+      const r = await request(app, "POST", "/v1/session-runners/token", {
+        host: PUBLIC,
+        bearer: session,
+        body: registration(over),
+      });
+      const body = (await r.json()) as {
+        token?: string;
+        expiresAt?: number;
+        error?: string;
+      };
+      if (body.token !== undefined) runner.token = body.token;
+      return { status: r.status, body };
+    },
+    call: (method: string, path: string, body?: unknown) =>
+      request(app, method, path, { host: PUBLIC, bearer: runner.token, body }),
+  };
+  return runner;
+}
