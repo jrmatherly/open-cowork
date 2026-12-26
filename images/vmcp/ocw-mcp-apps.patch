@@ -993,10 +993,10 @@ index 612df98..b828f9d 100644
  // ListResources health-filters the registry, aggregates resources on demand, and
 diff --git a/pkg/vmcp/core/page_launch.go b/pkg/vmcp/core/page_launch.go
 new file mode 100644
-index 0000000..9dc330b
+index 0000000..e96cab5
 --- /dev/null
 +++ b/pkg/vmcp/core/page_launch.go
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,162 @@
 +// SPDX-FileCopyrightText: Copyright 2026 open-cowork
 +// SPDX-License-Identifier: Apache-2.0
 +// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
@@ -1055,6 +1055,8 @@ index 0000000..9dc330b
 +		}
 +	}
 +	if result.IsError || !strings.HasPrefix(uri, "ui://") || !connectionID.MatchString(target.WorkloadID) ||
++		// Our gateway sends /mcp/agent/connections/tools… here, so the server lists no such connection.
++		strings.HasPrefix(target.WorkloadID, "tools") ||
 +		servingBackend(ctx, agg.RoutingTable, uri) != target.WorkloadID ||
 +		c.authorizeResourceRead(ctx, identity, uri, target.WorkloadID) != nil {
 +		return result
@@ -1159,10 +1161,10 @@ index 0000000..9dc330b
 +}
 diff --git a/pkg/vmcp/core/page_launch_test.go b/pkg/vmcp/core/page_launch_test.go
 new file mode 100644
-index 0000000..d9101f8
+index 0000000..db5244b
 --- /dev/null
 +++ b/pkg/vmcp/core/page_launch_test.go
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,220 @@
 +// SPDX-FileCopyrightText: Copyright 2026 open-cowork
 +// SPDX-License-Identifier: Apache-2.0
 +// Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
@@ -1287,9 +1289,10 @@ index 0000000..d9101f8
 +		tool, page string
 +		launched   bool
 +	}{
-+		"its own page":            {"b", "b", true},
-+		"another backend's page":  {"b", "a", false},
-+		"a name the client drops": {"b.c", "b.c", false},
++		"its own page":             {"b", "b", true},
++		"another backend's page":   {"b", "a", false},
++		"a name the client drops":  {"b.c", "b.c", false},
++		"a name the gateway keeps": {"tools-x", "tools-x", false},
 +	} {
 +		t.Run(name, func(t *testing.T) {
 +			t.Parallel()

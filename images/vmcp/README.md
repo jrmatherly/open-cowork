@@ -25,7 +25,7 @@ Part 8 is there because the OpenWork desktop app (0.18.82, and 0.18.83) drops a 
 
 - the caller's `client_id` is `openwork-desktop`, and the result is not an error;
 - the tool's own backend serves the page, the tool does not hide it from apps (`visibility` without `"app"`), and the policy lets this caller read it;
-- the backend's name has only letters, digits, `_` and `-`, which is what the app accepts;
+- the backend's name has only letters, digits, `_` and `-`, which is what the app accepts, and does not start with `tools`, because the gateway sends `/mcp/agent/connections/tools…` to vMCP and not to our server;
 - the result holds only text, is at most 60 KiB with the call's arguments, and does not already use a field that the note needs. Over 60 KiB the text is left out if there is a structured part.
 
 In every other case vMCP adds nothing. The text and the structured part go beside `launch`, because the app reads only the structured part once there is one. The vendor's own fields stay at the top too, for a script that reads them. `launch.connectionId` is the backend's name, and `launch.toolName` is the tool's name on that backend.
