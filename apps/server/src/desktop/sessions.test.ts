@@ -1,5 +1,11 @@
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { recordLogin } from "../identity/login.js";
+import {
+  findActiveMcpToken,
+  MCP_SCOPES,
+  mintAppHostToken,
+  mintDesktopToken,
+} from "../mcp/tokens.js";
 import { member, sessionRow, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import {
@@ -79,6 +85,35 @@ forEachServerEngine(
         ok: false,
         code: "session_revoked",
       });
+    });
+
+    // The desktop keeps both tokens over a sign-out, and asks for new ones only when the main one is refused.
+    test("signing out ends that session's MCP tokens and no other's", async () => {
+      const now = new Date(clock.now());
+      const signIn = async () => {
+        const { token, expiresAt } = await createDesktopSession(deps, {
+          userId: U1,
+          orgId: "org_cowork",
+          via: "handoff",
+        });
+        const { id } = await sessionRow(db, token);
+        const main = await mintDesktopToken(db, U1, id, [...MCP_SCOPES], now);
+        const page = await mintAppHostToken(db, U1, id, expiresAt, now);
+        const live = () =>
+          Promise.all(
+            [main, page].map(
+              async (t) =>
+                (await findActiveMcpToken(db, t.token, now)) !== null,
+            ),
+          );
+        return { id, live };
+      };
+      const here = await signIn();
+      const elsewhere = await signIn();
+      expect(await here.live()).toEqual([true, true]);
+      await revokeDesktopSession(deps, here.id);
+      expect(await here.live()).toEqual([false, false]);
+      expect(await elsewhere.live()).toEqual([true, true]);
     });
 
     test("workspace sessions slide by the hour to 12 h and stop at 7 d", async () => {
