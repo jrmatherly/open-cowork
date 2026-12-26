@@ -68,6 +68,17 @@ forEachServerEngine("mcp tokens", ({ db }) => {
     expect(await findActiveMcpToken(db, token, T0)).toBeNull();
   });
 
+  test("a_page_credential_without_a_session_is_dead", async () => {
+    const { token } = await mintMcpToken(db, {
+      userId: U1,
+      clientKind: "app-host",
+      subjectRef: null,
+      scopes: ["mcp:read"],
+      now: T0,
+    });
+    expect(await findActiveMcpToken(db, token, T0)).toBeNull();
+  });
+
   test("cli_mint_leaves_earlier_cli_tokens_untouched", async () => {
     await mintCliToken(db, U1, T0);
     const later = new Date(T0.getTime() + 60_000);
