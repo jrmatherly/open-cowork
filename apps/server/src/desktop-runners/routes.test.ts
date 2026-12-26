@@ -2,7 +2,7 @@ import {
   accepts,
   automationRunnerNotificationSchema,
 } from "@open-cowork/contract";
-import { hashToken, sql } from "@open-cowork/core";
+import { hashToken, sql, type Tx } from "@open-cowork/core";
 import { forEachPostgresPair } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -428,9 +428,14 @@ forEachServerEngine(
         status: 409,
         body: expect.objectContaining({ error: "too_many_runners" }),
       });
-      expect(await listRunners(deps, U1)).toHaveLength(4);
+      const four = await listRunners(deps, U1);
+      expect(four).toHaveLength(4);
+      // One that was disconnected leaves its place to another.
+      await revokeRunner(deps, four[0]?.id ?? "", "device_removed");
+      expect((await mint(6)).status).toBe(200);
+      expect((await mint(7)).status).toBe(409);
       // The four still refresh, and another sign-in has its own four.
-      expect((await mint(4)).status).toBe(200);
+      expect((await mint(6)).status).toBe(200);
       session = await createDesktopSessionRow(db, U1);
       expect((await mint(5)).status).toBe(200);
     });
@@ -464,7 +469,55 @@ forEachServerEngine(
   },
 );
 
-forEachPostgresPair("the event stream on PostgreSQL", ({ a, b, config }) => {
+forEachPostgresPair("runner races on PostgreSQL", ({ a, b, config }) => {
+  /** Waits until the other pool is stopped by a lock `t` holds. */
+  const blocked = (t: Tx) =>
+    expect
+      .poll(async () => {
+        const { rows } = await sql`select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`.execute(
+          t,
+        );
+        return rows.length;
+      })
+      .toBe(1);
+
+  test("a_runner_ended_as_its_computer_signs_in_again_is_audited_once", async () => {
+    await seedUser(a, U1);
+    const deps = makeTestDeps({
+      db: b,
+      config: { ...config, desktopRunners: true },
+    });
+    const app = createApp(deps);
+    const mac = fakeRunner(app, await createDesktopSessionRow(a, U1));
+    expect((await mac.mint()).status).toBe(200);
+    const [old] = await listRunners(deps, U1);
+    await a.kysely
+      .updateTable("app.sessions_desktop")
+      .set({ revoked_at: new Date() })
+      .execute();
+    const again = fakeRunner(app, await createDesktopSessionRow(a, U1));
+    let minting: ReturnType<typeof again.mint> | undefined;
+    // The upkeep pass ends the old runner while the new sign-in replaces it.
+    await a.kysely.transaction().execute(async (t) => {
+      await t
+        .updateTable("app.desktop_runners")
+        .set({ revoked_at: new Date() })
+        .execute();
+      minting = again.mint();
+      await blocked(t);
+    });
+    expect((await minting)?.status).toBe(200);
+    const audits = await a.kysely
+      .selectFrom("app.audit_log")
+      .select("after")
+      .where("action", "=", "desktop_runner.revoke")
+      .where("target_id", "=", old?.id ?? "")
+      .execute();
+    // This test's stand-in for the pass writes none.
+    expect(audits).toEqual([]);
+  });
+
   test("a_runner_revoked_as_its_stream_opens_gets_no_stream", async () => {
     await seedUser(a, U1);
     let at = Date.now();
@@ -486,15 +539,7 @@ forEachPostgresPair("the event stream on PostgreSQL", ({ a, b, config }) => {
         .set({ revoked_at: new Date(at) })
         .execute();
       opening = mac.events();
-      await expect
-        .poll(async () => {
-          const { rows } = await sql`select 1 from pg_stat_activity
-            where datname = current_database() and wait_event_type = 'Lock'`.execute(
-            t,
-          );
-          return rows.length;
-        })
-        .toBe(1);
+      await blocked(t);
     });
     const stream = await opening;
     expect(await stream?.next()).toBeNull();

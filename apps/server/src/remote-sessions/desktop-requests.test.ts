@@ -908,6 +908,14 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
     await stream.cancel();
   });
 
+  test("a_stream_that_fails_to_open_ends_and_logs_only_the_errors_name", async () => {
+    vi.spyOn(svc.desktop, "work").mockRejectedValueOnce(new Error("DBTEXT"));
+    const stream = await mac.events();
+    expect(await stream.next()).toBeNull();
+    expect(logs).toContain("error: desktop-runners events Error");
+    expect(logs.join("\n")).not.toContain("DBTEXT");
+  });
+
   test("open_tasks_of_a_revoked_runner_end_revoked", async () => {
     const [started, waiting] = [await running(), await queued()];
     const kept = await svc.create(U1, { prompt: "go", computerId: other.id });
