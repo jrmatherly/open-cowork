@@ -122,9 +122,6 @@ const UNSERVED = new Set([
   "GET /v1/remote-devices/:p",
   "PATCH /v1/remote-devices/:p",
   "POST /v1/remote-devices/:p/disconnect",
-  "POST /v1/remote-session-requests/:p/claim",
-  "POST /v1/remote-session-requests/:p/complete",
-  "GET /v1/remote-session-requests/pending",
   "GET /v1/remote-sessions/bound",
   "POST /v1/remote-sessions/registered", // lib/den.ts:4306; needs org feature "computers", off
   "GET /v1/remote-sessions/stream",

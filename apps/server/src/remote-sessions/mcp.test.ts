@@ -326,6 +326,10 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     ])
       expect(await refused("create", args, t)).toBeTypeOf("string");
     expect(await refused("read", { sessionId: 1 }, t)).toBeTypeOf("string");
+    const nul = { sessionId: "ses_a", requestId: "f", answers: [["a\u0000"]] };
+    expect(await refused("answer", { ...nul, kind: "question" }, t)).not.toBe(
+      "No such cloud task.",
+    );
     expect(
       await refused("status", { sessionIds: Array(11).fill("ses_a") }, t),
     ).toBeTypeOf("string");

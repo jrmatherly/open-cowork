@@ -226,6 +226,9 @@ forEachServerEngine(
         ["POST", `${command}/claim`],
         ["POST", `${command}/session`],
         ["POST", `${command}/complete`],
+        ["GET", "/v1/remote-session-requests/pending"],
+        ["POST", "/v1/remote-session-requests/x/claim"],
+        ["POST", "/v1/remote-session-requests/x/complete"],
       ] as const)
         for (const bearer of [undefined, session, mcp.token]) {
           const r = await request(app, method, path, { host: PUBLIC, bearer });
