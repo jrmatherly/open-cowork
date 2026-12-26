@@ -10,6 +10,7 @@ import {
   parsePocketClaims,
 } from "../identity/claims.js";
 import { linkAccount } from "../identity/login.js";
+import { revokeSessionTokens } from "../mcp/tokens.js";
 
 // new code: Better Auth's own bound for the discovery retry a sign-in runs.
 const DISCOVERY_TIMEOUT_MS = 10_000;
@@ -178,6 +179,12 @@ export function createAuth(deps: {
               await linkAccount(db, account.accountId, account.userId);
             }
           },
+        },
+      },
+      // new code: a browser sign-out ends the session's MCP tokens, as a desktop's does. After the delete, so a mint that held the row has committed.
+      session: {
+        delete: {
+          after: (session) => revokeSessionTokens(db, session.id),
         },
       },
     },

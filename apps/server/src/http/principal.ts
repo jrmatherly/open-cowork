@@ -39,7 +39,7 @@ const MESSAGES: Record<SessionCode, string> = {
   session_revoked: "Your access has ended",
 };
 
-const ended = (code: SessionCode) =>
+export const ended = (code: SessionCode) =>
   new HttpError(401, SESSION_CODES[code], MESSAGES[code]);
 
 export const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);

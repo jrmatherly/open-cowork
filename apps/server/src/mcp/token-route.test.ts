@@ -1,4 +1,5 @@
 import { accepts } from "@open-cowork/contract";
+import { sql, withTx } from "@open-cowork/core";
 import { testConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createApp } from "../http/app.js";
@@ -13,6 +14,7 @@ import {
 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { runLogin } from "../testing/mock-idp.js";
+import { findActiveMcpToken } from "./tokens.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
 const json = async (r: Response): Promise<any> => r.json();
@@ -34,6 +36,8 @@ forEachServerEngine(
       await db.kysely.deleteFrom("app.mcp_tokens").execute();
       await db.kysely.deleteFrom("app.sessions_desktop").execute();
       await db.kysely.deleteFrom("app.users").execute();
+      // A sign-in links the account to a user only when it creates it.
+      await sql`delete from auth."user"`.execute(db.kysely);
       await seedUser(db, U1);
       bearer = await createDesktopSessionRow(db, U1);
     });
@@ -165,6 +169,123 @@ forEachServerEngine(
       const body = await json(res);
       expect(body.token).toMatch(/^ocw_m_/);
       expect(body.appHostToken).toBeUndefined();
+    });
+
+    const signOut = (auth: { bearer?: string; cookie?: string }) =>
+      request(app, "POST", "/api/auth/sign-out", {
+        host: PUBLIC,
+        ...auth,
+        body: {},
+      });
+    const signInCookie = async () => {
+      const { cookie } = await runLogin(app, idp, { host: PUBLIC, sub: U1 });
+      if (cookie === null) throw new Error("U1 did not sign in");
+      return cookie;
+    };
+
+    test("a_sign_out_during_a_mint_leaves_no_token", async () => {
+      const cookie = await signInCookie();
+      for (const [auth, header, error] of [
+        [{ bearer }, { authorization: `Bearer ${bearer}` }, "session_revoked"],
+        [{ cookie }, { cookie }, "unauthorized"],
+      ] as const) {
+        // The route reads the body after its session check, so the sign-out lands between the check and the mint.
+        const body = new ReadableStream(
+          {
+            async pull(ctl) {
+              expect((await signOut(auth)).status).toBe(200);
+              ctl.enqueue(new TextEncoder().encode("{}"));
+              ctl.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        const res = await paged(BOARD).request(
+          `${config.publicUrl}/v1/mcp/token`,
+          {
+            method: "POST",
+            headers: {
+              ...header,
+              host: PUBLIC,
+              origin: config.publicUrl,
+              "content-type": "application/json",
+              "content-length": "2",
+            },
+            body,
+            duplex: "half",
+          } as RequestInit,
+        );
+        expect(res.status, error).toBe(401);
+        expect((await json(res)).error).toBe(error);
+      }
+      expect(
+        await db.kysely.selectFrom("app.mcp_tokens").select("id").execute(),
+      ).toEqual([]);
+    });
+
+    test("a_sign_out_waits_for_a_mint_and_ends_its_tokens", async (ctx) => {
+      // PGlite has one connection, so nothing there can wait.
+      if (db.engine !== "postgres") return ctx.skip();
+      const waiting = async () =>
+        (
+          await sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`.execute(
+            db.kysely,
+          )
+        ).rows.length;
+      const until = (ok: () => Promise<boolean>) =>
+        expect.poll(ok, { timeout: 10_000 }).toBe(true);
+      const page = paged(BOARD);
+      for (const auth of [{ bearer }, { cookie: await signInCookie() }]) {
+        let minted: Promise<Response> | undefined;
+        let left: Promise<Response> | undefined;
+        let done = false;
+        await withTx(db, async (t) => {
+          // The audit lock stops the mint after it has written its tokens, before it commits.
+          await sql`select pg_advisory_xact_lock(7301003)`.execute(t);
+          minted = request(page, "POST", "/v1/mcp/token", {
+            ...auth,
+            body: {},
+          });
+          await until(async () => (await waiting()) === 1);
+          left = signOut(auth).finally(() => {
+            done = true;
+          });
+          await until(async () => done || (await waiting()) === 2);
+        });
+        const res = await (minted as Promise<Response>);
+        expect(res.status).toBe(200);
+        const body = await json(res);
+        expect((await (left as Promise<Response>)).status).toBe(200);
+        for (const t of [body.token, body.appHostToken].filter(Boolean))
+          expect(await findActiveMcpToken(db, t)).toBeNull();
+      }
+    });
+
+    test("a_browser_sign_out_ends_that_sessions_tokens_and_no_others", async () => {
+      const here = await signInCookie();
+      const elsewhere = await signInCookie();
+      const mintBy = async (cookie: string) => {
+        const res = await request(app, "POST", "/v1/mcp/token", {
+          cookie,
+          headers: { origin: config.publicUrl },
+          body: {},
+        });
+        expect(res.status).toBe(200);
+        return (await json(res)).token as string;
+      };
+      const [a, b, c] = [
+        await mintBy(here),
+        await mintBy(elsewhere),
+        (await json(await mint())).token,
+      ];
+      expect((await signOut({ cookie: here })).status).toBe(200);
+      const live = async (t: string) =>
+        (await findActiveMcpToken(db, t)) !== null;
+      expect([await live(a), await live(b), await live(c)]).toEqual([
+        false,
+        true,
+        true,
+      ]);
     });
 
     test("the_start_log_names_the_backends_whose_pages_no_desktop_opens", () => {

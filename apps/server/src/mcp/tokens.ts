@@ -130,7 +130,7 @@ export async function mintMcpToken(
 
 /** A desktop token keyed to its desktop or browser session. Older tokens of that session are bounded on this one's first use (introspection), never here. */
 export function mintDesktopToken(
-  db: Db,
+  db: Db | Tx,
   userId: string,
   sessionId: string,
   scopes: McpScope[],
@@ -150,7 +150,7 @@ export function mintDesktopToken(
  * expiry the session had here: the desktop never renews it (openwork#7917), so a newer one shortens no other.
  */
 export function mintAppHostToken(
-  db: Db,
+  db: Db | Tx,
   userId: string,
   sessionId: string,
   expiresAt: Date,
@@ -217,7 +217,7 @@ export async function findActiveMcpToken(
       .executeTakeFirst();
     if (key === undefined) return null;
   }
-  // A token minted while its session was being signed out misses that revocation, and this kind lives for weeks.
+  // This kind lives for weeks, so it does not rely on the revocation at sign-out alone.
   if (row.client_kind === "app-host") {
     const session = await db.kysely
       .selectFrom("app.sessions_desktop")
@@ -274,6 +274,21 @@ export async function revokeWorkloadTokens(
     .where("revoked_at", "is", null)
     .executeTakeFirst();
   return Number(r.numUpdatedRows);
+}
+
+/** Revokes every live token minted from the desktop or browser session `sessionId`. Call it once the session's end can no longer be missed by a mint, which holds the session's row. */
+export async function revokeSessionTokens(
+  db: Db | Tx,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  await ("kysely" in db ? db.kysely : db)
+    .updateTable("app.mcp_tokens")
+    .set({ revoked_at: now })
+    .where("client_kind", "in", ["desktop", "app-host"])
+    .where("subject_ref", "=", sessionId)
+    .where("revoked_at", "is", null)
+    .execute();
 }
 
 /** Revokes the one token `tokenId` if it is live; says whether it did. Its subject's other tokens stay live. */
