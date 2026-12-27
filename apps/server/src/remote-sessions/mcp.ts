@@ -241,7 +241,14 @@ async function callTool(
       const row = await owned(p.data.sessionId);
       if (row === null) return refusal(NO_SUCH);
       const r = await svc.stop(row, undefined, by);
-      return result("error" in r ? r : about(row, { stopped: r.stopped }));
+      return result(
+        "error" in r
+          ? r
+          : about(row, {
+              stopped: r.stopped,
+              ...(r.reason !== null && { reason: r.reason }),
+            }),
+      );
     }
     case "answer": {
       const p = INPUT.answer.safeParse(value);
