@@ -924,7 +924,7 @@ forEachServerEngine("remote-session actions", ({ db, config, deps, clock }) => {
     expect(await row(r.id)).toMatchObject({
       state: "error",
       error_code: "unknown_session",
-      error_message: "No such cloud task.",
+      error_message: "No such task.",
     });
     expect(await svc.send(await row(r.id), "x", newMessageId())).toMatchObject({
       error: "unknown_session",

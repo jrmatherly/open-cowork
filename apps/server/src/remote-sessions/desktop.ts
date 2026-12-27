@@ -13,7 +13,11 @@ import {
 import { auditedWrite } from "../admin/audit-write.js";
 import type { ServerDeps } from "../deps.js";
 import { runnerHub } from "../desktop-runners/hub.js";
-import { liveRunner } from "../desktop-runners/registry.js";
+import {
+  listRunners,
+  liveRunner,
+  type RunnerRow,
+} from "../desktop-runners/registry.js";
 import type { RunnerCaller } from "../desktop-runners/tokens.js";
 import type {
   CommandComplete,
@@ -84,6 +88,8 @@ const REQUESTS_PER_MIN = 60;
 /** The client's limit on one list of requests. */
 const REQUEST_ITEMS_MAX = 5;
 const DAY_MS = 24 * 60 * MIN;
+/** An idle computer calls every minute, so one this quiet is asleep or closed. */
+const CONNECTED_MS = 10 * MIN;
 
 const UNKNOWN_COMPUTER: Refusal = {
   error: "unknown_computer",
@@ -187,6 +193,9 @@ const NOT_PICKED_UP =
 const NOT_STARTED =
   "That computer took the task but didn't start it. Try again.";
 
+const isCallers = (by: Caller, runner: RunnerRow) =>
+  by.desktopSessionId !== null && by.desktopSessionId === runner.session_id;
+
 /** The workspace's default model when we offer it, else its first one we do. */
 function pinnedModel(
   { defaultModel, models }: Inventory["workspaces"][number],
@@ -228,6 +237,27 @@ export class DesktopSessions {
     private readonly requestWaitMs = REQUEST_WAIT_MS,
   ) {}
 
+  /** The member's connected computers. One that has not described itself yet has no label and no workspaces. */
+  async computers(userId: string, by: Caller) {
+    if (!this.deps.config.desktopRunners) return [];
+    const seenSince = this.deps.now() - CONNECTED_MS;
+    return (await listRunners(this.deps, userId)).map((r) => {
+      const inventory = r.inventory as Inventory | null;
+      return {
+        computerId: r.id,
+        label: inventory?.computer.label ?? null,
+        platform: r.platform,
+        appVersion: r.app_version,
+        connected: r.last_seen_at.getTime() >= seenSince,
+        allowsTasks: r.access === "created",
+        thisComputer: isCallers(by, r),
+        workspaces: (inventory?.workspaces ?? []).map(
+          ({ workspaceId, name, active }) => ({ workspaceId, name, active }),
+        ),
+      };
+    });
+  }
+
   async create(
     userId: string,
     input: {
@@ -242,11 +272,7 @@ export class DesktopSessions {
       ? await liveRunner(this.deps, userId, input.computerId)
       : null;
     if (runner === null) return UNKNOWN_COMPUTER;
-    if (
-      by.desktopSessionId !== null &&
-      by.desktopSessionId === runner.session_id
-    )
-      return OWN_COMPUTER;
+    if (isCallers(by, runner)) return OWN_COMPUTER;
     if (runner.access !== "created") return ACCESS_OFF;
     const inventory = runner.inventory as Inventory | null;
     if (inventory === null) return NOT_READY;
@@ -520,11 +546,7 @@ export class DesktopSessions {
       await this.#end(row.id, "revoked", DISCONNECTED.message as string);
       return DISCONNECTED;
     }
-    if (
-      call.action !== "stop" &&
-      by.desktopSessionId !== null &&
-      by.desktopSessionId === runner.session_id
-    )
+    if (call.action !== "stop" && isCallers(by, runner))
       return TASKS_OWN_COMPUTER;
     let cur = await this.#fresh(row.id);
     if (

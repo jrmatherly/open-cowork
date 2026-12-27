@@ -46,6 +46,7 @@ export const inventory = (over: Record<string, unknown> = {}) => ({
 /** Plays the desktop: `session` is its sign-in's bearer, and `token` the runner token it minted last. */
 export function fakeRunner(app: Hono<AppEnv>, session: string) {
   const runner = {
+    session,
     token: "",
     mint: async (over: Record<string, unknown> = {}) => {
       const r = await request(app, "POST", "/v1/session-runners/token", {

@@ -93,8 +93,7 @@ const REQUEST_FAILED: Refusal = {
 };
 export const FILES_UNSUPPORTED: Refusal = {
   error: "files_unsupported",
-  message:
-    "This cloud task can't take attachments. Remove them and send again.",
+  message: "This task can't take attachments. Remove them and send again.",
 };
 const MODEL_GONE: Refusal = {
   error: "model_unavailable",
@@ -102,7 +101,7 @@ const MODEL_GONE: Refusal = {
 };
 const UNKNOWN: Refusal = {
   error: "unknown_session",
-  message: "No such cloud task.",
+  message: "No such task.",
 };
 const MEMBER_ONLY: Refusal = {
   error: "member_only",
@@ -328,6 +327,11 @@ export class RemoteSessions {
       chats: page.map((r) => ({ sessionId: r.id, title: r.title })),
       nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
     };
+  }
+
+  /** The member's own computers, for `create` to name one. */
+  computers(userId: string, by: Caller) {
+    return this.desktop.computers(userId, by);
   }
 
   async owned(userId: string, id: string): Promise<RemoteSessionRow | null> {

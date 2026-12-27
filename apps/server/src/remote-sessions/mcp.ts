@@ -5,17 +5,19 @@ import type { ServerDeps } from "../deps.js";
 import { accessOf } from "../identity/access.js";
 import { parsed, type Reply, toolsRpc } from "../mcp/helper-rpc.js";
 import { findActiveMcpToken } from "../mcp/tokens.js";
-import { UNNAMED } from "./desktop.js";
+import type { Caller } from "./desktop.js";
 import { newMessageId } from "./engine.js";
 import type { ActionResult } from "./row.js";
 import type { RemoteSessions } from "./service.js";
-import { threadOf, unknownThread } from "./view.js";
+import { type RemoteSessionRow, threadOf, unknownThread } from "./view.js";
 
 /** The agent tools behind vMCP's `remote-session` backend (C3, S1-S3). */
 
 export const REMOTE_SESSION_AUDIENCE = "urn:open-cowork:remote-session";
 
 type CallerDeps = Pick<ServerDeps, "db" | "config" | "now">;
+/** The member, and the desktop or browser session the token was minted in. */
+export type ToolCaller = { userId: string; desktopSessionId: string | null };
 
 /**
  * S1, S2: the bearer's member when it is a live desktop token; `"desktop_only"` for a live
@@ -24,13 +26,13 @@ type CallerDeps = Pick<ServerDeps, "db" | "config" | "now">;
 export async function remoteSessionCaller(
   deps: CallerDeps,
   bearer: string,
-): Promise<{ userId: string } | "desktop_only" | null> {
+): Promise<ToolCaller | "desktop_only" | null> {
   const row = await findActiveMcpToken(deps.db, bearer, new Date(deps.now()));
   if (row === null) return null;
   const access = await accessOf(deps.db, deps.config, row.user_id);
   if (access?.isMember !== true) return null;
   return row.client_kind === "desktop"
-    ? { userId: row.user_id }
+    ? { userId: row.user_id, desktopSessionId: row.subject_ref }
     : "desktop_only";
 }
 
@@ -45,15 +47,28 @@ const Prompt = z
   .regex(/\S/, "Must not be blank")
   .refine(storable, "Must not hold a NUL character");
 const INPUT = {
-  create: z.object({
-    prompt: Prompt,
-    title: z
-      .string()
-      .trim()
-      .max(120)
-      .refine(storable, "Must not hold a NUL character")
-      .optional(),
-  }),
+  create: z
+    .object({
+      prompt: Prompt,
+      title: z
+        .string()
+        .trim()
+        .max(120)
+        .refine(storable, "Must not hold a NUL character")
+        .optional(),
+      computerId: z.uuid().optional(),
+      workspaceId: z
+        .string()
+        .trim()
+        .min(1)
+        .max(240)
+        .refine(storable, "Must not hold a NUL character")
+        .optional(),
+    })
+    .refine((i) => i.workspaceId === undefined || i.computerId !== undefined, {
+      message: "workspaceId needs a computerId",
+      path: ["workspaceId"],
+    }),
   status: z.object({ sessionIds: z.array(SessionId).max(10).optional() }),
   read: z.object({
     sessionId: SessionId,
@@ -74,21 +89,25 @@ const INPUT = {
       .max(10)
       .optional(),
   }),
+  computers: z.object({}),
 };
 type Name = keyof typeof INPUT;
 
 const DESCRIPTION: Record<Name, string> = {
   create:
-    "Start a task in the member's own cloud computer, which keeps working after this chat ends. The cloud computer may take a minute to start.",
+    "Start a task that keeps working after this chat ends. Without computerId it runs in the member's own cloud computer, which may take a minute to start. With computerId (from the computers tool) it runs on that computer of the same member, if its owner allowed tasks from other devices.",
   status:
-    "Show the state of the member's cloud tasks: the ten newest, or the ones named by sessionIds.",
-  read: "Read the latest messages of one cloud task, and any question or permission it is waiting on.",
-  send: "Send a follow-up message to one cloud task.",
-  stop: "Stop the work one cloud task is doing.",
+    "Show the state of the member's tasks: the ten newest, or the ones named by sessionIds.",
+  read: "Read the latest messages of one task, and any question or permission it is waiting on.",
+  send: "Send a follow-up message to one task.",
+  stop: "Stop the work one task is doing.",
   answer:
-    'Answer a cloud task\'s waiting request: kind "permission" with decision "once" or "reject"; kind "question" with answers, one list of chosen option labels or typed text per question; or kind "dismiss" to decline it. A permission for one of the organization\'s tools can only be rejected here: the member approves it in OpenWork.',
+    'Answer a task\'s waiting request: kind "permission" with decision "once" or "reject"; kind "question" with answers, one list of chosen option labels or typed text per question; or kind "dismiss" to decline it. A permission for one of the organization\'s tools can only be rejected here: the member approves it in OpenWork. A permission on one of the member\'s computers can\'t be answered here.',
+  computers:
+    "List the member's own computers that are connected to OpenWork, and whether each allows tasks from the member's other devices.",
 };
 
+const READ_ONLY = new Set<Name>(["status", "read", "computers"]);
 const TOOLS = (Object.keys(INPUT) as Name[]).map((name) => {
   const { $schema: _, ...inputSchema } = z.toJSONSchema(INPUT[name], {
     io: "input",
@@ -97,7 +116,7 @@ const TOOLS = (Object.keys(INPUT) as Name[]).map((name) => {
     name,
     description: DESCRIPTION[name],
     inputSchema,
-    annotations: { readOnlyHint: name === "status" || name === "read" },
+    annotations: { readOnlyHint: READ_ONLY.has(name) },
   };
 });
 
@@ -107,8 +126,8 @@ type ToolResult = {
   isError?: true;
 };
 
-const SIGN_IN = "Sign in again to use your cloud computer.";
-const NO_SUCH = "No such cloud task.";
+const SIGN_IN = "Sign in again to use this tool.";
+const NO_SUCH = "No such task.";
 const DESKTOP_ONLY = "This tool works only in the OpenWork desktop app.";
 
 const refusal = (text: string): ToolResult => ({
@@ -125,9 +144,23 @@ const result = (r: ActionResult<object>): ToolResult =>
       };
 const invalid = (e: z.ZodError) => refusal(z.prettifyError(e));
 
+/** A result with the task it is about, as the desktop's task card reads it. */
+const about = (row: RemoteSessionRow, r: object) =>
+  row.target === "cloud"
+    ? { target: "cloud", sessionId: row.id, ...r }
+    : {
+        // First, so what a computer answered can't name another task.
+        ...r,
+        target: "desktop",
+        commandId: row.id,
+        sessionId: row.id,
+        computerId: row.runner_id,
+        workspaceId: row.desktop_workspace_id,
+      };
+
 async function callTool(
   svc: RemoteSessions,
-  userId: string,
+  { userId, desktopSessionId }: ToolCaller,
   name: Name,
   raw: unknown,
 ): Promise<ToolResult> {
@@ -137,22 +170,19 @@ async function callTool(
   // S8: unknown and foreign ids look the same.
   const owned = async (id: string) =>
     OUR_ID.test(id) ? svc.owned(userId, id) : null;
-  const cloud = (sessionId: string, r: object) => ({
-    target: "cloud",
-    sessionId,
-    ...r,
-  });
+  const by: Caller = { source: "tool", desktopSessionId };
   switch (name) {
     case "create": {
       const p = INPUT.create.safeParse(value);
       if (!p.success) return invalid(p.error);
       // F15: a blank title is absent, so the service falls back to the prompt.
-      const r = await svc.create(userId, {
-        prompt: p.data.prompt,
-        title: p.data.title || undefined,
-      });
+      const r = await svc.create(
+        userId,
+        { ...p.data, title: p.data.title || undefined },
+        by,
+      );
       return result(
-        "error" in r ? r : cloud(r.id, { state: "starting", title: r.title }),
+        "error" in r ? r : about(r, { state: "starting", title: r.title }),
       );
     }
     case "status": {
@@ -183,19 +213,26 @@ async function callTool(
       if (!p.success) return invalid(p.error);
       const row = await owned(p.data.sessionId);
       if (row === null) return refusal(NO_SUCH);
-      const r = await svc.read(row, p.data.limit ?? 30);
-      return result("error" in r ? r : cloud(row.id, r));
+      const r = await svc.read(row, p.data.limit ?? 30, by);
+      return result("error" in r ? r : about(row, r));
     }
     case "send": {
       const p = INPUT.send.safeParse(value);
       if (!p.success) return invalid(p.error);
       const row = await owned(p.data.sessionId);
       if (row === null) return refusal(NO_SUCH);
-      const r = await svc.send(row, p.data.prompt, newMessageId());
+      const r = await svc.send(
+        row,
+        p.data.prompt,
+        newMessageId(),
+        undefined,
+        {},
+        by,
+      );
       return result(
         "error" in r
           ? r
-          : cloud(row.id, { messageId: r.messageId, state: "sent" }),
+          : about(row, { messageId: r.messageId, state: "sent" }),
       );
     }
     case "stop": {
@@ -203,8 +240,8 @@ async function callTool(
       if (!p.success) return invalid(p.error);
       const row = await owned(p.data.sessionId);
       if (row === null) return refusal(NO_SUCH);
-      const r = await svc.stop(row);
-      return result("error" in r ? r : cloud(row.id, { stopped: r.stopped }));
+      const r = await svc.stop(row, undefined, by);
+      return result("error" in r ? r : about(row, { stopped: r.stopped }));
     }
     case "answer": {
       const p = INPUT.answer.safeParse(value);
@@ -214,16 +251,18 @@ async function callTool(
       if (row === null) return refusal(NO_SUCH);
       const a = answerOf(p.data);
       if ("error" in a) return result(a);
-      const r = await svc.answer(row, a, UNNAMED);
+      const r = await svc.answer(row, a, by);
       return result(
         "error" in r
           ? r
-          : cloud(row.id, {
+          : about(row, {
               answeredRequestId: r.requestId,
               state: "answered",
             }),
       );
     }
+    case "computers":
+      return result({ computers: await svc.computers(userId, by) });
   }
 }
 
@@ -255,7 +294,7 @@ function answerOf(
  */
 export const remoteSessionRpc = (
   deps: ServerDeps,
-  caller: () => Promise<{ userId: string } | "desktop_only" | null>,
+  caller: () => Promise<ToolCaller | "desktop_only" | null>,
   body: unknown,
 ): Promise<Reply> =>
   toolsRpc("open-cowork-remote-session", TOOLS, body, async (name, args) => {
@@ -264,5 +303,5 @@ export const remoteSessionRpc = (
     if (who === "desktop_only") return refusal(DESKTOP_ONLY);
     // biome-ignore lint/style/noNonNullAssertion: the route is mounted only with remote sessions.
     const svc = deps.remoteSessions!;
-    return callTool(svc, who.userId, name as Name, args);
+    return callTool(svc, who, name as Name, args);
   });
