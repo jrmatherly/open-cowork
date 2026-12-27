@@ -11,7 +11,7 @@ import { fakeWorkspaces } from "../testing/fake-workspaces.js";
 import { seedModelKey, seedUser, U1, U2, U3 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps, request } from "../testing/kit.js";
 import { newSessionId } from "./engine.js";
-import { remoteSessionRpc } from "./mcp.js";
+import { remoteSessionRpc, type ToolCaller } from "./mcp.js";
 import { RemoteSessions } from "./service.js";
 import type { EnginePending, RemoteSessionRow } from "./view.js";
 
@@ -21,10 +21,18 @@ const json = async (r: Response): Promise<any> => r.json();
 const HOST = "open-cowork-internal.open-cowork.svc.cluster.local:8081";
 const PATH = "/mcp/remote-session";
 const SLUG = "0123456789";
-const SIGN_IN = "Sign in again to use your cloud computer.";
-const NO_SUCH = "No such cloud task.";
+const SIGN_IN = "Sign in again to use this tool.";
+const NO_SUCH = "No such task.";
 const DESKTOP_ONLY = "This tool works only in the OpenWork desktop app.";
-const TOOLS = ["create", "status", "read", "send", "stop", "answer"];
+const TOOLS = [
+  "create",
+  "status",
+  "read",
+  "send",
+  "stop",
+  "answer",
+  "computers",
+];
 
 const withMcp = (config: Config): Config => ({
   ...config,
@@ -211,7 +219,7 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
       expect(t.inputSchema).not.toHaveProperty("$schema");
       expect(t.description.length).toBeGreaterThan(20);
       expect(t.annotations.readOnlyHint).toBe(
-        t.name === "status" || t.name === "read",
+        ["status", "read", "computers"].includes(t.name),
       );
     }
     const create = tools.find((t) => t.name === "create");
@@ -328,7 +336,7 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
     expect(await refused("read", { sessionId: 1 }, t)).toBeTypeOf("string");
     const nul = { sessionId: "ses_a", requestId: "f", answers: [["a\u0000"]] };
     expect(await refused("answer", { ...nul, kind: "question" }, t)).not.toBe(
-      "No such cloud task.",
+      "No such task.",
     );
     expect(
       await refused("status", { sessionIds: Array(11).fill("ses_a") }, t),
@@ -524,7 +532,7 @@ forEachServerEngine("remote-session agent tools", ({ db, config }) => {
 
 test("only_tools_call_resolves_the_caller", async () => {
   const caller = vi.fn(
-    async (): Promise<{ userId: string } | "desktop_only" | null> => null,
+    async (): Promise<ToolCaller | "desktop_only" | null> => null,
   );
   const deps = {} as ServerDeps;
   for (const method of ["initialize", "ping", "tools/list"])

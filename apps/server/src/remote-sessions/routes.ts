@@ -8,6 +8,7 @@ import type { AppEnv, ServerDeps } from "../deps.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
 import { isUnsized, lengthRequired } from "../http/unsized.js";
+import type { Caller } from "./desktop.js";
 import { FILES_UNSUPPORTED, GATE_MIN, type RemoteSessions } from "./service.js";
 import { type RemoteSessionRow, threadOf, unknownThread } from "./view.js";
 
@@ -180,17 +181,17 @@ export function remoteSessionRoutes(
     const body = await readBody(c, Status);
     const userId = caller(c);
     // S8: an id that can't be a session is simply not found.
-    const ids = body.threads.flatMap((t) =>
-      t.sessionId !== undefined && SessionId.safeParse(t.sessionId).success
-        ? [t.sessionId]
-        : [],
+    // A task on a computer is named by its command, which has the task's own id.
+    const refs = body.threads.map(
+      (t) => (t.sessionId ?? t.commandId) as string,
     );
+    const ids = refs.filter((ref) => SessionId.safeParse(ref).success);
     const load = async () =>
       new Map((await svc().rows(userId, ids)).map((r) => [r.id, r] as const));
     // Unchanged only when the client named the row's current version.
     const same = (rows: Map<string, RemoteSessionRow>) =>
-      body.threads.map((t) => {
-        const r = t.sessionId === undefined ? undefined : rows.get(t.sessionId);
+      body.threads.map((t, i) => {
+        const r = rows.get(refs[i] as string);
         return r !== undefined && t.version === String(r.version);
       });
     let rows = await load();
@@ -207,11 +208,9 @@ export function remoteSessionRoutes(
     }
     const unchanged = same(rows);
     return c.json({
-      threads: body.threads.map((t, i) => {
-        const ref = (t.sessionId ?? t.commandId) as string;
+      threads: refs.map((ref, i) => {
         const r = rows.get(ref);
-        if (t.sessionId === undefined || r === undefined)
-          return unknownThread(ref);
+        if (r === undefined) return unknownThread(ref);
         return unchanged[i]
           ? { ref, changed: false, version: String(r.version) }
           : threadOf(r, body.includePendingDetail === true);
@@ -223,7 +222,12 @@ export function remoteSessionRoutes(
   app.post("/v1/remote-sessions/:action", ...actionGuard, async (c) => {
     // knownAction has checked it.
     const action = c.req.param("action") as keyof typeof ACTIONS;
-    const userId = caller(c);
+    const { userId, via, sessionId } = c.var.principal as Principal;
+    // Only a person's own desktop app may answer a permission on a computer.
+    const by: Caller = {
+      source: "app",
+      desktopSessionId: via === "desktop" ? sessionId : null,
+    };
     const owned = async (sessionId: string) => {
       const r = await svc().owned(userId, sessionId);
       if (r === null) throw new HttpError(404, "not_found");
@@ -232,7 +236,11 @@ export function remoteSessionRoutes(
     switch (action) {
       case "read": {
         const b = await readBody(c, ACTIONS.read);
-        const out = await svc().read(await owned(b.sessionId), b.limit ?? 30);
+        const out = await svc().read(
+          await owned(b.sessionId),
+          b.limit ?? 30,
+          by,
+        );
         // The desktop drops a cloud read without these (cloud-chat-open.ts:44-46).
         return c.json(
           b.cloudChat && !("error" in out)
@@ -247,7 +255,9 @@ export function remoteSessionRoutes(
         if (b.files?.length && !(b.cloudChat && row.cloud_chat))
           return c.json(FILES_UNSUPPORTED);
         if (b.cloudChat === undefined)
-          return c.json(await svc().send(row, b.prompt, b.messageId));
+          return c.json(
+            await svc().send(row, b.prompt, b.messageId, undefined, {}, by),
+          );
         const sent = await svc().send(
           row,
           b.prompt,
@@ -256,6 +266,7 @@ export function remoteSessionRoutes(
             ? { agent: b.agent, model: b.model?.modelId, files: b.files }
             : undefined,
           { gateHeld: holdsGate(c) },
+          by,
         );
         return c.json(
           "error" in sent
@@ -265,16 +276,16 @@ export function remoteSessionRoutes(
       }
       case "stop": {
         const b = await readBody(c, ACTIONS.stop);
+        const row = await owned(b.sessionId);
+        // A computer checks it against its newest message, which may have been typed there.
+        const pinned = b.cloudChat || row.target === "desktop";
         return c.json(
-          await svc().stop(
-            await owned(b.sessionId),
-            b.cloudChat ? b.messageId : undefined,
-          ),
+          await svc().stop(row, pinned ? b.messageId : undefined, by),
         );
       }
       case "answer": {
         const { sessionId, ...answer } = await readBody(c, ACTIONS.answer);
-        return c.json(await svc().answer(await owned(sessionId), answer));
+        return c.json(await svc().answer(await owned(sessionId), answer, by));
       }
       default:
         throw new Error(action satisfies never);

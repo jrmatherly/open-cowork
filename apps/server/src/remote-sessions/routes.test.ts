@@ -288,7 +288,7 @@ forEachServerEngine(
           ref: "cmd_1",
           changed: true,
           state: "error",
-          error: { code: "unknown_session", message: "No such cloud task." },
+          error: { code: "unknown_session", message: "No such task." },
         }),
       ]);
     });

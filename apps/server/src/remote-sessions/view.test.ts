@@ -320,6 +320,35 @@ test("a_thread_in_error_carries_code_and_message", () => {
   expect(read.lastError).toEqual(thread.error);
 });
 
+test("a_desktop_thread_names_its_computer", () => {
+  const thread = threadOf(
+    row({
+      target: "desktop",
+      runner_id: "r1",
+      runner_label: "Studio",
+      desktop_workspace_id: "ws_1",
+      desktop_session_id: "native_1",
+    }),
+    true,
+  );
+  expect(statusOk(thread)).toBe(true);
+  expect(thread).toMatchObject({
+    ref: SID,
+    target: "desktop",
+    sessionId: SID,
+    computerId: "r1",
+    computerLabel: "Studio",
+    workspaceId: "ws_1",
+  });
+  expect(threadOf(row(), true)).toMatchObject({
+    target: "cloud",
+    sessionId: SID,
+    computerId: null,
+    computerLabel: null,
+    workspaceId: null,
+  });
+});
+
 test("unknown_thread_is_error_unknown_session", () => {
   const thread = unknownThread("ses_nope");
   expect(statusOk(thread)).toBe(true);
@@ -327,7 +356,7 @@ test("unknown_thread_is_error_unknown_session", () => {
     ref: "ses_nope",
     version: "0",
     state: "error",
-    error: { code: "unknown_session", message: "No such cloud task." },
+    error: { code: "unknown_session", message: "No such task." },
   });
 });
 
