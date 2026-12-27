@@ -392,6 +392,10 @@ forEachServerEngine("a member's computers as task targets", (ctx) => {
       state: "answered",
     });
 
+    // Someone typed at the computer since our last message, so the turn there is theirs.
+    const kept = { stopped: false, reason: "different_turn" };
+    const theirs = await relayed(tool("stop", { sessionId }), "stop", kept);
+    expect(theirs.out).toEqual({ ...shape, ...kept });
     const stopped = await relayed(tool("stop", { sessionId }), "stop", {
       stopped: true,
       reason: null,
