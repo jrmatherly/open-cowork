@@ -276,7 +276,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_ANALYTICS_POSTHOG_KEY`, `WORKSPACE_ANALYTICS_POSTHOG_HOST` | No | | Your own PostHog project for the workspace UI. Set both or neither. The key is `phc_` and at least 20 letters or digits. The host is an `https` URL. Upstream OpenWork's own key is refused. |
 | `WORKSPACE_CONNECT_FENCE` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds a `connect-src` policy to workspace pages. With PostHog set, its host must then be an `https` URL whose host is a plain DNS name, with an optional port. |
 | `WORKSPACE_TOOLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds five tools to the `member-tools` backend that let a member's desktop agent run commands and read and write files in that member's own workspace. Needs workspaces and `MCP_EXCHANGE_CLIENT_SECRET`. |
-| `DESKTOP_RUNNERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. Reserved for letting a member's desktop agent start tasks on that member's other computers. That feature is not finished, so leave this off. |
+| `DESKTOP_RUNNERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member's desktop agent start tasks on that member's other computers. Needs workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET`, as cloud chats do. See [Tasks on a member's own computers](#tasks-on-a-members-own-computers). |
 | `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools, and the repository's [organization agents](#organization-agents) to desktops, workspaces and the CLI (see [Desktop users](#desktop-users)). |
 | `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
 
@@ -419,6 +419,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Usage reset requests | Models and budgets on | A default budget or a member's override, so members have limits that can run out. It has no switch of its own. |
 | Workspaces | `WORKSPACES_ENABLED=true` | Models on, `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. See [Cloud chats](#cloud-chats). |
+| Tasks on a member's own computers | `DESKTOP_RUNNERS` | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` on, the vMCP `remote-session` entry with a longer timeout, a grant for `remote-session`, and the owner's choice on each computer. See [Tasks on a member's own computers](#tasks-on-a-members-own-computers). |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, a `gvisor` RuntimeClass, and the server running in the cluster. |
 | Personal agents | Automations on | The `local-path-workspaces` storage class, a node labelled `open-cowork.dev/workspace-node=true`, and the volume claim permissions in [Personal agents](#personal-agents). |
 
@@ -464,6 +465,35 @@ While cloud chats are on, OpenWork 0.18.82 also lets an HTML page previewed in t
 A member can attach up to 20 files, 20 MiB in all, to a cloud chat message from the desktop app. Files attached as a folder arrive under their own names, without the folder, so two files with the same name look alike to the model. Any proxy or web application firewall in front of the server must allow request bodies up to 29 MiB on `POST /v1/remote-sessions/send`, and must keep the `content-length` header. The server answers 413 to a larger body and 411 to a body without a length. On every other path it answers 411 only when a body without a length is over 64 KiB. A large send has 120 seconds to arrive, so set the proxy's request timeout no lower.
 
 The server handles one transfer over 8 MiB, or one download, at a time. Another member's large send or download is told to try again in a moment. Give the server container at least 512 MiB of memory: one 20 MiB send has been measured at up to 390 MiB.
+
+## Tasks on a member's own computers
+
+With `DESKTOP_RUNNERS` on, a member's agent in the OpenWork desktop app can start a task on another computer of the same member and follow it from there. It is off by default.
+
+Each signed-in desktop app connects to the server and shows its owner a card that asks whether other devices may start tasks on it. Until the owner chooses "Allow starting tasks", no task reaches that computer. The member gets a notice for each newly connected computer.
+
+To set it up:
+
+1. Give vMCP an entry named exactly `remote-session`, if it has none yet. Its URL is `/mcp/remote-session` on the internal port, and its token exchange audience is `urn:open-cowork:remote-session`. Members need a grant for it. The same entry and grant also let an agent start tasks in the member's own workspace.
+2. Set that entry to 45 seconds in vMCP's `operational.timeouts.perWorkload`, and keep it below the timeout of the route in front of vMCP. The server waits up to 30 seconds for a computer to answer. With vMCP's default of 30 seconds, the agent gets a bare timeout error instead of the server's explanation.
+3. Let `GET /v1/automation-runners/events` stay open past the usual request timeout on the public route, and pass each event on at once. Without it a new task can wait up to a minute, and a request to stop a task can expire before the computer sees it.
+4. Keep the `content-length` header on the computers' requests. The server answers 411 to a body over 64 KiB without one, and a long answer from a computer can be larger.
+5. Set `DESKTOP_RUNNERS` to `true`.
+
+How it works for members:
+
+- The other computer needs OpenWork open and signed in, with at least one workspace and one of the organization's models.
+- The agent lists the member's computers with the `computers` tool and names one when it starts a task. A computer can't start a task on itself. No one can start a task on another member's computer, administrators included.
+- **A task runs with that computer's own tools and settings. The server adds no sandbox.** A tool that asks before use asks there too. An agent in another chat can answer a task's questions, but it can never answer a permission. A person does that, at the computer or in the OpenWork app.
+- A task that waits for an answer waits until someone answers or stops it. It is not declined after 30 minutes, as a cloud task is.
+- A member can start at most 5 of these tasks a minute and 100 a day, and send 60 follow-up requests a minute. Tasks on computers and in the workspace share one limit of 5 open at a time. At most 5 tasks and follow-up requests can wait for one computer. A task that no computer picks up within 10 minutes ends.
+- When the member signs out on a computer, its tasks can no longer be read, continued or stopped from another device, even after they sign in there again.
+
+What the server keeps: a task's title and state, a short preview of its last answer, its latest step, any question or permission it waits on, any error message from the computer, and the computer's name. For each computer it keeps the name, platform and OpenWork version, and the names and models of its workspaces. None of this is deleted automatically. Unless the agent names a task, its title is the first line of the prompt. The server holds the rest of a prompt only until the computer confirms it or it expires. It never stores the transcript. The audit log records every computer that connects or is disconnected, each token it gets, each change of the owner's choice, and every task, message, stop and answer. For these tasks it holds a hash of the prompt, never its text.
+
+To stop one computer from taking tasks, its owner chooses "Keep it off" on that card, or "Nothing" later under Settings › Devices, or starts OpenWork with `OPENWORK_AUTOMATION_RUNNER=off`. With that variable the computer can still show as connected from time to time, and a task sent to it ends after 10 minutes without starting. To stop all of them, unset `DESKTOP_RUNNERS`: every computer disconnects within about a minute. **None of these is a way to stop a running task.** After "Nothing", or with `DESKTOP_RUNNERS` unset, a running task goes on at its computer and can no longer be followed or stopped from another device. Stop the task first, or stop it at that computer.
+
+If `COWORK_ORG_ID` is longer than 43 characters, or shorter with a long `PUBLIC_URL`, a computer may fail to connect when its member signs in again there while the earlier sign-in is still active. It connects once the earlier sign-in has ended.
 
 ## Usage reset requests
 
