@@ -50,6 +50,7 @@ export async function fullFeatureApp({
       internalPort: 8081,
       exchangeClientSecret: "exchange-secret",
       memberSkills: true,
+      appResources: [{ backend: "linear", uri: "ui://linear/x.html" }],
     },
     cpa: testCpaConfig,
     workspaces: testWorkspacesConfig,
