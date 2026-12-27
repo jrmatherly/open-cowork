@@ -527,12 +527,23 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
     expect((await pending()).items).toEqual([]);
   });
 
-  test("a_stop_the_computer_did_not_carry_out_leaves_the_task_running", async () => {
+  test("a_stop_that_finds_nothing_running_ends_the_task", async () => {
     const r = await running();
-    const call = svc.stop(r, undefined, phone);
-    await done(await take(), { stopped: false, reason: null });
-    expect(await call).toEqual({ stopped: false, reason: null });
+    const stop = async (stopped: boolean) => {
+      const call = svc.stop(r, undefined, phone);
+      await done(await take(), { stopped, reason: null });
+      expect(await call).toEqual({ stopped: true, reason: null });
+      expect(await row(r.id)).toMatchObject({
+        state: "error",
+        error_code: "interrupted",
+      });
+    };
+    await stop(true);
+    // Stopped before its first reply, the client reports it as running.
+    clock.advance(1_000);
+    await report(r.id, { status: "running" });
     expect((await row(r.id)).state).toBe("running");
+    await stop(false);
   });
 
   test("a_second_stop_nobody_answers_does_not_claim_the_task_stopped", async () => {
@@ -811,6 +822,23 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
     expect(await quick.read(r, 1, phone)).toMatchObject({
       error: "rate_limited",
     });
+  });
+
+  test("a_stop_is_never_refused_for_what_else_was_asked", async () => {
+    const r = await running();
+    const quick = service({ requestWaitMs: 1 });
+    for (let i = 0; i < 60; i++) {
+      await quick.read(r, 1, phone);
+      if (i % 5 === 4 && i < 59)
+        await db.kysely.deleteFrom("app.remote_session_requests").execute();
+    }
+    expect(await quick.read(r, 1, phone)).toMatchObject({
+      error: "rate_limited",
+    });
+    // Five reads still wait for the computer, too.
+    expect(await requests()).toHaveLength(5);
+    await quick.stop(r, undefined, phone);
+    expect((await requests()).map((q) => q.action)).toContain("stop");
   });
 
   test("the_sixth_unclaimed_item_is_refused", async () => {
