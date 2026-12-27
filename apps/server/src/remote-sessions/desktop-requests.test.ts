@@ -841,6 +841,58 @@ forEachServerEngine("follow-ups on a computer", (ctx) => {
     expect((await requests()).map((q) => q.action)).toContain("stop");
   });
 
+  test("the_61st_stop_of_one_task_in_a_minute_is_refused_and_another_task_can_still_be_stopped", async () => {
+    const [r, second] = [await running(), await running()];
+    const quick = service({ requestWaitMs: 1 });
+    for (let i = 0; i < 60; i++)
+      expect(await quick.stop(r, undefined, phone)).toMatchObject({
+        error: "desktop_unreachable",
+      });
+    expect(await quick.stop(r, undefined, phone)).toMatchObject({
+      error: "rate_limited",
+    });
+    expect(await quick.stop(second, undefined, phone)).toMatchObject({
+      error: "desktop_unreachable",
+    });
+  });
+
+  test("a_request_nobody_answers_or_that_fails_leaves_a_log_line_without_the_computers_words", async () => {
+    const r = await running();
+    await service({ requestWaitMs: 1 }).read(r, 1, phone);
+    expect(logs).toContain(`remote-sessions: desktop read ${r.id} timeout`);
+    await db.kysely.deleteFrom("app.remote_session_requests").execute();
+    const call = svc.read(r, 1, phone);
+    const a = await take();
+    await mac.call("POST", req(a.requestId, "complete"), {
+      status: "failed",
+      error: { code: "CODEMARK", message: "TEXTMARK" },
+    });
+    await call;
+    expect(logs).toContain(`remote-sessions: desktop read ${r.id} failed`);
+    const { id } = await queued();
+    await mac.call("POST", cmd(id, "claim"));
+    await mac.call("POST", cmd(id, "complete"), {
+      status: "failed",
+      error: { code: "CODEMARK", message: "TEXTMARK" },
+    });
+    expect(logs).toContain(`remote-sessions: desktop create ${id} failed`);
+    expect(logs.join()).not.toMatch(/CODEMARK|TEXTMARK/);
+  });
+
+  test("a_request_of_a_task_whose_access_ended_is_not_handed_out_and_its_result_changes_nothing", async () => {
+    const r = await running();
+    void svc.send(r, "more", newMessageId(), undefined, {}, phone);
+    const claimed = await take();
+    void svc.read(r, 1, phone);
+    await expect.poll(async () => (await pending()).items.length).toBe(1);
+    const waiting = (await pending()).items[0]?.requestId ?? "";
+    await svc.endOnAccessEnd(U1);
+    expect((await pending()).items).toEqual([]);
+    expect((await mac.call("POST", req(waiting, "claim"))).status).toBe(409);
+    await done(claimed, { messageId: "msg_1", alreadyPresent: false });
+    expect((await row(r.id)).error_code).toBe("revoked");
+  });
+
   test("the_sixth_unclaimed_item_is_refused", async () => {
     const r = await running();
     await queued();
