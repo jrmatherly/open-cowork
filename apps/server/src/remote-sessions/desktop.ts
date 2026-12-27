@@ -231,6 +231,8 @@ export class DesktopSessions {
     REQUESTS_PER_MIN,
     MIN,
   );
+  /** Per task, so nothing else an agent does can keep a member from stopping it. */
+  readonly #stops = slidingWindow(() => this.deps.now(), REQUESTS_PER_MIN, MIN);
 
   constructor(
     private readonly deps: Omit<ServerDeps, "workspaces">,
@@ -567,11 +569,14 @@ export class DesktopSessions {
       return STOPPED;
     if (call.action === "send" && call.input.messageId === cur.last_message_id)
       return { messageId: cur.last_message_id, alreadyPresent: true };
-    if (this.#requests(row.user_id) > 0) return TOO_MANY_REQUESTS;
+    const stopping = call.action === "stop";
+    if ((stopping ? this.#stops(row.id) : this.#requests(row.user_id)) > 0)
+      return TOO_MANY_REQUESTS;
 
     const id = newRequestId();
     const answer = await withUserLock(createLock(row.user_id), async () => {
-      if ((await this.#waiting(runner.id)) >= QUEUE_MAX) return BUSY;
+      if (!stopping && (await this.#waiting(runner.id)) >= QUEUE_MAX)
+        return BUSY;
       // Before the request can be seen, so no answer finds nobody waiting.
       const answered = runnerHub.waitFor(runner.id, id, this.requestWaitMs);
       const queue = (t: Tx) => this.#queue(t, row.id, call, id);
@@ -622,7 +627,9 @@ export class DesktopSessions {
         await this.#end(row.id, UNREACHABLE.error, NOT_CONTROLLED);
       return { error: code, message };
     }
-    return outcome.outcome.result as Results[Action];
+    const { action, result } = outcome.outcome;
+    if (action === "stop" && hasStopped(result)) return STOPPED;
+    return result as Results[Action];
   }
 
   /** The follow-ups this runner has not claimed, oldest first. */
@@ -1019,6 +1026,9 @@ const auditOf = (
   },
 });
 
+/** Without a reason, a computer that stopped nothing had nothing running (measured). It reports a task stopped before its first reply as running. */
+const hasStopped = (r: Results["stop"]) => r.stopped || r.reason === null;
+
 /** What a follow-up the computer carried out changes in the row; null when nothing. */
 function effectOf(
   row: RemoteSessionRow,
@@ -1039,7 +1049,7 @@ function effectOf(
       updated_at: now,
     };
   // A finished task stays finished; one the computer already reported as failed was the member's stop.
-  if (action === "stop" && result.stopped && row.state !== "idle")
+  if (action === "stop" && hasStopped(result) && row.state !== "idle")
     return errorSet(now, "interrupted", STOPPED_TEXT);
   if (action === "answer") {
     const left = row.pending?.filter((p) => p.id !== result.requestId) ?? [];
