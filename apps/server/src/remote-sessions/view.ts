@@ -231,7 +231,7 @@ export function pendingOf(
 export function pendingFromDesktop(p: Pending): EnginePending {
   const id = p.requestId;
   if (p.kind === "permission") {
-    // Ahead of the detail, since it is what the member approves; one that doesn't fit says so.
+    // It takes its room before the detail does, since it is what the member approves; one that doesn't fit says so.
     const room = DETAIL_MAX - 1;
     const command =
       p.command === undefined

@@ -50,7 +50,7 @@ export type Caller = {
   source: "tool" | "app";
   desktopSessionId: string | null;
 };
-/** A caller that didn't say who it is gets an agent's rights, the narrower ones. */
+/** A caller that didn't say who it is can answer no permission. Name the real one where there is one: this one can't be told from the computer it runs on. */
 export const UNNAMED: Caller = { source: "tool", desktopSessionId: null };
 
 type RequestItem = { kind: "remote_session_request"; requestId: string };
@@ -82,7 +82,7 @@ const CREATES_PER_DAY = 100;
 const WORK_MAX = 20;
 const REQUEST_EXPIRY_MS = 30_000;
 const REQUEST_WAIT_MS = REQUEST_EXPIRY_MS;
-/** How long past its expiry a request the computer took may still report. */
+/** How long past its expiry a request the computer took still counts as under way. A later report is still taken. */
 const REQUEST_GRACE_MS = MIN;
 const REQUESTS_PER_MIN = 60;
 /** The client's limit on one list of requests. */
@@ -130,7 +130,7 @@ const MODELS_DOWN: Refusal = {
 const RATE_LIMITED: Refusal = {
   error: "rate_limited",
   message:
-    "You've started too many tasks on your computers. Try again in a while.",
+    "Too many attempts to start tasks on your computers. Try again in a while.",
 };
 const BUSY: Refusal = {
   error: "desktop_busy",
@@ -239,7 +239,7 @@ export class DesktopSessions {
     private readonly requestWaitMs = REQUEST_WAIT_MS,
   ) {}
 
-  /** The member's connected computers. One that has not described itself yet has no label and no workspaces. */
+  /** The member's computers; `connected` says whether one was seen lately. One that has not described itself yet has no label and no workspaces. */
   async computers(userId: string, by: Caller) {
     if (!this.deps.config.desktopRunners) return [];
     const seenSince = this.deps.now() - CONNECTED_MS;
@@ -398,6 +398,7 @@ export class DesktopSessions {
       sessionId: null,
       workspaceId: null,
     };
+    let failedNow = false;
     const command = await withTx(this.deps.db, async (t) => {
       const row = await this.#ofRunner(t, r, commandId);
       const delivered = (sessionId: string) => ({
@@ -419,6 +420,7 @@ export class DesktopSessions {
         if (row.error_code === "interrupted") return failed;
         const { code, message } = computerError(body.error);
         await this.#set(t, commandId, errorSet(now, code, message));
+        failedNow = true;
         return failed;
       }
       if (body.workspaceId !== row.desktop_workspace_id)
@@ -442,6 +444,9 @@ export class DesktopSessions {
       });
       return delivered(body.sessionId);
     });
+    // Never its code, which the computer wrote.
+    if (failedNow)
+      this.deps.log(`remote-sessions: desktop create ${commandId} failed`);
     // It may have a stop waiting.
     runnerHub.notify(r.runnerId);
     return command;
@@ -609,6 +614,14 @@ export class DesktopSessions {
     if ("error" in answer) return answer;
     runnerHub.notify(runner.id);
     const outcome = await answer.answered;
+    // The member only sees a refusal, and an operator would see nothing of a cut event stream.
+    const missed =
+      outcome === "timeout" ||
+      (typeof outcome === "object" && outcome.status === "failed");
+    if (missed)
+      this.deps.log(
+        `remote-sessions: desktop ${call.action} ${row.id} ${outcome === "timeout" ? "timeout" : "failed"}`,
+      );
     if (outcome === "closed") return DISCONNECTED;
     // Its request stays queued, and the computer may still take it.
     if (outcome === "stopping") return UNCONFIRMED;
@@ -718,7 +731,7 @@ export class DesktopSessions {
     return { id: requestId, status };
   }
 
-  /** Ends the tasks of disconnected computers and those not started in time, and says how many. Clears requests nobody waits for. */
+  /** Ends the tasks of disconnected computers, which is all of them with the switch off, and those not started in time, and says how many. Clears requests nobody waits for. */
   async pass(): Promise<number> {
     const now = new Date(this.deps.now());
     await this.#clearRequests();
@@ -730,11 +743,14 @@ export class DesktopSessions {
       }))
       .where("target", "=", "desktop")
       .where("state", "in", OPEN)
-      .where("runner_id", "in", (eb) =>
-        eb
-          .selectFrom("app.desktop_runners")
-          .select("id")
-          .where("revoked_at", "is not", null),
+      // With the switch off no report comes either, so they would hold the member's places for good.
+      .$if(this.deps.config.desktopRunners, (q) =>
+        q.where("runner_id", "in", (eb) =>
+          eb
+            .selectFrom("app.desktop_runners")
+            .select("id")
+            .where("revoked_at", "is not", null),
+        ),
       )
       .executeTakeFirst();
     const { numUpdatedRows } = await this.deps.db.kysely
@@ -753,6 +769,10 @@ export class DesktopSessions {
       .where("state", "=", "starting")
       .where("queued_at", "<=", this.#expired())
       .executeTakeFirst();
+    if (numUpdatedRows > 0n)
+      this.deps.log(
+        `remote-sessions: desktop not started in time ${numUpdatedRows}`,
+      );
     return Number(revoked.numUpdatedRows + numUpdatedRows);
   }
 

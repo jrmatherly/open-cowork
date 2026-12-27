@@ -9,7 +9,7 @@ import {
   testWorkspacesConfig,
 } from "@open-cowork/core/testing";
 import type { Hono } from "hono";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { AppEnv, ServerDeps } from "../deps.js";
 import { listRunners } from "../desktop-runners/registry.js";
 import type { RunnerCaller } from "../desktop-runners/tokens.js";
@@ -207,6 +207,13 @@ forEachServerEngine("tasks on a computer", ({ db, config, deps, clock }) => {
     await check(mac, 1);
     app = createApp({ ...on, remoteSessions: undefined });
     await check(await connect(U1, "desktop-runner-3"), 0);
+  });
+
+  test("a_failed_work_lookup_is_a_500_and_never_an_answer_without_the_policy", async () => {
+    vi.spyOn(svc.desktop, "work").mockRejectedValueOnce(new Error("DBTEXT"));
+    const r = await mac.call("GET", WORK);
+    expect(r.status).toBe(500);
+    expect(await r.text()).not.toContain("DBTEXT");
   });
 
   test("work_never_lists_an_attach", async () => {
@@ -698,6 +705,29 @@ forEachServerEngine("tasks on a computer", ({ db, config, deps, clock }) => {
       { error: "command_session_retired" },
     ]);
     expect((await row(id)).error_code).toBe("revoked");
+  });
+
+  test("a_start_reported_after_the_access_ended_leaves_the_task_ended", async () => {
+    const { id } = await queued();
+    await claim(id);
+    await svc.endOnAccessEnd(U1);
+    const r = await mac.call("POST", cmd(id, "complete"), delivered);
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: "command_session_retired" });
+    expect((await row(id)).error_code).toBe("revoked");
+  });
+
+  test("with_the_switch_off_open_tasks_end_and_free_their_places", async () => {
+    const id = await running();
+    const cloud = await cloudRow("running");
+    expect(await svc.desktop.pass()).toBe(0);
+    const off = new DesktopSessions({
+      ...on,
+      config: { ...on.config, desktopRunners: false },
+    });
+    expect(await off.pass()).toBe(1);
+    expect((await row(id)).error_code).toBe("revoked");
+    expect((await row(cloud)).state).toBe("running");
   });
 
   test("a_report_dated_ahead_is_clamped", async () => {
