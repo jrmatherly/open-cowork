@@ -349,31 +349,5 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     }),
   );
 
-  // The desktop's engine asks on every prompt and caches "off" only on 404 feature_disabled; an empty list reads as enabled.
-  app.get("/v1/computers", user, () => {
-    throw new HttpError(
-      404,
-      "feature_disabled",
-      "Computers aren't available on this server.",
-    );
-  });
-
-  // The desktop's device reporter stops retrying only on 404 feature_disabled.
-  app.get("/v1/remote-devices", user, (c) => c.json({ devices: [] }));
-  app.put("/v1/remote-devices/this-computer", user, () => {
-    throw new HttpError(
-      404,
-      "feature_disabled",
-      "Remote devices aren't available on this server.",
-    );
-  });
-  app.post("/v1/remote-devices", user, () => {
-    throw new HttpError(
-      404,
-      "feature_disabled",
-      "Adding computers isn't available on this server.",
-    );
-  });
-
   return app;
 }

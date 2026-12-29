@@ -119,7 +119,6 @@ forEachServerEngine(
         ["POST", "/v1/mcp-connections/github/disconnect-my-account"],
         ["POST", "/v1/oauth-providers/github/disconnect"],
         ["PUT", "/v1/remote-devices/this-computer"],
-        ["POST", "/v1/remote-devices"],
         ["POST", "/v1/me"],
         ["GET", "/v1/admin"],
         ["GET", "/oauth/introspect"],
@@ -134,6 +133,29 @@ forEachServerEngine(
         });
         expect([method, path, r.status]).toEqual([method, path, 404]);
         expect(await r.json()).toEqual({ error: "not_found" });
+      }
+    });
+
+    test("adding_a_virtual_computer_is_refused_with_a_readable_message_on_both_hosts", async () => {
+      const answers = [
+        await den("POST", "/v1/remote-devices", {
+          bearer,
+          body: {},
+          headers: { origin: `https://${host}` },
+        }),
+        await request(app, "POST", "/v1/remote-devices", {
+          host: PUBLIC,
+          bearer: await createDesktopSessionRow(db, owner),
+          body: {},
+        }),
+      ];
+      for (const r of answers) {
+        expect(r.status).toBe(404);
+        expect(await r.json()).toEqual({
+          error: "feature_disabled",
+          message:
+            "Adding a virtual computer isn't available on this server. A Mac appears here when OpenWork is signed in on it.",
+        });
       }
     });
 
