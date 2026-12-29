@@ -550,6 +550,57 @@ export type RemoteSessionRequestsTable = {
   expires_at: Timestamp;
 };
 
+/** One of a member's own Macs. `runner_ref` is the id the desktop chose, without an org suffix; at most one live row per member and ref. */
+export type ComputersTable = {
+  id: Generated<string>;
+  user_id: string;
+  runner_ref: string;
+  label: string;
+  /** Once set, a report no longer overwrites `label`. */
+  renamed_at: NullableTimestamp;
+  platform: "darwin" | "win32" | "linux" | null;
+  app_version: string | null;
+  /** The desktop session that last reported. */
+  session_id: string | null;
+  /** What the computer's owner chose. Null until the computer reports it. */
+  access_choice: "allow" | "off" | null;
+  last_seen_at: NullableTimestamp;
+  last_poll_at: NullableTimestamp;
+  disconnected_at: NullableTimestamp;
+  removed_at: NullableTimestamp;
+  created_at: Timestamp;
+};
+
+/** The folders `target_id` shares with `source_id`, as the target last reported. Both belong to `user_id`. */
+export type ComputerGrantsTable = {
+  user_id: string;
+  target_id: string;
+  source_id: string;
+  folders: string[];
+  writable_folders: string[];
+  reported_at: Timestamp;
+};
+
+/** A tool call from one of a member's Macs to another. `call_json` is set exactly while the row is pending. */
+export type ComputerCommandsTable = {
+  id: Generated<string>;
+  user_id: string;
+  source_id: string;
+  target_id: string;
+  status: "pending" | "claimed" | "done" | "failed" | "refused" | "expired";
+  tool: "shell" | "read" | "write" | "edit" | "glob" | "grep";
+  call_json: string | null;
+  run_budget_ms: number;
+  created_at: Timestamp;
+  pickup_deadline: Timestamp;
+  claimed_at: NullableTimestamp;
+  run_deadline: NullableTimestamp;
+  completed_at: NullableTimestamp;
+  /** JSON text, because `jsonb` refuses `\u0000` and lone surrogates, which output may hold. */
+  result_json: string | null;
+  result_read_at: NullableTimestamp;
+};
+
 /** At most one published version per org. */
 export type OrgConfigVersionsTable = {
   version: GeneratedAlways<number>;
@@ -740,6 +791,9 @@ export type Database = {
   "app.remote_session_requests": RemoteSessionRequestsTable;
   "app.desktop_runners": DesktopRunnersTable;
   "app.runner_tokens": RunnerTokensTable;
+  "app.computers": ComputersTable;
+  "app.computer_grants": ComputerGrantsTable;
+  "app.computer_commands": ComputerCommandsTable;
   "app.cloud_chat_runs": CloudChatRunsTable;
   "app.cloud_chat_files": CloudChatFilesTable;
   "app.notifications": NotificationsTable;
