@@ -39,8 +39,45 @@ export {
   cloudChatFilesSchema,
   cloudChatLiveCursorSchema,
   cloudChatModelIdSchema,
+  cloudChatSelectionSchema,
 } from "./openwork-client/cloud-chats.js";
 export { OPENWORK_CLOUD_MCP_NAME } from "./openwork-client/cloud-mcp-health.js";
+export {
+  type ComputerSharingSettings,
+  computerSharingSettingsSchema,
+} from "./openwork-client/computer-sharing.js";
+export {
+  COMPUTER_COMMAND_PICKUP_MS,
+  COMPUTER_COMMAND_RETENTION_MS,
+  COMPUTER_OUTPUT_MAX_BYTES,
+  COMPUTER_SHELL_RUNNER_CAPABILITY,
+  type Computer,
+  type ComputerAccessReport,
+  type ComputerCommandAssignment,
+  type ComputerCommandCompleteRequest,
+  type ComputerExecution,
+  type ComputerPolicy,
+  type ComputerRunnerAccessResponse,
+  type ComputerToolCall,
+  computerAccessReportSchema,
+  computerCommandCompleteRequestSchema,
+  computerExecutionSchema,
+  computerSourceCommandRequestSchema,
+  type ListedComputer,
+} from "./openwork-client/computers.js";
+export {
+  computerActionForToolCall,
+  computerState,
+  decide,
+  notPickedUpMessage,
+  offlineMessage,
+  projectComputer,
+  refusal,
+} from "./openwork-client/computers-logic.js";
+export {
+  queueExecutor,
+  runIncomingAssignment,
+} from "./openwork-client/computers-runner.js";
 export type { ConnectionActionPayload } from "./openwork-client/connection-action.js";
 export {
   parseDenLibraryAccessGrants,
@@ -90,6 +127,15 @@ export {
   updatePersonalAgentRoutineSchema,
   updatePersonalAgentSchema,
 } from "./openwork-client/personal-agents.js";
+export {
+  COMPUTER_DISCONNECTED_ERROR,
+  REMOTE_DEVICE_ONLINE_WINDOW_MS,
+  REMOTE_DEVICE_REPORT_INTERVAL_SECONDS,
+  type RemoteDevice,
+  remoteDeviceAvailability,
+  remoteDeviceDesktopReportSchema,
+  remoteDeviceUpdateRequestSchema,
+} from "./openwork-client/remote-devices.js";
 
 // Read at runtime so src/ (tests) and dist/ (consumers) share the one fixtures/ folder.
 const dir = new URL("../fixtures/", import.meta.url);

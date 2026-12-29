@@ -178,6 +178,15 @@ packages/contract/src/openwork-client/personal-agents.ts | packages/types/src/de
 packages/contract/src/openwork-client/den-library.ts | apps/app/src/app/lib/den-library.ts | verbatim function bodies
 packages/contract/src/openwork-client/connection-action.ts | packages/types/src/connection-action-app.ts | verbatim function bodies
 packages/contract/src/openwork-client/remote-session-protocol.ts | packages/remote-sessions/src/protocol.ts | verbatim function bodies
+packages/contract/src/openwork-client/remote-devices.ts | packages/types/src/den/remote-devices.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers.ts | packages/types/src/den/computers.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers-logic.ts | packages/computers/src/index.ts | verbatim function bodies
+packages/contract/src/openwork-client/computer-sharing.ts | packages/types/src/computer-sharing.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers-runner.ts | apps/server/src/computers/sharing-settings.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers-runner.ts | apps/server/src/computers/incoming-runner.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers-runner.ts | apps/server/src/computers/den.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers-runner.ts | apps/server/src/computers/messages.ts | verbatim function bodies
+packages/contract/src/openwork-client/computers-runner.ts | apps/server/src/computers/executors/queue.ts | verbatim function bodies
 
 ================================================================================
 Bundled in the workspace image (images/workspace); nothing is copied into this
