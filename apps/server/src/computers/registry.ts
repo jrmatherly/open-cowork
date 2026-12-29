@@ -77,7 +77,7 @@ const plainRef = (deps: ServerDeps, runnerRef: string): string => {
 
 /**
  * The member's live computer for the id its desktop chose, made if missing, and seen now. Every sign-in of the
- * member can read that id, so only a report with the computer's own key moves it to another sign-in; one without
+ * member can read that id, so only a report with the computer's own key moves it to a later sign-in; one without
  * a key stays with the sign-in that made it. Only such a move ends a disconnect, not a late report of the ended one.
  */
 export async function ensureComputer(
@@ -106,11 +106,16 @@ export async function ensureComputer(
       .where("removed_at", "is", null)
       .where((eb) => {
         const same = eb("session_id", "=", report.sessionId);
+        // Else a report of the Mac's earlier sign-in, still under way, would take it back.
+        const notOlder = sql<boolean>`not exists (
+          select from app.sessions_desktop held, app.sessions_desktop mine
+          where held.id::text = app.computers.session_id
+            and mine.id = ${report.sessionId} and held.created_at > mine.created_at)`;
         // A stock desktop leaves its key out until it has read the feature flag.
         return machineKey === null
           ? same
           : eb.or([
-              eb("machine_key_sha256", "=", machineKey),
+              eb.and([eb("machine_key_sha256", "=", machineKey), notOlder]),
               eb.and([same, eb("machine_key_sha256", "is", null)]),
             ]);
       })

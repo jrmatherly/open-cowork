@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { sql } from "@open-cowork/core";
 import { beforeEach, expect, test } from "vitest";
 import type { ServerDeps } from "../deps.js";
 import {
@@ -266,6 +267,20 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
       sessionId: again.sessionId,
     });
     await expect(runnerCall(p)).rejects.toMatchObject(NOT_REPORTED);
+  });
+
+  test("a_late_report_of_the_macs_earlier_sign_in_changes_nothing", async () => {
+    await report(p);
+    const again = await signIn(U1);
+    await sql`update app.sessions_desktop set created_at = created_at - interval '1 minute' where id = ${p.sessionId}`.execute(
+      db.kysely,
+    );
+    const { id } = await report(again);
+    await expect(report(p)).rejects.toMatchObject(CONFLICT);
+    expect((await runnerCall(again)).id).toBe(id);
+    await disconnectComputer(deps, await signIn(U1), id);
+    await expect(report(p)).rejects.toMatchObject(CONFLICT);
+    expect((await computerOf(deps, U1, id)).disconnectedAt).not.toBeNull();
   });
 
   // A stock Mac leaves the key out until it has read the feature flag, and for good when it can't read its hardware id.
