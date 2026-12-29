@@ -21,7 +21,6 @@ const TOLERATED = new Set([
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3907, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "GET /v1/cloud/chats/engine/opencode2", // the base of a probe, GET …/api/agent (cloud-native-surface.tsx:49); any failure keeps the viewer our routes serve (:56). Serving it means proxying the pod's engine (D44)
   "POST /v1/cloud/instance/retry", // lib/den.ts:3599, falls back to GET /v1/cloud/instance (unserved)
-  "GET /v1/computers", // deliberate 404 feature_disabled; engine plugin, every prompt (sandbox-v2); caches off for 5 min on feature_disabled (computers/den.ts:31,68-71)
   "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/microsoft-365/drive-files/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "POST /v1/direct-uploads/microsoft-365/drive-upload-sessions", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
@@ -39,7 +38,6 @@ const TOLERATED = new Set([
   "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:4181 -> null
   "POST /v1/plugins", // lib/den.ts:4852, one skill is created; any other kind is a deliberate 404 feature_disabled and the client shows our message
   "POST /v1/remote-devices", // lib/den.ts:3447, deliberate 404 feature_disabled; the client shows our message
-  "PUT /v1/remote-devices/this-computer", // lib/den.ts:3471, deliberate 404 feature_disabled; device-report.ts:106,175 stops reporting
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync. Not served (D77): an empty snapshot would queue a "removed" change for every org provider in the member's workspace
   "POST /v1/shared-automations/:p/copy", // lib/den.ts:3919, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
 ]);
@@ -80,10 +78,10 @@ const UNSERVED = new Set([
   "GET /v1/computer-runners/commands",
   "GET /v1/computer-sources/commands/:p",
   "GET /v1/computer-sources/computers",
-  "POST /v1/computer-sources/computers/:p/authorize",
+  "POST /v1/computer-sources/computers/:p/authorize", // registered virtual computers: not built (plan 7 C17)
   "POST /v1/computer-sources/computers/:p/commands",
-  "PUT /v1/computers/:p/access",
-  "POST /v1/computers/:p/authorize",
+  "PUT /v1/computers/:p/access", // registered virtual computers: not built (plan 7 C17)
+  "POST /v1/computers/:p/authorize", // registered virtual computers: not built (plan 7 C17)
   "POST /v1/config-objects/:p/delete",
   "GET /v1/config-objects/:p/versions/latest", // asked only when config-objects lacks the text (use-library-cloud.ts:152); ours has it
   "POST /v1/inference-providers",
@@ -121,10 +119,6 @@ const UNSERVED = new Set([
   "DELETE /v1/plugins/:p/access/:p", // needs a grant id, and we list none
   "POST /v1/plugins/:p/mcp-connections",
   "GET /v1/plugins/:p/resolved",
-  "DELETE /v1/remote-devices/:p",
-  "GET /v1/remote-devices/:p",
-  "PATCH /v1/remote-devices/:p",
-  "POST /v1/remote-devices/:p/disconnect",
   "GET /v1/remote-sessions/bound",
   "POST /v1/remote-sessions/registered", // lib/den.ts:4306; needs org feature "computers", off
   "GET /v1/remote-sessions/stream",

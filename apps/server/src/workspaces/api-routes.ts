@@ -14,6 +14,8 @@ export const WORKSPACE_ROUTES: readonly {
   { method: "POST", path: "/v1/me/active-organization" },
   // Refused there, with a message that says where to create a skill (`writerOf`).
   { method: "POST", path: "/v1/plugins" },
+  // Refused there, with a message that says how a computer gets on the list.
+  { method: "POST", path: "/v1/remote-devices" },
   ...[
     "/v1/me",
     "/v1/me/orgs",
