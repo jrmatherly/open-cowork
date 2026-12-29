@@ -1088,6 +1088,21 @@ forEachServerEngine("workspace reaper", ({ db, config, clock }) => {
     expect(buildDeps(config, db, () => {}, kc).workspaces).toBeUndefined();
   });
 
+  test("computers_without_desktop_runners_says_so_at_startup", () => {
+    const linesOf = (desktopRunners: boolean) => {
+      const log: string[] = [];
+      buildDeps(
+        { ...config, computers: true, desktopRunners },
+        db,
+        (l) => log.push(l),
+        undefined,
+      );
+      return log.filter((l) => l.startsWith("computers:"));
+    };
+    expect(linesOf(false)).toEqual(["computers: off, needs DESKTOP_RUNNERS"]);
+    expect(linesOf(true)).toEqual([]);
+  });
+
   test("remote_sessions_are_off_without_the_sts_secret", () => {
     const kc = new KubeConfig();
     kc.loadFromOptions({

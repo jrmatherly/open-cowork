@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { computersEnabled } from "../../computers/enabled.js";
 import type { AppEnv, ServerDeps } from "../../deps.js";
 import { isWorkspace, type Principal, requireUser } from "../principal.js";
 
@@ -8,6 +9,7 @@ import { isWorkspace, type Principal, requireUser } from "../principal.js";
  * v0.18.82 no longer reads `sideQuestions`, `sideChatActions` and `singleSlotSidePane`; older desktops still do.
  * `artifactWindows` opens an artifact in its own window; without it a Mac member is told to ask an administrator.
  * Never add `organizationSetting`: that page needs an org id in the client's own format.
+ * Never add `windowsLocalSandbox`: with it a Windows computer can be a target, and D94 covers Macs only.
  * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes, though an admin's own provider may.
  */
 export const ORG_FEATURES: readonly string[] = [
@@ -62,6 +64,8 @@ export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
         // D44: a workspace's own UI would start cloud chats on its own pod.
         ...((c.var.principal as Principal).via === "desktop" &&
           deps.remoteSessions !== undefined && { cloudChats: true }),
+        ...((c.var.principal as Principal).via === "desktop" &&
+          computersEnabled(deps) && { computers: true }),
       },
       // A script on the pod's page holds a workspace bearer. Only the share picker reads the names, and sharing is refused there.
       ...(deps.agents !== undefined &&
