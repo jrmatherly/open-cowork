@@ -562,6 +562,8 @@ export type ComputersTable = {
   app_version: string | null;
   /** The desktop session that last reported. */
   session_id: string | null;
+  /** Of the key the computer derives from its hardware. */
+  machine_key_sha256: Buffer | null;
   /** What the computer's owner chose. Null until the computer reports it. */
   access_choice: "allow" | "off" | null;
   last_seen_at: NullableTimestamp;

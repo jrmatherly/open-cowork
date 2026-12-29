@@ -4,7 +4,7 @@ import { beforeEach, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { createApp } from "../http/app.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
-import { seedComputer } from "../testing/computers.js";
+import { SHELL_CAPABILITIES, seedComputer } from "../testing/computers.js";
 import { fakeRunner, STOCK_CAPABILITIES } from "../testing/fake-runner.js";
 import {
   createDesktopSessionRow,
@@ -305,7 +305,7 @@ forEachServerEngine(
       ]);
     });
 
-    test("a_disconnected_computer_is_told_so", async () => {
+    test("a_disconnected_computer_comes_back_with_its_next_report", async () => {
       const mac = await seed();
       const cut = await call("POST", `/v1/remote-devices/${mac.id}/disconnect`);
       expect(cut.status).toBe(200);
@@ -317,13 +317,111 @@ forEachServerEngine(
       const runner = fakeRunner(app, session);
       await runner.mint({ runnerId: mac.runnerRef });
       expect(await call("GET", SOURCES, { bearer: runner.token })).toEqual({
-        status: 403,
-        body: { error: "computer_disconnected" },
+        status: 409,
+        body: { error: "computer_not_reported" },
       });
-      await report({ installId: mac.runnerRef }, session);
+      await report(
+        { installId: mac.runnerRef, machineKey: mac.machineKey },
+        session,
+      );
       expect(
         (await call("GET", SOURCES, { bearer: runner.token })).body.self.id,
       ).toBe(mac.id);
+    });
+
+    test("another_sign_in_that_mints_a_macs_id_does_not_become_it", async () => {
+      const source = await seed();
+      const mac = await seed(U1, {
+        sharing: { folders: ["/Users/a/x"], sources: [source.id] },
+      });
+      const state = async () => ({
+        computers: await db.kysely
+          .selectFrom("app.computers")
+          .selectAll()
+          .orderBy("id")
+          .execute(),
+        grants: await db.kysely
+          .selectFrom("app.computer_grants")
+          .selectAll()
+          .execute(),
+      });
+      const before = await state();
+      const session = await createDesktopSessionRow(db, U1);
+      const thief = fakeRunner(app, session);
+      const capabilities = SHELL_CAPABILITIES;
+      expect(
+        (await thief.mint({ runnerId: mac.runnerRef, capabilities })).status,
+      ).toBe(409);
+      const runnerId = `${mac.runnerRef}:${config.org.id}`;
+      expect((await thief.mint({ runnerId, capabilities })).status).toBe(200);
+      const refused = async () => {
+        for (const [method, path] of RUNNER_ROUTES)
+          expect(
+            await call(method, path, {
+              bearer: thief.token,
+              body: bodyFor(method),
+            }),
+          ).toEqual({ status: 409, body: { error: "computer_not_reported" } });
+      };
+      await refused();
+      const { machineKey: _, ...keyless } = REPORT;
+      for (const body of [REPORT, keyless])
+        for (const installId of [mac.runnerRef, runnerId])
+          expect(
+            await call("PUT", THIS, {
+              bearer: session,
+              body: { ...body, installId },
+            }),
+          ).toMatchObject({
+            status: 409,
+            body: { error: "computer_identity_conflict" },
+          });
+      await refused();
+      expect(await state()).toEqual(before);
+    });
+
+    test("a_mac_that_signs_in_again_while_its_old_sign_in_lives_keeps_its_row_and_shares", async () => {
+      const source = await seed();
+      const mac = await seed(U1, {
+        sharing: { folders: ["/Users/a/x"], sources: [source.id] },
+      });
+      await call("PATCH", `/v1/remote-devices/${mac.id}`, {
+        body: { label: "Mine" },
+      });
+      const session = await createDesktopSessionRow(db, U1);
+      const runner = fakeRunner(app, session);
+      await runner.mint({
+        runnerId: `${mac.runnerRef}:${config.org.id}`,
+        capabilities: SHELL_CAPABILITIES,
+      });
+      expect(
+        await report(
+          { installId: mac.runnerRef, machineKey: mac.machineKey },
+          session,
+        ),
+      ).toMatchObject({ id: mac.id, label: "Mine" });
+      const { body } = await call("GET", ACCESS, { bearer: runner.token });
+      expect(body).toMatchObject({
+        choice: "allow",
+        grants: [{ source: { id: source.id }, folders: ["/Users/a/x"] }],
+      });
+      expect((await call("GET", SOURCES, { bearer: mac.bearer })).status).toBe(
+        409,
+      );
+    });
+
+    test("the_machine_key_is_in_no_answer", async () => {
+      const device = await report();
+      const { id } = device;
+      expect(JSON.stringify(device)).not.toMatch(/machine_?key|a{64}/i);
+      for (const path of [
+        "/v1/remote-devices",
+        `/v1/remote-devices/${id}`,
+        "/v1/computers",
+      ])
+        expect(JSON.stringify((await call("GET", path)).body)).not.toMatch(
+          /machine_?key|a{64}/i,
+        );
     });
 
     test("the_desktop_accepts_the_access_and_source_list_answers", async () => {

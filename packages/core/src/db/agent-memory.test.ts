@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { forEachEngine, insert, tablesIn } from "../testing/index.js";
 import { latestMigration, migrate } from "./migrate.js";
 
-test("latest_migration_is_0037_app_host_tokens", () => {
-  expect(latestMigration).toBe("0037_app_host_tokens");
+test("latest_migration_is_0038_computer_machine_key", () => {
+  expect(latestMigration).toBe("0038_computer_machine_key");
 });
 
 forEachEngine("schema 0022 agent memory", ({ db }) => {

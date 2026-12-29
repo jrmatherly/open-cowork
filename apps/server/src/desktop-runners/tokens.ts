@@ -38,6 +38,8 @@ export type RunnerCaller = {
   runnerId: string;
   /** The id the desktop chose for itself. */
   runnerRef: string;
+  /** The desktop session that registered it. */
+  sessionId: string;
   userId: string;
   capabilities: string[];
 };
@@ -123,6 +125,7 @@ export async function runnerCaller(
     .select([
       "r.id",
       "r.runner_ref",
+      "s.id as session_id",
       "r.user_id",
       "r.capabilities",
       "r.last_seen_at",
@@ -161,6 +164,7 @@ export async function runnerCaller(
   return {
     runnerId: row.id,
     runnerRef: row.runner_ref,
+    sessionId: row.session_id,
     userId: row.user_id,
     capabilities: row.capabilities,
   };

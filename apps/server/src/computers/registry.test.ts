@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { beforeEach, expect, test } from "vitest";
 import type { ServerDeps } from "../deps.js";
 import {
@@ -19,6 +19,7 @@ import {
 import { forEachServerEngine } from "../testing/kit.js";
 import {
   computerOf,
+  computerOfRunner,
   disconnectComputer,
   ensureComputer,
   listComputers,
@@ -51,7 +52,17 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
         Registration.parse(registration({ runnerId })),
       )
     ).runner;
-  const report = (who: Principal, runnerRef = REF, label = "Studio") =>
+  // Each id is a Mac of its own, which keeps its key through every sign-in.
+  const keyOf = (runnerRef: string) =>
+    createHash("sha256")
+      .update(runnerRef.split(":")[0] as string)
+      .digest("hex");
+  const report = (
+    who: Principal,
+    runnerRef = REF,
+    label = "Studio",
+    machineKey = keyOf(runnerRef),
+  ) =>
     ensureComputer(
       deps,
       { userId: who.userId, runnerRef },
@@ -60,10 +71,24 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
         platform: "darwin",
         appVersion: "0.18.82",
         sessionId: who.sessionId,
+        machineKey,
       },
     );
-  const runnerCall = (userId: string, runnerRef = REF) =>
-    ensureComputer(deps, { userId, runnerRef });
+  const keyless = (who: Principal) =>
+    ensureComputer(
+      deps,
+      { userId: who.userId, runnerRef: REF },
+      {
+        label: "Studio",
+        platform: "darwin",
+        appVersion: "0.18.82",
+        sessionId: who.sessionId,
+      },
+    );
+  const runnerCall = ({ userId, sessionId }: Principal, runnerRef = REF) =>
+    computerOfRunner(deps, { userId, sessionId, runnerRef });
+  const NOT_REPORTED = { status: 409, code: "computer_not_reported" };
+  const CONFLICT = { status: 409, code: "computer_identity_conflict" };
   const audits = async (id: string) =>
     (
       await db.kysely
@@ -161,7 +186,7 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
   });
 
   test("two_first_reports_at_once_make_one_row", async () => {
-    const [a, b] = await Promise.all([report(p), runnerCall(U1)]);
+    const [a, b] = await Promise.all([report(p), report(p)]);
     expect(a?.id).toBe(b?.id);
     expect(await listComputers(deps, U1)).toHaveLength(1);
   });
@@ -172,6 +197,10 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
     const third = await report(p, "desktop-runner-3");
     const plain = await runnerFor(p);
     const suffixed = await runnerFor(p, `${REF}:${config.org.id}`);
+    const twice = await runnerFor(
+      p,
+      `${REF}:${config.org.id}:${config.org.id}`,
+    );
     const kept = await runnerFor(p, "desktop-runner-2");
     await grant(mac.id, other.id);
     await grant(other.id, mac.id);
@@ -180,7 +209,7 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
     await removeComputer(deps, U1, mac.id);
 
     expect((await listRunners(deps, U1)).map((r) => r.id)).toEqual([kept.id]);
-    for (const { id } of [plain, suffixed])
+    for (const { id } of [plain, suffixed, twice])
       expect(await revokedWith(id)).toEqual([{ reason: "device_removed" }]);
     expect(await grants()).toEqual([
       { target_id: third.id, source_id: other.id },
@@ -201,18 +230,58 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
     const { id } = await report(p);
     const suffixed = `${REF}:${config.org.id}`;
     for (const row of [
-      await runnerCall(U1),
-      await runnerCall(U1, suffixed),
+      await runnerCall(p),
+      await runnerCall(p, suffixed),
       await report(p, suffixed),
     ])
       expect(row).toMatchObject({ id, runnerRef: REF });
-    // The other way round: the runner call comes first, and the report names the row.
-    const early = await runnerCall(U1, `desktop-runner-2:${config.org.id}`);
-    expect(early).toMatchObject({ label: "Computer", platform: null });
-    expect(await report(p, "desktop-runner-2")).toMatchObject({
-      id: early.id,
-      label: "Studio",
+  });
+
+  test("a_runner_call_before_the_first_report_makes_no_computer", async () => {
+    await expect(runnerCall(p)).rejects.toMatchObject(NOT_REPORTED);
+    expect(await listComputers(deps, U1)).toEqual([]);
+  });
+
+  test("another_sign_in_is_not_taken_for_the_computer", async () => {
+    const mac = await report(p);
+    const other = await signIn(U1);
+    deps.now = () => kit.now() + 60_000;
+    const org = config.org.id;
+    for (const ref of [REF, `${REF}:${org}`, `${REF}:${org}:${org}`]) {
+      await expect(runnerCall(other, ref)).rejects.toMatchObject(NOT_REPORTED);
+      await expect(
+        report(other, ref, "Taken", "b".repeat(64)),
+      ).rejects.toMatchObject(CONFLICT);
+    }
+    await expect(keyless(other)).rejects.toMatchObject(CONFLICT);
+    expect(await listComputers(deps, U1)).toEqual([mac]);
+  });
+
+  test("a_mac_that_signs_in_again_takes_its_computer_with_it", async () => {
+    const { id } = await report(p);
+    const again = await signIn(U1);
+    await report(again);
+    expect(await runnerCall(again)).toMatchObject({
+      id,
+      sessionId: again.sessionId,
     });
+    await expect(runnerCall(p)).rejects.toMatchObject(NOT_REPORTED);
+  });
+
+  // A stock Mac leaves the key out until it has read the feature flag, and for good when it can't read its hardware id.
+  test("a_computer_without_a_key_stays_with_its_sign_in", async () => {
+    const mac = await keyless(p);
+    const other = await signIn(U1);
+    await expect(keyless(other)).rejects.toMatchObject(CONFLICT);
+    await expect(report(other)).rejects.toMatchObject(CONFLICT);
+    expect(await listComputers(deps, U1)).toEqual([mac]);
+    // Its own sign-in may add the key, still report without it, and never change it.
+    await report(p);
+    await keyless(p);
+    await expect(
+      report(p, REF, "Studio", "b".repeat(64)),
+    ).rejects.toMatchObject(CONFLICT);
+    expect((await report(other)).id).toBe(mac.id);
   });
 
   test("a_new_runner_row_for_the_same_mac_keeps_the_computer", async () => {
@@ -261,23 +330,23 @@ forEachServerEngine("computer registry", ({ db, deps: kit, config }) => {
   });
 
   test("disconnect_refuses_the_callers_own_computer", async () => {
-    const mine = await report(p);
-    const silent = await runnerCall(U1, "desktop-runner-2");
-    for (const { id } of [mine, silent])
-      await expect(disconnectComputer(deps, p, id)).rejects.toMatchObject({
-        status: 400,
-        code: "invalid_request",
-      });
+    const { id } = await report(p);
+    await expect(disconnectComputer(deps, p, id)).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_request",
+    });
     expect(await liveDesktopSessions(db, U1)).toBe(1);
   });
 
   test("a_report_under_a_new_session_reconnects_and_a_runner_call_does_not", async () => {
     const { id } = await report(p);
     await disconnectComputer(deps, await signIn(U1), id);
-    expect((await runnerCall(U1)).disconnectedAt).not.toBeNull();
+    const again = await signIn(U1);
+    for (const who of [p, again])
+      await expect(runnerCall(who)).rejects.toMatchObject(NOT_REPORTED);
     // One already under way when its session ended.
     expect((await report(p)).disconnectedAt).not.toBeNull();
-    const back = await report(await signIn(U1));
+    const back = await report(again);
     expect(back).toMatchObject({ id, disconnectedAt: null });
   });
 

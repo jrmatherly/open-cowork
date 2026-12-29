@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { COMPUTER_SHELL_RUNNER_CAPABILITY } from "@open-cowork/contract";
 import type { Hono } from "hono";
 import { ensureComputer } from "../computers/registry.js";
@@ -25,9 +25,13 @@ export async function seedComputer(
   id: string;
   runnerId: string;
   runnerRef: string;
+  machineKey: string;
+  /** Its sign-in's bearer. */
+  session: string;
   bearer: string;
 }> {
   const runnerRef = `mac-${randomUUID()}`;
+  const machineKey = createHash("sha256").update(runnerRef).digest("hex");
   const session = await createDesktopSessionRow(deps.db, userId);
   const { id } = await ensureComputer(
     deps,
@@ -37,6 +41,7 @@ export async function seedComputer(
       platform: "darwin",
       appVersion: "0.18.82",
       sessionId: (await sessionRow(deps.db, session)).id,
+      machineKey,
     },
   );
   const runner = fakeRunner(app, session);
@@ -64,6 +69,8 @@ export async function seedComputer(
     id,
     runnerId: row?.id as string,
     runnerRef,
+    machineKey,
+    session,
     bearer: runner.token,
   };
 }

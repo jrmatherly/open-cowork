@@ -74,6 +74,7 @@ forEachServerEngine("computer access", ({ db, deps: kit, config }) => {
   ): Promise<ComputerCaller> => ({
     runnerId: of.runnerId,
     runnerRef: of.runnerRef,
+    sessionId: randomUUID(),
     userId,
     capabilities: [],
     computer: await computerOf(deps, userId, of.id),
