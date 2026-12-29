@@ -42,6 +42,13 @@ const RUNNER_ROUTES = [
   "POST /v1/remote-session-requests/:id/claim",
   "POST /v1/remote-session-requests/:id/complete",
 ];
+/** The same for a member's computers. With a switch off they answer 404, so a computer pauses and keeps its token. */
+const COMPUTER_ROUTES = [
+  "PUT /v1/computer-runners/access",
+  "GET /v1/computer-runners/access",
+  "GET /v1/computer-sources/computers",
+];
+const TOKEN_ROUTES = [...RUNNER_ROUTES, ...COMPUTER_ROUTES];
 /** Where vMCP asks about a token. */
 const CLUSTER = "open-cowork.open-cowork.svc.cluster.local:8080";
 
@@ -115,11 +122,11 @@ forEachServerEngine(
 
     test("a_runner_token_is_refused_on_every_other_route", async () => {
       const registered = routesOf(app);
-      expect(RUNNER_ROUTES.filter((r) => !registered.includes(r))).toEqual([]);
+      expect(TOKEN_ROUTES.filter((r) => !registered.includes(r))).toEqual([]);
       const different: string[] = [];
       let refused = 0;
       for (const route of registered) {
-        if (RUNNER_ROUTES.includes(route)) continue;
+        if (TOKEN_ROUTES.includes(route)) continue;
         const [method, path] = split(route);
         for (const host of [PUBLIC, ADMIN, CLUSTER]) {
           // Under the tightest rate limit, and the whole sweep within the token's hour.
@@ -311,7 +318,7 @@ forEachServerEngine(
         { kind: "browser cookie", cookie, headers: originOf(PUBLIC) },
       ];
       for (const { kind, ...credential } of callers)
-        for (const route of RUNNER_ROUTES) {
+        for (const route of TOKEN_ROUTES) {
           const [method, path] = split(route);
           const r = await request(app, method, fill(path), {
             host: PUBLIC,

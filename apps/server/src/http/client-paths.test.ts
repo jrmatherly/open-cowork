@@ -4,6 +4,7 @@ import { beforeAll, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { mintDesktopToken } from "../mcp/tokens.js";
 import { AGENT_PATHS } from "../testing/agents.js";
+import { SHELL_CAPABILITIES } from "../testing/computers.js";
 import { fakeRunner } from "../testing/fake-runner.js";
 import { fullFeatureApp } from "../testing/full-app.js";
 import { PUBLIC, seedDesktopSession, U1 } from "../testing/identity.js";
@@ -73,11 +74,8 @@ const UNSERVED = new Set([
   "POST /v1/computer-commands/:p/claim",
   "POST /v1/computer-commands/:p/complete",
   "POST /v1/computer-commands/:p/file", // a Cloud chat's file preview; we never assign one
-  "GET /v1/computer-runners/access",
-  "PUT /v1/computer-runners/access",
   "GET /v1/computer-runners/commands",
   "GET /v1/computer-sources/commands/:p",
-  "GET /v1/computer-sources/computers",
   "POST /v1/computer-sources/computers/:p/authorize", // registered virtual computers: not built (plan 7 C17)
   "POST /v1/computer-sources/computers/:p/commands",
   "PUT /v1/computers/:p/access", // registered virtual computers: not built (plan 7 C17)
@@ -145,7 +143,7 @@ const SWEEP_ID: Record<string, string> = {
 
 // The paths a desktop calls with its runner token.
 const RUNNER_PATH =
-  /^\/v1\/(automation-runner\/|automation-runners\/events$|session-runners\/sessions$|remote-session-(commands|requests)\/)/;
+  /^\/v1\/(automation-runner\/|automation-runners\/events$|session-runners\/sessions$|remote-session-(commands|requests)\/|computer-(runners|commands|sources)\/)/;
 
 /** Each client call, signed in as `bearer` (the built-in transfers as `mcpToken` and the runner's calls as `runnerToken`, as the desktop sends them): `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
 async function sweep(
@@ -208,7 +206,7 @@ forEachServerEngine(
         ["mcp:read"],
       );
       const runner = fakeRunner(app, bearer);
-      await runner.mint();
+      await runner.mint({ capabilities: SHELL_CAPABILITIES });
       ({ served, failed } = await sweep(app, bearer, token, runner.token));
     });
 

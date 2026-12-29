@@ -1,5 +1,11 @@
 import {
+  COMPUTER_DISCONNECTED_ERROR,
+  COMPUTER_SHELL_RUNNER_CAPABILITY,
+  type Computer,
+  computerAccessReportSchema,
   computerState,
+  decide,
+  type ListedComputer,
   projectComputer,
   REMOTE_DEVICE_REPORT_INTERVAL_SECONDS,
   refusal,
@@ -7,11 +13,26 @@ import {
   remoteDeviceUpdateRequestSchema,
 } from "@open-cowork/contract";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { type RunnerCaller, runnerCaller } from "../desktop-runners/tokens.js";
 import { HttpError, readBody } from "../http/errors.js";
-import { type Principal, requireUser } from "../http/principal.js";
+import {
+  BEARER,
+  ended,
+  type Principal,
+  requireUser,
+} from "../http/principal.js";
+import {
+  accessOf,
+  asComputer,
+  policyFor,
+  reportAccess,
+  targetLive,
+} from "./access.js";
 import { computersEnabled } from "./enabled.js";
 import {
+  type ComputerRow,
   computerOf,
   deviceView,
   disconnectComputer,
@@ -20,6 +41,46 @@ import {
   removeComputer,
   renameComputer,
 } from "./registry.js";
+
+export type ComputerCaller = RunnerCaller & { computer: ComputerRow };
+
+const COMPUTERS_OFF = "Computers aren't available on this server.";
+
+/** The computer whose runner token this is; as a `target`, one that can run work. */
+export async function computerCaller(
+  deps: ServerDeps,
+  c: Context<AppEnv>,
+  need?: "target",
+): Promise<ComputerCaller> {
+  // Before the token: on a 401 the computer drops it, and on this it only pauses.
+  if (!computersEnabled(deps))
+    throw new HttpError(404, "feature_disabled", COMPUTERS_OFF);
+  const bearer = BEARER.exec(c.req.header("authorization") ?? "")?.[1];
+  const runner = bearer === undefined ? null : await runnerCaller(deps, bearer);
+  if (runner === null) throw ended("invalid_token");
+  if (
+    need === "target" &&
+    !runner.capabilities.includes(COMPUTER_SHELL_RUNNER_CAPABILITY)
+  )
+    throw new HttpError(403, "runner_capability_required");
+  const computer = await ensureComputer(deps, runner);
+  if (computer.disconnectedAt !== null)
+    throw new HttpError(403, COMPUTER_DISCONNECTED_ERROR);
+  return { ...runner, computer };
+}
+
+const listed = (
+  row: ComputerRow,
+  computer: Computer,
+  reach: ListedComputer["reach"],
+): ListedComputer => ({
+  ...computer,
+  platform: row.platform,
+  state: computerState(computer),
+  lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
+  access: null,
+  reach,
+});
 
 /** A member's own computers, for the desktop's Devices page. Always mounted: with `COMPUTERS` off, or for a session that is no desktop, there are none. */
 export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
@@ -95,23 +156,63 @@ export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   // The desktop's engine asks on every prompt, and caches "off" only on 404 feature_disabled; an empty list reads as enabled.
   app.get("/v1/computers", user, async (c) => {
-    const { userId } = desktop(c, "Computers aren't available on this server.");
+    const { userId } = desktop(c, COMPUTERS_OFF);
     const rows = await listComputers(deps, userId);
     return c.json({
-      computers: rows.map((row) => {
-        const { platform, lastSeenAt, ...device } = deviceView(row, deps.now());
-        const computer = projectComputer({ ...device, ownerMemberId: userId });
-        return {
-          ...computer,
-          platform,
-          state: computerState(computer),
-          lastSeenAt,
-          access: null,
+      computers: rows.map((row) =>
+        listed(
+          row,
+          projectComputer({
+            ...deviceView(row, deps.now()),
+            ownerMemberId: userId,
+          }),
           // Work goes only from one computer's runner to another, never from a session.
-          reach: refusal("not_available_yet", row),
-        };
-      }),
+          refusal("not_available_yet", row),
+        ),
+      ),
     });
+  });
+
+  app.put(
+    "/v1/computer-runners/access",
+    bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: () => {
+        throw new HttpError(413, "payload_too_large");
+      },
+    }),
+    async (c) => {
+      const caller = await computerCaller(deps, c, "target");
+      await reportAccess(
+        deps,
+        caller,
+        await readBody(c, computerAccessReportSchema),
+      );
+      return c.json({ ok: true });
+    },
+  );
+
+  app.get("/v1/computer-runners/access", async (c) =>
+    c.json(await accessOf(deps, await computerCaller(deps, c, "target"))),
+  );
+
+  app.get("/v1/computer-sources/computers", async (c) => {
+    const { userId, computer } = await computerCaller(deps, c);
+    const db = deps.db.kysely;
+    const self = asComputer(computer, true);
+    const rows = await listComputers(deps, userId);
+    const computers = await Promise.all(
+      rows.map(async (row) => {
+        const target = asComputer(row, await targetLive(db, row, deps.now()));
+        const policy = await policyFor(db, row);
+        return listed(
+          row,
+          target,
+          decide(self, target, { type: "list" }, policy),
+        );
+      }),
+    );
+    return c.json({ self, computers });
   });
 
   return app;
