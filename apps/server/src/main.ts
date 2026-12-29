@@ -236,6 +236,9 @@ export function buildDeps(
       startPassLoop(() => runnerUpkeep(deps), 60_000, "desktop-runners", log);
     deps.accessRevoked.push(revokeRunnersOnAccessEnd(deps));
   }
+  // new code: Wave 3 computers.
+  if (config.computers && !config.desktopRunners)
+    log("computers: off, needs DESKTOP_RUNNERS");
   // new code: Wave 3 app pages on the desktop (D108).
   const forDesktops = pageBackends(config.mcp?.appResources);
   const noDesktop = (config.mcp?.appResources ?? [])

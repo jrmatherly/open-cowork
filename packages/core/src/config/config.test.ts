@@ -800,6 +800,36 @@ test("desktop_runners_refuses_other_values", () => {
   expect((err as Error).message).toMatch(/DESKTOP_RUNNERS/);
 });
 
+const computersOf = (value: string | undefined) =>
+  loadConfig({ ...base, COMPUTERS: value }).computers;
+
+test("computers_is_off_by_default", () => {
+  for (const value of [undefined, "", "0", "false"])
+    expect(computersOf(value), String(value)).toBe(false);
+});
+
+test("computers_reads_1_and_true", () => {
+  for (const value of ["1", "true"])
+    expect(computersOf(value), value).toBe(true);
+});
+
+test("computers_refuses_other_values", () => {
+  let err: unknown;
+  try {
+    computersOf("yes");
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(ConfigError);
+  expect((err as Error).message).toMatch(/COMPUTERS/);
+});
+
+test("computers_does_not_need_workspaces", () => {
+  const c = loadConfig({ ...base, COMPUTERS: "1" });
+  expect(c.computers).toBe(true);
+  expect(c.workspaces).toBeUndefined();
+});
+
 const memberSkillsOf = (env: Record<string, string | undefined>) =>
   loadConfig({
     ...base,

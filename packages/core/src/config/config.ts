@@ -37,6 +37,8 @@ export type Config = {
   clientIpTrustedProxies: string[];
   /** Whether a member's desktop may register as a runner (D90). */
   desktopRunners: boolean;
+  /** Whether a member may run tools on their other computers (D94). Needs `desktopRunners` too. */
+  computers: boolean;
   /** Present only when MCP_INTROSPECTION_CLIENT_SECRET is set; absent turns the MCP control plane off. */
   mcp?: {
     introspection: { clientId: string; clientSecret: string };
@@ -358,6 +360,10 @@ const schema = z
       .enum(["1", "true", "0", "false"])
       .optional()
       .transform((f) => f === "1" || f === "true"),
+    COMPUTERS: z
+      .enum(["1", "true", "0", "false"])
+      .optional()
+      .transform((f) => f === "1" || f === "true"),
     MEMBER_SKILLS: z
       .enum(["1", "true", "0", "false"])
       .optional()
@@ -587,6 +593,7 @@ export function loadConfig(
     clientIpHeader: v.CLIENT_IP_HEADER,
     clientIpTrustedProxies: v.CLIENT_IP_TRUSTED_PROXIES,
     desktopRunners: v.DESKTOP_RUNNERS,
+    computers: v.COMPUTERS,
     mcp: v.MCP_INTROSPECTION_CLIENT_SECRET
       ? {
           introspection: {

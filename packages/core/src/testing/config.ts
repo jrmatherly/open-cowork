@@ -25,6 +25,7 @@ export const testConfig: Config = {
   clientIpHeader: "x-forwarded-for",
   clientIpTrustedProxies: [],
   desktopRunners: false,
+  computers: false,
 };
 
 /** A `cpa` block for tests that turn models on; `testConfig` keeps it absent. */

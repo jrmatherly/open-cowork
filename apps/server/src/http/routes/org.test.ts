@@ -1,4 +1,5 @@
 import { accepts } from "@open-cowork/contract";
+import { sql } from "@open-cowork/core";
 import { testWorkspacesConfig } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
@@ -30,6 +31,8 @@ forEachServerEngine(
     beforeEach(async () => {
       await db.kysely.deleteFrom("app.sessions_desktop").execute();
       await db.kysely.deleteFrom("app.users").execute();
+      // A sign-in links the account to a user only when it creates it.
+      await sql`delete from auth."user"`.execute(db.kysely);
       await seedUser(db, U1);
       token = (
         await createDesktopSession(deps, {
@@ -337,6 +340,35 @@ forEachServerEngine(
         await request(app, "GET", "/v1/org", { host: PUBLIC, bearer: token }),
       );
       expect(f).not.toHaveProperty("cloudChats");
+    });
+
+    test("computers_flag_goes_only_to_a_desktop_session_with_both_switches_on", async () => {
+      const appWith = (computers: boolean, desktopRunners: boolean) =>
+        createApp({
+          ...deps,
+          config: { ...config, computers, desktopRunners },
+        });
+      const desktop = { host: PUBLIC, bearer: token };
+      const on = appWith(true, true);
+      const f = await featuresOf(await request(on, "GET", "/v1/org", desktop));
+      expect(f.computers).toBe(true);
+
+      const { cookie } = await runLogin(on, idp, { host: PUBLIC, sub: U1 });
+      if (cookie === null) throw new Error("U1 did not sign in");
+      const workspace = {
+        host: PUBLIC,
+        bearer: await createDesktopSessionRow(db, U1, "workspace"),
+        env: { wsOwner: U1 },
+      };
+      for (const [a, session] of [
+        [on, workspace],
+        [on, { host: PUBLIC, cookie }],
+        [appWith(true, false), desktop],
+        [appWith(false, true), desktop],
+      ] as const)
+        expect(
+          await featuresOf(await request(a, "GET", "/v1/org", session)),
+        ).not.toHaveProperty("computers");
     });
   },
   {
