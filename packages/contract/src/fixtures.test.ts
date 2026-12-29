@@ -1,10 +1,17 @@
 import { expect, test } from "vitest";
 import {
   accepts,
+  type Computer,
+  type ComputerCommandAssignment,
+  type ComputerPolicy,
+  type ComputerSharingSettings,
+  decide,
   fixtures,
   isServableMcpAppHtml,
   isSessionEnding,
   parseDenAuthDeepLink,
+  queueExecutor,
+  runIncomingAssignment,
   SESSION_ENDING_CODES,
 } from "./index.js";
 
@@ -1032,4 +1039,272 @@ test("command_claim_refuses_an_extra_key", () => {
       assignment: { ...command, enginePolicy: { upgrade: true } },
     }),
   ).toBe(false);
+});
+
+const AT = "2026-12-29T10:00:00.000Z";
+const device = {
+  id: "mac-target",
+  kind: "desktop",
+  provider: "openwork_desktop",
+  source: "desktop_app",
+  platform: "darwin",
+  label: "Studio Mac",
+  access: "mine",
+  availability: "online",
+  state: "ready",
+  statusDetail: null,
+  lastSeenAt: AT,
+  createdAt: AT,
+  appVersion: "0.18.82",
+  computerId: "install-placeholder",
+  workbotChat: null,
+  canRename: true,
+  canRemove: true,
+};
+const { computerId: _computerId, ...deviceWithoutComputerId } = device;
+const mac = (id: string, ownerMemberId = "member-1"): Computer => ({
+  id,
+  kind: "member_machine",
+  provider: "openwork_desktop",
+  label: id,
+  ownerMemberId,
+  availability: "online",
+});
+const source = mac("mac-source");
+const target = mac("mac-target");
+const scope = {
+  surface: "sandbox" as const,
+  folders: ["/Users/sample/project", "/Users/sample/notes"],
+  writableFolders: ["/Users/sample/project"],
+};
+const listed = {
+  ...target,
+  state: "online",
+  lastSeenAt: AT,
+  access: { choice: "allow", folders: scope.folders },
+  reach: { outcome: "allow", route: "checked", scope },
+};
+const assignment: ComputerCommandAssignment = {
+  id: "command-1",
+  source,
+  action: { type: "shell", command: "pwd", cwd: "/Users/sample/project" },
+  call: {
+    tool: "shell",
+    input: { command: "pwd", cwd: "/Users/sample/project" },
+  },
+  scope,
+  expiresAt: "2999-01-01T00:00:00.000Z",
+};
+const binding = { computerId: null, revision: "none", label: null };
+
+test.each<[string, (body: unknown) => boolean, unknown, unknown]>([
+  [
+    "remoteDevices",
+    accepts.remoteDevices,
+    { devices: [device] },
+    { devices: [deviceWithoutComputerId] },
+  ],
+  [
+    "remoteDevice",
+    accepts.remoteDevice,
+    { device },
+    { device: { ...device, availability: "asleep" } },
+  ],
+  [
+    "remoteDeviceDetail",
+    accepts.remoteDeviceDetail,
+    { device, events: [] },
+    { device },
+  ],
+  [
+    "remoteDeviceReport",
+    accepts.remoteDeviceReport,
+    { device, reportAfterSeconds: 300 },
+    { device, reportAfterSeconds: 0 },
+  ],
+  [
+    "remoteDeviceDisconnect",
+    accepts.remoteDeviceDisconnect,
+    { device, signedOut: true },
+    { device },
+  ],
+  [
+    "computerList",
+    accepts.computerList,
+    { computers: [listed] },
+    { computers: [target] },
+  ],
+  [
+    "computerSourceList",
+    accepts.computerSourceList,
+    { self: source, computers: [listed] },
+    { computers: [listed] },
+  ],
+  [
+    "computerExecution",
+    accepts.computerExecution,
+    { state: "running", id: "command-1", expiresAt: AT },
+    { state: "running", id: "command-1" },
+  ],
+  [
+    "computerCommandList",
+    accepts.computerCommandList,
+    { items: [{ id: "command-1", expiresAt: AT }] },
+    { items: [{ id: "command-1" }] },
+  ],
+  [
+    "computerCommandClaim",
+    accepts.computerCommandClaim,
+    { assignment },
+    {
+      assignment: {
+        ...assignment,
+        scope: { ...scope, writableFolders: ["/Users/sample/other"] },
+      },
+    },
+  ],
+  [
+    "computerCommandComplete",
+    accepts.computerCommandComplete,
+    { command: { id: "command-1", status: "done" } },
+    { command: { id: "command-1", status: "running" } },
+  ],
+  [
+    "computerRunnerAccess",
+    accepts.computerRunnerAccess,
+    { organizationAllows: true, choice: null, grants: [] },
+    { organizationAllows: true, choice: "ask", grants: [] },
+  ],
+  [
+    "computerAccessReportOk",
+    accepts.computerAccessReportOk,
+    { ok: true },
+    { ok: "true" },
+  ],
+  [
+    "cloudChatComputers",
+    accepts.cloudChatComputers,
+    { computers: [] },
+    { computers: [{ id: "mac-target", label: "Studio Mac" }] },
+  ],
+  [
+    "cloudChatBinding",
+    accepts.cloudChatBinding,
+    { ...binding, folder: null },
+    { ...binding, folder: null, revision: "" },
+  ],
+])("computers answer %s", (_name, accepted, good, bad) => {
+  expect(accepted(good)).toBe(true);
+  expect(accepted(bad)).toBe(false);
+});
+
+test("the_copied_decide_allows_a_same_owner_grant_and_refuses_the_rest", () => {
+  const read = { type: "read" as const, path: "/Users/sample/notes/a.md" };
+  const policy: ComputerPolicy = {
+    organization: { allowed: true, requireSandboxOnPersonal: true },
+    owner: { choice: "allow" },
+    grants: [
+      {
+        source: { kind: "computer", id: source.id },
+        targetId: target.id,
+        scope,
+      },
+    ],
+  };
+  expect(decide(source, target, read, policy)).toEqual({
+    outcome: "allow",
+    route: "checked",
+    scope,
+  });
+  const refusals = [
+    decide(source, target, read, { ...policy, grants: [] }),
+    decide(mac("mac-source", "member-2"), target, read, policy),
+    decide(source, target, { ...read, path: "/Users/sample/other" }, policy),
+    decide(source, target, { type: "write", path: read.path }, policy),
+  ];
+  expect(refusals.map((d) => d.outcome === "refuse" && d.code)).toEqual([
+    "source_not_allowed",
+    "not_owner",
+    "folder_not_shared",
+    "folder_read_only",
+  ]);
+});
+
+test("run_incoming_assignment_refuses_a_scope_that_differs_from_the_settings", async () => {
+  const settings: ComputerSharingSettings = {
+    enabled: true,
+    folders: [
+      { path: "/Users/sample/project", access: "edit" },
+      { path: "/Users/sample/notes", access: "read" },
+    ],
+    sources: [{ kind: "computer", id: source.id }],
+  };
+  const calls: unknown[] = [];
+  const sandbox: Parameters<typeof runIncomingAssignment>[2] = {
+    run: async (call) => {
+      calls.push(call);
+      return {
+        content: [{ type: "text", text: "ran\n" }],
+        metadata: { sandbox: true, truncated: false, exitCode: 0 },
+      };
+    },
+  };
+  const run = (folders: ComputerSharingSettings["folders"]) =>
+    runIncomingAssignment(
+      assignment,
+      { ...settings, folders },
+      sandbox,
+      new AbortController().signal,
+    );
+  expect(
+    await run([
+      ...settings.folders,
+      { path: "/Users/sample/extra", access: "read" },
+    ]),
+  ).toEqual({ status: "refused", code: "folder_not_shared", layer: "source" });
+  expect(calls).toEqual([]);
+  expect(await run(settings.folders)).toEqual({
+    status: "done",
+    exitCode: 0,
+    output: "ran\n",
+    truncated: false,
+  });
+  expect(calls).toEqual([assignment.call]);
+});
+
+test("queue_executor_follows_a_running_command_and_throws_an_offline_message", async () => {
+  const request = {
+    id: target.id,
+    label: target.label,
+    call: { tool: "read" as const, input: { path: "/Users/sample/notes/a" } },
+    signal: new AbortController().signal,
+  };
+  const follow = async () => ({
+    state: "done" as const,
+    id: "command-1",
+    exitCode: 0,
+    output: "text",
+    truncated: false,
+  });
+  const { expiresAt } = assignment;
+  const done = await queueExecutor.run(request, {
+    queue: {
+      enqueue: async () => ({ state: "running", id: "command-1", expiresAt }),
+      follow,
+    },
+  });
+  expect(done.content).toEqual([{ type: "text", text: "text" }]);
+  await expect(
+    queueExecutor.run(request, {
+      queue: {
+        enqueue: async () => ({
+          state: "offline",
+          message: "Try again in a minute.",
+          retryable: true,
+          lastSeenAt: null,
+        }),
+        follow,
+      },
+    }),
+  ).rejects.toThrow("Try again in a minute.");
 });

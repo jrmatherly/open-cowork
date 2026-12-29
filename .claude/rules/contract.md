@@ -13,7 +13,7 @@ paths:
   - `llmProviderConnect(connect, listed)` checks a connect body against the provider the list returned, matching `cloud-provider-sync.ts` `parseProviderConnection`.
   - `driveUploadSession(body, size)` also checks the byte count the client asked to upload.
 - **`desktopConfig`** checks `isRecord` only. `normalizeDesktopConfig` isn't self-contained, so it isn't copied.
-- **`remoteDevices`** checks `isRecord` and a `devices` array only, for the same reason: `remoteDeviceListResponseSchema` imports two other `@openwork/types` modules.
+- **`remoteDevices`** parses the whole list with the copied `remoteDeviceListResponseSchema`.
 - **Fixtures** use placeholder hosts (`*.example.test`) and never real tokens.
 - **Drift:**
   - `OPENWORK_SRC=<export at v0.18.82> pnpm --filter @open-cowork/contract test drift` must report 0 differences. Export only the allowed paths: `git archive v0.18.82 apps/app apps/server packages | tar -x -C <dir>`.

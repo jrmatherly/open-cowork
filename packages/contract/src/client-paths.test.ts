@@ -71,6 +71,19 @@ test("the_request_claim_path_is_listed", () => {
   expect(calls).not.toContain("POST /v1/remote-session-requests/:p");
 });
 
+test("the_computer_command_paths_are_listed", () => {
+  const calls = clientCalls();
+  for (const call of [
+    "POST /v1/computer-commands/:p/claim",
+    "POST /v1/computer-commands/:p/complete",
+    "POST /v1/computer-commands/:p/file",
+    "POST /v1/computer-sources/computers/:p/commands",
+    "GET /v1/computer-sources/commands/:p",
+  ])
+    expect(calls).toContain(call);
+  expect(calls).not.toContain("POST /v1/computer-commands/:p");
+});
+
 const script = fileURLToPath(
   new URL("../scripts/client-paths.mjs", import.meta.url),
 );

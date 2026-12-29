@@ -1,6 +1,6 @@
 // Copied from different-ai/openwork packages/types/src/den/remote-sessions.ts @ v0.18.82 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
-// Lines 1 and 25-231 only; scripts/drift.mjs checks both blocks against the source.
+// Lines 1 and 25-260 only; scripts/drift.mjs checks both blocks against the source.
 import { z } from "zod"
 
 export const cloudChatSessionIdSchema = z.string().max(240).regex(/^ses_[a-zA-Z0-9]+$/)
@@ -210,3 +210,32 @@ export const cloudChatRunsSchema = z.object({
   runs: z.array(cloudRunSchema).max(100),
 }).meta({ ref: "CloudChatRuns" })
 export type CloudChatRuns = z.infer<typeof cloudChatRunsSchema>
+
+export const cloudChatComputersSchema = z.object({
+  computers: z.array(z.object({
+    id: cloudChatComputerIdSchema,
+    label: z.string(),
+    online: z.boolean(),
+    folder: z.string(),
+    kind: z.enum(["member_machine", "local_sandbox", "cloud_sandbox"]).optional(),
+    startsWhenNeeded: z.boolean().optional(),
+  })),
+}).meta({ ref: "CloudChatComputers" })
+export type CloudChatComputers = z.infer<typeof cloudChatComputersSchema>
+
+export const cloudChatApprovalSchema = z.enum(["auto", "ask"])
+export type CloudChatApproval = z.infer<typeof cloudChatApprovalSchema>
+
+export const cloudChatSelectionSchema = z.strictObject({
+  computerId: cloudChatComputerIdSchema.nullable(),
+  revision: cloudChatBindingRevisionSchema.nullable(),
+  approval: cloudChatApprovalSchema.optional(),
+}).meta({ ref: "CloudChatSelection" })
+export type CloudChatSelection = z.infer<typeof cloudChatSelectionSchema>
+
+export const cloudChatBindingSchema = z.object({
+  ...cloudChatSelectionSchema.shape,
+  label: z.string().nullable(),
+  folder: z.string().nullable(),
+}).meta({ ref: "CloudChatBinding" })
+export type CloudChatBinding = z.infer<typeof cloudChatBindingSchema>

@@ -72,12 +72,16 @@ GET	/v1/cloud/instance	apps/app/src/app/lib/den.ts:3577
 GET	/v1/cloud/instance	apps/app/src/app/lib/den.ts:3600
 POST	/v1/cloud/instance/retry	apps/app/src/app/lib/den.ts:3592
 POST	/v1/cloud/instance/update	apps/app/src/app/lib/den.ts:3635
-POST	/v1/computer-commands/:p	apps/server/src/computers/incoming-runner.ts:120
+POST	/v1/computer-commands/:p/claim	apps/server/src/computers/incoming-runner.ts:122
+POST	/v1/computer-commands/:p/complete	apps/server/src/computers/incoming-runner.ts:127
+POST	/v1/computer-commands/:p/file	apps/server/src/computers/incoming-runner.ts:126
 GET	/v1/computer-runners/access	apps/server/src/computers/sharing.ts:165
 PUT	/v1/computer-runners/access	apps/server/src/computers/sharing.ts:127
 GET	/v1/computer-runners/commands	apps/server/src/computers/incoming-runner.ts:116
+GET	/v1/computer-sources/commands/:p	apps/server/src/computers/den.ts:130
 GET	/v1/computer-sources/computers	apps/server/src/computers/den.ts:79
 POST	/v1/computer-sources/computers/:p/authorize	apps/server/src/computers/den.ts:109
+POST	/v1/computer-sources/computers/:p/commands	apps/server/src/computers/den.ts:129
 GET	/v1/computers	apps/app/src/app/lib/den.ts:3428
 GET	/v1/computers	apps/server/src/computers/den.ts:79
 PUT	/v1/computers/:p/access	apps/app/src/app/lib/den.ts:3434

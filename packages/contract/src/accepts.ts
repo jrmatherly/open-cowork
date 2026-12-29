@@ -23,7 +23,9 @@ import {
 } from "./openwork-client/automations.js";
 import { skillTrigger } from "./openwork-client/capability-inventory.js";
 import {
+  cloudChatBindingSchema,
   cloudChatComposerSchema,
+  cloudChatComputersSchema,
   cloudChatListSchema,
   cloudChatLiveReplySchema,
   cloudChatRunsSchema,
@@ -35,6 +37,15 @@ import {
   parseProviderConnection,
   parseProviderList,
 } from "./openwork-client/cloud-provider-sync.js";
+import {
+  computerCommandClaimResponseSchema,
+  computerCommandCompleteResponseSchema,
+  computerCommandListResponseSchema,
+  computerExecutionSchema,
+  computerListResponseSchema,
+  computerRunnerAccessResponseSchema,
+  computerSourceListResponseSchema,
+} from "./openwork-client/computers.js";
 import { connectionActionPayloadSchema } from "./openwork-client/connection-action.js";
 import { parseDenLibraryOrgDirectory } from "./openwork-client/den-library.js";
 import { getDenOrgLlmProviders } from "./openwork-client/den-llm-providers.js";
@@ -106,6 +117,13 @@ import {
 } from "./openwork-client/personal-agents.js";
 import { pluginAgentSchema } from "./openwork-client/plugin-agents.js";
 import { memberPromptsSchema } from "./openwork-client/prompts.js";
+import {
+  remoteDeviceDesktopReportResponseSchema,
+  remoteDeviceDetailResponseSchema,
+  remoteDeviceDisconnectResponseSchema,
+  remoteDeviceListResponseSchema,
+  remoteDeviceResponseSchema,
+} from "./openwork-client/remote-devices.js";
 import {
   parseCommand,
   parseRequest,
@@ -363,9 +381,22 @@ export const accepts = {
   /** `connectionStatus` in a capability tool's result: the native connect card. */
   connectionStatus: parses(connectionActionPayloadSchema),
   memberPrompts: (body: unknown) => memberPromptsSchema.safeParse(body).success,
-  // remoteDeviceListResponseSchema imports two other @openwork/types modules, so like desktopConfig it isn't copied.
-  remoteDevices: (body: unknown) =>
-    isRecord(body) && Array.isArray(body.devices),
+  remoteDevices: parses(remoteDeviceListResponseSchema),
+  remoteDevice: parses(remoteDeviceResponseSchema),
+  remoteDeviceDetail: parses(remoteDeviceDetailResponseSchema),
+  /** The answer to a desktop's report about itself. */
+  remoteDeviceReport: parses(remoteDeviceDesktopReportResponseSchema),
+  remoteDeviceDisconnect: parses(remoteDeviceDisconnectResponseSchema),
+  computerList: parses(computerListResponseSchema),
+  computerSourceList: parses(computerSourceListResponseSchema),
+  computerExecution: parses(computerExecutionSchema),
+  computerCommandList: parses(computerCommandListResponseSchema),
+  computerCommandClaim: parses(computerCommandClaimResponseSchema),
+  /** Stricter than the client, which ignores this body. */
+  computerCommandComplete: parses(computerCommandCompleteResponseSchema),
+  computerRunnerAccess: parses(computerRunnerAccessResponseSchema),
+  // computers/sharing.ts:128 checks only this, and retries on anything else.
+  computerAccessReportOk: (body: unknown) => isRecord(body) && body.ok === true,
   skillIndex: (body: unknown) => skillIndexSchema.safeParse(body).success,
   // Stricter than the client, which drops a bad entry silently; a server test must catch it.
   pluginAgentIndex: (body: unknown) =>
@@ -445,6 +476,8 @@ export const accepts = {
   cloudChatTurn: parses(cloudChatTurnSchema),
   cloudChatLiveReply: parses(cloudChatLiveReplySchema),
   cloudChatRuns: parses(cloudChatRunsSchema),
+  cloudChatComputers: parses(cloudChatComputersSchema),
+  cloudChatBinding: parses(cloudChatBindingSchema),
   notificationList: parses(notificationListSchema),
   notificationClaim: parses(claimNotificationResponseSchema),
 };
