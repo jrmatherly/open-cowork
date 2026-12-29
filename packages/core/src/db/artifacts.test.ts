@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 import { countWhere, forEachEngine, insert } from "../testing/index.js";
 import { latestMigration } from "./migrate.js";
 
-test("latest_migration_is_0037_app_host_tokens", () => {
-  expect(latestMigration).toBe("0037_app_host_tokens");
+test("latest_migration_is_0038_computer_machine_key", () => {
+  expect(latestMigration).toBe("0038_computer_machine_key");
 });
 
 forEachEngine("schema 0024 and 0036 artifacts", ({ db }) => {

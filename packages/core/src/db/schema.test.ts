@@ -685,5 +685,5 @@ forEachEngine(
 );
 
 test("latest migration is the last in the list", () => {
-  expect(latestMigration).toBe("0037_app_host_tokens");
+  expect(latestMigration).toBe("0038_computer_machine_key");
 });

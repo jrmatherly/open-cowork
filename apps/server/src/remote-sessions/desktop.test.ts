@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   accepts,
   type RemoteSessionPending as Pending,
@@ -1040,6 +1040,7 @@ forEachPostgresPair("claims on PostgreSQL", ({ a, b, config }) => {
     const runner: RunnerCaller = {
       runnerId,
       runnerRef: "desktop-runner-1",
+      sessionId: randomUUID(),
       userId: U1,
       capabilities: [],
     };

@@ -108,6 +108,7 @@ forEachServerEngine("runner tokens", ({ db, deps: kit, config, clock }) => {
     expect(await runnerCaller(deps, token)).toEqual({
       runnerId: runner.id,
       runnerRef: "desktop-runner-1",
+      sessionId,
       userId: U1,
       capabilities: STOCK_CAPABILITIES,
     });

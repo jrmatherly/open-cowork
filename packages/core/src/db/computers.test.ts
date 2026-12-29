@@ -70,7 +70,7 @@ forEachEngine("schema 0034 computers", ({ db }) => {
     await sql`drop table app.computer_commands, app.computer_grants, app.computers`.execute(
       db.kysely,
     );
-    await sql`delete from public.cowork_migrations where name = '0034_computers'`.execute(
+    await sql`delete from public.cowork_migrations where name in ('0034_computers', '0038_computer_machine_key')`.execute(
       db.kysely,
     );
 
@@ -88,6 +88,14 @@ forEachEngine("schema 0034 computers", ({ db }) => {
     const [target, source] = [await computer(u), await computer(u)];
     await grant(u, target, source);
     await command(u, target, source);
+  });
+
+  test("a_machine_key_is_stored_as_a_sha256_only", async () => {
+    const u = await user();
+    await computer(u, { machine_key_sha256: Buffer.alloc(32) });
+    await expect(
+      computer(u, { machine_key_sha256: Buffer.from("a".repeat(64)) }),
+    ).rejects.toMatchObject({ code: CHECK });
   });
 
   test("one_live_row_per_member_and_runner", async () => {

@@ -1,5 +1,4 @@
 import {
-  COMPUTER_DISCONNECTED_ERROR,
   COMPUTER_SHELL_RUNNER_CAPABILITY,
   type Computer,
   computerAccessReportSchema,
@@ -34,6 +33,7 @@ import { computersEnabled } from "./enabled.js";
 import {
   type ComputerRow,
   computerOf,
+  computerOfRunner,
   deviceView,
   disconnectComputer,
   ensureComputer,
@@ -63,10 +63,7 @@ export async function computerCaller(
     !runner.capabilities.includes(COMPUTER_SHELL_RUNNER_CAPABILITY)
   )
     throw new HttpError(403, "runner_capability_required");
-  const computer = await ensureComputer(deps, runner);
-  if (computer.disconnectedAt !== null)
-    throw new HttpError(403, COMPUTER_DISCONNECTED_ERROR);
-  return { ...runner, computer };
+  return { ...runner, computer: await computerOfRunner(deps, runner) };
 }
 
 const listed = (
@@ -105,14 +102,12 @@ export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
 
   app.put("/v1/remote-devices/this-computer", user, async (c) => {
     const { userId, sessionId } = desktop(c);
-    const { installId, label, platform, appVersion } = await readBody(
-      c,
-      remoteDeviceDesktopReportSchema,
-    );
+    const { installId, machineKey, label, platform, appVersion } =
+      await readBody(c, remoteDeviceDesktopReportSchema);
     const row = await ensureComputer(
       deps,
       { userId, runnerRef: installId },
-      { label, platform, appVersion, sessionId },
+      { label, platform, appVersion, sessionId, machineKey },
     );
     return c.json({
       device: deviceView(row, deps.now()),

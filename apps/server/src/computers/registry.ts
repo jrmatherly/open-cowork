@@ -2,10 +2,18 @@ import {
   type RemoteDevice,
   remoteDeviceAvailability,
 } from "@open-cowork/contract";
-import { appendAudit, type Db, sql, type Tx, withTx } from "@open-cowork/core";
+import {
+  appendAudit,
+  type Db,
+  hashToken,
+  sql,
+  type Tx,
+  withTx,
+} from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import { revokeDesktopSession } from "../desktop/sessions.js";
 import { listRunners, revokeRunner } from "../desktop-runners/registry.js";
+import type { RunnerCaller } from "../desktop-runners/tokens.js";
 import { HttpError } from "../http/errors.js";
 import type { Principal } from "../http/principal.js";
 import { isUuid } from "../http/uuid.js";
@@ -45,12 +53,13 @@ export type ComputerRow = {
   createdAt: Date;
 };
 
-/** What a desktop's own report says; a runner call says none of it. */
+/** What a desktop's own report says. */
 type Report = {
   label: string;
   platform: NonNullable<ComputerRow["platform"]>;
   appVersion: string;
   sessionId: string;
+  machineKey?: string | undefined;
 };
 
 /** Live computers of one member. */
@@ -58,36 +67,53 @@ export const MAX_COMPUTERS = 20;
 
 const notFound = () => new HttpError(404, "not_found");
 
+/** The id the desktop chose: it adds the org to it when another live sign-in has registered the plain one. Every suffix goes, or an id sent with two would read as this computer's own suffixed one. */
+const plainRef = (deps: ServerDeps, runnerRef: string): string => {
+  const suffix = `:${deps.config.org.id}`;
+  let ref = runnerRef;
+  while (ref.endsWith(suffix)) ref = ref.slice(0, -suffix.length);
+  return ref;
+};
+
 /**
- * The member's live computer for the id its desktop chose, made if missing, and seen now. Only a report from
- * another sign-in ends a disconnect: a runner call, or a late report of the sign-in that was ended, does not.
+ * The member's live computer for the id its desktop chose, made if missing, and seen now. Every sign-in of the
+ * member can read that id, so only a report with the computer's own key moves it to another sign-in; one without
+ * a key stays with the sign-in that made it. Only such a move ends a disconnect, not a late report of the ended one.
  */
 export async function ensureComputer(
   deps: ServerDeps,
   key: { userId: string; runnerRef: string },
-  report?: Report,
+  report: Report,
 ): Promise<ComputerRow> {
-  const suffix = `:${deps.config.org.id}`;
-  const runnerRef = key.runnerRef.endsWith(suffix)
-    ? key.runnerRef.slice(0, -suffix.length)
-    : key.runnerRef;
+  const runnerRef = plainRef(deps, key.runnerRef);
+  const machineKey =
+    report.machineKey === undefined ? null : hashToken(report.machineKey);
   const now = new Date(deps.now());
   const touch = (db: Db["kysely"] | Tx) =>
     db
       .updateTable("app.computers")
       .set({
         last_seen_at: now,
-        ...(report && {
-          label: sql<string>`case when renamed_at is null then ${report.label} else label end`,
-          platform: report.platform,
-          app_version: report.appVersion,
-          session_id: report.sessionId,
-          disconnected_at: sql<Date | null>`case when session_id is distinct from ${report.sessionId} then null else disconnected_at end`,
-        }),
+        label: sql<string>`case when renamed_at is null then ${report.label} else label end`,
+        platform: report.platform,
+        app_version: report.appVersion,
+        session_id: report.sessionId,
+        ...(machineKey && { machine_key_sha256: machineKey }),
+        disconnected_at: sql<Date | null>`case when session_id is distinct from ${report.sessionId} then null else disconnected_at end`,
       })
       .where("user_id", "=", key.userId)
       .where("runner_ref", "=", runnerRef)
       .where("removed_at", "is", null)
+      .where((eb) => {
+        const same = eb("session_id", "=", report.sessionId);
+        // A stock desktop leaves its key out until it has read the feature flag.
+        return machineKey === null
+          ? same
+          : eb.or([
+              eb("machine_key_sha256", "=", machineKey),
+              eb.and([same, eb("machine_key_sha256", "is", null)]),
+            ]);
+      })
       .returning([...COLUMNS])
       .executeTakeFirst();
 
@@ -100,13 +126,20 @@ export async function ensureComputer(
     );
     const made = await touch(t);
     if (made !== undefined) return { row: made, line: null };
-    const { n } = await t
+    const live = await t
       .selectFrom("app.computers")
-      .select((eb) => eb.fn.countAll<number>().as("n"))
+      .select("runner_ref")
       .where("user_id", "=", key.userId)
       .where("removed_at", "is", null)
-      .executeTakeFirstOrThrow();
-    if (Number(n) >= MAX_COMPUTERS)
+      .execute();
+    // The desktop reports again later, and makes a new one once the member has removed this one.
+    if (live.some((r) => r.runner_ref === runnerRef))
+      throw new HttpError(
+        409,
+        "computer_identity_conflict",
+        "Another sign-in uses this computer's id. Remove it in Settings > Devices, and this computer comes back at its next report.",
+      );
+    if (live.length >= MAX_COMPUTERS)
       throw new HttpError(
         409,
         "too_many_computers",
@@ -117,10 +150,11 @@ export async function ensureComputer(
       .values({
         user_id: key.userId,
         runner_ref: runnerRef,
-        label: report?.label ?? "Computer",
-        platform: report?.platform ?? null,
-        app_version: report?.appVersion ?? null,
-        session_id: report?.sessionId ?? null,
+        label: report.label,
+        platform: report.platform,
+        app_version: report.appVersion,
+        session_id: report.sessionId,
+        machine_key_sha256: machineKey,
         last_seen_at: now,
         created_at: now,
       })
@@ -129,6 +163,26 @@ export async function ensureComputer(
     return { row, line: await audit(t, row, "computer.registered") };
   });
   if (line !== null) deps.log(line);
+  return row;
+}
+
+/** The live computer this runner works for, seen now: the one its own sign-in last reported. Never another's, though the ids match. */
+export async function computerOfRunner(
+  deps: ServerDeps,
+  runner: Pick<RunnerCaller, "userId" | "runnerRef" | "sessionId">,
+): Promise<ComputerRow> {
+  const row = await deps.db.kysely
+    .updateTable("app.computers")
+    .set({ last_seen_at: new Date(deps.now()) })
+    .where("user_id", "=", runner.userId)
+    .where("runner_ref", "=", plainRef(deps, runner.runnerRef))
+    .where("session_id", "=", runner.sessionId)
+    .where("removed_at", "is", null)
+    .where("disconnected_at", "is", null)
+    .returning([...COLUMNS])
+    .executeTakeFirst();
+  // Not a 401 or 403, on which the desktop drops its token: it tries again, and its report may only be on its way.
+  if (row === undefined) throw new HttpError(409, "computer_not_reported");
   return row;
 }
 
@@ -218,14 +272,13 @@ export async function renameComputer(
   });
 }
 
-/** Ends the runners of this computer, which may have registered with the org suffix or without. */
+/** Ends every runner with this computer's id, whichever sign-in registered it. */
 async function revokeRunnersOf(
   deps: ServerDeps,
   { userId, runnerRef }: ComputerRow,
 ): Promise<void> {
-  const refs = [runnerRef, `${runnerRef}:${deps.config.org.id}`];
   for (const r of await listRunners(deps, userId))
-    if (refs.includes(r.runner_ref))
+    if (plainRef(deps, r.runner_ref) === runnerRef)
       await revokeRunner(deps, r.id, "device_removed");
 }
 
