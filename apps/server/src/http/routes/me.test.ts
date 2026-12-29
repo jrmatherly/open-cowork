@@ -24,6 +24,7 @@ import {
   beforeEach,
   describe,
   expect,
+  onTestFinished,
   test,
 } from "vitest";
 import { createDesktopSession } from "../../desktop/sessions.js";
@@ -500,14 +501,19 @@ forEachServerEngine(
     });
 
     test("desktop_config_never_sends_a_sandbox_rule", async () => {
+      const { computers, desktopRunners } = deps.config;
+      Object.assign(deps.config, { computers: true, desktopRunners: true });
+      onTestFinished(() => {
+        Object.assign(deps.config, { computers, desktopRunners });
+      });
       for (const bearer of [token, await adminToken()]) {
         const body = await desktopConfig(bearer);
         expect(body.connectEnabled).toBe(true);
         expect(body).not.toHaveProperty("agentPermissions");
         // Keep this check if agentPermissions is ever sent: no rule may carry these actions.
-        const actions = (body.agentPermissions?.rules ?? []).map(
-          (rule: { action: string }) => rule.action,
-        );
+        const rules: { action: string; effect: string }[] =
+          body.agentPermissions?.rules ?? [];
+        const actions = rules.map((rule) => rule.action);
         for (const action of [
           "sandbox_opt_out",
           "host_execution",
@@ -516,6 +522,14 @@ forEachServerEngine(
           "private_value_fill",
         ])
           expect(actions).not.toContain(action);
+        // Any of these switches every target computer off (D94).
+        expect(
+          rules.filter(
+            ({ action, effect }) =>
+              ["shell", "edit", "external_directory"].includes(action) &&
+              effect !== "allow",
+          ),
+        ).toEqual([]);
       }
     });
 

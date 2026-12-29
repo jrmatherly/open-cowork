@@ -3,11 +3,16 @@ import type { Hono } from "hono";
 import { beforeEach, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
 import { createApp } from "../http/app.js";
+import { mintDesktopToken } from "../mcp/tokens.js";
+import { seedComputer } from "../testing/computers.js";
+import { fakeRunner, STOCK_CAPABILITIES } from "../testing/fake-runner.js";
 import {
   createDesktopSessionRow,
   PUBLIC,
   seedUser,
+  sessionRow,
   U1,
+  U2,
 } from "../testing/identity.js";
 import {
   forEachServerEngine,
@@ -27,6 +32,13 @@ const REPORT = {
   computerUse: null,
 };
 const THIS = "/v1/remote-devices/this-computer";
+const ACCESS = "/v1/computer-runners/access";
+const SOURCES = "/v1/computer-sources/computers";
+const RUNNER_ROUTES = [
+  ["PUT", ACCESS],
+  ["GET", ACCESS],
+  ["GET", SOURCES],
+] as const;
 
 forEachServerEngine(
   "computer routes",
@@ -231,6 +243,221 @@ forEachServerEngine(
       expect(
         await report({ installId: `${REPORT.installId}:${config.org.id}` }),
       ).toEqual(plain);
+    });
+
+    const seed = (userId = U1, opts: Parameters<typeof seedComputer>[2] = {}) =>
+      seedComputer(
+        {
+          deps: {
+            ...deps,
+            config: { ...config, computers: true, desktopRunners: true },
+          },
+          app,
+        },
+        userId,
+        opts,
+      );
+    const OFF = { choice: "off", grants: [] };
+    const bodyFor = (method: string) => (method === "PUT" ? OFF : undefined);
+
+    test("a_session_mcp_or_model_token_is_401_on_every_runner_route", async () => {
+      const { id } = await sessionRow(db, bearer);
+      const mcp = (await mintDesktopToken(db, U1, id, ["mcp:read"])).token;
+      for (const as of [bearer, mcp, `ocw_k_${"a".repeat(43)}`, "x"])
+        for (const [method, path] of RUNNER_ROUTES)
+          expect(
+            await call(method, path, { bearer: as, body: bodyFor(method) }),
+          ).toMatchObject({ status: 401, body: { error: "invalid_token" } });
+    });
+
+    test("with_a_switch_off_a_runner_token_gets_feature_disabled", async () => {
+      const mac = await seed();
+      for (const on of [appWith(false), appWith(true, false)])
+        for (const [method, path] of RUNNER_ROUTES)
+          for (const as of [mac.bearer, "x"])
+            expect(
+              await call(
+                method,
+                path,
+                { bearer: as, body: bodyFor(method) },
+                on,
+              ),
+            ).toMatchObject({
+              status: 404,
+              body: { error: "feature_disabled" },
+            });
+    });
+
+    test("a_runner_without_the_shell_capability_is_refused_on_target_routes_only", async () => {
+      const intel = await seed(U1, { capabilities: STOCK_CAPABILITIES });
+      const answers = [];
+      for (const [method, path] of RUNNER_ROUTES) {
+        const r = await call(method, path, {
+          bearer: intel.bearer,
+          body: bodyFor(method),
+        });
+        answers.push([r.status, r.body.error]);
+      }
+      expect(answers).toEqual([
+        [403, "runner_capability_required"],
+        [403, "runner_capability_required"],
+        [200, undefined],
+      ]);
+    });
+
+    test("a_disconnected_computer_is_told_so", async () => {
+      const mac = await seed();
+      const cut = await call("POST", `/v1/remote-devices/${mac.id}/disconnect`);
+      expect(cut.status).toBe(200);
+      expect((await call("GET", SOURCES, { bearer: mac.bearer })).status).toBe(
+        401,
+      );
+      // Its new sign-in's runner may call before its first report, which is what reconnects it.
+      const session = await createDesktopSessionRow(db, U1);
+      const runner = fakeRunner(app, session);
+      await runner.mint({ runnerId: mac.runnerRef });
+      expect(await call("GET", SOURCES, { bearer: runner.token })).toEqual({
+        status: 403,
+        body: { error: "computer_disconnected" },
+      });
+      await report({ installId: mac.runnerRef }, session);
+      expect(
+        (await call("GET", SOURCES, { bearer: runner.token })).body.self.id,
+      ).toBe(mac.id);
+    });
+
+    test("the_desktop_accepts_the_access_and_source_list_answers", async () => {
+      const source = await seed();
+      const target = await seed();
+      const put = await call("PUT", ACCESS, {
+        bearer: target.bearer,
+        body: {
+          choice: "allow",
+          // As a stock Mac sends it, its Cloud chats switch on too.
+          grants: [
+            {
+              source: { kind: "computer", id: source.id },
+              folders: ["/Users/a/x"],
+            },
+            {
+              source: {
+                kind: "computer",
+                id: "rdv_00000000000000000000000000",
+              },
+              folders: ["/shared", "/Users/a/x"],
+              writableFolders: ["/shared"],
+            },
+          ],
+        },
+      });
+      expect(put).toEqual({ status: 200, body: { ok: true } });
+      expect(accepts.computerAccessReportOk(put.body)).toBe(true);
+      const got = await call("GET", ACCESS, { bearer: target.bearer });
+      expect(accepts.computerRunnerAccess(got.body)).toBe(true);
+      expect(got.body).toEqual({
+        organizationAllows: true,
+        choice: "allow",
+        grants: [
+          {
+            source: { kind: "computer", id: source.id },
+            folders: ["/Users/a/x"],
+            writableFolders: [],
+            revokedAt: null,
+          },
+        ],
+      });
+      const list = await call("GET", SOURCES, { bearer: source.bearer });
+      expect(accepts.computerSourceList(list.body)).toBe(true);
+    });
+
+    test("the_source_list_shows_self_a_reachable_target_and_a_refused_one", async () => {
+      const source = await seed();
+      const open = await seed(U1, {
+        sharing: {
+          folders: ["/Users/a/x", "/Users/a/y"],
+          writable: ["/Users/a/y"],
+          sources: [source.id],
+        },
+      });
+      const closed = await seed();
+      await db.kysely
+        .updateTable("app.computers")
+        .set({ last_poll_at: new Date(deps.now()) })
+        .where("id", "=", open.id)
+        .execute();
+      const { body } = await call("GET", SOURCES, { bearer: source.bearer });
+      expect(body.self).toMatchObject({
+        id: source.id,
+        availability: "online",
+        ownerMemberId: U1,
+      });
+      expect(
+        // biome-ignore lint/suspicious/noExplicitAny: tests read any body shape.
+        Object.fromEntries(body.computers.map((x: any) => [x.id, x])),
+      ).toMatchObject({
+        [source.id]: { reach: { outcome: "allow", route: "direct" } },
+        [open.id]: {
+          availability: "online",
+          state: "online",
+          access: null,
+          reach: {
+            outcome: "allow",
+            scope: {
+              surface: "sandbox",
+              folders: ["/Users/a/x", "/Users/a/y"],
+              writableFolders: ["/Users/a/y"],
+            },
+          },
+        },
+        [closed.id]: {
+          availability: "offline",
+          state: "offline",
+          reach: { outcome: "refuse", code: "computer_not_allowed" },
+        },
+      });
+    });
+
+    test("member_b_sees_none_of_member_a's_computers", async () => {
+      await seedUser(db, U2);
+      await seed();
+      const theirs = await seed(U2);
+      const { body } = await call("GET", SOURCES, { bearer: theirs.bearer });
+      expect(body.computers.map((x: { id: string }) => x.id)).toEqual([
+        theirs.id,
+      ]);
+    });
+
+    test("a_report_over_16_grants_or_32_folders_is_400_and_a_33_folder_cloud_chats_grant_is_dropped", async () => {
+      const mac = await seed();
+      const folders = (n: number) =>
+        Array.from({ length: n }, (_, i) => `/Users/a/f${i}`);
+      const put = (grants: unknown[]) =>
+        call("PUT", ACCESS, {
+          bearer: mac.bearer,
+          body: { choice: "allow", grants },
+        });
+      const grant = (
+        id: string,
+        folders: string[],
+        writableFolders = folders,
+      ) => ({
+        source: { kind: "computer", id },
+        folders,
+        writableFolders,
+      });
+      const bad = { status: 400, body: { error: "invalid_request" } };
+      expect(
+        await put(folders(17).map((f, i) => grant(`x${i}`, [f]))),
+      ).toMatchObject(bad);
+      expect(await put([grant("x", folders(33))])).toMatchObject(bad);
+      expect(
+        await put([
+          grant("rdv_00000000000000000000000000", ["/shared", ...folders(32)]),
+        ]),
+      ).toEqual({ status: 200, body: { ok: true } });
+      expect(
+        (await call("GET", ACCESS, { bearer: mac.bearer })).body.grants,
+      ).toEqual([]);
     });
   },
   {
