@@ -42,6 +42,7 @@ check 0 '{"tool_name":"Grep","tool_input":{"pattern":"ee/","path":"'"$P"'/docs"}
 check 0 '{"tool_name":"Read","tool_input":{"file_path":"'"$P"'/packages/core/src/free/x.ts"}}'
 # A fetched page: only OpenWork's folder, since other sites have an /ee/ path of their own.
 check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://github.com/different-ai/openwork/tree/dev/ee","prompt":"x"}}'
+check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://github.com/someone/openwork-1/tree/dev/ee","prompt":"x"}}'
 check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://raw.githubusercontent.com/different-ai/OpenWork/dev/EE/LICENSE","prompt":"x"}}'
 check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://api.github.com/repos/different-ai/openwork/contents/ee?ref=dev","prompt":"x"}}'
 check 0 '{"tool_name":"WebFetch","tool_input":{"url":"https://github.com/different-ai/openwork/blob/v0.18.82/apps/app/package.json","prompt":"skip ee/"}}'
