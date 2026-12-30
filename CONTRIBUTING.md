@@ -13,4 +13,4 @@ pnpm install --frozen-lockfile
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
 
-Run `lefthook install` once after cloning, so the pre-commit checks (shellcheck, actionlint, zizmor and the guard self-test) run before each commit. CI runs them too.
+Run `lefthook install` once after cloning, so the pre-commit checks in `.lefthook.toml` run before each commit. CI runs the linters and the guard self-test too.
