@@ -8,24 +8,31 @@ const text = (max: number) =>
   z.string().trim().min(1).max(max).refine(storable);
 const Platform = z.enum(["darwin", "win32", "linux"]);
 
-export const Registration = z.object({
-  // Code points, as the database counts them; `max` counts UTF-16 units.
-  runnerId: text(160).refine((s) => {
-    const n = [...s].length;
-    return n >= 8 && n <= 80;
-  }),
-  protocolVersion: z.literal(1),
-  supportedExecutionTargets: z.array(z.literal("desktop")).length(1),
-  capabilities: z
-    .array(z.enum(ACCEPTED_CAPABILITIES))
-    .max(8)
-    .refine((has) => REQUIRED_CAPABILITIES.every((c) => has.includes(c)))
-    .transform((has) => [...new Set(has)]),
-  appVersion: text(80),
-  platform: Platform,
-  concurrency: z.int().min(1).max(4),
-});
+const registrationOf = (accepted: readonly string[]) =>
+  z.object({
+    // Code points, as the database counts them; `max` counts UTF-16 units.
+    runnerId: text(160).refine((s) => {
+      const n = [...s].length;
+      return n >= 8 && n <= 80;
+    }),
+    protocolVersion: z.literal(1),
+    supportedExecutionTargets: z.array(z.literal("desktop")).length(1),
+    capabilities: z
+      .array(z.enum(accepted))
+      .max(8)
+      .refine((has) => REQUIRED_CAPABILITIES.every((c) => has.includes(c)))
+      .transform((has) => [...new Set(has)]),
+    appVersion: text(80),
+    platform: Platform,
+    concurrency: z.int().min(1).max(4),
+  });
+export const Registration = registrationOf(ACCEPTED_CAPABILITIES);
 export type Registration = z.infer<typeof Registration>;
+/** A desktop with automations on adds a capability the session route still refuses, as it always did. */
+export const AutomationRegistration = registrationOf([
+  ...ACCEPTED_CAPABILITIES,
+  "model_attention_v1",
+]);
 
 export const Inventory = z.object({
   computer: z.object({

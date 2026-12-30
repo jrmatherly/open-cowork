@@ -1,4 +1,5 @@
 import { clientCalls as readClientCalls } from "@open-cowork/contract";
+import { mintToken } from "@open-cowork/core";
 import type { Hono } from "hono";
 import { beforeAll, expect, test } from "vitest";
 import type { AppEnv } from "../deps.js";
@@ -9,7 +10,6 @@ import { fakeRunner } from "../testing/fake-runner.js";
 import { fullFeatureApp } from "../testing/full-app.js";
 import { PUBLIC, seedDesktopSession, U1 } from "../testing/identity.js";
 import { forEachServerEngine, request } from "../testing/kit.js";
-import { createApp } from "./app.js";
 
 const clientCalls = readClientCalls();
 
@@ -18,7 +18,6 @@ const TOLERATED = new Set([
   "POST /v1/apps/:p/save", // lib/den.ts:3605, deliberate 404 feature_disabled; app-artifact.tsx:125 shows our message (the button never shows: every publish is the active revision)
   "POST /v1/apps/:p/share", // lib/den.ts:3615, deliberate 404 feature_disabled; shown only when sharingEnabled, which we send false (dashboard-apps.tsx:64)
   "GET /v1/automation-runners/presence", // lib/den.ts:3876 -> null
-  "POST /v1/automations", // lib/den.ts:3915, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:253 shows our message
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3970, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "GET /v1/cloud/chats/engine/opencode2", // the base of a probe, GET …/api/agent (cloud-native-surface.tsx:49); any failure keeps the viewer our routes serve (:56). Serving it means proxying the pod's engine (D44)
   "POST /v1/cloud/instance/retry", // lib/den.ts:3662, falls back to GET /v1/cloud/instance (unserved)
@@ -54,11 +53,6 @@ const UNSERVED = new Set([
   "POST /api/auth/email-otp/send-verification-otp", // sign-in is Pocket ID OIDC; no email OTP
   "POST /api/auth/email-otp/verify-email",
   "POST /api/auth/sign-in/email", // email sign-in is not offered; Pocket ID only
-  "POST /v1/automation-runners/token",
-  "POST /v1/automation-runs/:p/claim",
-  "POST /v1/automation-runs/:p/complete",
-  "POST /v1/automation-runs/:p/events",
-  "POST /v1/automation-runs/:p/heartbeat",
   "GET /v1/billing/web",
   "GET /v1/cloud-coding",
   "POST /v1/cloud-coding/admin-requests",
@@ -142,7 +136,7 @@ const SWEEP_ID: Record<string, string> = {
 
 // The paths a desktop calls with its runner token.
 const RUNNER_PATH =
-  /^\/v1\/(automation-runner\/|automation-runners\/events$|session-runners\/sessions$|remote-session-(commands|requests)\/|computer-(runners|commands|sources)\/)/;
+  /^\/v1\/(automation-runner\/|automation-runners\/events$|session-runners\/sessions$|remote-session-(commands|requests)\/|automation-runs\/[^/]+\/(claim|heartbeat|events|complete)$|computer-(runners|commands|sources)\/)/;
 
 /** Each client call, signed in as `bearer` (the built-in transfers as `mcpToken` and the runner's calls as `runnerToken`, as the desktop sends them): `served` got an answer other than a refusal, `failed` one that proves nothing about the route. */
 async function sweep(
@@ -196,14 +190,20 @@ forEachServerEngine(
   (ctx) => {
     let served: Set<string>;
     let failed: string[];
+    let app: Hono<AppEnv>;
+    /** Every other token kind the desktop holds. */
+    let others: string[];
     beforeAll(async () => {
-      const { app, bearer } = await fullFeatureApp(ctx);
+      const full = await fullFeatureApp(ctx);
+      app = full.app;
+      const { bearer } = full;
       const { token } = await mintDesktopToken(
         ctx.db,
         U1,
         await seedDesktopSession(ctx.db, U1),
         ["mcp:read"],
       );
+      others = [bearer, token, mintToken("key").token];
       const runner = fakeRunner(app, bearer);
       await runner.mint({ capabilities: SHELL_CAPABILITIES });
       ({ served, failed } = await sweep(app, bearer, token, runner.token));
@@ -261,15 +261,14 @@ forEachServerEngine(
       );
     });
 
-    test("the runner-only run paths stay unserved", async () => {
-      const app = createApp(ctx.deps);
-      app.notFound((c) =>
-        c.json({ error: "not_found" }, 404, { "x-unrouted": "1" }),
-      );
+    test("the_run_paths_are_served_to_a_runner_token_only", async () => {
       for (const op of ["claim", "complete", "events", "heartbeat"]) {
-        expect(UNSERVED.has(`POST /v1/automation-runs/:p/${op}`)).toBe(true);
-        const r = await request(app, "POST", `/v1/automation-runs/x/${op}`);
-        expect(r.headers.get("x-unrouted")).toBe("1");
+        const path = `/v1/automation-runs/x/${op}`;
+        expect(served.has(`POST /v1/automation-runs/:p/${op}`), op).toBe(true);
+        for (const bearer of others) {
+          const r = await request(app, "POST", path, { host: PUBLIC, bearer });
+          expect([op, r.status]).toEqual([op, 401]);
+        }
       }
     });
 

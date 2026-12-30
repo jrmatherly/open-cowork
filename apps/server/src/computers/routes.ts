@@ -61,7 +61,8 @@ export async function computerCaller(
     throw new HttpError(404, "feature_disabled", COMPUTERS_OFF);
   const bearer = BEARER.exec(c.req.header("authorization") ?? "")?.[1];
   const runner = bearer === undefined ? null : await runnerCaller(deps, bearer);
-  if (runner === null) throw ended("invalid_token");
+  // One kept only for a running automation is dead here, as an expired one is.
+  if (runner === null || runner.heldOnly) throw ended("invalid_token");
   const unable = () => new HttpError(403, "runner_capability_required");
   if (
     need === "target" &&

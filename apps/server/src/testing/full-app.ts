@@ -57,6 +57,7 @@ export async function fullFeatureApp({
     automations: testAutomationsConfig,
     desktopRunners: true,
     computers: true,
+    desktopAutomations: true,
   };
   const { deps, cpa, billing, models } = withModels(
     makeTestDeps(

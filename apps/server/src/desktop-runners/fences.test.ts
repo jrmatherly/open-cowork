@@ -53,7 +53,14 @@ const COMPUTER_ROUTES = [
   "POST /v1/computer-commands/:id/claim",
   "POST /v1/computer-commands/:id/complete",
 ];
-const TOKEN_ROUTES = [...RUNNER_ROUTES, ...COMPUTER_ROUTES];
+/** The same for a computer's automations; 404 with their switch off (desktop-automations/routes.test.ts). */
+const RUN_ROUTES = [
+  "POST /v1/automation-runs/:id/claim",
+  "POST /v1/automation-runs/:id/heartbeat",
+  "POST /v1/automation-runs/:id/events",
+  "POST /v1/automation-runs/:id/complete",
+];
+const TOKEN_ROUTES = [...RUNNER_ROUTES, ...COMPUTER_ROUTES, ...RUN_ROUTES];
 /** Where vMCP asks about a token. */
 const CLUSTER = "open-cowork.open-cowork.svc.cluster.local:8080";
 

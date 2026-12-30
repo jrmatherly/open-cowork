@@ -350,6 +350,8 @@ export class DesktopSessions {
 
   /** Gives the command to the computer, once. */
   async claimCommand(r: RunnerCaller, commandId: string) {
+    // The token lives only for the automation it is running (D91 as amended).
+    if (r.heldOnly) throw new HttpError(409, "token_superseded");
     const row = await this.deps.db.kysely
       .updateTable("app.remote_sessions")
       .set({ claimed_at: new Date(this.deps.now()) })
