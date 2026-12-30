@@ -46,7 +46,7 @@ async function membersOf({ db, config }: ServerDeps) {
 export function orgRoutes(deps: ServerDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   // The client keeps only boolean values; its agents UI opens on `personalAgents === true` (S2: only with agents).
-  // The simple review card creates cloud automations; with no runner answer it tries a desktop one, which we refuse with a message.
+  // The simple review card creates cloud automations; with no runner answer it tries a desktop one, which we refuse with a message unless `DESKTOP_AUTOMATIONS` is on.
   // `pluginAgents` makes the page call the local `openwork.plugin-agents/refresh`, which reads `agent://index.json`;
   // without MCP there is nothing to read, and a workspace's pod does not load that plugin.
   // The share picker reads `members`. From v0.18.82 the web UI's feature poll asks for `?view=settings` and gets no names;

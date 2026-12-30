@@ -499,9 +499,10 @@ export function OrgConfig() {
                 the default, and a member can turn it off. In a workspace, a
                 member's own config can't turn it off. A desktop app gets the
                 rules the next time it starts, and puts them back if its config
-                file is edited. Automations never receive these rules. To block
-                a tool, use MCP Grants. This form edits the JSON above; save or
-                publish it there.
+                file is edited. Automations in the cloud never receive these
+                rules; one on a member's computer does, as the desktop app
+                there. To block a tool, use MCP Grants. This form edits the JSON
+                above; save or publish it there.
               </p>
               {asks.length > 0 && (
                 <ul className="activity" aria-label="Tools that ask first">

@@ -13,7 +13,7 @@ This page covers what an Open CoWork deployment is made of, every environment va
 | ToolHive vMCP | Serves the MCP tools, with per-user and per-group Cedar policies the server writes. | For MCP tools |
 | CLIProxyAPI with the `cpa-key-billing` plugin | Serves the models. The server gives each user a model key there, and the plugin enforces budgets. | For models |
 | gVisor workspaces | A per-user sandbox in Kubernetes running `openwork-server web`, built from `images/workspace`. The cluster needs the agent-sandbox controller and its `Sandbox` CRD, a `gvisor` RuntimeClass, a node labelled `open-cowork.dev/workspace-node=true`, a `local-path-workspaces` storage class, Gateway API, and Envoy Gateway. Each workspace's `HTTPRoute` attaches to the Gateways `envoy-internal` and `envoy-external` in namespace `network`, and an Envoy Gateway `SecurityPolicy` guards it. | Optional |
-| Automations | Kubernetes CronJobs that run `opencode run` on a schedule. | Optional |
+| Automations | Kubernetes CronJobs that run `opencode run` on a schedule. They can also [run on a member's computer](#automations-on-a-members-computer). | Optional |
 
 The server image is built from `deploy/Dockerfile` and listens on port 8080. With MCP on, it also listens on 8081 for vMCP. That second port is never routed from outside the cluster; protect it with a NetworkPolicy.
 
@@ -136,7 +136,7 @@ App pages open in the desktop app and in the browser workspace's chat, over HTTP
 
 Test a page's own buttons before you rely on them. vMCP adds the backend's name to every tool name, but a page can use the vendor's own names.
 
-The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin also adds each tool, or the whole backend, to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
+The server offers a `member-tools` MCP backend on the internal port when `MCP_EXCHANGE_CLIENT_SECRET` is set. vMCP needs one entry for it, named exactly `member-tools`, with a token exchange for the audience `urn:open-cowork:member-tools`. Its tools are `notify`, `publish_artifact`, `delete_artifact` and `read_artifact`. Members need a grant for the backend, as for any other. Automations in the cloud and personal agents can call `read_artifact` with the member's grant alone. They can call the other three only when an admin also adds each tool, or the whole backend, to the automation allow-list, in the "Automation allow-list" section of the admin portal's **MCP Grants** page.
 
 `member-tools_notify` lets a member's agent send the member a notice in the OpenWork desktop app. The notice appears as an in-app toast and in the notification bell. It appears as an operating-system notification only when the member has turned on desktop notifications in the app's settings. A member's agents can together send at most 10 notices a minute and 30 a day. Notices are kept 30 days.
 
@@ -151,7 +151,7 @@ A page is a snapshot unless it is published with a query. A live page names up t
 - **Before the first use.** After you update to a version with live artifacts, publish the policy once on the **MCP Grants** page. Until then a live page shows a notice instead of its content. The same happens after a rollback to a policy from an older version.
 - **Whose data.** The calls run with the connections of the person looking at the page, never the author's. If that person has not connected a service, that part of the page says what to connect.
 - **What the calls can reach.** Only tools that their backend marks read-only. The mark is the backend's own claim, so grant only backends you trust. A grant or a block that you set for desktops holds for live pages too. A tool that your org config asks about or denies can't run in one, so an ask rule for every tool turns live pages off. A rule inside one agent's own `permission` doesn't hold.
-- **Who can publish one.** Only the desktop app. The CLI, workspaces, automations and personal agents publish snapshots.
+- **Who can publish one.** Only the desktop app. The CLI, workspaces, automations in the cloud and personal agents publish snapshots.
 - **What pinning one means.** Everyone sees the page in their list. Before it reads anything for someone other than its author, that person must allow it on `/artifacts` on the public host. That page names the author, each tool and its arguments. An author could still build a page that sends the data it shows elsewhere, through WebRTC, so pin only pages whose author you trust.
 - **Changing one.** Replacing a pinned page unpins it when the old or the new version is live, for administrators too. If the new version is live, everyone else must allow it after you pin it again.
 - **Limits.** 4 KiB of arguments and 256 KiB of result per call, 9 seconds for a run, and 60 runs a minute per person. Results are kept in memory for 60 seconds and are never stored or logged. One service that hangs can make a person's first run fail. Opening the page again works once that service answers, or once vMCP drops it.
@@ -298,7 +298,7 @@ The browser workspace differs from the desktop in two ways:
 - An automation created there uses the default model set in Org config. With none set, the create is refused with a message that says so. Editing an automation there keeps the model it already has, unless the organization no longer offers that model: then saving switches it to the default, and is refused when none is set.
 - A routine that belongs to a personal agent can be run or paused there, not edited, switched on, archived or restored.
 
-To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules running.
+To turn automations off, pause every automation in the admin portal first, then unset `OCW_AUTOMATION_IMAGE`. Unsetting it alone leaves the existing schedules in the cluster running. Automations on a member's computer stop with it.
 
 #### Personal agents
 
@@ -549,7 +549,7 @@ To turn the feature off, unset `COMPUTERS`. New requests are refused at once, an
 
 With `DESKTOP_AUTOMATIONS`, `DESKTOP_RUNNERS` and automations on, a member can schedule an automation in the OpenWork desktop app that runs on that computer, with its files and that member's own tools. It is off by default. Turn on `DESKTOP_RUNNERS` first, as described in [Tasks on a member's own computers](#tasks-on-a-members-own-computers). Members need OpenWork 0.18.84 or later: version 0.18.82 ends a run when it fails to read its chat once.
 
-**A run has that person's full rights on that computer, and no one may be watching.** Two controls hold for it, and both cover only the organization's tools. The grants on the **MCP Grants** page decide which ones it can use. An "ask before use" entry in the org config makes one wait for the member: set it for tools that send, publish or delete, and publish the config. The desktop app applies it the next time it starts (see [Tool approvals](#tool-approvals)). **Nothing on the server makes a run ask before it uses the shell, changes or deletes files, or uses tools the member added to that computer.**
+**A run has that person's full rights on that computer, and no one may be watching.** Two controls hold for it, and both cover only the organization's tools. The grants on the **MCP Grants** page decide which ones it can use, and it counts there as the desktop app: grants and blocks for the "automation" client, the automation allow-list and a member's "Automations may use it" choice do not apply to it. An "ask before use" entry in the org config makes one wait for the member: set it for tools that send, publish or delete, and publish the config. The desktop app applies it the next time it starts (see [Tool approvals](#tool-approvals)). **Nothing on the server makes a run ask before it uses the shell, changes or deletes files, or uses tools the member added to that computer.**
 
 What members need to know:
 
@@ -559,7 +559,7 @@ What members need to know:
 - If the computer is off or asleep at the scheduled time, the run starts when it is back. It waits until the next one is due, and at most a day. After that the app says the run was missed. A run started with "Run now" waits 10 minutes.
 - Sleep pauses a run. Only sleep past its 60 minutes loses it. A run is also lost when the computer can't reach the server for about 30 seconds, a restart of the server included, when the member signs out or quits OpenWork, and when the feature is turned off. A lost run is never repeated, because it may already have sent or changed something.
 - The computer does one thing at a time. A long run delays other automations there, and tasks sent from another computer.
-- "No desktop connected" on the Automations page means that none of the member's computers is connected. It does not say whether the right one is. The automation's list of runs shows every missed one.
+- "No desktop connected" on the Automations page means that none of the member's computers is connected. It does not say whether the right one is. The automation's list of runs shows each one that waited in vain. A scheduled time that comes while a run is in progress is skipped and not listed, and after the server was down only the latest is.
 - "Keep it off" and "Nothing" under Settings › Devices are about tasks from other devices, and do not stop automations. Pausing an automation stops its future runs and one that waits, but not one in progress: cancel that run. To stop all of them on a computer, start OpenWork there with `OPENWORK_AUTOMATION_RUNNER=off`, which also stops tasks from other devices.
 - Members can use only the organization's models. An administrator can also use another model that their own computer offers.
 - A computer restored from another one's backup counts as the same computer, so either one may take a run.
@@ -614,7 +614,7 @@ Organization skills come from `WORKSPACE_SKILLS_REPO` at `WORKSPACE_SKILLS_COMMI
 
 ### Members' own skills
 
-With `MEMBER_SKILLS` on, a member can create a skill in the desktop app, under Library, Add, Skill. Only that member can see it. Their agent on the desktop, in the OpenCode CLI and in their browser workspace can use it. Automations and personal agents cannot, because their results can reach other people.
+With `MEMBER_SKILLS` on, a member can create a skill in the desktop app, under Library, Add, Skill. Only that member can see it. Their agent on the desktop, in the OpenCode CLI and in their browser workspace can use it. Automations in the cloud and personal agents cannot, because their results can reach other people. An automation on the member's own computer can, as it runs in their desktop app.
 
 **Turn it on in this order:**
 
@@ -671,7 +671,7 @@ Review the diff. List the bugs first, then the missing tests.
 - **Expanded text is skipped.** OpenCode expands `{env:…}` and `{file:…}` in an agent's text on the member's machine or workspace, so `{file:~/.ssh/id_rsa}` would send that file to the model. The server skips an agent whose description or instructions contain `{env:` or `{file:`, an Open CoWork token (`ocw_` followed by a token), a key in the `sk-` style, or a NUL character. The key rule matches any word that starts `sk-` and goes on for 20 or more letters, digits, hyphens or underscores, so an ordinary hyphenated phrase that starts `sk-` trips it too. Avoid such strings. `${HOME}` and `${{ … }}` stay as written, so they are allowed.
 - **Limits:** the first 32 agents by name, and 32 KiB for each file. The server also skips a file with no instructions or with an unknown `mode`. Every other `.md` file in `agents/` becomes an agent, so keep a `readme.md` elsewhere.
 
-Every signed-in member gets every organization agent on the desktop, in their workspace and in the OpenCode CLI. Automations and personal agents don't get them.
+Every signed-in member gets every organization agent on the desktop, in their workspace and in the OpenCode CLI. Automations in the cloud and personal agents don't get them.
 
 The id differs by surface. Workspaces and the CLI use the file name, such as `code-review`, so `opencode run --agent code-review` picks it. Desktops use a longer id, such as `openwork-cloud-agent-plg_orgagents-cob_codereview`.
 

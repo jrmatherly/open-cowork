@@ -111,7 +111,8 @@ export async function mintRunnerToken(
 
 /**
  * The live runner `bearer` names, or null: also while the switch is off, once the desktop session that
- * registered it has ended, and for a member without access. A token's first use ends the runner's older ones.
+ * registered it has ended, and for a member without access. A token's first use ends the runner's older ones,
+ * except for what a hold still lets them finish (`heldOnly`).
  */
 export async function runnerCaller(
   deps: ServerDeps,

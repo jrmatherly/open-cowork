@@ -522,7 +522,7 @@ it("the ask form says where the rules reach", async () => {
     "In the CLI this is the default, and a member can turn it off.",
     "In a workspace, a member's own config can't turn it off.",
     "A desktop app gets the rules the next time it starts, and puts them back if its config file is edited.",
-    "Automations never receive these rules.",
+    "Automations in the cloud never receive these rules;",
   ]) {
     expect(copy).toContain(sentence);
   }
