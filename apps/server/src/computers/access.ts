@@ -18,12 +18,18 @@ type Reader = Db["kysely"] | Tx;
 export const TARGET_LIVE_MS = 60_000;
 
 // Matched without case or compatibility forms, much as a Mac's file system does, and under its data volume's own path too. We don't know the home folder, so any member of /Users or /home counts as one.
+// Root's home folder, and the folders above it and above the data volume, count too.
+const SECRET_ROOTS =
+  /^(\/system(\/volumes)?|(\/system\/volumes\/data)?(\/private)?(\/var(\/root(\/library)?)?)?)$/;
 const SECRET =
   /\/(\.ssh|\.aws|\.gnupg|library\/keychains)(\/|$)|^(\/system\/volumes\/data)?(\/(users|home)(\/(?!shared$)[^/]+(\/library)?)?)?$/;
 
 /** The first of these folders that is, is inside or holds one where keys are kept, or null. */
 export const secretFolder = (folders: readonly string[]): string | null =>
-  folders.find((f) => SECRET.test(f.normalize("NFKC").toLowerCase())) ?? null;
+  folders.find((f) => {
+    const path = f.normalize("NFKC").toLowerCase();
+    return SECRET.test(path) || SECRET_ROOTS.test(path);
+  }) ?? null;
 
 /** What `target` shares with each source still on the member's list, by source id. */
 const grantsTo = (db: Reader, target: ComputerRow) =>

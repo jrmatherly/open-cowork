@@ -2,6 +2,8 @@ import {
   COMPUTER_SHELL_RUNNER_CAPABILITY,
   type Computer,
   computerAccessReportSchema,
+  computerCommandCompleteRequestSchema,
+  computerSourceCommandRequestSchema,
   computerState,
   decide,
   type ListedComputer,
@@ -30,6 +32,7 @@ import {
   targetLive,
 } from "./access.js";
 import { computersEnabled } from "./enabled.js";
+import { claim, complete, enqueue, follow, pendingFor } from "./queue.js";
 import {
   type ComputerRow,
   computerOf,
@@ -65,6 +68,21 @@ export async function computerCaller(
     throw new HttpError(403, "runner_capability_required");
   return { ...runner, computer: await computerOfRunner(deps, runner) };
 }
+
+const body1MiB = bodyLimit({
+  maxSize: 1024 * 1024,
+  onError: () => {
+    throw new HttpError(413, "payload_too_large");
+  },
+});
+
+/** How long the caller lets us hold its request; none when it doesn't say. */
+const waitMsOf = (c: Context<AppEnv>): number => {
+  const text = c.req.query("waitMs") ?? "0";
+  if (!/^\d{1,6}$/.test(text))
+    throw new HttpError(400, "invalid_request", "waitMs is not valid");
+  return Number(text);
+};
 
 const listed = (
   row: ComputerRow,
@@ -168,24 +186,15 @@ export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
     });
   });
 
-  app.put(
-    "/v1/computer-runners/access",
-    bodyLimit({
-      maxSize: 1024 * 1024,
-      onError: () => {
-        throw new HttpError(413, "payload_too_large");
-      },
-    }),
-    async (c) => {
-      const caller = await computerCaller(deps, c, "target");
-      await reportAccess(
-        deps,
-        caller,
-        await readBody(c, computerAccessReportSchema),
-      );
-      return c.json({ ok: true });
-    },
-  );
+  app.put("/v1/computer-runners/access", body1MiB, async (c) => {
+    const caller = await computerCaller(deps, c, "target");
+    await reportAccess(
+      deps,
+      caller,
+      await readBody(c, computerAccessReportSchema),
+    );
+    return c.json({ ok: true });
+  });
 
   app.get("/v1/computer-runners/access", async (c) =>
     c.json(await accessOf(deps, await computerCaller(deps, c, "target"))),
@@ -208,6 +217,37 @@ export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
       }),
     );
     return c.json({ self, computers });
+  });
+
+  app.post(
+    "/v1/computer-sources/computers/:id/commands",
+    body1MiB,
+    async (c) => {
+      const caller = await computerCaller(deps, c);
+      const request = await readBody(c, computerSourceCommandRequestSchema);
+      return c.json(await enqueue(deps, caller, c.req.param("id"), request));
+    },
+  );
+
+  app.get("/v1/computer-sources/commands/:id", async (c) => {
+    const caller = await computerCaller(deps, c);
+    return c.json(await follow(deps, caller, c.req.param("id"), waitMsOf(c)));
+  });
+
+  app.get("/v1/computer-runners/commands", async (c) => {
+    const caller = await computerCaller(deps, c, "target");
+    return c.json(await pendingFor(deps, caller, waitMsOf(c)));
+  });
+
+  app.post("/v1/computer-commands/:id/claim", async (c) => {
+    const caller = await computerCaller(deps, c, "target");
+    return c.json(await claim(deps, caller, c.req.param("id")));
+  });
+
+  app.post("/v1/computer-commands/:id/complete", body1MiB, async (c) => {
+    const caller = await computerCaller(deps, c, "target");
+    const body = await readBody(c, computerCommandCompleteRequestSchema);
+    return c.json(await complete(deps, caller, c.req.param("id"), body));
   });
 
   return app;

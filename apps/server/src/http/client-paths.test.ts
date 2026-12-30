@@ -71,13 +71,8 @@ const UNSERVED = new Set([
   "GET /v1/cloud/chats/computers",
   "GET /v1/cloud/instance",
   "POST /v1/cloud/instance/update",
-  "POST /v1/computer-commands/:p/claim",
-  "POST /v1/computer-commands/:p/complete",
   "POST /v1/computer-commands/:p/file", // a Cloud chat's file preview; we never assign one
-  "GET /v1/computer-runners/commands",
-  "GET /v1/computer-sources/commands/:p",
   "POST /v1/computer-sources/computers/:p/authorize", // registered virtual computers: not built (plan 7 C17)
-  "POST /v1/computer-sources/computers/:p/commands",
   "PUT /v1/computers/:p/access", // registered virtual computers: not built (plan 7 C17)
   "POST /v1/computers/:p/authorize", // registered virtual computers: not built (plan 7 C17)
   "POST /v1/config-objects/:p/delete",

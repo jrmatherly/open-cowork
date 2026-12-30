@@ -47,6 +47,11 @@ const COMPUTER_ROUTES = [
   "PUT /v1/computer-runners/access",
   "GET /v1/computer-runners/access",
   "GET /v1/computer-sources/computers",
+  "POST /v1/computer-sources/computers/:id/commands",
+  "GET /v1/computer-sources/commands/:id",
+  "GET /v1/computer-runners/commands",
+  "POST /v1/computer-commands/:id/claim",
+  "POST /v1/computer-commands/:id/complete",
 ];
 const TOKEN_ROUTES = [...RUNNER_ROUTES, ...COMPUTER_ROUTES];
 /** Where vMCP asks about a token. */

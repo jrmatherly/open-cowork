@@ -17,6 +17,7 @@ import type { RunnerCaller } from "../desktop-runners/tokens.js";
 import { HttpError } from "../http/errors.js";
 import type { Principal } from "../http/principal.js";
 import { isUuid } from "../http/uuid.js";
+import { announce, type Ended, expireCommandsOf } from "./commands.js";
 
 const COLUMNS = [
   "id",
@@ -238,7 +239,7 @@ export async function computerOf(
   return row;
 }
 
-/** Sets `set` on a live computer and audits it; 404 when it was removed meanwhile. */
+/** Sets `set` on a live computer and audits it; 404 when it was removed meanwhile. `also` may end commands. */
 async function change(
   deps: ServerDeps,
   { id }: ComputerRow,
@@ -247,9 +248,9 @@ async function change(
     | { label: string; renamed_at: Date }
     | { disconnected_at: ReturnType<typeof sql<Date | null>> }
     | { removed_at: Date },
-  also?: (t: Tx) => Promise<unknown>,
+  also: (t: Tx) => Promise<Ended[]> = async () => [],
 ): Promise<ComputerRow> {
-  const { row, line } = await withTx(deps.db, async (t) => {
+  const { row, line, ended } = await withTx(deps.db, async (t) => {
     const row = await t
       .updateTable("app.computers")
       .set(set)
@@ -258,10 +259,11 @@ async function change(
       .returning([...COLUMNS])
       .executeTakeFirst();
     if (row === undefined) throw notFound();
-    await also?.(t);
-    return { row, line: await audit(t, row, action) };
+    const ended = await also(t);
+    return { row, line: await audit(t, row, action), ended };
   });
   deps.log(line);
+  announce(deps, ended);
   return row;
 }
 
@@ -295,18 +297,21 @@ export async function removeComputer(
 ): Promise<void> {
   const row = await computerOf(deps, userId, id);
   await revokeRunnersOf(deps, row);
+  const now = new Date(deps.now());
   await change(
     deps,
     row,
     "computer.removed",
-    { removed_at: new Date(deps.now()) },
-    (t) =>
-      t
+    { removed_at: now },
+    async (t) => {
+      await t
         .deleteFrom("app.computer_grants")
         .where((eb) =>
           eb.or([eb("target_id", "=", id), eb("source_id", "=", id)]),
         )
-        .execute(),
+        .execute();
+      return expireCommandsOf(t, id, now);
+    },
   );
 }
 
@@ -326,9 +331,16 @@ export async function disconnectComputer(
   await revokeRunnersOf(deps, found);
   await revokeDesktopSession(deps, found.sessionId);
   // Not when it has reported under a new sign-in meanwhile: nothing would clear it again.
-  const row = await change(deps, found, "computer.disconnected", {
-    disconnected_at: sql<Date | null>`case when session_id = ${found.sessionId} then ${new Date(deps.now())}::timestamptz else disconnected_at end`,
-  });
+  const now = new Date(deps.now());
+  const row = await change(
+    deps,
+    found,
+    "computer.disconnected",
+    {
+      disconnected_at: sql<Date | null>`case when session_id = ${found.sessionId} then ${now}::timestamptz else disconnected_at end`,
+    },
+    (t) => expireCommandsOf(t, id, now),
+  );
   return { row, signedOut: true };
 }
 

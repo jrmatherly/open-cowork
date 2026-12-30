@@ -515,6 +515,56 @@ forEachServerEngine(
       });
     });
 
+    test("the_desktop_accepts_the_list_claim_and_complete_answers", async () => {
+      const source = await seed();
+      const target = await seed(U1, {
+        sharing: { folders: ["/Users/a/x"], sources: [source.id] },
+      });
+      const list = () =>
+        call("GET", "/v1/computer-runners/commands", { bearer: target.bearer });
+      const none = await list();
+      expect(none.body).toEqual({ items: [] });
+      const sent = await call(
+        "POST",
+        `/v1/computer-sources/computers/${target.id}/commands`,
+        {
+          bearer: source.bearer,
+          body: {
+            call: { tool: "read", input: { path: "/Users/a/x/f" } },
+            waitMs: 0,
+          },
+        },
+      );
+      const one = await list();
+      expect(one.body.items).toMatchObject([{ id: sent.body.id }]);
+      for (const { body } of [none, one])
+        expect(accepts.computerCommandList(body)).toBe(true);
+      const path = `/v1/computer-commands/${sent.body.id}`;
+      const claimed = await call("POST", `${path}/claim`, {
+        bearer: target.bearer,
+      });
+      expect(accepts.computerCommandClaim(claimed.body)).toBe(true);
+      const done = await call("POST", `${path}/complete`, {
+        bearer: target.bearer,
+        body: { status: "done", exitCode: 0, output: "", truncated: false },
+      });
+      expect(accepts.computerCommandComplete(done.body)).toBe(true);
+    });
+
+    test("a_bad_waitMs_is_400", async () => {
+      const mac = await seed();
+      for (const path of [
+        "/v1/computer-runners/commands",
+        "/v1/computer-sources/commands/x",
+      ])
+        for (const waitMs of ["", "x", "-1", "1.5", "9999999"])
+          expect(
+            await call("GET", `${path}?waitMs=${waitMs}`, {
+              bearer: mac.bearer,
+            }),
+          ).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    });
+
     test("member_b_sees_none_of_member_a's_computers", async () => {
       await seedUser(db, U2);
       await seed();

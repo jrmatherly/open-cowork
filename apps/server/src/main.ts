@@ -26,6 +26,7 @@ import {
   suspendOnAccessEnd,
 } from "./automations/reconcile.js";
 import { AutomationService } from "./automations/service.js";
+import { SWEEP_MS, stopWaiting, sweepCommands } from "./computers/commands.js";
 import type { ServerDeps } from "./deps.js";
 import { runnerHub } from "./desktop-runners/hub.js";
 import {
@@ -412,6 +413,13 @@ export async function run(): Promise<void> {
   const stopRemoteSessions = deps.startRemoteSessions?.() ?? (() => {});
   // new code: Wave 3 desktop runners.
   const stopDesktopRunners = deps.startDesktopRunners?.() ?? (() => {});
+  // new code: Wave 3 computers. Also while they are off: what was queued before must still go.
+  const stopComputers = startPassLoop(
+    () => sweepCommands(deps),
+    SWEEP_MS,
+    "computers",
+    log,
+  );
   // new code: Phase B's skill catalog canary.
   const stopCanary = deps.skillCanary?.start() ?? (() => {});
   const stop = () => {
@@ -429,6 +437,9 @@ export async function run(): Promise<void> {
     stopDesktopRunners();
     // new code: its event streams never end by themselves and would hold the close for the whole grace.
     runnerHub.stop();
+    // new code: Wave 3 computers, whose polls we hold for 25 s.
+    stopComputers();
+    stopWaiting();
     // new code: the usage drain gets the same grace as the reaper.
     const usageStopped = Promise.race([
       stopUsage(),
