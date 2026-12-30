@@ -1,6 +1,7 @@
 import type { V1Job, V1JobCondition } from "@kubernetes/client-node";
 import { accepts } from "@open-cowork/contract";
 import { expect, test } from "vitest";
+import { IN_CLOUD } from "../testing/automation-row.js";
 import {
   detailOf,
   jobsByAutomation,
@@ -34,6 +35,7 @@ const row = (over: Partial<MemberRow> = {}): MemberRow => ({
   created_at: T("2026-12-01T00:00:00Z"),
   updated_at: T("2026-12-02T00:00:00Z"),
   agent_id: null,
+  ...IN_CLOUD,
   ...over,
 });
 

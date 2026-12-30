@@ -203,6 +203,20 @@ export async function seedUser(
     .execute();
 }
 
+/** Gives a seeded user the administrator role. */
+export async function makeAdmin(db: Db, userId: string): Promise<void> {
+  const name = "cowork_admins";
+  await db.kysely
+    .insertInto("app.groups")
+    .values({ name, friendly_name: name })
+    .onConflict((oc) => oc.column("name").doNothing())
+    .execute();
+  await db.kysely
+    .insertInto("app.user_groups")
+    .values({ user_id: userId, group_name: name })
+    .execute();
+}
+
 /** A live `sessions_desktop` row for `userId`; returns its token. */
 export async function createDesktopSessionRow(
   db: Db,

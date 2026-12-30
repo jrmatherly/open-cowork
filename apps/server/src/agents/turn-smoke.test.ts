@@ -1,4 +1,5 @@
 // Runs a real OpenCode against a stub model: set OPENCODE_BIN to an OpenCode 2.6.4 binary.
+
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
@@ -22,6 +23,7 @@ import {
   skillUrl,
 } from "../skills/catalog.js";
 import { testSkill } from "../testing/agents.js";
+import { IN_CLOUD } from "../testing/automation-row.js";
 import { IMAGE_PIECE_BYTES } from "./images.js";
 import { AGENT_PLUGIN_JS, AGENT_TOOLS } from "./plugin.js";
 import { changeOf } from "./requests.js";
@@ -242,6 +244,7 @@ function runRoutine(message: string, skillsOff: string[]) {
     status: "ok",
     mcp_token_id: null,
     agent_id: input("").agent.id,
+    ...IN_CLOUD,
   };
   const c = renderCronJob(a, config).spec?.jobTemplate.spec?.template.spec
     ?.containers[0];

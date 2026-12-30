@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Config } from "@open-cowork/core";
 import { beforeEach, expect, test } from "vitest";
 import { introspectionResponse } from "../mcp/introspect-route.js";
+import { IN_CLOUD } from "../testing/automation-row.js";
 import { seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
 import type { AutomationRow } from "./schema.js";
@@ -48,6 +49,7 @@ forEachServerEngine("automation tokens", ({ db, config }) => {
       status: "ok",
       mcp_token_id: null,
       agent_id: null,
+      ...IN_CLOUD,
     };
     await db.kysely
       .insertInto("app.automations")

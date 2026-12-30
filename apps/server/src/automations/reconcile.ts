@@ -67,6 +67,10 @@ type Decision = {
   key: string | null;
 };
 
+/** Without a model list (CPA down) an invalid_model row stays as it is: no list, no verdict (R6). */
+const modelGone = (a: AutomationRow, offered: string[] | null) =>
+  offered === null ? a.status === "invalid_model" : !offered.includes(a.model);
+
 /**
  * The first check that fails sets the status; a non-member never reaches a key call.
  * Without `ensure` a missing key suspends: after an admin's revoke, the next pass makes one.
@@ -78,8 +82,16 @@ async function decide(
   ensure: boolean,
 ): Promise<Decision> {
   const { keys } = deps.models;
-  if ((await accessOf(deps.db, deps.config, a.user_id))?.isMember !== true)
+  const access = await accessOf(deps.db, deps.config, a.user_id);
+  if (access?.isMember !== true)
     return { status: "suspended_access", reason: null, key: null };
+  // The computer uses its own key, so an outage here must not stop it.
+  if (a.execution_target === "desktop") {
+    // D55: only an administrator uses a model that is not the organization's, and no longer once that role ends.
+    const gone =
+      a.model_provider === null ? modelGone(a, offered) : !access.isAdmin;
+    return { status: gone ? "invalid_model" : "ok", reason: null, key: null };
+  }
   let key = await keys.getActiveKeyPlaintext(a.user_id);
   if (key === null && ensure) {
     try {
@@ -93,10 +105,7 @@ async function decide(
   }
   if (key === null)
     return { status: "suspended_no_key", reason: "key_unavailable", key: null };
-  // Without a model list (CPA down) an invalid_model row stays as it is: no list, no verdict (R6).
-  if (
-    offered === null ? a.status === "invalid_model" : !offered.includes(a.model)
-  )
+  if (modelGone(a, offered))
     return { status: "invalid_model", reason: null, key: null };
   // Re-checked every pass, so a new month or a raised budget resumes without an event.
   if (
@@ -154,6 +163,7 @@ export async function rotateDueTokens(
     .leftJoin("app.mcp_tokens as t", "t.id", "a.mcp_token_id")
     .selectAll("a")
     .where("a.enabled", "=", true)
+    .where("a.execution_target", "=", "cloud")
     .where((eb) =>
       eb.or([
         eb("t.id", "is", null),

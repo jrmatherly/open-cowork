@@ -2,6 +2,7 @@ import { ApiException, PatchStrategy } from "@kubernetes/client-node";
 import type { Config } from "@open-cowork/core";
 import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
+import { IN_CLOUD } from "../testing/automation-row.js";
 import { FakeAutomationCluster } from "../testing/fake-cluster.js";
 import {
   type AutomationObjectApi,
@@ -27,6 +28,7 @@ const row: AutomationRow = {
   status: "ok",
   mcp_token_id: null,
   agent_id: null,
+  ...IN_CLOUD,
 };
 
 // biome-ignore lint/suspicious/noExplicitAny: Kubernetes objects are read field by field.

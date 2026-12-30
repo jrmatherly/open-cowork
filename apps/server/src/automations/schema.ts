@@ -5,6 +5,9 @@ import { MAX_ACTIVE_DEADLINE_SECONDS } from "../mcp/tokens.js";
 import { OCW_DESKTOP_PROVIDER_ID, OCW_PROVIDER_ID } from "../models/offered.js";
 
 const MIN_INTERVAL_MINUTES = 15;
+/** The time limit of a new cloud automation, and of a desktop one, which its page cannot change (D93). */
+export const CLOUD_DEADLINE_SECONDS = 900;
+export const DESKTOP_DEADLINE_SECONDS = 3600;
 const DEFAULT_TIME_ZONE = "America/New_York";
 
 /** The descriptors Kubernetes' cron.ParseStandard accepts, as 5 fields (cron-parser lacks `@midnight`). */
@@ -123,6 +126,20 @@ export const MAX_PROMPT_CHARS = 16_000;
 /** A member-facing name (the desktop's `name`), stored as `title`. */
 export const Title = z.string().trim().min(1).max(120);
 
+/** Where an automation runs. `modelProvider` null means the organization's models. */
+const Placement = z.discriminatedUnion("target", [
+  z.strictObject({ target: z.literal("cloud") }),
+  z.strictObject({
+    target: z.literal("desktop"),
+    /** The id the desktop chose, without an org suffix. */
+    runnerRef: z.string().min(1),
+    workspaceId: z.string().min(1).max(240).nullable(),
+    modelProvider: z.string().min(1).max(160).nullable(),
+    modelVariant: z.string().min(1).max(60).nullable(),
+  }),
+]);
+export type Placement = z.infer<typeof Placement>;
+
 export const AutomationInput = z.strictObject({
   name: z
     .string()
@@ -146,6 +163,8 @@ export const AutomationInput = z.strictObject({
   title: Title.optional(),
   // new code: C2's routines. Stored on create; update never changes it.
   agentId: z.uuid().optional(),
+  // new code: absent on create means the cloud, absent on update means unchanged. Never from the admin API.
+  placement: Placement.optional(),
 });
 export type AutomationInput = z.infer<typeof AutomationInput>;
 
@@ -186,8 +205,11 @@ export function validateAutomation(
   const parsed = AutomationInput.safeParse(input);
   if (!parsed.success) return invalid(issuesMessage(parsed.error));
   const value = parsed.data;
-  const model = bareModel(value.model);
-  if (model === null || !offered.includes(model))
+  const foreign =
+    value.placement?.target === "desktop" &&
+    value.placement.modelProvider !== null;
+  const model = foreign ? value.model : bareModel(value.model);
+  if (model === null || (!foreign && !offered.includes(model)))
     return invalid(`model ${value.model} is not offered`);
   if (minIntervalMinutes(value.schedule, value.timeZone) < MIN_INTERVAL_MINUTES)
     return invalid(
@@ -212,4 +234,11 @@ export type AutomationRow = {
   mcp_token_id: string | null;
   /** Set for a personal agent's routine. */
   agent_id: string | null;
+  /** A `desktop` row runs on the member's computer: nothing in the cluster exists for it. */
+  execution_target: "cloud" | "desktop";
+  runner_ref: string | null;
+  workspace_id: string | null;
+  model_provider: string | null;
+  model_variant: string | null;
+  next_due_at: Date | null;
 };

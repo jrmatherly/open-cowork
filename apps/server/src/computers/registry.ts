@@ -12,7 +12,11 @@ import {
 } from "@open-cowork/core";
 import type { ServerDeps } from "../deps.js";
 import { revokeDesktopSession } from "../desktop/sessions.js";
-import { listRunners, revokeRunner } from "../desktop-runners/registry.js";
+import {
+  listRunners,
+  plainRef,
+  revokeRunner,
+} from "../desktop-runners/registry.js";
 import type { RunnerCaller } from "../desktop-runners/tokens.js";
 import { HttpError } from "../http/errors.js";
 import type { Principal } from "../http/principal.js";
@@ -67,14 +71,6 @@ type Report = {
 export const MAX_COMPUTERS = 20;
 
 const notFound = () => new HttpError(404, "not_found");
-
-/** The id the desktop chose: it adds the org to it when another live sign-in has registered the plain one. Every suffix goes, or an id sent with two would read as this computer's own suffixed one. */
-const plainRef = (deps: ServerDeps, runnerRef: string): string => {
-  const suffix = `:${deps.config.org.id}`;
-  let ref = runnerRef;
-  while (ref.endsWith(suffix)) ref = ref.slice(0, -suffix.length);
-  return ref;
-};
 
 /**
  * The member's live computer for the id its desktop chose, made if missing, and seen now. Every sign-in of the

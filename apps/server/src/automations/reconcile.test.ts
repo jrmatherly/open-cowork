@@ -13,7 +13,7 @@ import { buildDeps } from "../main.js";
 import { introspectionResponse } from "../mcp/introspect-route.js";
 import { revokeWorkloadTokens } from "../mcp/tokens.js";
 import { BudgetNotConfigured, SeatLimitError } from "../models/errors.js";
-import { seedUser, U1 } from "../testing/identity.js";
+import { makeAdmin, seedUser, U1 } from "../testing/identity.js";
 import {
   FakeAutomationCluster,
   forEachServerEngine,
@@ -750,5 +750,113 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     expect(
       buildDeps({ ...full, cpa: undefined }, db, () => {}, kc).automations,
     ).toBeUndefined();
+  });
+
+  const onDesktop = (over: Partial<AutomationInput> = {}): AutomationInput => ({
+    ...input,
+    name: "on-my-mac",
+    placement: {
+      target: "desktop",
+      runnerRef: "desktop-runner-1",
+      workspaceId: null,
+      modelProvider: null,
+      modelVariant: null,
+    },
+    ...over,
+  });
+  const workloadTokens = (subject: string) =>
+    db.kysely
+      .selectFrom("app.mcp_tokens")
+      .select("id")
+      .where("client_kind", "=", "automation")
+      .where("subject_ref", "=", subject)
+      .where("revoked_at", "is", null)
+      .execute();
+
+  test("a_desktop_row_never_reaches_the_cluster", async () => {
+    const { service } = deps.automations;
+    const actor = { userId: U1 };
+    const a = await service.create(onDesktop(), actor);
+    const mac = objectName(await service.row(a.id));
+    const clean = async (step: string) => {
+      expect([...cluster.cronJobs.keys()], step).not.toContain(mac);
+      expect([...cluster.secrets.keys()], step).not.toContain(mac);
+      expect(await workloadTokens(a.id), step).toEqual([]);
+    };
+    const steps: [string, () => Promise<unknown>][] = [
+      ["create", async () => {}],
+      ["edit", () => service.update(a.id, { prompt: "Other" }, actor)],
+      ["pause", () => service.update(a.id, { enabled: false }, actor)],
+      ["activate", () => service.update(a.id, { enabled: true }, actor)],
+      ["rotate", () => rotateDueTokens(deps)],
+      [
+        "key change",
+        async () => {
+          onKeyChanged(deps)({ userId: U1, reason: "rotated" } as never);
+          await vi.waitFor(async () => {
+            const cloud = await deps.automations.service.row(id);
+            expect(cloud.status).toBe("ok");
+          });
+        },
+      ],
+      ["reconcile", () => reconcileAutomations(deps)],
+      [
+        "access end",
+        async () => {
+          await db.kysely.deleteFrom("app.user_groups").execute();
+          await suspendOnAccessEnd(deps)(U1);
+        },
+      ],
+      ["reconcile after it", () => reconcileAutomations(deps)],
+    ];
+    for (const [step, run] of steps) {
+      await run();
+      await clean(step);
+    }
+    expect((await service.row(a.id)).status).toBe("suspended_access");
+  });
+
+  test("a_desktop_row_needs_no_model_key", async () => {
+    const { service } = deps.automations;
+    const a = await service.create(onDesktop(), { userId: U1 });
+    keys.plaintext.clear();
+    keys.refuse = new SeatLimitError();
+    await reconcileAutomations(deps);
+    expect((await service.row(a.id)).status).toBe("ok");
+  });
+
+  test("a_model_of_its_own_ends_with_the_administrator_role", async () => {
+    const { service } = deps.automations;
+    const placement = {
+      ...onDesktop().placement,
+      modelProvider: "opencode",
+    } as AutomationInput["placement"];
+    const a = await service.create(onDesktop({ placement, model: "x" }), {
+      userId: U1,
+    });
+    await reconcileAutomations(deps);
+    expect((await service.row(a.id)).status).toBe("invalid_model");
+    await makeAdmin(db, U1);
+    await reconcileAutomations(deps);
+    expect((await service.row(a.id)).status).toBe("ok");
+  });
+
+  test("a_cronjob_left_by_a_failed_move_goes_on_the_next_pass", async () => {
+    const { service } = deps.automations;
+    expect(cluster.cronJobs.has(name)).toBe(true);
+    const broken = vi
+      .spyOn(cluster, "deleteAll")
+      .mockRejectedValueOnce(new Error("down"));
+    await service.update(
+      id,
+      { placement: onDesktop().placement },
+      { userId: U1 },
+    );
+    expect(cluster.cronJobs.has(name)).toBe(true);
+    expect(await workloadTokens(id)).toEqual([]);
+    broken.mockRestore();
+    await reconcileAutomations(deps);
+    expect(cluster.cronJobs.has(name)).toBe(false);
+    expect(cluster.secrets.has(name)).toBe(false);
   });
 });
