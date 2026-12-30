@@ -1486,6 +1486,28 @@ const COPIES = [
     1022,
     "automationRunnerTokenResponseSchema",
   ],
+  // Desktop automations: a run's assignment, result, heartbeat and events, presence, and the create body.
+  [
+    "automations.ts",
+    "packages/types/src/automations.ts",
+    413,
+    418,
+    "automationDesktopRunnerPresenceSchema",
+  ],
+  [
+    "automations.ts",
+    "packages/types/src/automations.ts",
+    969,
+    1007,
+    "automationDesktopRunnerAssignmentSchema through automationRunnerEventRequestSchema",
+  ],
+  [
+    "automations.ts",
+    "packages/types/src/automations.ts",
+    1091,
+    1097,
+    "legacyCreateAutomationSchema",
+  ],
   [
     "remote-session-protocol.ts",
     "packages/remote-sessions/src/protocol.ts",

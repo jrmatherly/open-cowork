@@ -968,6 +968,26 @@ const workItems = (n: number) => ({
   sessionAccess: policy,
 });
 const { variant: _variant, ...modelWithoutVariant } = command.model;
+const runAssignment = {
+  executionTarget: "desktop",
+  runId: "drun_1",
+  automationId: "aut_1",
+  automationName: "Morning report",
+  instructions: "Summarize the inbox.",
+  model: { providerId: "lpr_ocw_llms", modelId: "sample", variant: null },
+  timeoutMs: 3_600_000,
+  leaseExpiresAt: T,
+  attempt: 1,
+};
+const { timeoutMs: _timeoutMs, ...assignmentWithoutLimit } = runAssignment;
+const heartbeat = {
+  attempt: 1,
+  leaseValid: true,
+  cancelRequested: false,
+  leaseExpiresAt: T,
+};
+const { cancelRequested: _cancelRequested, ...heartbeatWithoutCancel } =
+  heartbeat;
 
 test.each<[string, (body: unknown) => boolean, unknown, unknown]>([
   ["runnerToken", accepts.runnerToken, runnerToken(512), runnerToken(513)],
@@ -1026,6 +1046,24 @@ test.each<[string, (body: unknown) => boolean, unknown, unknown]>([
     accepts.remoteSessionRequestAck,
     { request: { id: "req_1", status: "done" } },
     { request: { id: "req_1", status: "queued" } },
+  ],
+  [
+    "desktopRunClaim",
+    accepts.desktopRunClaim,
+    { assignment: runAssignment },
+    { assignment: assignmentWithoutLimit },
+  ],
+  [
+    "desktopRunHeartbeat",
+    accepts.desktopRunHeartbeat,
+    heartbeat,
+    heartbeatWithoutCancel,
+  ],
+  [
+    "runnerPresence",
+    accepts.runnerPresence,
+    { connected: false, lastSeenAt: null },
+    { connected: false },
   ],
 ])("runner answer %s", (_name, accepted, good, bad) => {
   expect(accepted(good)).toBe(true);

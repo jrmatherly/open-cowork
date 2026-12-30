@@ -1,7 +1,10 @@
 import {
   automationCloudTargetSchema,
+  automationDesktopRunnerAssignmentSchema,
+  automationDesktopRunnerPresenceSchema,
   automationDetailSchema,
   automationListSchema,
+  automationRunnerHeartbeatResponseSchema,
   automationRunnerTokenResponseSchema,
   automationRunnerWorkResponseSchema,
   automationRunReceiptSchema,
@@ -450,6 +453,12 @@ export const accepts = {
   remoteSessionAnswer: parses(remoteSessionAnswerInputSchema),
   runnerToken: parses(automationRunnerTokenResponseSchema),
   runnerWork: parses(automationRunnerWorkResponseSchema),
+  runnerPresence: parses(automationDesktopRunnerPresenceSchema),
+  // The client reads the assignment out of `{assignment}` without a schema for the envelope.
+  desktopRunClaim: (body: unknown) =>
+    isRecord(body) &&
+    automationDesktopRunnerAssignmentSchema.safeParse(body.assignment).success,
+  desktopRunHeartbeat: parses(automationRunnerHeartbeatResponseSchema),
   runnerInventoryAck: parses(desktopRunnerInventoryResponseSchema),
   runnerSessionReportAck: parses(runnerSessionReportResponseSchema),
   // The desktop's journal reads an assignment with a parser of its own, which refuses a key it does not know.
