@@ -510,6 +510,15 @@ forEachServerEngine("computer queue", ({ db, deps: kit, config, clock }) => {
     expect(await finish(id)).toEqual(claimedElsewhere);
   });
 
+  // A stock Mac stops a command at its deadline and reports only then.
+  test("a_result_reported_within_the_grace_reaches_the_source", async () => {
+    const id = await running(shell("ls", 5_000));
+    clock.advance(35_000 + LATE_GRACE_MS - 1);
+    await sweepCommands(deps);
+    expect((await finish(id)).status).toBe(200);
+    expect((await ask(id)).body.state).toBe("done");
+  });
+
   // Single use
 
   test("a_second_claim_is_409_and_another_computer's_claim_is_404", async () => {
@@ -887,6 +896,16 @@ forEachServerEngine("computer queue", ({ db, deps: kit, config, clock }) => {
   test("a_poll_started_after_the_enqueue_lists_it", async () => {
     const { id } = (await send()).body;
     expect((await poll(target, 25_000)).body.items).toMatchObject([{ id }]);
+  });
+
+  test("a_poll_lists_waiting_commands_oldest_first", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      ids.push((await send()).body.id);
+      clock.advance(1);
+    }
+    const { items } = (await poll()).body;
+    expect(items.map((c: { id: string }) => c.id)).toEqual(ids);
   });
 });
 
