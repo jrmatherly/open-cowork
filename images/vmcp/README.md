@@ -21,7 +21,7 @@ Part 6 is there because vMCP keeps the first backend when two serve the same URI
 
 Part 7 is there because our token service can refuse a vendor to an automation and give it to the same member's desktop. Stock vMCP keys the cached view by issuer and subject. So when the automation's session came first, the desktop's session opened without that vendor's tools. It had not got them back after 60 seconds: an open session rebuilds its list only when a backend changes. Two clients of one member now build a view each. A session that opened without a vendor's tools, because the member had not connected yet, still needs a new session.
 
-Part 8 is there because the OpenWork desktop app (0.18.82, and 0.18.83) drops a page's address on the way to the chat. One of its plugins wraps every tool and hides the mark that another plugin needs. The app also takes the address from `launch` in a result's structured part, so vMCP puts it there. It does so only when:
+Part 8 is there because the OpenWork desktop app (0.18.82 to 0.18.84) drops a page's address on the way to the chat. One of its plugins wraps every tool and hides the mark that another plugin needs. The app also takes the address from `launch` in a result's structured part, so vMCP puts it there. It does so only when:
 
 - the caller's `client_id` is `openwork-desktop`, and the result is not an error;
 - the tool's own backend serves the page, the tool does not hide it from apps (`visibility` without `"app"`), and the policy lets this caller read it;

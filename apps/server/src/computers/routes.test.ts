@@ -352,6 +352,31 @@ forEachServerEngine(
       expect(await state()).toEqual(before);
     });
 
+    test("computer_terminals_are_off_whatever_the_switches_and_the_caller", async () => {
+      const { bearer: runner } = await seed();
+      for (const on of [appWith(true), appWith(false)])
+        for (const as of [bearer, runner, "x"])
+          for (const [method, path] of [
+            ["GET", ""],
+            ["GET", "/chat"],
+            ["POST", "/chat"],
+            ["POST", "/client"],
+            ["POST", "/host"],
+          ] as const)
+            expect(
+              await call(
+                method,
+                `/v1/computer-terminals${path}`,
+                { bearer: as, body: bodyFor(method) },
+                on,
+              ),
+              `${method} ${path}`,
+            ).toMatchObject({
+              status: 404,
+              body: { error: "feature_disabled" },
+            });
+    });
+
     test("cloud_chats_have_no_computers_and_no_binding", async () => {
       const chats = "/v1/cloud/chats";
       const one = `${chats}/ses_${"a".repeat(32)}/computer`;

@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 // The tag the desktop in use was built from; drift.mjs PINNED is its commit.
-const REVISION = "v0.18.82";
+const REVISION = "v0.18.84";
 const APPS = ["apps/app", "apps/desktop", "apps/server"];
 const NOT_SOURCE = [
   ":!ee",
@@ -57,7 +57,7 @@ function methodAt(text, index) {
 // shortcut: a helper not listed here reads as GET; add it when a listed method looks wrong.
 const HELPERS = {
   "apps/app/src/app/lib/device-login-flow.ts#request": "POST", // :139
-  "apps/desktop/electron/automation-runner.mjs#deliver": "POST", // :1697
+  "apps/desktop/electron/automation-runner.mjs#deliver": "POST", // :1740
   "apps/server/src/extensions/cloud-uploads.ts#postDirectUpload": "POST", // :322
   "apps/server/src/extensions/cloud-uploads.ts#cloudUploadEndpoint": "POST", // :373, the caller's fetch
 };
@@ -69,48 +69,62 @@ const OVERRIDES = {
   "apps/app/src/app/lib/den.ts#/v1/agent-permissions": null,
   "apps/app/src/app/lib/den.ts#/v1/billing": null,
   "apps/app/src/app/lib/den.ts#/v1/inference-providers/usage": null,
+  // An allow-list, not calls.
+  "packages/types/src/den/managed-models-policy.ts#/v1/me": null,
+  "packages/types/src/den/managed-models-policy.ts#/v1/features": null,
+  "packages/types/src/den/managed-models-policy.ts#/v1/org": null,
+  "packages/types/src/den/managed-models-policy.ts#/v1/organizations": null,
+  "packages/types/src/den/managed-models-policy.ts#/v1/bootstrap/workspace":
+    null,
+  "apps/app/src/app/lib/den.ts#/v1/computer-terminals/client": "POST", // a constant, :3007; sent at :3009
   "apps/app/src/app/lib/den-telemetry.ts#/v1/telemetry/ingest": "POST", // a constant; :83
   "apps/server/src/extensions/cloud-uploads.ts#/v1/direct-uploads/slack/files":
     "POST", // a constant for postDirectUpload
-  "packages/free-auto/src/protocol.ts#/v1/inference/free/credential": "POST", // a constant, :35; apps/server/src/free-auto/service.ts:136
+  "packages/free-auto/src/protocol.ts#/v1/inference/free/credential": "POST", // a constant, :35; apps/server/src/free-auto/service.ts:137
   "packages/types/src/den/private-value-fills.ts#/v1/me/private-value-fills":
-    "POST", // a constant, :39; apps/server/src/managed-desktop-policy.ts:664
+    "POST", // a constant, :39; apps/server/src/managed-desktop-policy.ts:674
   "packages/types/src/den/private-value-fills.ts#/v1/me/private-value-events":
-    "POST", // a constant, :60; apps/server/src/managed-desktop-policy.ts:668
+    "POST", // a constant, :60; apps/server/src/managed-desktop-policy.ts:678
   "apps/server/src/opencode-plugins/cloud-coding-turn-release.ts#/v1/cloud-coding/gateway/release":
     "POST", // a URL built at :23, fetched at :26
   "apps/server/src/computers/den.ts#/v1/computer-sources": null, // a prefix: see PREFIXED
   "apps/server/src/computers/incoming-runner.ts#/v1/computer-commands/:p": null, // a prefix: see PREFIXED
   "apps/desktop/electron/automation-runner.mjs#/v1/remote-session-requests/:p":
-    null, // a prefix: see PREFIXED for /claim; the scan finds /complete at :1765
+    null, // a prefix: see PREFIXED for /claim; the scan finds /complete at :1808
   "packages/managed-deployments/src/gcp.ts#/v1/managed-deployments/:p/runs/:p/enroll":
     null, // a JWT audience
   "packages/managed-deployments/src/gcp.ts#/v1/managed-deployments/:p/heartbeat":
     null, // a JWT audience
 };
 
-// computers/den.ts fetches `${prefix}${path}` (:54): prefix "/v1" for a member, "/v1/computer-sources"
-// for a runner (:40-42), and a path with no /v1 of its own, so no literal names the call. Only a runner
-// queues and follows commands (:119). incoming-runner.ts builds a command's path once (:120) and
+// computers/den.ts fetches `${prefix}${path}` (:60): prefix "/v1" for a member, "/v1/computer-sources"
+// for a runner (:46-48), and a path with no /v1 of its own, so no literal names the call. Only a runner
+// queues and follows commands (:161). incoming-runner.ts builds a command's path once (:120) and
 // automation-runner.mjs a request's; each appends the action to it.
 const PREFIXED = [
+  // The scan sees its GET; `request` also posts to the same constant.
+  [
+    "POST",
+    "/v1/computer-terminals/chat",
+    "apps/server/src/computers/native-chat-den.ts:134",
+  ],
   ...["/v1", "/v1/computer-sources"].flatMap((prefix) => [
-    ["GET", `${prefix}/computers`, "apps/server/src/computers/den.ts:79"],
+    ["GET", `${prefix}/computers`, "apps/server/src/computers/den.ts:85"],
     [
       "POST",
       `${prefix}/computers/:p/authorize`,
-      "apps/server/src/computers/den.ts:109",
+      "apps/server/src/computers/den.ts:151",
     ],
   ]),
   [
     "POST",
     "/v1/computer-sources/computers/:p/commands",
-    "apps/server/src/computers/den.ts:129",
+    "apps/server/src/computers/den.ts:171",
   ],
   [
     "GET",
     "/v1/computer-sources/commands/:p",
-    "apps/server/src/computers/den.ts:130",
+    "apps/server/src/computers/den.ts:172",
   ],
   ...[
     ["claim", 122],
@@ -124,7 +138,7 @@ const PREFIXED = [
   [
     "POST",
     "/v1/remote-session-requests/:p/claim",
-    "apps/desktop/electron/automation-runner.mjs:2121",
+    "apps/desktop/electron/automation-runner.mjs:2188",
   ],
 ];
 

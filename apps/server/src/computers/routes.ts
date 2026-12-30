@@ -206,6 +206,15 @@ export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ ...unbound, revision: "none" });
   });
 
+  // Never served (D94): it gives a shell outside the sandbox. On any other 404 the agent is told to check native shells.
+  app.all("/v1/computer-terminals/*", () => {
+    throw new HttpError(
+      404,
+      "feature_disabled",
+      "Computer terminals aren't available on this server.",
+    );
+  });
+
   app.put("/v1/computer-runners/access", body1MiB, async (c) => {
     const caller = await computerCaller(deps, c, "target");
     await reportAccess(

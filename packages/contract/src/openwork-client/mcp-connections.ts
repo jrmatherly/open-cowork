@@ -2,6 +2,7 @@
 // Copied from different-ai/openwork apps/app/src/react-app/domains/connections/connection-sign-in-problem.ts @ cd51d80 (verbatim function bodies).
 // Copied from different-ai/openwork packages/types/src/den/connection-state.ts @ cd51d80 (verbatim function bodies).
 // Re-copied at v0.18.81: DenExternalMcpPreset; the connection, preset and connect-start parsers.
+// Re-copied at v0.18.84: DenExternalMcpConnection and its parser; connectPollOutcome.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Local stubs for the sources' imports: isRecord (den.ts's own, from ./den-parsers) and
@@ -40,6 +41,7 @@ export type DenExternalMcpConnection = {
   connected: boolean;
   connectedAt: string | null;
   connectedForMe: boolean;
+  reauthorizeSupported?: boolean;
   needsReconnect?: boolean;
   issuerReviewRequired?: boolean;
   reconnectActionOwner?: "member" | "organization_admin" | null;
@@ -120,6 +122,7 @@ function parseDenExternalMcpConnection(value: unknown): DenExternalMcpConnection
     connected: value.connected === true,
     connectedAt: typeof value.connectedAt === "string" ? value.connectedAt : null,
     connectedForMe: value.connectedForMe === true,
+    reauthorizeSupported: value.reauthorizeSupported === true,
     ...(typeof value.needsReconnect === "boolean" ? { needsReconnect: value.needsReconnect } : {}),
     ...(typeof value.issuerReviewRequired === "boolean" ? { issuerReviewRequired: value.issuerReviewRequired } : {}),
     ...(value.reconnectActionOwner === "member" || value.reconnectActionOwner === "organization_admin" || value.reconnectActionOwner === null
@@ -266,7 +269,7 @@ export function connectPollOutcome(
 ): ConnectPollOutcome {
   if (!match) return { kind: "waiting" };
   if (match.connectedForMe && !options.reconnectPending && typeof match.connectedAt === "string"
-    && match.connectedAt.length > 0 && match.connectedAt !== options.previousConnectedAt) {
+    && match.connectedAt.length > 0 && (!options.previousConnectedAt || match.connectedAt > options.previousConnectedAt)) {
     return { kind: "connected" };
   }
   const readiness = match.readiness;

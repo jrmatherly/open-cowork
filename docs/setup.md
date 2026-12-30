@@ -457,9 +457,9 @@ What it does not do:
 
 In the desktop app, a member starts a cloud chat from **New session** by choosing **Run in Cloud**. The chat starts the member's own workspace and runs there, so it keeps working after the desktop app closes.
 
-OpenWork 0.18.82 has no list of earlier cloud chats in the desktop app. Members find them in their browser workspace, linked from the server's `/home` page. A chat appears there once its first message is delivered. Members can read it there and continue it. A desktop window that already has the chat open may not show those turns until the chat is opened again. The browser workspace has other sessions too, including tasks an agent started there.
+OpenWork 0.18.84 has no list of earlier cloud chats in the desktop app. Members find them in their browser workspace, linked from the server's `/home` page. A chat appears there once its first message is delivered. Members can read it there and continue it. A desktop window that already has the chat open may not show those turns until the chat is opened again. The browser workspace has other sessions too, including tasks an agent started there.
 
-While cloud chats are on, OpenWork 0.18.82 also lets an HTML page previewed in the desktop's file panel load other text files from the same workspace. A page from an untrusted source could read such a file and send its contents out. Tell members not to preview HTML files they do not trust. The server cannot turn this off separately.
+While cloud chats are on, OpenWork 0.18.84 also lets an HTML page previewed in the desktop's file panel load other text files from the same workspace. A page from an untrusted source could read such a file and send its contents out. Tell members not to preview HTML files they do not trust. The server cannot turn this off separately.
 
 ## Cloud chat files
 

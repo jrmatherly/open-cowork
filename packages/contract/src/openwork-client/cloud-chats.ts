@@ -1,9 +1,10 @@
-// Copied from different-ai/openwork packages/types/src/den/remote-sessions.ts @ v0.18.82 (verbatim function bodies).
+// Copied from different-ai/openwork packages/types/src/den/remote-sessions.ts @ v0.18.84 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
-// Lines 1 and 25-260 only; scripts/drift.mjs checks both blocks against the source.
+// Lines 1 and 25-261 only; scripts/drift.mjs checks both blocks against the source.
 import { z } from "zod"
 
 export const cloudChatSessionIdSchema = z.string().max(240).regex(/^ses_[a-zA-Z0-9]+$/)
+export const isDelegatedChatId = (id: string) => /^ses_owcloud[a-f0-9]{32}$/.test(id)
 export const cloudChatSchema = z.object({
   sessionId: cloudChatSessionIdSchema,
   title: z.string(),

@@ -6,7 +6,7 @@ paths:
 # Client contract (`@open-cowork/contract`)
 
 - This package is the only allowed source for "what the stock OpenWork desktop app accepts".
-  - Function bodies are copied **verbatim** from the MIT client at the pinned tag `v0.18.82`, with only local stubs for imports. List each stub in a comment.
+  - Function bodies are copied **verbatim** from the MIT client at the pinned tag `v0.18.84`, with only local stubs for imports. List each stub in a comment.
   - Never rewrite a copied body to make a test pass. Fix the server response instead.
 - **`accepts.*`** functions take one body, with three exceptions:
   - `meForDevice(me, orgs)` checks `/v1/me` and `/v1/me/orgs` together, matching `den-device-login.ts:119-126`.
@@ -16,7 +16,7 @@ paths:
 - **`remoteDevices`** parses the whole list with the copied `remoteDeviceListResponseSchema`.
 - **Fixtures** use placeholder hosts (`*.example.test`) and never real tokens.
 - **Drift:**
-  - `OPENWORK_SRC=<export at v0.18.82> pnpm --filter @open-cowork/contract test drift` must report 0 differences. Export only the allowed paths: `git archive v0.18.82 apps/app apps/server packages | tar -x -C <dir>`.
+  - `OPENWORK_SRC=<export at v0.18.84> pnpm --filter @open-cowork/contract test drift` must report 0 differences. Export only the allowed paths: `git archive v0.18.84 apps/app apps/server packages | tar -x -C <dir>`.
   - On a desktop version bump, repoint the pinned commit, rerun drift, and re-run gate G3 (live desktop check) before trusting the change.
 - **Client paths:**
   - `OPENWORK_GIT=<git clone with the tag> pnpm --filter @open-cowork/contract test client-paths` checks the tsv is current.

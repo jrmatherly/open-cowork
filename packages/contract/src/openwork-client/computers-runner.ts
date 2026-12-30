@@ -2,7 +2,7 @@
 // apps/server/src/computers/sharing-settings.ts @ v0.18.82,
 // apps/server/src/computers/executors/queue.ts @ v0.18.82,
 // apps/server/src/computers/messages.ts @ v0.18.82,
-// apps/server/src/computers/den.ts @ v0.18.82 (verbatim function bodies).
+// apps/server/src/computers/den.ts @ v0.18.84 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // What a Mac checks before it runs a command, and how a source waits for one. The sandbox and the queue are parameters.
@@ -135,7 +135,11 @@ export class ComputerQueueOff extends Error {
   constructor() { super(computersOff); }
 }
 export class ComputerDenRequestError extends Error {
-  constructor(readonly mayHaveQueued: boolean) { super(computersUnavailable); }
+  readonly mayHaveQueued: boolean;
+  constructor(mayHaveQueued: boolean) {
+    super(computersUnavailable);
+    this.mayHaveQueued = mayHaveQueued;
+  }
 }
 
 export const computerUnreachable = (label: string) => `OpenWork couldn't reach ${label}. Nothing ran there.`;

@@ -7,8 +7,8 @@ ADD --checksum=sha256:440ca65423e99505cf285f8660684503cc54f6f9e6b64cfcd11bf41236
     "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64-baseline.tar.gz" /tmp/opencode.tar.gz
 RUN tar -xzf /tmp/opencode.tar.gz -C /tmp opencode
 
-# The v2 engine. openwork-server 0.18.82 pins 2.4.6 only on its download path; with OPENWORK_OPENCODE2_BIN set
-# (engine-v2-preview.ts:333 at v0.18.82) it runs this binary unchecked.
+# The v2 engine. openwork-server 0.18.84 pins 2.4.6 only on its download path; with OPENWORK_OPENCODE2_BIN set
+# (engine-v2-preview.ts:335 at v0.18.84) it runs this binary unchecked.
 FROM base AS opencode2
 ARG OPENCODE2_VERSION=v2.6.4
 ADD --checksum=sha256:df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170 \
@@ -18,8 +18,8 @@ RUN tar -xzf /tmp/opencode2.tar.gz -C /tmp opencode
 # The web UI, built from the MIT source; the enterprise directory's files are never fetched. The output is the same on every
 # platform, so it builds natively.
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
-ARG OPENWORK_VERSION=v0.18.82
-ARG OPENWORK_COMMIT=144f8bc4c8e115fd073e73d18ddad40b633d1c5d
+ARG OPENWORK_VERSION=v0.18.84
+ARG OPENWORK_COMMIT=5a2b498b0e985e21c9a0219780e1e5a468cf6781
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git \
  && rm -rf /var/lib/apt/lists/*
