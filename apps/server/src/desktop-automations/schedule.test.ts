@@ -3,12 +3,13 @@ import { forEachPostgresPair } from "@open-cowork/core/testing";
 import { beforeEach, expect, test } from "vitest";
 import { nextRunAt } from "../automations/schema.js";
 import type { ServerDeps } from "../deps.js";
+import { runnerHub } from "../desktop-runners/hub.js";
 import {
   seedDesktopAutomation,
   withDesktopAutomations,
 } from "../testing/desktop-automations.js";
 import { AUTOMATION_CAPABILITIES, inventory } from "../testing/fake-runner.js";
-import { seedDesktopSession, seedUser, U1 } from "../testing/identity.js";
+import { seedDesktopSession, seedUser, U1, U2 } from "../testing/identity.js";
 import { forEachServerEngine, makeTestDeps } from "../testing/kit.js";
 import { enqueueRun } from "./runs.js";
 import { desktopAutomationPass, endRunsOnAccessEnd } from "./schedule.js";
@@ -86,6 +87,24 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
       },
     ]);
     expect(await dueOf(id)).toBe("2027-01-04T14:00:00.000Z");
+  });
+
+  test("a_run_that_comes_due_wakes_its_computer", async () => {
+    await seed("0 * * * *");
+    const runner = await connect("desktop-runner-1");
+    const other = await connect("desktop-runner-2");
+    const woken: string[] = [];
+    const stop = [runner, other].map((id) =>
+      runnerHub.subscribe(
+        id,
+        () => woken.push(id),
+        () => {},
+      ),
+    );
+    at("2027-01-04T13:00:00Z");
+    await desktopAutomationPass(deps);
+    for (const end of stop) end();
+    expect(woken).toEqual([runner]);
   });
 
   test("after_downtime_only_the_latest_occurrence_is_queued", async () => {
@@ -219,9 +238,19 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
     return id;
   };
 
+  /** An automation of `userId` that is not due, with a manual run that waits. */
+  const seedWaiting = async (userId: string) => {
+    const a = await seedDesktopAutomation(db, userId);
+    await withTx(db, (t) =>
+      enqueueRun(t, a, { trigger: "manual" }, new Date(now)),
+    );
+    return a.id;
+  };
+
   test("an_occurrence_takes_over_a_waiting_manual_run", async () => {
     const { id } = await seed("0 13 * * *");
     at("2027-01-04T12:55:00Z");
+    const other = await seedWaiting(U1);
     await db.kysely
       .insertInto("app.desktop_automation_runs")
       .values({
@@ -246,6 +275,7 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
         expires_at: new Date(now + DAY),
       },
     ]);
+    expect(await runsOf(db, other)).toMatchObject([{ trigger: "manual" }]);
   });
 
   test("an_occurrence_offered_twice_leaves_a_waiting_manual_run_alone", async () => {
@@ -328,7 +358,29 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
     }
   });
 
+  test("a_cancelled_run_ends_when_its_computer_goes_silent", async () => {
+    const { id } = await seed("0 * * * *");
+    at("2027-01-04T13:00:00Z");
+    await desktopAutomationPass(deps);
+    await setRun(id, {
+      status: "running",
+      runner_id: await connect("desktop-runner-1"),
+      last_beat_at: new Date(now),
+      cancel_requested_at: new Date(now),
+      deadline_at: new Date(now + 65 * MINUTE),
+    });
+    const status = async () => (await runsOf(db, id))[0]?.status;
+    now += MINUTE - 1;
+    await desktopAutomationPass(deps);
+    expect(await status()).toBe("running");
+    now += 1;
+    await desktopAutomationPass(deps);
+    expect(await status()).toBe("cancelled");
+  });
+
   test("only_50_finished_runs_are_kept", async () => {
+    const other = await seedWaiting(U1);
+    await setRun(other, { status: "succeeded", finished_at: new Date(now) });
     const { id } = await seed("0 9 * * *", { next_due_at: null });
     await db.kysely
       .insertInto("app.desktop_automation_runs")
@@ -351,6 +403,7 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
     expect(left.sort((x, y) => x - y)).toEqual(
       Array.from({ length: 50 }, (_, i) => i + 3),
     );
+    expect(await runsOf(db, other)).toHaveLength(1);
   });
 
   test("with_the_switch_off_nothing_is_scheduled_and_open_runs_still_settle", async () => {
@@ -412,8 +465,11 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
     const { id } = await seed("0 * * * *");
     at("2027-01-04T13:00:00Z");
     await desktopAutomationPass(deps);
+    await seedUser(db, U2);
+    const other = await seedWaiting(U2);
     await endRunsOnAccessEnd(deps)(U1);
     expect((await runsOf(db, id)).map((r) => r.status)).toEqual(["cancelled"]);
+    expect((await runsOf(db, other)).map((r) => r.status)).toEqual(["queued"]);
   });
 });
 
