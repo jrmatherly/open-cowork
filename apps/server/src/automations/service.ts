@@ -69,6 +69,7 @@ export type AutomationView = {
   /** False until a create's first apply lands. Nothing resets it, so a later failed apply or an out-of-band CronJob delete leaves it true. */
   applied: boolean;
   archivedAt: string | null;
+  executionTarget: "cloud" | "desktop";
 };
 export type AutomationDetail = AutomationView & { prompt: string };
 
@@ -86,8 +87,29 @@ const MANUAL = "cronjob.kubernetes.io/instantiate";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const notFound = () => new HttpError(404, "not_found");
-const archived = () =>
+export const archived = () =>
   new HttpError(409, "automation_archived", "Restore this automation first.");
+
+export const notRunnable = (status: AutomationRow["status"]) =>
+  new HttpError(
+    409,
+    "automation_not_runnable",
+    "This automation is paused until its problem is fixed.",
+    { status },
+  );
+export const alreadyRunning = () =>
+  new HttpError(
+    409,
+    "already_running",
+    "A run of this automation is still in progress.",
+  );
+/** The caller acted on the row as it was before another session moved or edited it. */
+export const changed = () =>
+  new HttpError(
+    409,
+    "automation_changed",
+    "This automation was just changed. Reload, then try again.",
+  );
 
 /** D90 rule 3: an administrator never changes or starts what runs on a member's computer. */
 export const onAComputer = () =>
@@ -389,7 +411,7 @@ export class AutomationService {
             .where("id", "=", id)
             .execute();
           // After the row's own update, as the clock locks them, or the two could deadlock.
-          if (was && (moved || !v.enabled))
+          if (was && (moved || (a.enabled && !v.enabled)))
             await stopRuns(trx, id, now, { running: moved });
         },
       );
@@ -537,24 +559,14 @@ export class AutomationService {
           status = "ok";
         }
       }
-      if (status !== "ok")
-        throw new HttpError(
-          409,
-          "automation_not_runnable",
-          "This automation is paused until its problem is fixed.",
-          { status },
-        );
+      if (status !== "ok") throw notRunnable(status);
       // The CronJob's Forbid does not cover manual Jobs.
       if (
         (await cluster.listJobs(id)).some(
           (j) => runView(j).status === "running",
         )
       )
-        throw new HttpError(
-          409,
-          "already_running",
-          "A run of this automation is still in progress.",
-        );
+        throw alreadyRunning();
       await this.applyLocked(a, await this.#modelKey(a.user_id));
       const cj = await cluster.getCronJob(objectName(a));
       if (cj === null) throw notFound();
@@ -792,6 +804,15 @@ export class AutomationService {
   }
 
   #view(r: MemberRow & { owner_email: string }): AutomationView {
+    const { config } = this.deps;
+    const desktop = r.execution_target === "desktop";
+    const next = desktop
+      ? config.desktopAutomations && config.desktopRunners
+        ? r.next_due_at
+        : null
+      : r.rendered_hash !== null
+        ? nextRunAt(r.cron, r.tz, new Date(this.deps.now()))
+        : null;
     return {
       id: r.id,
       name: r.name,
@@ -805,16 +826,11 @@ export class AutomationService {
       status: r.status,
       statusReason: r.status_reason,
       nextRunAt:
-        r.enabled && r.status === "ok" && r.rendered_hash !== null
-          ? (nextRunAt(
-              r.cron,
-              r.tz,
-              new Date(this.deps.now()),
-            )?.toISOString() ?? null)
-          : null,
+        r.enabled && r.status === "ok" ? (next?.toISOString() ?? null) : null,
       promptPreview: r.prompt.slice(0, 200),
-      applied: r.rendered_hash !== null,
+      applied: desktop || r.rendered_hash !== null,
       archivedAt: r.archived_at?.toISOString() ?? null,
+      executionTarget: r.execution_target,
     };
   }
 

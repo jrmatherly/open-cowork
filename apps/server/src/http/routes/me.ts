@@ -10,6 +10,7 @@ import {
 } from "@open-cowork/core";
 import { type Context, Hono } from "hono";
 import type { AppEnv, ServerDeps } from "../../deps.js";
+import { desktopAutomationsOn } from "../../desktop-automations/enabled.js";
 import {
   OCW_DESKTOP_PROVIDER_ID,
   OCW_PROVIDER_ID,
@@ -188,7 +189,9 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
     const brand = config.desktop;
     const extras = {
       ...(deps.automations !== undefined && { automationsEnabled: true }),
-      desktopAutomationsEnabled: false,
+      // Always sent: a desktop reads a missing key as on.
+      desktopAutomationsEnabled:
+        p.via === "desktop" && desktopAutomationsOn(deps),
       onboardingPrompts,
       onboardingPromptDescriptions,
       ...desktopOnly,

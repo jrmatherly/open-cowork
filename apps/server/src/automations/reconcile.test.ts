@@ -734,8 +734,11 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
       "revokeModelKeyOnAccessEnd",
       "suspendAutomationsOnAccessEnd",
       "stopAgentTurnsOnAccessEnd",
+      "endRunsOnAccessEnd",
       "revokeUpstreamOnAccessEnd",
     ]);
+    // Also with its switch off, so what was open still ends.
+    expect(built.startDesktopAutomations).toBeDefined();
     expect(built.models?.events.listenerCount("key-changed")).toBe(1);
 
     const log: string[] = [];
@@ -744,6 +747,18 @@ forEachServerEngine("automation reconciler", ({ db, config: base, clock }) => {
     expect(outside.startAutomations).toBeUndefined();
     expect(outside.agents).toBeUndefined();
     expect(log).toContain("automations: no in-cluster Kubernetes config");
+    const saysOff = (cfg: Partial<Config>, cube?: KubeConfig) => {
+      const lines: string[] = [];
+      buildDeps({ ...full, ...cfg }, db, (l) => lines.push(l), cube);
+      return lines.includes(
+        "desktop-automations: off, needs DESKTOP_RUNNERS and automations",
+      );
+    };
+    const both = { desktopAutomations: true, desktopRunners: true };
+    expect(saysOff({ desktopAutomations: true }, kc)).toBe(true);
+    expect(saysOff(both)).toBe(true);
+    expect(saysOff(both, kc)).toBe(false);
+    expect(saysOff({}, kc)).toBe(false);
     expect(
       buildDeps({ ...full, mcp: undefined }, db, () => {}, kc).automations,
     ).toBeUndefined();

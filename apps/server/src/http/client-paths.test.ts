@@ -17,7 +17,6 @@ const clientCalls = readClientCalls();
 const TOLERATED = new Set([
   "POST /v1/apps/:p/save", // lib/den.ts:3605, deliberate 404 feature_disabled; app-artifact.tsx:125 shows our message (the button never shows: every publish is the active revision)
   "POST /v1/apps/:p/share", // lib/den.ts:3615, deliberate 404 feature_disabled; shown only when sharingEnabled, which we send false (dashboard-apps.tsx:64)
-  "GET /v1/automation-runners/presence", // lib/den.ts:3876 -> null
   "PUT /v1/automations/:p/sharing", // lib/den.ts:3970, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "GET /v1/cloud/chats/engine/opencode2", // the base of a probe, GET …/api/agent (cloud-native-surface.tsx:49); any failure keeps the viewer our routes serve (:56). Serving it means proxying the pod's engine (D44)
   "POST /v1/cloud/instance/retry", // lib/den.ts:3662, falls back to GET /v1/cloud/instance (unserved)
