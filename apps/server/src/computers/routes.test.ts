@@ -38,6 +38,11 @@ const RUNNER_ROUTES = [
   ["PUT", ACCESS],
   ["GET", ACCESS],
   ["GET", SOURCES],
+  ["POST", `${SOURCES}/x/commands`],
+  ["GET", "/v1/computer-sources/commands/x"],
+  ["GET", "/v1/computer-runners/commands"],
+  ["POST", "/v1/computer-commands/x/claim"],
+  ["POST", "/v1/computer-commands/x/complete"],
 ] as const;
 
 forEachServerEngine(
@@ -180,6 +185,9 @@ forEachServerEngine(
         ["DELETE", "/v1/remote-devices/x"],
         ["POST", "/v1/remote-devices/x/disconnect"],
         ["GET", "/v1/computers"],
+        ["GET", "/v1/cloud/chats/computers"],
+        ["GET", "/v1/cloud/chats/x/computer"],
+        ["PUT", "/v1/cloud/chats/x/computer"],
       ] as const) {
         const r = await request(app, method, path, { host: PUBLIC });
         expect([method, path, r.status]).toEqual([method, path, 401]);
@@ -258,6 +266,27 @@ forEachServerEngine(
         opts,
       );
     const OFF = { choice: "off", grants: [] };
+    const READ = {
+      call: { tool: "read", input: { path: "/Users/a/x/f" } },
+      waitMs: 0,
+    };
+    const DONE = { status: "done", exitCode: 0, output: "", truncated: false };
+    const state = async () => ({
+      computers: await db.kysely
+        .selectFrom("app.computers")
+        .selectAll()
+        .orderBy("id")
+        .execute(),
+      grants: await db.kysely
+        .selectFrom("app.computer_grants")
+        .selectAll()
+        .execute(),
+      commands: await db.kysely
+        .selectFrom("app.computer_commands")
+        .selectAll()
+        .orderBy("id")
+        .execute(),
+    });
     const bodyFor = (method: string) => (method === "PUT" ? OFF : undefined);
 
     test("a_session_mcp_or_model_token_is_401_on_every_runner_route", async () => {
@@ -270,22 +299,107 @@ forEachServerEngine(
           ).toMatchObject({ status: 401, body: { error: "invalid_token" } });
     });
 
-    test("with_a_switch_off_a_runner_token_gets_feature_disabled", async () => {
-      const mac = await seed();
+    test("with_a_switch_off_every_runner_route_answers_feature_disabled_and_changes_no_row", async () => {
+      const source = await seed();
+      const mac = await seed(U1, {
+        sharing: { folders: ["/Users/a/x"], sources: [source.id] },
+      });
+      const list = "/v1/computer-runners/commands";
+      await call("GET", list, { bearer: mac.bearer });
+      const commands = `${SOURCES}/${mac.id}/commands`;
+      const send = async () =>
+        (await call("POST", commands, { bearer: source.bearer, body: READ }))
+          .body.id;
+      const claimed = `/v1/computer-commands/${await send()}`;
+      await call("POST", `${claimed}/claim`, { bearer: mac.bearer });
+      const id = await send();
+      const before = await state();
+      expect(before.commands.map((c) => c.status).sort()).toEqual([
+        "claimed",
+        "pending",
+      ]);
+      // Each would answer 200 with the switches on.
+      const requests = [
+        ["PUT", ACCESS, mac, OFF],
+        ["GET", ACCESS, mac],
+        ["GET", SOURCES, source],
+        ["POST", commands, source, READ],
+        ["GET", `/v1/computer-sources/commands/${id}`, source],
+        ["GET", list, mac],
+        ["POST", `/v1/computer-commands/${id}/claim`, mac],
+        ["POST", `${claimed}/complete`, mac, DONE],
+      ] as const;
+      expect(
+        requests.map(([m, path]) => [m, path.replace(/[0-9a-f-]{36}/, "x")]),
+      ).toEqual(RUNNER_ROUTES);
       for (const on of [appWith(false), appWith(true, false)])
-        for (const [method, path] of RUNNER_ROUTES)
-          for (const as of [mac.bearer, "x"])
+        for (const [method, path, { bearer }, body] of requests)
+          for (const as of [bearer, "x"])
             expect(
-              await call(
-                method,
-                path,
-                { bearer: as, body: bodyFor(method) },
-                on,
-              ),
+              await call(method, path, { bearer: as, body }, on),
+              `${method} ${path}`,
             ).toMatchObject({
               status: 404,
               body: { error: "feature_disabled" },
             });
+      expect(await state()).toEqual(before);
+    });
+
+    test("cloud_chats_have_no_computers_and_no_binding", async () => {
+      const chats = "/v1/cloud/chats";
+      const one = `${chats}/ses_${"a".repeat(32)}/computer`;
+      const none = { computerId: null, label: null, folder: null };
+      // A Mac of the member's own is not offered either.
+      const { id } = await report();
+      for (const on of [app, appWith(false)]) {
+        const list = await call("GET", `${chats}/computers`, {}, on);
+        expect(list).toEqual({ status: 200, body: { computers: [] } });
+        expect(accepts.cloudChatComputers(list.body)).toBe(true);
+        const bound = await call("GET", one, {}, on);
+        expect(bound).toEqual({
+          status: 200,
+          body: { ...none, revision: null },
+        });
+        expect(accepts.cloudChatBinding(bound.body)).toBe(true);
+        for (const body of [
+          { computerId: null, revision: null },
+          { computerId: null, revision: "none", approval: "ask" },
+        ]) {
+          const put = await call("PUT", one, { body }, on);
+          expect(put).toEqual({
+            status: 200,
+            body: { ...none, revision: "none" },
+          });
+          expect(accepts.cloudChatBinding(put.body)).toBe(true);
+        }
+        for (const computerId of [id, "managed"])
+          expect(
+            await call(
+              "PUT",
+              one,
+              { body: { computerId, revision: null } },
+              on,
+            ),
+          ).toMatchObject({
+            status: 403,
+            body: { error: "computer_not_available" },
+          });
+      }
+      expect(
+        await call("PUT", one, { body: { computerId: null } }),
+      ).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    });
+
+    test("computers_on_leaves_the_picker_routes_as_they_were", async () => {
+      for (const on of [app, appWith(false)])
+        for (const [method, path] of [
+          ["GET", "/v1/sessions"],
+          ["POST", "/v1/remote-sessions/registered"],
+        ] as const)
+          expect(await call(method, path, {}, on)).toEqual({
+            status: 404,
+            body: { error: "not_found" },
+          });
     });
 
     test("a_runner_without_the_shell_capability_is_refused_on_target_routes_only", async () => {
@@ -302,6 +416,11 @@ forEachServerEngine(
         [403, "runner_capability_required"],
         [403, "runner_capability_required"],
         [200, undefined],
+        [400, "invalid_request"],
+        [404, "command_not_found"],
+        [403, "runner_capability_required"],
+        [403, "runner_capability_required"],
+        [403, "runner_capability_required"],
       ]);
     });
 
@@ -333,17 +452,6 @@ forEachServerEngine(
       const source = await seed();
       const mac = await seed(U1, {
         sharing: { folders: ["/Users/a/x"], sources: [source.id] },
-      });
-      const state = async () => ({
-        computers: await db.kysely
-          .selectFrom("app.computers")
-          .selectAll()
-          .orderBy("id")
-          .execute(),
-        grants: await db.kysely
-          .selectFrom("app.computer_grants")
-          .selectAll()
-          .execute(),
       });
       const before = await state();
       const session = await createDesktopSessionRow(db, U1);
@@ -529,10 +637,7 @@ forEachServerEngine(
         `/v1/computer-sources/computers/${target.id}/commands`,
         {
           bearer: source.bearer,
-          body: {
-            call: { tool: "read", input: { path: "/Users/a/x/f" } },
-            waitMs: 0,
-          },
+          body: READ,
         },
       );
       const one = await list();
@@ -546,7 +651,7 @@ forEachServerEngine(
       expect(accepts.computerCommandClaim(claimed.body)).toBe(true);
       const done = await call("POST", `${path}/complete`, {
         bearer: target.bearer,
-        body: { status: "done", exitCode: 0, output: "", truncated: false },
+        body: DONE,
       });
       expect(accepts.computerCommandComplete(done.body)).toBe(true);
     });

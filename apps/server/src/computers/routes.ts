@@ -1,6 +1,7 @@
 import {
   COMPUTER_SHELL_RUNNER_CAPABILITY,
   type Computer,
+  cloudChatSelectionSchema,
   computerAccessReportSchema,
   computerCommandCompleteRequestSchema,
   computerSourceCommandRequestSchema,
@@ -184,6 +185,21 @@ export function computerRoutes(deps: ServerDeps): Hono<AppEnv> {
         ),
       ),
     });
+  });
+
+  // Only a member's own computer is a source (D94), so a cloud chat has none. With `computers` on, the desktop asks before it starts one.
+  const unbound = { computerId: null, label: null, folder: null };
+  app.get("/v1/cloud/chats/computers", user, (c) => c.json({ computers: [] }));
+
+  app.get("/v1/cloud/chats/:sessionId/computer", user, (c) =>
+    c.json({ ...unbound, revision: null }),
+  );
+
+  app.put("/v1/cloud/chats/:sessionId/computer", user, async (c) => {
+    const { computerId } = await readBody(c, cloudChatSelectionSchema);
+    if (computerId !== null) throw new HttpError(403, "computer_not_available");
+    // The desktop refuses an empty revision after a choice.
+    return c.json({ ...unbound, revision: "none" });
   });
 
   app.put("/v1/computer-runners/access", body1MiB, async (c) => {

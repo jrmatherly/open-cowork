@@ -64,11 +64,8 @@ const UNSERVED = new Set([
   "POST /v1/cloud-coding/github/link/start",
   "GET /v1/cloud/artifacts/:p/:p", // made by the cloud engine, which we don't serve
   "POST /v1/cloud/artifacts/:p/:p/call",
-  "GET /v1/cloud/chats/:p/computer",
-  "PUT /v1/cloud/chats/:p/computer",
   "POST /v1/cloud/chats/:p/computer/file", // files on a chat's bound computer; we serve no binding
   "POST /v1/cloud/chats/:p/computer/file/bytes",
-  "GET /v1/cloud/chats/computers",
   "GET /v1/cloud/instance",
   "POST /v1/cloud/instance/update",
   "POST /v1/computer-commands/:p/file", // a Cloud chat's file preview; we never assign one
@@ -113,7 +110,7 @@ const UNSERVED = new Set([
   "POST /v1/plugins/:p/mcp-connections",
   "GET /v1/plugins/:p/resolved",
   "GET /v1/remote-sessions/bound",
-  "POST /v1/remote-sessions/registered", // lib/den.ts:4306; needs org feature "computers", off
+  "POST /v1/remote-sessions/registered", // lib/den.ts:4306; starts a task on a computer that GET /v1/sessions lists; it is not served either
   "GET /v1/remote-sessions/stream",
   "GET /v1/remote-sessions/tail/:p",
   "GET /v1/sessions",
