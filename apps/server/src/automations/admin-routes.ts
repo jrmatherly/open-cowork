@@ -2,6 +2,7 @@ import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { adminWrite } from "../admin/audit-write.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { runsOf } from "../desktop-automations/runs.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireAdmin } from "../http/principal.js";
@@ -84,9 +85,20 @@ export function automationAdminRoutes(deps: ServerDeps): Hono<AppEnv> {
     return c.json({ jobName }, 202);
   });
 
-  app.get(`${BASE}/:id/runs`, async (c) =>
-    c.json({ runs: await service().history(c.req.param("id")) }),
-  );
+  app.get(`${BASE}/:id/runs`, async (c) => {
+    const a = await service().row(c.req.param("id"));
+    if (a.execution_target === "cloud")
+      return c.json({ runs: await service().history(a.id) });
+    // Times and outcome only: what a run on a member's computer said is theirs.
+    const runs = (await runsOf(deps, a.id)).map((r) => ({
+      jobName: r.id,
+      trigger: r.trigger === "manual" ? "manual" : "schedule",
+      startedAt: r.started_at?.toISOString() ?? null,
+      finishedAt: r.finished_at?.toISOString() ?? null,
+      status: r.status,
+    }));
+    return c.json({ runs });
+  });
 
   app.get(`${BASE}/:id/runs/:jobName/log`, async (c) => {
     const id = c.req.param("id");

@@ -37,6 +37,8 @@ type View = {
   promptPreview: string;
   /** Missing from servers before archived rows were shown. */
   archivedAt?: string | null;
+  /** Missing from servers before desktop automations, where all run in the cloud. */
+  executionTarget?: "cloud" | "desktop";
 };
 type Detail = View & { prompt: string };
 type Run = {
@@ -44,7 +46,15 @@ type Run = {
   trigger: "schedule" | "manual";
   startedAt: string | null;
   finishedAt: string | null;
-  status: "running" | "succeeded" | "failed" | "deadline_exceeded";
+  status:
+    | "running"
+    | "succeeded"
+    | "failed"
+    | "deadline_exceeded"
+    // Only on a member's computer.
+    | "queued"
+    | "cancelled"
+    | "skipped";
 };
 type Connection = {
   provider: string;
@@ -80,6 +90,9 @@ const RUN_STATUS: Record<Run["status"], string> = {
   succeeded: "Succeeded",
   failed: "Failed",
   deadline_exceeded: "Deadline exceeded",
+  queued: "Waiting for the computer",
+  cancelled: "Cancelled",
+  skipped: "Missed",
 };
 
 const TEXT: Record<string, string> = {
@@ -108,6 +121,8 @@ type Input = {
   prompt: string;
   activeDeadlineSeconds: number;
 };
+
+const onComputer = (a: View) => a.executionTarget === "desktop";
 
 const text = (f: FormData, k: string) => String(f.get(k) ?? "");
 
@@ -375,7 +390,9 @@ export function Automations() {
   function remove(a: View) {
     if (
       !window.confirm(
-        `Delete ${a.name}? Its schedule, its runs and their logs are deleted, and its tokens are revoked.`,
+        onComputer(a)
+          ? `Delete ${a.name}? Its schedule and its runs are deleted. The chats it made stay on the member's computer.`
+          : `Delete ${a.name}? Its schedule, its runs and their logs are deleted, and its tokens are revoked.`,
       )
     )
       return;
@@ -521,6 +538,7 @@ export function Automations() {
                   <th>Model</th>
                   <th>On</th>
                   <th>Status</th>
+                  <th>Runs on</th>
                   <th>Next run</th>
                   <th>Actions</th>
                 </tr>
@@ -540,31 +558,36 @@ export function Automations() {
                         {a.archivedAt ? "Archived" : a.enabled ? "Yes" : "No"}
                       </td>
                       <td>{statusOf(a.status, a.statusReason)}</td>
+                      <td>{onComputer(a) ? "Member's computer" : "Cloud"}</td>
                       <td>
                         {a.applied === false
                           ? "Not applied yet; retrying within 10 minutes"
                           : when(a.nextRunAt)}
                       </td>
                       <td>
-                        {rowButton(
-                          `${a.enabled ? "Disable" : "Enable"} ${a.name}`,
-                          a.enabled ? "Disable" : "Enable",
-                          () => toggle(a),
-                        )}
-                        {rowButton(
-                          `Run now: ${a.name}`,
-                          "Run now",
-                          (e) => runNow(e.currentTarget, a),
-                          a.status !== "ok",
-                        )}
+                        {/* Only its own computer may turn on, change or start one that runs there. */}
+                        {(a.enabled || !onComputer(a)) &&
+                          rowButton(
+                            `${a.enabled ? "Disable" : "Enable"} ${a.name}`,
+                            a.enabled ? "Disable" : "Enable",
+                            () => toggle(a),
+                          )}
+                        {!onComputer(a) &&
+                          rowButton(
+                            `Run now: ${a.name}`,
+                            "Run now",
+                            (e) => runNow(e.currentTarget, a),
+                            a.status !== "ok",
+                          )}
                         {rowButton(`Runs for ${a.name}`, "Runs", (e) => {
                           panelFocus.opener.current = e.currentTarget;
                           setFailure(null);
                           void showPanel(a);
                         })}
-                        {rowButton(`Edit ${a.name}`, "Edit", (e) => {
-                          void openEditor(e.currentTarget, a);
-                        })}
+                        {!onComputer(a) &&
+                          rowButton(`Edit ${a.name}`, "Edit", (e) => {
+                            void openEditor(e.currentTarget, a);
+                          })}
                         {rowButton(`Delete ${a.name}`, "Delete", () =>
                           remove(a),
                         )}
@@ -610,8 +633,9 @@ export function Automations() {
                 Runs of {panel.a.name}
               </h2>
               <p className="hint">
-                Succeeded means the model answered; a tool failure shows only in
-                the log.
+                {onComputer(panel.a)
+                  ? "These ran on the member's computer. Only the member can read what a run said, in the OpenWork app."
+                  : "Succeeded means the model answered; a tool failure shows only in the log."}
               </p>
               {failureAt("runs")}
               {!Array.isArray(panel.runs) ? (
@@ -622,29 +646,39 @@ export function Automations() {
                 <ScrollTable label={`Runs of ${panel.a.name}`}>
                   <thead>
                     <tr>
-                      <th>Job</th>
-                      <th>Trigger</th>
+                      {!onComputer(panel.a) && (
+                        <>
+                          <th>Job</th>
+                          <th>Trigger</th>
+                        </>
+                      )}
                       <th>Started</th>
                       <th>Finished</th>
                       <th>Status</th>
-                      <th>Log</th>
+                      {!onComputer(panel.a) && <th>Log</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {panel.runs.map((r) => (
                       <tr key={r.jobName}>
-                        <td>{r.jobName}</td>
-                        <td>
-                          {r.trigger === "manual" ? "Manual" : "Schedule"}
-                        </td>
+                        {!onComputer(panel.a) && (
+                          <>
+                            <td>{r.jobName}</td>
+                            <td>
+                              {r.trigger === "manual" ? "Manual" : "Schedule"}
+                            </td>
+                          </>
+                        )}
                         <td>{when(r.startedAt)}</td>
                         <td>{when(r.finishedAt)}</td>
                         <td>{RUN_STATUS[r.status] ?? r.status}</td>
-                        <td>
-                          {rowButton(`Log for ${r.jobName}`, "Log", () =>
-                            showLog(panel.a, r.jobName),
-                          )}
-                        </td>
+                        {!onComputer(panel.a) && (
+                          <td>
+                            {rowButton(`Log for ${r.jobName}`, "Log", () =>
+                              showLog(panel.a, r.jobName),
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -657,50 +691,56 @@ export function Automations() {
                 </>
               )}
 
-              <section aria-label={`Services for ${panel.a.name}`}>
-                <h3>Services automations may use</h3>
-                <p className="hint">
-                  Per service, this covers every automation {panel.a.ownerEmail}{" "}
-                  owns. Only {panel.a.ownerEmail} can change it.
-                </p>
-                {failureAt("panel")}
-                {!Array.isArray(panel.connections) ? (
-                  <p role="alert">{panel.connections.error}</p>
-                ) : panel.connections.length === 0 ? (
-                  <p>The owner has no connected services</p>
-                ) : (
-                  <ScrollTable label={`Services of ${panel.a.name}`}>
-                    <thead>
-                      <tr>
-                        <th>Service</th>
-                        <th>Account</th>
-                        <th>Status</th>
-                        <th>Automations may use it</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {panel.connections.map((c) => (
-                        <tr key={c.provider}>
-                          <td>{serviceName(c.provider)}</td>
-                          <td>{c.externalAccountLabel ?? "—"}</td>
-                          <td>{c.status ?? "Not connected"}</td>
-                          <td>{c.allowAutomations ? "Yes" : "No"}</td>
-                          <td>
-                            {/* P8: the route changes nothing without a connection. */}
-                            {c.status !== null &&
-                              rowButton(
-                                `${c.allowAutomations ? "Stop allowing" : "Allow"} automations to use ${serviceName(c.provider)}`,
-                                c.allowAutomations ? "Stop allowing" : "Allow",
-                                () => optIn(panel.a, c),
-                              )}
-                          </td>
+              {/* A run on a computer uses its member's own tools, whatever is allowed here. */}
+              {!onComputer(panel.a) && (
+                <section aria-label={`Services for ${panel.a.name}`}>
+                  <h3>Services automations may use</h3>
+                  <p className="hint">
+                    Per service, this covers every automation{" "}
+                    {panel.a.ownerEmail} owns. Only {panel.a.ownerEmail} can
+                    change it.
+                  </p>
+                  {failureAt("panel")}
+                  {!Array.isArray(panel.connections) ? (
+                    <p role="alert">{panel.connections.error}</p>
+                  ) : panel.connections.length === 0 ? (
+                    <p>The owner has no connected services</p>
+                  ) : (
+                    <ScrollTable label={`Services of ${panel.a.name}`}>
+                      <thead>
+                        <tr>
+                          <th>Service</th>
+                          <th>Account</th>
+                          <th>Status</th>
+                          <th>Automations may use it</th>
+                          <th>Actions</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </ScrollTable>
-                )}
-              </section>
+                      </thead>
+                      <tbody>
+                        {panel.connections.map((c) => (
+                          <tr key={c.provider}>
+                            <td>{serviceName(c.provider)}</td>
+                            <td>{c.externalAccountLabel ?? "—"}</td>
+                            <td>{c.status ?? "Not connected"}</td>
+                            <td>{c.allowAutomations ? "Yes" : "No"}</td>
+                            <td>
+                              {/* P8: the route changes nothing without a connection. */}
+                              {c.status !== null &&
+                                rowButton(
+                                  `${c.allowAutomations ? "Stop allowing" : "Allow"} automations to use ${serviceName(c.provider)}`,
+                                  c.allowAutomations
+                                    ? "Stop allowing"
+                                    : "Allow",
+                                  () => optIn(panel.a, c),
+                                )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </ScrollTable>
+                  )}
+                </section>
+              )}
               <button type="button" className="secondary" onClick={closePanel}>
                 Close runs
               </button>
