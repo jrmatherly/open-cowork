@@ -69,7 +69,12 @@ const USERS = { users: [{ id: "u2", email: "bea@x.test" }], next: null };
 const GROUPS = {
   groups: [{ name: "cowork_eng", friendlyName: "Engineering", members: 1 }],
 };
-const AUTOMATIONS = { automations: [{ id: "a1", name: "Nightly digest" }] };
+const AUTOMATIONS = {
+  automations: [
+    { id: "a1", name: "Nightly digest", executionTarget: "cloud" },
+    { id: "a2", name: "On a computer", executionTarget: "desktop" },
+  ],
+};
 
 const accepted = () =>
   Response.json({ versionId: 7, status: "pending" }, { status: 202 });

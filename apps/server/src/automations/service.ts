@@ -66,7 +66,7 @@ export type AutomationView = {
   statusReason: string | null;
   nextRunAt: string | null;
   promptPreview: string;
-  /** False until a create's first apply lands. Nothing resets it, so a later failed apply or an out-of-band CronJob delete leaves it true. */
+  /** Always true for a desktop row. For a cloud one, false until a create's first apply lands. Nothing resets it, so a later failed apply or an out-of-band CronJob delete leaves it true. */
   applied: boolean;
   archivedAt: string | null;
   executionTarget: "cloud" | "desktop";
@@ -415,8 +415,8 @@ export class AutomationService {
             await stopRuns(trx, id, now, { running: moved });
         },
       );
-      // The row has committed: for a desktop row a cluster outage only delays the clean-up, which reconcile repeats.
-      if (desktop) await this.#applyLater(a, null);
+      // The row has committed and a move has stopped its runs, so a 500 here would hide that; reconcile repeats what failed.
+      if (desktop || moved) await this.#applyLater(a, modelKey);
       else await this.applyLocked(a, modelKey);
       return this.get(id);
     });

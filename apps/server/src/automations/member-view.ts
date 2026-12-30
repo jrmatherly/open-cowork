@@ -266,7 +266,7 @@ export function latestJob(jobs: V1Job[]): V1Job | undefined {
 
 /** What only the server's own tables and switches know of a row's desktop side. */
 export type DesktopSide = {
-  /** Its newest run on a computer. */
+  /** The run on a computer that stands for it (`latestOf`). */
   latest?: Run | undefined;
   /** Whether desktop automations are on; a desktop row of a server with them off runs nowhere. */
   on: boolean;
