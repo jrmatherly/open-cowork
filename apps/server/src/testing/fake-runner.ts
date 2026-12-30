@@ -15,6 +15,12 @@ export const STOCK_CAPABILITIES = [
   "remote_session_only_v1",
 ];
 
+/** What it registers with first once automations are on (the client's automation-runner-capabilities.ts). */
+export const AUTOMATION_CAPABILITIES = [
+  "model_attention_v1",
+  ...STOCK_CAPABILITIES.filter((c) => c !== "remote_session_only_v1"),
+];
+
 export const registration = (over: Record<string, unknown> = {}) => ({
   runnerId: "desktop-runner-1",
   protocolVersion: 1,
@@ -48,8 +54,11 @@ export function fakeRunner(app: Hono<AppEnv>, session: string) {
   const runner = {
     session,
     token: "",
-    mint: async (over: Record<string, unknown> = {}) => {
-      const r = await request(app, "POST", "/v1/session-runners/token", {
+    mint: async (
+      over: Record<string, unknown> = {},
+      route = "/v1/session-runners/token",
+    ) => {
+      const r = await request(app, "POST", route, {
         host: PUBLIC,
         bearer: session,
         body: registration(over),
@@ -62,6 +71,12 @@ export function fakeRunner(app: Hono<AppEnv>, session: string) {
       if (body.token !== undefined) runner.token = body.token;
       return { status: r.status, body };
     },
+    /** As a desktop does once its server has automations on. */
+    mintForAutomations: (over: Record<string, unknown> = {}) =>
+      runner.mint(
+        { capabilities: AUTOMATION_CAPABILITIES, ...over },
+        "/v1/automation-runners/token",
+      ),
     call: (method: string, path: string, body?: unknown) =>
       request(app, method, path, { host: PUBLIC, bearer: runner.token, body }),
     /** Opens the event stream. */

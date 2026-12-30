@@ -20,6 +20,7 @@ export type MemberRow = AutomationRow & {
   updated_at: Date;
 };
 
+/** What we say of a cloud row or run; a desktop run also carries the codes its computer may send. */
 type ErrorCode =
   | "owner_membership_lost"
   | "model_access_lost"
@@ -28,30 +29,50 @@ type ErrorCode =
   | "execution_timed_out"
   | "cancelled";
 
-type Model = { providerId: string; modelId: string; variant: null };
+type Model = { providerId: string; modelId: string; variant: string | null };
 
 export type Run = {
   id: string;
   automationId: string;
   revisionId: string;
   trigger: "scheduled" | "manual";
-  scheduledFor: null;
+  scheduledFor: number | null;
   idempotencyKey: string;
-  status: "running" | "succeeded" | "failed" | "cancelled";
+  status:
+    | "queued"
+    | "running"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | "skipped";
   leaseOwner: null;
   leaseExpiresAt: null;
   heartbeatAt: null;
   attemptCount: 0 | 1;
-  executionTarget: "cloud";
-  executionThread: null;
+  executionTarget: "cloud" | "desktop";
+  /** The chat a desktop run made; a cloud run leaves none. */
+  executionThread: {
+    id: string;
+    threadKind: "automation";
+    executionLocation: "desktop";
+    automationId: string;
+    automationRunId: string;
+    engineKind: "opencode";
+    nativeThreadId: string;
+    workspaceId: string | null;
+  } | null;
   providerId: string;
   modelId: string;
-  modelVariant: null;
+  modelVariant: string | null;
   startedAt: number | null;
   finishedAt: number | null;
-  error: { code: ErrorCode; message: string; retryable: false } | null;
+  error: { code: string; message: string; retryable: false } | null;
   resultSummary: string | null;
-  usage: { inputTokens: null; outputTokens: null; costMicros: null };
+  usage: {
+    inputTokens: number | null;
+    outputTokens: number | null;
+    costMicros: null;
+  };
   createdAt: number;
   updatedAt: number;
 };
@@ -123,15 +144,33 @@ const ms = (d: Date | undefined) => (d ? new Date(d).getTime() : null);
 export function revisionDigest(
   a: Pick<
     AutomationRow,
-    "prompt" | "cron" | "tz" | "model" | "active_deadline_seconds"
+    | "prompt"
+    | "cron"
+    | "tz"
+    | "model"
+    | "active_deadline_seconds"
+    | "execution_target"
+    | "workspace_id"
+    | "model_provider"
+    | "model_variant"
   >,
 ): string {
-  return hashOf([a.prompt, a.cron, a.tz, a.model, a.active_deadline_seconds]);
+  return hashOf([
+    a.prompt,
+    a.cron,
+    a.tz,
+    a.model,
+    a.active_deadline_seconds,
+    // A cloud row's digest stays what it was before desktop rows existed.
+    ...(a.execution_target === "desktop"
+      ? [a.workspace_id, a.model_provider, a.model_variant]
+      : []),
+  ]);
 }
 
 // The id changes exactly when the content does, so the editor re-seeds.
 const idOf = (digest: string) => `rev_${digest.slice(0, 24)}`;
-const revisionId = (a: MemberRow) => idOf(revisionDigest(a));
+export const revisionId = (a: AutomationRow) => idOf(revisionDigest(a));
 
 const modelOf = (a: MemberRow): Model => ({
   providerId: OCW_DESKTOP_PROVIDER_ID,

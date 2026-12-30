@@ -1,6 +1,7 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import { settleHeldBy, workOf } from "../desktop-automations/runs.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { type Principal, requireDesktop } from "../http/principal.js";
@@ -35,17 +36,12 @@ const KEEP_ALIVE_MS = 25_000;
 /** Room for the client's 256 KiB result and what is around it. */
 const RESULT_BODY_MAX = 300_000;
 
-/** What a member's computer calls to take work. Always mounted: with `DESKTOP_RUNNERS` off, each call is refused. */
-export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
-  const app = new Hono<AppEnv>();
-  const runner = requireRunner(deps);
-
-  app.post("/v1/session-runners/token", requireDesktop(deps), async (c) => {
-    // The desktop disconnects quietly on this 404.
-    if (!deps.config.desktopRunners)
-      throw new HttpError(404, "feature_disabled");
+/** Connects the computer and answers its token. Both token routes end here, so one computer has one runner whichever it calls. */
+export const connectRunner =
+  (deps: ServerDeps, registration: typeof Registration) =>
+  async (c: Context<AppEnv>) => {
     const p = c.var.principal as Principal;
-    const reg = await readBody(c, Registration);
+    const reg = await readBody(c, registration);
     const ip = clientIp(c, deps.config);
     const owner = {
       userId: p.userId,
@@ -58,7 +54,33 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
     const { runner: row } = await registerRunner(deps, p, reg, ip);
     const minted = await mintRunnerToken(deps, { ...owner, id: row.id }, ip);
     return c.json({ ...minted, eventsPath: "/v1/automation-runners/events" });
-  });
+  };
+
+/** What a member's computer calls to take work. Always mounted: with `DESKTOP_RUNNERS` off, each call is refused. */
+export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  const runner = requireRunner(deps);
+
+  /** Tasks first, because they wait 10 minutes at most. A token kept only for its run may start nothing. */
+  const workFor = async (r: RunnerCaller) =>
+    r.heldOnly
+      ? []
+      : [
+          ...((await deps.remoteSessions?.desktop.work(r)) ?? []),
+          ...(await workOf(deps, r)),
+        ];
+
+  app.post(
+    "/v1/session-runners/token",
+    requireDesktop(deps),
+    async (_c, next) => {
+      // The desktop disconnects quietly on this 404.
+      if (!deps.config.desktopRunners)
+        throw new HttpError(404, "feature_disabled");
+      await next();
+    },
+    connectRunner(deps, Registration),
+  );
 
   app.put("/v1/automation-runner/inventory", runner, async (c) => {
     const { runnerId } = c.var.runner as RunnerCaller;
@@ -81,14 +103,21 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   // A failure here is a 500, which leaves the computer's last policy in place.
-  app.get("/v1/automation-runner/work", runner, async (c) =>
-    c.json({
-      items:
-        (await deps.remoteSessions?.desktop.work(
-          c.var.runner as RunnerCaller,
-        )) ?? [],
-      sessionAccess: SESSION_ACCESS,
-    }),
+  app.get(
+    "/v1/automation-runner/work",
+    async (c, next) => {
+      c.set("arrivedAt", new Date(deps.now()));
+      await next();
+    },
+    runner,
+    async (c) => {
+      const r = c.var.runner as RunnerCaller;
+      await settleHeldBy(deps, r, c.var.arrivedAt as Date);
+      return c.json({
+        items: await workFor(r),
+        sessionAccess: SESSION_ACCESS,
+      });
+    },
   );
 
   // The computer reads its work on each event, and every 60 s without one.
@@ -114,7 +143,7 @@ export function desktopRunnerRoutes(deps: ServerDeps): Hono<AppEnv> {
         // Only now: a revocation since the token check closed the streams it found.
         if ((await liveRunner(deps, r.userId, r.runnerId)) === null) return;
         // Queued while no stream was open; a stop would expire before the next poll.
-        if ((await deps.remoteSessions?.desktop.work(r))?.length) wake();
+        if ((await workFor(r)).length > 0) wake();
         await over;
       } catch (e) {
         // The headers are sent, so all that is left is to end it: the computer opens another.

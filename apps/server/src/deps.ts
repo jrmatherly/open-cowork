@@ -75,5 +75,7 @@ export type AppEnv = {
     unrouted?: true;
     // new code: Wave 3 desktop runners. Set by requireRunner.
     runner?: RunnerCaller;
+    // new code: Wave 3 desktop automations. When a work request came in, before its token was checked.
+    arrivedAt?: Date;
   };
 };
