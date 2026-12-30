@@ -87,6 +87,8 @@ forEachServerEngine("computer access", ({ db, deps: kit, config }) => {
     sessionId: randomUUID(),
     userId,
     capabilities: [],
+    tokenSha256: Buffer.alloc(32),
+    heldOnly: false,
     computer: await computerOf(deps, userId, of.id),
   });
   const from = (

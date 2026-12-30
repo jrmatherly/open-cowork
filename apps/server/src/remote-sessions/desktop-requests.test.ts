@@ -1110,6 +1110,8 @@ forEachPostgresPair("request claims on PostgreSQL", ({ a, b, config }) => {
       sessionId: randomUUID(),
       userId: U1,
       capabilities: [],
+      tokenSha256: Buffer.alloc(32),
+      heldOnly: false,
     };
     const session = newSessionId();
     await a.kysely
