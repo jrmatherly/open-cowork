@@ -37,7 +37,12 @@ case "$tool" in
         || block "this session writes only inside $project. Do home-cluster work in a session opened in ~/dev/home-cluster"
     fi
     ;;
-  Bash)
+  WebFetch)
+    url=$(jq -r '.tool_input.url // empty' <<<"$input")
+    re_ee_url='[oO][pP][eE][nN][wW][oO][rR][kK]/([^[:space:]]*/)?[eE][eE]([/?#]|$)'
+    [[ "$url" =~ $re_ee_url ]] && block "$ee_msg"
+    ;;
+  Bash|mcp__terminal__run_in_terminal)
     cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
     # ee as a whole path segment, so a bare word in a quoted message blocks too.
     re_ee_bash='(^|[^[:alnum:]_.-])[eE][eE]([^[:alnum:]_.-]|$)'
