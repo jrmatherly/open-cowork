@@ -40,7 +40,7 @@ These files are only on the owner's machine and don't exist in a fresh clone:
 
 - `docs/superpowers/HANDOFF.md`: read it first.
 - `docs/superpowers/specs/2026-12-07-open-cowork-platform-design.md`: the authoritative design, with its numbered decisions.
-- `docs/superpowers/plans/2026-12-07-00-roadmap.md`: landing order P0–P8, re-review gates G1–G10, and the Consistency ledger (who produces and who consumes each interface).
+- `docs/superpowers/plans/2026-12-07-00-roadmap.md`: plan status and order, the release hold, re-review gates G1–G10, and the Consistency ledger (who produces and who consumes each interface).
 - `docs/superpowers/plans/completed/`: plans whose code has merged. A plan moves there when its code tasks are done.
 - `docs/superpowers/plans/followups-and-validation.md`: release steps, live checks and waits left after a plan merges.
 - `research/`: the evidence behind the spec. The spec wins over research.
@@ -72,7 +72,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 ## Commands
 
 - `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`.
-- PostgreSQL tests: `TEST_PG_URL=postgres://… pnpm test`.
+- PostgreSQL tests (without `TEST_PG_URL` that half is skipped, and the run still passes): `docker run -d --rm --name ocw-pg -e POSTGRES_PASSWORD=test -p 55461:5432 postgres:18`, then `TEST_PG_URL=postgres://postgres:test@localhost:55461/postgres pnpm test`.
 - Contract drift against the MIT client: `OPENWORK_SRC=<openwork export at v0.18.82> pnpm --filter @open-cowork/contract test drift`.
 - Image: `docker build --platform linux/amd64 -f deploy/Dockerfile -t open-cowork:dev . && deploy/image-check.sh open-cowork:dev`.
 - Guard self-test: `.claude/hooks/guard.test.sh`.
@@ -84,7 +84,7 @@ Before starting a task marked `⚠ RE-REVIEW (Gn)`, run its gate check. The `pla
 
 ## Area rules
 
-Path-scoped details live in `.claude/rules/`. Claude Code loads each rule when a matching file is touched; other agents should read the relevant file before editing in that area:
+Path-scoped details live in `.claude/rules/`. Claude Code loads a rule when it opens or edits a matching file with its file tools, `cat` or `head`, but not for a change made by a script or `sed -i`. Then, and in any other agent, read the rule first:
 
 | Rule | Covers |
 |---|---|

@@ -4,7 +4,7 @@
 
 - **Guards:**
   - `.claude/hooks/guard.sh` runs before Read, Grep, Glob, Edit, Write, NotebookEdit and Bash. It exits 2 to block an action and its message says what to do instead.
-  - `.claude/settings.json` holds the deny rules (secrets, `op` reads, AI-OS writes), the ask rules (push, merge, publish) and a few read-only allow rules.
+  - `.claude/settings.json` holds the deny rules (secrets, `op` reads, `git add -f`, edits in AI-OS or through Serena), the ask rules (push, merge, publish) and allow rules for lint, typecheck and test.
   - Don't work around a block. Report it and ask.
 - **Skills:**
   - `plan-gate-check`: before any `⚠ RE-REVIEW (Gn)` task.
