@@ -418,6 +418,8 @@ forEachServerEngine("computer queue", ({ db, deps: kit, config, clock }) => {
     expect(body.state).toBe("offline");
     expect(body.message).toMatch(/has 5 requests waiting/);
     expect(await rows()).toHaveLength(PENDING_PER_TARGET);
+    // Nor do they use up the member's rate.
+    for (let i = 0; i < 60; i++) await send();
     // Ones nobody will claim any more take no place.
     clock.advance(PICKUP_MS);
     expect((await send()).body.state).toBe("running");
@@ -643,6 +645,12 @@ forEachServerEngine("computer queue", ({ db, deps: kit, config, clock }) => {
       }),
     ]);
     for (const e of answers) expect(accepts.computerExecution(e)).toBe(true);
+    // The tool's own words, so they go once read, as output does.
+    expect(await row(failed)).toMatchObject({
+      status: "failed",
+      result_json: null,
+    });
+    expect((await ask(failed)).body).toMatchObject({ state: "unknown" });
   });
 
   // Retention and audit
