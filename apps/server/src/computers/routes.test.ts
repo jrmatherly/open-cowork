@@ -47,7 +47,7 @@ const RUNNER_ROUTES = [
 
 forEachServerEngine(
   "computer routes",
-  ({ db, deps, config, idp }) => {
+  ({ db, deps, config, idp, clock }) => {
     let app: Hono<AppEnv>;
     let bearer: string;
 
@@ -80,6 +80,13 @@ forEachServerEngine(
       await seedUser(db, U1);
       app = appWith(true);
       bearer = await createDesktopSessionRow(db, U1);
+    });
+
+    test("a_mac_not_seen_for_10_minutes_reads_offline", async () => {
+      const { id } = await report();
+      clock.advance(10 * 60_000 + 1);
+      const { body } = await call("GET", `/v1/remote-devices/${id}`);
+      expect(body.device.availability).toBe("offline");
     });
 
     test("the_desktop_accepts_every_device_answer", async () => {

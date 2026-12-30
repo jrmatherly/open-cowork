@@ -84,7 +84,7 @@ const refused = (
 const secretMessage = (label: string, folder: string): string =>
   `${label} shares a folder that holds keys or passwords (${folder}). Stop sharing it in Settings > Devices on that Mac, then try again. Nothing ran.`;
 
-/** The latest moment the target may still finish: the source waits no longer. */
+/** The latest moment the target may still finish. The source gives up 15 s after it. */
 const lastFinish = (createdAt: number, budget: number): string =>
   new Date(createdAt + PICKUP_MS + budget + RUN_MARGIN_MS).toISOString();
 

@@ -550,7 +550,7 @@ export type RemoteSessionRequestsTable = {
   expires_at: Timestamp;
 };
 
-/** One of a member's own Macs. `runner_ref` is the id the desktop chose, without an org suffix; at most one live row per member and ref. */
+/** One of a member's own computers. `runner_ref` is the id the desktop chose, without an org suffix; at most one live row per member and ref. */
 export type ComputersTable = {
   id: Generated<string>;
   user_id: string;
@@ -583,7 +583,7 @@ export type ComputerGrantsTable = {
   reported_at: Timestamp;
 };
 
-/** A tool call from one of a member's Macs to another. `call_json` is set exactly while the row is pending. */
+/** A tool call from one of a member's computers to one of their Macs. `call_json` is set exactly while the row is pending. */
 export type ComputerCommandsTable = {
   id: Generated<string>;
   user_id: string;
