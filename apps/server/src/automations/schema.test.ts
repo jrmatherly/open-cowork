@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { CronExpressionParser } from "cron-parser";
+import { describe, expect, test, vi } from "vitest";
 import { minIntervalMinutes, nextRunAt, validateAutomation } from "./schema.js";
 
 const offered = ["claude-sonnet-5-5", "m1"];
@@ -181,3 +182,18 @@ describe("validateAutomation", () => {
     expect(ok({ extra: 1 })).toBe(false);
   });
 });
+
+// cron-parser finds no next time on the day before this clock change, and takes seconds of CPU to say so.
+test("a_search_that_fails_is_not_repeated_for_an_hour", () => {
+  const parse = vi.spyOn(CronExpressionParser, "parse");
+  const next = (at: string) => () =>
+    nextRunAt("0 2 * * *", "Australia/Lord_Howe", new Date(at));
+  expect(next("2027-04-02T15:00:00Z")).toThrow();
+  const calls = parse.mock.calls.length;
+  expect(next("2027-04-02T15:00:15Z")).toThrow();
+  expect(parse.mock.calls.length).toBe(calls);
+  expect(next("2027-04-04T12:00:00Z")()?.toISOString()).toBe(
+    "2027-04-04T15:30:00.000Z",
+  );
+  parse.mockRestore();
+}, 30_000);

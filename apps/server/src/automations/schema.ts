@@ -76,7 +76,14 @@ export function minIntervalMinutes(schedule: string, tz: string): number {
   return min / 60_000;
 }
 
-/** The first fire time after `from`, evaluated in `tz`, or null for a schedule Kubernetes refuses. */
+/** Searches that failed, by schedule, zone and hour. */
+const failed = new Set<string>();
+
+/**
+ * The first fire time after `from`, evaluated in `tz`, or null for a schedule Kubernetes refuses. Throws where cron-parser
+ * finds none, as on the day before the April clock change of Australia/Lord_Howe. That takes it about 3 s of CPU, so a
+ * failure stands for the hour, or a few such rows would hold the server on every read and pass.
+ */
 export function nextRunAt(
   schedule: string,
   tz: string,
@@ -84,9 +91,17 @@ export function nextRunAt(
 ): Date | null {
   const fields = standardFields(schedule);
   if (fields === null) return null;
-  return CronExpressionParser.parse(fields, { tz, currentDate: from })
-    .next()
-    .toDate();
+  const key = `${fields}|${tz}|${Math.floor(from.getTime() / 3_600_000)}`;
+  if (failed.has(key)) throw new Error("no next time found");
+  try {
+    return CronExpressionParser.parse(fields, { tz, currentDate: from })
+      .next()
+      .toDate();
+  } catch (e) {
+    if (failed.size >= 1_000) failed.clear();
+    failed.add(key);
+    throw e;
+  }
 }
 
 /**
