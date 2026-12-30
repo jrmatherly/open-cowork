@@ -39,7 +39,8 @@ case "$tool" in
     ;;
   WebFetch)
     url=$(jq -r '.tool_input.url // empty' <<<"$input")
-    re_ee_url='[oO][pP][eE][nN][wW][oO][rR][kK]/([^[:space:]]*/)?[eE][eE]([/?#]|$)'
+    # A fork may carry a suffix: GitHub names a second one openwork-1.
+    re_ee_url='[oO][pP][eE][nN][wW][oO][rR][kK][^/[:space:]]*/([^[:space:]]*/)?[eE][eE]([/?#]|$)'
     [[ "$url" =~ $re_ee_url ]] && block "$ee_msg"
     ;;
   Bash|mcp__terminal__run_in_terminal)
