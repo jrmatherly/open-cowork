@@ -60,8 +60,8 @@ export const RESULT_SUMMARY_CHARS = 20_000;
 
 // The client's model and action shapes (automations.ts), written by hand.
 export const Model = z.object({
-  providerId: z.string().min(1),
-  modelId: z.string().min(1),
+  providerId: z.string().trim().min(1).max(160),
+  modelId: z.string().trim().min(1).max(160),
   variant: z.string().nullable().optional(),
 });
 const Agent = z.strictObject({
@@ -91,7 +91,7 @@ const Patch = z
     model: Model.optional(),
     action: z.unknown().optional(),
     executionTarget: z.enum(["desktop", "cloud"]).optional(),
-    workspaceId: z.string().nullable().optional(),
+    workspaceId: z.string().trim().min(1).max(240).nullish(),
   })
   .refine((b) => Object.keys(b).length > 0, {
     message: "At least one behavior-changing field is required",
@@ -387,10 +387,11 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   app.get("/v1/automations", ...guard, async (c) => {
     const { service, cluster } = on();
     const userId = caller(c);
-    // Together is safe: the Job list is by the caller's own label and kept only under the caller's row ids.
-    const [rows, jobs, runs] = await Promise.all([
-      service.listOwned(userId),
-      cluster.listOwnerJobs(userId),
+    const rows = await service.listOwned(userId);
+    const [jobs, runs] = await Promise.all([
+      rows.some((a) => a.execution_target === "cloud")
+        ? cluster.listOwnerJobs(userId)
+        : [],
       latestRuns(deps, userId),
     ]);
     // Grouped by the caller's own row ids, so another owner's Job under a colliding label shows nowhere.
@@ -637,7 +638,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   // The browser lists no models: `headless` without `cloudComputer` leaves its editor and proposal card one choice, the cloud default model.
-  // A desktop keeps its model choice, so it gets `cloudComputer` and no runtime; with neither, the card would create a desktop automation, which is refused.
+  // A desktop keeps its model choice, so it gets `cloudComputer` and no runtime; with neither, the card would create a desktop automation instead.
   app.get("/v1/automation-runners", ...guard, (c) =>
     c.json({
       items: [

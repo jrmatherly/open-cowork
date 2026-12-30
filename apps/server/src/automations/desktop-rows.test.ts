@@ -230,6 +230,7 @@ forEachServerEngine("desktop automation rows", ({ db, deps: kit, clock }) => {
     for (const over of [
       { extra: 1 },
       { workspaceId: "x".repeat(241) },
+      { model: { ...M1, modelId: " " } },
       { model: { ...M1, variant: "x".repeat(61) } },
     ])
       expect(
@@ -395,6 +396,7 @@ forEachServerEngine("desktop automation rows", ({ db, deps: kit, clock }) => {
 
   test("a_pause_cancels_what_waits_and_leaves_what_runs", async () => {
     const s = setup();
+    const other = await seedRun(await s.create(), "queued");
     for (const [status, after] of [
       ["queued", "cancelled"],
       ["running", "running"],
@@ -407,6 +409,7 @@ forEachServerEngine("desktop automation rows", ({ db, deps: kit, clock }) => {
         cancel_requested_at: null,
       });
     }
+    expect((await run(other)).status).toBe("queued");
   });
 
   test("an_edit_of_a_paused_one_leaves_its_waiting_run", async () => {
@@ -423,6 +426,7 @@ forEachServerEngine("desktop automation rows", ({ db, deps: kit, clock }) => {
 
   test("an_archive_and_a_move_stop_both", async () => {
     const s = setup();
+    const other = await seedRun(await s.create(), "running");
     for (const [method, body] of [
       ["DELETE", undefined],
       ["PATCH", { executionTarget: "cloud" }],
@@ -445,6 +449,7 @@ forEachServerEngine("desktop automation rows", ({ db, deps: kit, clock }) => {
             : { status: "running", cancel_requested_at: now },
         );
       }
+    expect((await run(other)).cancel_requested_at).toBeNull();
   });
 
   test("the_key_service_being_down_stops_no_pause_edit_or_archive", async () => {
@@ -654,6 +659,53 @@ forEachServerEngine("desktop automation rows", ({ db, deps: kit, clock }) => {
       active_deadline_seconds: 900,
     });
     expect(s.cluster.cronJobs.has(objectName(row))).toBe(true);
+  });
+
+  test("a_move_to_the_cloud_the_cluster_fails_is_left_to_reconcile", async () => {
+    const s = setup();
+    const id = await s.create();
+    s.cluster.applyCronJob = async () => {
+      throw new Error("down");
+    };
+    const body = { executionTarget: "cloud" };
+    expect((await s.call("PATCH", `/v1/automations/${id}`, body)).status).toBe(
+      200,
+    );
+    expect(await s.row(id)).toMatchObject({
+      execution_target: "cloud",
+      rendered_hash: null,
+    });
+  });
+
+  test("a_members_desktop_rows_list_through_a_cluster_outage", async () => {
+    const s = setup();
+    const id = await s.create();
+    s.cluster.listOwnerJobs = async () => {
+      throw new Error("down");
+    };
+    const r = await s.call("GET", "/v1/automations");
+    expect(r.status).toBe(200);
+    expect(
+      (await json(r)).items.map(
+        (i: { automation: { id: string } }) => i.automation.id,
+      ),
+    ).toEqual([id]);
+  });
+
+  test("a_patch_takes_only_ids_the_client_can_read_back", async () => {
+    await makeAdmin(db, U1);
+    const s = setup();
+    const id = await s.create();
+    for (const body of [
+      { workspaceId: " " },
+      { model: { ...PICKLE, providerId: " " } },
+      { model: { ...PICKLE, modelId: " " } },
+      { model: { ...PICKLE, modelId: "x".repeat(161) } },
+    ])
+      expect(
+        (await s.call("PATCH", `/v1/automations/${id}`, body)).status,
+        JSON.stringify(body).slice(0, 60),
+      ).toBe(400);
   });
 
   test("an_agents_routine_stays_in_the_cloud", async () => {

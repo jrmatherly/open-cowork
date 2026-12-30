@@ -212,9 +212,9 @@ export function McpGrants() {
       api<{ users: { id: string; email: string }[] }>("/api/admin/users"),
       // Optional: automations answer 503 unless configured; either failing only shortens a list.
       api<{ groups: { name: string }[] }>("/api/admin/groups"),
-      api<{ automations: { id: string; name: string }[] }>(
-        "/api/admin/automations",
-      ),
+      api<{
+        automations: { id: string; name: string; executionTarget?: string }[];
+      }>("/api/admin/automations"),
       api<{ canary: Canary | null }>("/api/admin/mcp/skills/canary"),
     ]);
     if (mine !== latest.current) return;
@@ -231,7 +231,11 @@ export function McpGrants() {
     if (b.status === "fulfilled") setBackends(b.value.backends);
     if (u.status === "fulfilled") setUsers(u.value.users);
     if (gr.status === "fulfilled") setGroups(gr.value.groups);
-    if (au.status === "fulfilled") setAutomations(au.value.automations);
+    // One on a member's computer calls as the desktop app, so no automation rule matches it.
+    if (au.status === "fulfilled")
+      setAutomations(
+        au.value.automations.filter((a) => a.executionTarget !== "desktop"),
+      );
     if (ca.status === "fulfilled") setCanary(ca.value.canary);
     else if (
       ca.reason instanceof ApiError &&
