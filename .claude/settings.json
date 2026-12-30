@@ -83,7 +83,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Read|Grep|Glob|Edit|Write|NotebookEdit|Bash",
+        "matcher": "Read|Grep|Glob|Edit|Write|NotebookEdit|Bash|WebFetch|mcp__terminal__run_in_terminal",
         "hooks": [
           {
             "type": "command",

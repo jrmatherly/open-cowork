@@ -40,6 +40,16 @@ check 0 '{"tool_name":"Bash","tool_input":{"command":"echo y | tee x"}}'
 check 0 '{"tool_name":"Read","tool_input":{"file_path":"/tmp/ow/repo/apps/app/src/app/lib/den.ts"}}'
 check 0 '{"tool_name":"Grep","tool_input":{"pattern":"ee/","path":"'"$P"'/docs"}}'
 check 0 '{"tool_name":"Read","tool_input":{"file_path":"'"$P"'/packages/core/src/free/x.ts"}}'
+# A fetched page: only OpenWork's folder, since other sites have an /ee/ path of their own.
+check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://github.com/different-ai/openwork/tree/dev/ee","prompt":"x"}}'
+check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://raw.githubusercontent.com/different-ai/OpenWork/dev/EE/LICENSE","prompt":"x"}}'
+check 2 '{"tool_name":"WebFetch","tool_input":{"url":"https://api.github.com/repos/different-ai/openwork/contents/ee?ref=dev","prompt":"x"}}'
+check 0 '{"tool_name":"WebFetch","tool_input":{"url":"https://github.com/different-ai/openwork/blob/v0.18.82/apps/app/package.json","prompt":"skip ee/"}}'
+check 0 '{"tool_name":"WebFetch","tool_input":{"url":"https://docs.gitlab.com/ee/ci/","prompt":"x"}}'
+# The app's Terminal panel runs shell commands too, and no Bash permission rule applies there.
+check 2 '{"tool_name":"mcp__terminal__run_in_terminal","tool_input":{"command":"op read op://vault/item/field"}}'
+check 2 '{"tool_name":"mcp__terminal__run_in_terminal","tool_input":{"command":"ls /tmp/openwork/ee"}}'
+check 0 '{"tool_name":"mcp__terminal__run_in_terminal","tool_input":{"command":"pnpm test"}}'
 # Secrets
 check 2 '{"tool_name":"Bash","tool_input":{"command":"op read op://vault/item/field"}}'
 check 2 '{"tool_name":"Bash","tool_input":{"command":"echo x && op item get foo"}}'
@@ -117,6 +127,12 @@ check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/plans
 check 0 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/plans/plan.md"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/settings.json"}}'
 check 2 '{"tool_name":"Write","tool_input":{"file_path":"'"$HOME"'/.claude/projects/x/memory/../../../evil.md"}}'
+
+# The guard sees only the tools the matcher names. `Bash` brings Monitor's commands with it (Claude Code 2.1.314 and later).
+matcher=$(jq -r '.hooks.PreToolUse[].matcher' .claude/settings.json)
+for t in Read Grep Glob Edit Write NotebookEdit Bash WebFetch mcp__terminal__run_in_terminal; do
+  [[ "|$matcher|" == *"|$t|"* ]] || { echo "FAIL settings.json: no guard on $t"; fail=1; }
+done
 
 [[ $fail -eq 0 ]] && echo "guard.test.sh: all cases pass"
 exit $fail
