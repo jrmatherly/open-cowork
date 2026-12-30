@@ -63,6 +63,7 @@ forEachEngine("schema 0001-0002", ({ db }) => {
       "computer_commands",
       "computer_grants",
       "computers",
+      "desktop_automation_runs",
       "desktop_runners",
       "device_codes",
       "groups",

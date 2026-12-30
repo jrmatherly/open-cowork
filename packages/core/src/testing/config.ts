@@ -26,6 +26,7 @@ export const testConfig: Config = {
   clientIpTrustedProxies: [],
   desktopRunners: false,
   computers: false,
+  desktopAutomations: false,
 };
 
 /** A `cpa` block for tests that turn models on; `testConfig` keeps it absent. */

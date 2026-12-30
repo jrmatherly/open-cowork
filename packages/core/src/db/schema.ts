@@ -374,6 +374,51 @@ export type AutomationsTable = {
   title: string | null;
   archived_at: Date | null;
   agent_id: string | null;
+  /** `desktop` rows run on the member's own computer and never reach the cluster (D93). */
+  execution_target: Generated<"cloud" | "desktop">;
+  /** The computer a desktop row belongs to: the id the desktop chose, without an org suffix. */
+  runner_ref: string | null;
+  workspace_id: string | null;
+  /** Null means the organization's models. */
+  model_provider: string | null;
+  model_variant: string | null;
+  next_due_at: NullableTimestamp;
+};
+
+/** One run of a desktop automation. Its owner and computer are read from the automation. */
+export type DesktopAutomationRunsTable = {
+  id: string;
+  automation_id: string;
+  /** The computer that claimed it. */
+  runner_id: string | null;
+  trigger: "scheduled" | "manual";
+  scheduled_for: NullableTimestamp;
+  status:
+    | "queued"
+    | "running"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | "skipped";
+  revision_id: string;
+  model_provider: string | null;
+  model: string;
+  model_variant: string | null;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  started_at: NullableTimestamp;
+  deadline_at: NullableTimestamp;
+  last_beat_at: NullableTimestamp;
+  cancel_requested_at: NullableTimestamp;
+  finished_at: NullableTimestamp;
+  session_id: string | null;
+  workspace_id: string | null;
+  result_summary: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  connection: ColumnType<unknown, string | null | undefined, string | null>;
+  input_tokens: number | null;
+  output_tokens: number | null;
 };
 
 export type PersonalAgentsTable = {
@@ -535,6 +580,8 @@ export type RunnerTokensTable = {
   first_used_at: NullableTimestamp;
   expires_at: Timestamp;
   revoked_at: NullableTimestamp;
+  /** Until then the token still finishes the automation it is running, though expired or superseded. */
+  held_until: NullableTimestamp;
 };
 
 /** A follow-up on a desktop session, which its computer claims and completes. The result is never stored. */
@@ -783,6 +830,7 @@ export type Database = {
   "app.upstream_connect_states": UpstreamConnectStatesTable;
   "app.workspaces": WorkspacesTable;
   "app.automations": AutomationsTable;
+  "app.desktop_automation_runs": DesktopAutomationRunsTable;
   "app.personal_agents": PersonalAgentsTable;
   "app.agent_shares": AgentSharesTable;
   "app.agent_turns": AgentTurnsTable;
