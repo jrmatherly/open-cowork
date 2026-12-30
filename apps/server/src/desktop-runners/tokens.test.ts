@@ -5,7 +5,7 @@ import type { ServerDeps } from "../deps.js";
 import { STOCK_CAPABILITIES } from "../testing/fake-runner.js";
 import { seedDesktopSession, seedUser, U1 } from "../testing/identity.js";
 import { forEachServerEngine } from "../testing/kit.js";
-import { mintRunnerToken, runnerCaller } from "./tokens.js";
+import { holdToken, mintRunnerToken, runnerCaller } from "./tokens.js";
 
 const MINUTE = 60_000;
 
@@ -16,7 +16,10 @@ forEachServerEngine("runner tokens", ({ db, deps: kit, config, clock }) => {
   const org = randomUUID();
 
   beforeEach(async () => {
-    deps = { ...kit, config: { ...config, desktopRunners: true } };
+    deps = {
+      ...kit,
+      config: { ...config, desktopRunners: true, desktopAutomations: true },
+    };
     await db.kysely.deleteFrom("app.users").execute();
     await seedUser(db, U1);
     sessionId = await seedDesktopSession(db, U1);
@@ -111,6 +114,8 @@ forEachServerEngine("runner tokens", ({ db, deps: kit, config, clock }) => {
       sessionId,
       userId: U1,
       capabilities: STOCK_CAPABILITIES,
+      tokenSha256: hashToken(token),
+      heldOnly: false,
     });
     const row = await db.kysely
       .selectFrom("app.desktop_runners")
@@ -161,6 +166,98 @@ forEachServerEngine("runner tokens", ({ db, deps: kit, config, clock }) => {
   test("the_switch_off_refuses_a_live_token", async () => {
     const token = await mint();
     expect(await runnerCaller({ ...deps, config }, token)).toBeNull();
+  });
+
+  test("a_held_token_outlives_its_expiry_and_a_newer_token", async () => {
+    const old = await mint();
+    const caller = await runnerCaller(deps, old);
+    clock.advance(30 * MINUTE);
+    const next = await mint();
+    await holdToken(
+      deps.db,
+      caller?.tokenSha256 as Buffer,
+      new Date(clock.now() + 35 * MINUTE),
+    );
+    // Its first use ends the older ones.
+    expect(await runnerCaller(deps, next)).not.toBeNull();
+    expect(await runnerCaller(deps, old)).not.toBeNull();
+    clock.advance(34 * MINUTE);
+    expect(await runnerCaller(deps, old)).not.toBeNull();
+    clock.advance(2 * MINUTE);
+    expect(await runnerCaller(deps, old)).toBeNull();
+  });
+
+  test("a_token_is_held_only_when_nothing_else_keeps_it", async () => {
+    const heldOnly = async (t: string) =>
+      (await runnerCaller(deps, t))?.heldOnly;
+    const superseded = await mint();
+    const hold = new Date(clock.now() + 120 * MINUTE);
+    await holdToken(deps.db, hashToken(superseded), hold);
+    expect(await heldOnly(superseded)).toBe(false);
+    clock.advance(1);
+    const next = await mint();
+    await holdToken(deps.db, hashToken(next), hold);
+    expect(await heldOnly(next)).toBe(false);
+    expect(await heldOnly(superseded)).toBe(true);
+    clock.advance(60 * MINUTE);
+    expect(await heldOnly(next)).toBe(true);
+  });
+
+  const ends: [string, () => Promise<unknown>][] = [
+    [
+      "its_runner",
+      () =>
+        db.kysely
+          .updateTable("app.desktop_runners")
+          .set({ revoked_at: new Date(clock.now()) })
+          .execute(),
+    ],
+    [
+      "its_session",
+      () =>
+        db.kysely
+          .updateTable("app.sessions_desktop")
+          .set({ revoked_at: new Date(clock.now()) })
+          .execute(),
+    ],
+    [
+      "the_members_access",
+      () => db.kysely.deleteFrom("app.user_groups").execute(),
+    ],
+    [
+      "the_runner_switch",
+      async () => {
+        deps = { ...deps, config: { ...deps.config, desktopRunners: false } };
+      },
+    ],
+  ];
+  test.each(ends)("a_held_token_ends_with_%s", async (_name, end) => {
+    const token = await mint();
+    await holdToken(
+      deps.db,
+      hashToken(token),
+      new Date(clock.now() + 60 * MINUTE),
+    );
+    expect(await runnerCaller(deps, token)).not.toBeNull();
+    await end();
+    expect(await runnerCaller(deps, token)).toBeNull();
+  });
+
+  test("with_automations_off_a_hold_keeps_no_token", async () => {
+    const token = await mint();
+    await holdToken(
+      deps.db,
+      hashToken(token),
+      new Date(clock.now() + 120 * MINUTE),
+    );
+    const off = {
+      ...deps,
+      config: { ...deps.config, desktopAutomations: false },
+    };
+    expect((await runnerCaller(off, token))?.heldOnly).toBe(false);
+    clock.advance(61 * MINUTE);
+    expect(await runnerCaller(off, token)).toBeNull();
+    expect(await runnerCaller(deps, token)).not.toBeNull();
   });
 
   test("a_revoked_runner_an_ended_session_and_a_member_without_access_are_refused", async () => {

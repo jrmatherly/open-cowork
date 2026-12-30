@@ -1,4 +1,4 @@
-import { hashToken, mintToken, sql } from "@open-cowork/core";
+import { type Db, hashToken, mintToken, sql, type Tx } from "@open-cowork/core";
 import type { MiddlewareHandler } from "hono";
 import { auditedWrite } from "../admin/audit-write.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
@@ -42,6 +42,9 @@ export type RunnerCaller = {
   sessionId: string;
   userId: string;
   capabilities: string[];
+  tokenSha256: Buffer;
+  /** The token is expired or superseded and lives only for the automation it is running: it may finish that, never start more. */
+  heldOnly: boolean;
 };
 
 type TokenOwner = {
@@ -131,10 +134,17 @@ export async function runnerCaller(
       "r.last_seen_at",
       "t.first_used_at",
       "t.created_at",
+      sql<boolean>`t.revoked_at is null and t.expires_at > ${now}`.as("live"),
     ])
     .where("t.sha256", "=", sha256)
-    .where("t.revoked_at", "is", null)
-    .where("t.expires_at", ">", now)
+    .where((eb) =>
+      eb.or([
+        eb.and([eb("t.revoked_at", "is", null), eb("t.expires_at", ">", now)]),
+        ...(deps.config.desktopAutomations
+          ? [eb("t.held_until", ">", now)]
+          : []),
+      ]),
+    )
     .where("r.revoked_at", "is", null)
     .where(desktopSessionLive(now))
     .where("s.via", "in", ["handoff", "device"])
@@ -167,7 +177,22 @@ export async function runnerCaller(
     sessionId: row.session_id,
     userId: row.user_id,
     capabilities: row.capabilities,
+    tokenSha256: sha256,
+    heldOnly: !row.live,
   };
+}
+
+/** Keeps a token valid until `until` for the automation it is running (D91 as amended). Ending its runner, session or member still ends it. */
+export async function holdToken(
+  db: Db | Tx,
+  tokenSha256: Buffer,
+  until: Date,
+): Promise<void> {
+  await ("kysely" in db ? db.kysely : db)
+    .updateTable("app.runner_tokens")
+    .set({ held_until: until })
+    .where("sha256", "=", tokenSha256)
+    .execute();
 }
 
 /** A runner token only; every other kind is 401. */

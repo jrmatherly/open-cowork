@@ -1043,6 +1043,8 @@ forEachPostgresPair("claims on PostgreSQL", ({ a, b, config }) => {
       sessionId: randomUUID(),
       userId: U1,
       capabilities: [],
+      tokenSha256: Buffer.alloc(32),
+      heldOnly: false,
     };
     const both = [a, b].map(
       (db) => new DesktopSessions(makeTestDeps({ db, config })),

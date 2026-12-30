@@ -925,6 +925,8 @@ forEachPostgresPair("computer queue on PostgreSQL", ({ a, b, config }) => {
       sessionId: "s",
       userId: me,
       capabilities: [],
+      tokenSha256: Buffer.alloc(32),
+      heldOnly: false,
       computer: await ensureComputer(
         on(0),
         { userId: me, runnerRef },
