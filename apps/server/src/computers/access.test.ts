@@ -44,6 +44,14 @@ test.each([
   "/System/Volumes/Data",
   "/System/Volumes/Data/Users/a",
   "/System/Volumes/Data/Users/a/Library",
+  "/System",
+  "/System/Volumes",
+  "/private",
+  "/var/root",
+  "/private/var",
+  "/private/var/root",
+  "/private/var/root/Library",
+  "/System/Volumes/Data/private/var/root",
 ])("secret_folders: %s is refused", (folder) => {
   expect(secretFolder(["/Users/a/Projects", folder])).toBe(folder);
 });
@@ -53,6 +61,8 @@ test.each([
   "/Users/a/ssh",
   "/Users/a/Library/Application Support/x",
   "/Users/a/.sshx",
+  "/private/tmp",
+  "/var/www",
   "/Users/Shared",
   "/Users/a/Projects/home",
   "/Volumes/Data/Library",
