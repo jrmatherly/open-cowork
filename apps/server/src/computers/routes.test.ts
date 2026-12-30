@@ -402,27 +402,38 @@ forEachServerEngine(
           });
     });
 
-    test("a_runner_without_the_shell_capability_is_refused_on_target_routes_only", async () => {
-      const intel = await seed(U1, { capabilities: STOCK_CAPABILITIES });
-      const answers = [];
-      for (const [method, path] of RUNNER_ROUTES) {
-        const r = await call(method, path, {
-          bearer: intel.bearer,
-          body: bodyFor(method),
+    test.each([
+      ["a_runner_without_the_shell_capability", STOCK_CAPABILITIES, "darwin"],
+      // Stock on Linux with KVM, which sends the capability.
+      ["a_linux_computer", SHELL_CAPABILITIES, "linux"],
+      ["a_windows_computer", SHELL_CAPABILITIES, "win32"],
+    ] as const)(
+      "%s_is_refused_on_target_routes_only",
+      async (_name, capabilities, platform) => {
+        const other = await seed(U1, {
+          capabilities: [...capabilities],
+          platform,
         });
-        answers.push([r.status, r.body.error]);
-      }
-      expect(answers).toEqual([
-        [403, "runner_capability_required"],
-        [403, "runner_capability_required"],
-        [200, undefined],
-        [400, "invalid_request"],
-        [404, "command_not_found"],
-        [403, "runner_capability_required"],
-        [403, "runner_capability_required"],
-        [403, "runner_capability_required"],
-      ]);
-    });
+        const answers = [];
+        for (const [method, path] of RUNNER_ROUTES) {
+          const r = await call(method, path, {
+            bearer: other.bearer,
+            body: bodyFor(method),
+          });
+          answers.push([r.status, r.body.error]);
+        }
+        expect(answers).toEqual([
+          [403, "runner_capability_required"],
+          [403, "runner_capability_required"],
+          [200, undefined],
+          [400, "invalid_request"],
+          [404, "command_not_found"],
+          [403, "runner_capability_required"],
+          [403, "runner_capability_required"],
+          [403, "runner_capability_required"],
+        ]);
+      },
+    );
 
     test("a_disconnected_computer_comes_back_with_its_next_report", async () => {
       const mac = await seed();
