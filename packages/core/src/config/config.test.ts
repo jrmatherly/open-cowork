@@ -830,6 +830,23 @@ test("computers_does_not_need_workspaces", () => {
   expect(c.workspaces).toBeUndefined();
 });
 
+const desktopAutomationsOf = (value: string | undefined) =>
+  loadConfig({ ...base, DESKTOP_AUTOMATIONS: value }).desktopAutomations;
+
+test("desktop_automations_is_off_by_default", () => {
+  for (const value of [undefined, "", "0", "false"])
+    expect(desktopAutomationsOf(value), String(value)).toBe(false);
+});
+
+test("desktop_automations_reads_1_and_true", () => {
+  for (const value of ["1", "true"])
+    expect(desktopAutomationsOf(value), value).toBe(true);
+});
+
+test("desktop_automations_refuses_other_values", () => {
+  expect(() => desktopAutomationsOf("yes")).toThrow(/DESKTOP_AUTOMATIONS/);
+});
+
 const memberSkillsOf = (env: Record<string, string | undefined>) =>
   loadConfig({
     ...base,

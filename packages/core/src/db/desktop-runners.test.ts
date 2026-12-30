@@ -61,11 +61,15 @@ forEachEngine("schema 0032 desktop runners", ({ db }) => {
   // 0032 landed after 0036, so a database already at 0036 gets it out of name order.
   test("a_database_at_0036_still_gets_0032", async () => {
     for (const statement of [
+      // 0033 builds on 0032's tables, so both go and both come back.
+      sql`drop table app.desktop_automation_runs`,
+      sql`alter table app.automations drop column execution_target, drop column runner_ref, drop column workspace_id,
+        drop column model_provider, drop column model_variant, drop column next_due_at`,
       sql`drop table app.remote_session_requests, app.runner_tokens`,
       sql`alter table app.remote_sessions drop column target, drop column runner_id, drop column runner_label,
         drop column claimed_at, drop column desktop_session_id, drop column desktop_workspace_id`,
       sql`drop table app.desktop_runners`,
-      sql`delete from public.cowork_migrations where name = '0032_desktop_runners'`,
+      sql`delete from public.cowork_migrations where name in ('0032_desktop_runners', '0033_desktop_automation_runs')`,
     ])
       await statement.execute(db.kysely);
     const u = await user();
