@@ -203,6 +203,19 @@ forEachServerEngine("runner tokens", ({ db, deps: kit, config, clock }) => {
     expect(await heldOnly(next)).toBe(true);
   });
 
+  test("a_hold_keeps_no_other_token", async () => {
+    const other = await mint();
+    clock.advance(1);
+    const held = await mint();
+    await holdToken(
+      deps.db,
+      hashToken(held),
+      new Date(clock.now() + 60 * MINUTE),
+    );
+    expect(await runnerCaller(deps, held)).not.toBeNull();
+    expect(await runnerCaller(deps, other)).toBeNull();
+  });
+
   const ends: [string, () => Promise<unknown>][] = [
     [
       "its_runner",
