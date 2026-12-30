@@ -3,6 +3,7 @@ import { testAutomationsConfig } from "@open-cowork/core/testing";
 import { beforeAll, expect, test } from "vitest";
 import { createApp } from "../http/app.js";
 import { listOfferedModels } from "../models/offered.js";
+import { seedDesktopAutomation } from "../testing/desktop-automations.js";
 import {
   ADMIN,
   auditCount,
@@ -58,10 +59,14 @@ forEachServerEngine(
       await seedProviders(db, kitDeps.config);
     });
 
-    function setup() {
+    function setup(over: Partial<typeof kitDeps.config> = {}) {
       const cluster = new FakeAutomationCluster();
       const p5 = fakeModels();
-      const config = { ...kitDeps.config, automations: testAutomationsConfig };
+      const config = {
+        ...kitDeps.config,
+        automations: testAutomationsConfig,
+        ...over,
+      };
       const deps = makeTestDeps(
         { db, config },
         { now: clock.now, models: p5.models },
@@ -437,6 +442,55 @@ forEachServerEngine(
         200,
       );
       expect((await s.call("DELETE", path)).status).toBe(204);
+    });
+
+    test("a_desktop_row_shows_its_next_time_and_its_runs_without_their_text", async () => {
+      const next_due_at = new Date(clock.now() + 60_000);
+      const a = await seedDesktopAutomation(db, U1, { next_due_at });
+      const at = new Date(clock.now());
+      await db.kysely
+        .insertInto("app.desktop_automation_runs")
+        .values({
+          id: `drun_${"a".repeat(32)}`,
+          automation_id: a.id,
+          trigger: "scheduled",
+          scheduled_for: at,
+          status: "succeeded",
+          revision_id: "rev_1",
+          model: "m1",
+          created_at: at,
+          expires_at: at,
+          started_at: at,
+          finished_at: at,
+          result_summary: "SECRETTEXT",
+        })
+        .execute();
+      const s = setup({ desktopAutomations: true, desktopRunners: true });
+      const { automations } = await json(await s.call("GET", BASE));
+      const view = automations.find((v: { id: string }) => v.id === a.id);
+      expect(view).toMatchObject({
+        executionTarget: "desktop",
+        applied: true,
+        nextRunAt: next_due_at.toISOString(),
+      });
+      const cloud = await created(s);
+      const other = await json(await s.call("GET", `${BASE}/${cloud.id}`));
+      expect(other.executionTarget).toBe("cloud");
+      const text = await (await s.call("GET", `${BASE}/${a.id}/runs`)).text();
+      expect(JSON.parse(text)).toEqual({
+        runs: [
+          {
+            jobName: `drun_${"a".repeat(32)}`,
+            trigger: "schedule",
+            startedAt: at.toISOString(),
+            finishedAt: at.toISOString(),
+            status: "succeeded",
+          },
+        ],
+      });
+      expect(text).not.toContain("SECRETTEXT");
+      const off = await json(await setup().call("GET", `${BASE}/${a.id}`));
+      expect(off.nextRunAt).toBeNull();
     });
 
     test("an_administrator_cannot_place_an_automation_on_a_computer", async () => {

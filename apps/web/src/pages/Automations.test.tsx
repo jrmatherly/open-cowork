@@ -621,3 +621,60 @@ it("a failed users load still lists automations with the owner's email", async (
   expect(row(c, "daily-digest").textContent).toContain("bea@x.test");
   expect(alertText(c).join(" ")).toContain("Users: ");
 });
+
+const ON_MAC = {
+  id: ID,
+  name: "morning-brief",
+  executionTarget: "desktop",
+};
+
+it("says where each automation runs, and an older server's all run in the cloud", async () => {
+  page({}, { automations: [auto(), auto({ ...ON_MAC, id: "x" })] });
+  const c = await at("/admin/automations");
+  expect(row(c, "daily-digest").textContent).toContain("Cloud");
+  expect(row(c, "morning-brief").textContent).toContain("Member's computer");
+});
+
+it("a desktop automation can only be disabled, looked at and deleted", async () => {
+  const actions = (c: HTMLElement) =>
+    [...row(c, "morning-brief").querySelectorAll("button")].map(
+      (b) => b.textContent,
+    );
+  page({}, { automations: [auto(ON_MAC)] });
+  let c = await at("/admin/automations");
+  expect(actions(c)).toEqual(["Disable", "Runs", "Delete"]);
+  expect(row(c, "morning-brief").textContent).toContain(
+    when("2026-12-11T14:00:00.000Z"),
+  );
+  cleanup();
+  page({}, { automations: [auto({ ...ON_MAC, enabled: false })] });
+  c = await at("/admin/automations");
+  expect(actions(c)).toEqual(["Runs", "Delete"]);
+});
+
+it("the runs of a desktop automation show times and outcomes, no log and no services", async () => {
+  page(
+    {
+      [`GET /api/admin/automations/${ID}/runs`]: {
+        runs: [
+          { ...RUN, jobName: "drun_1", status: "skipped", startedAt: null },
+          { ...RUN, jobName: "drun_2", status: "cancelled" },
+        ],
+      },
+      [`GET /api/admin/automations/${ID}/upstream`]: { connections: [LINEAR] },
+    },
+    { automations: [auto(ON_MAC)] },
+  );
+  const c = await at("/admin/automations");
+  await act(async () => button(c, "Runs for morning-brief").click());
+  const panel = c.querySelector(
+    '[aria-label="Runs and services for morning-brief"]',
+  );
+  expect(panel?.textContent).toContain("Missed");
+  expect(panel?.textContent).toContain("Cancelled");
+  expect(panel?.textContent).not.toContain("drun_");
+  expect(panel?.textContent).not.toContain("Services");
+  expect(
+    [...(panel?.querySelectorAll("button") ?? [])].map((b) => b.textContent),
+  ).toEqual(["Close runs"]);
+});
