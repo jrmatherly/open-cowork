@@ -1,8 +1,8 @@
 // Copied from different-ai/openwork packages/types/src/automations.ts @ v0.18.79 (verbatim function bodies).
-// Re-copied at v0.18.81: updateAutomationSchema. At v0.18.82: createCloudAutomationSchema, and the desktop runner schemas at the end.
+// Re-copied at v0.18.81: updateAutomationSchema. At v0.18.82: createCloudAutomationSchema, and at the end the desktop runner schemas and legacyCreateAutomationSchema.
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
-// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, the remote-session status, read, pending and answer schemas, and what a desktop runner sends and reads, are copied. No local stubs.
+// Only the schemas of the automation answers the server sends, the create, update and run-now bodies, the transcript parts the agent chat reuses, the remote-session status, read, pending and answer schemas, what a desktop runner sends and reads, and a desktop's presence, are copied. No local stubs.
 import { z } from "zod"
 
 const idSchema = z.string().trim().min(1).max(160)
@@ -932,3 +932,61 @@ export const automationRunnerTokenResponseSchema = z.object({
   eventsPath: z.literal("/v1/automation-runners/events"),
 }).meta({ ref: "AutomationRunnerTokenResponse" })
 export type AutomationRunnerTokenResponse = z.infer<typeof automationRunnerTokenResponseSchema>
+
+/** Whether a Desktop Automation has anywhere to run right now. */
+export const automationDesktopRunnerPresenceSchema = z.object({
+  connected: z.boolean(),
+  lastSeenAt: timestampSchema.nullable(),
+}).meta({ ref: "AutomationDesktopRunnerPresence" })
+export type AutomationDesktopRunnerPresence = z.infer<typeof automationDesktopRunnerPresenceSchema>
+
+export const automationDesktopRunnerAssignmentSchema = z.object({
+  executionTarget: z.literal("desktop"),
+  runId: idSchema,
+  automationId: idSchema,
+  automationName: z.string().trim().min(1).max(120),
+  instructions: z.string().trim().min(1).max(100_000),
+  model: automationModelSchema,
+  timeoutMs: z.number().int().min(10_000).max(60 * 60 * 1_000),
+  leaseExpiresAt: timestampSchema,
+  attempt: z.number().int().positive(),
+  workspaceId: automationWorkspaceIdSchema.nullable().optional(),
+})
+export type AutomationDesktopRunnerAssignment = z.infer<typeof automationDesktopRunnerAssignmentSchema>
+
+export const automationDesktopRunnerResultSchema = z.object({
+  attempt: z.number().int().positive(),
+  status: z.enum(["succeeded", "failed", "cancelled"]),
+  sessionId: z.string().trim().min(1).max(240).nullable(),
+  workspaceId: z.string().trim().min(1).max(240).nullable(),
+  resultSummary: z.string().max(20_000).nullable(),
+  usage: automationUsageSchema,
+  error: automationErrorSchema.nullable(),
+})
+export type AutomationDesktopRunnerResult = z.infer<typeof automationDesktopRunnerResultSchema>
+
+export const automationRunnerHeartbeatRequestSchema = z.object({ attempt: z.number().int().positive() })
+export const automationRunnerHeartbeatResponseSchema = z.object({
+  attempt: z.number().int().positive(),
+  leaseValid: z.literal(true),
+  cancelRequested: z.boolean(),
+  leaseExpiresAt: timestampSchema,
+})
+export const automationRunnerEventRequestSchema = z.object({
+  attempt: z.number().int().positive(),
+  sequence: z.number().int().positive(),
+  type: z.enum(["user", "assistant", "capability_search", "capability_execution", "usage", "warning", "terminal"]),
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: timestampSchema,
+})
+
+const legacyCreateAutomationSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  instructions: z.string().trim().min(1).max(100_000),
+  schedule: automationScheduleSchema,
+  model: automationModelSchema,
+  workspaceId: automationWorkspaceIdSchema.nullable().optional(),
+})
+
+// new code: the export the server's create route uses; the client keeps this one private.
+export { legacyCreateAutomationSchema }

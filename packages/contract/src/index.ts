@@ -18,9 +18,13 @@ export type {
 } from "./openwork-client/automations.js";
 export {
   automationDesktopRunnerRegistrationSchema,
+  automationDesktopRunnerResultSchema,
+  automationRunnerEventRequestSchema,
+  automationRunnerHeartbeatRequestSchema,
   automationRunnerNotificationSchema,
   createCloudAutomationSchema,
   desktopRunnerInventorySchema,
+  legacyCreateAutomationSchema,
   remoteSessionAnswerInputSchema,
   remoteSessionCommandCompleteRequestSchema,
   remoteSessionCommandSessionReportSchema,
