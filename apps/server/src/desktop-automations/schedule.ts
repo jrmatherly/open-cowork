@@ -26,7 +26,7 @@ async function wake(
     if (plainRef(deps, r.runner_ref) === a.runner_ref) runnerHub.notify(r.id);
 }
 
-/** Null where cron-parser finds no next time and throws, as it does the day before the April clock change of Australia/Lord_Howe. */
+/** Null where `nextRunAt` finds no time. */
 function nextOrNull(a: AutomationRow, at: Date): Date | null {
   try {
     return nextRunAt(a.cron, a.tz, at);
@@ -44,7 +44,6 @@ function occurrences(a: AutomationRow, due: Date, now: Date) {
     next = nextOrNull(a, next);
   }
   // From now when no time follows, or the row would stay stuck on that one time for ever. A zone that never works throws here.
-  // shortcut: each failed search holds the server about 3 s, on every pass of that one day for a row in that zone; remember the failure if anyone uses it.
   return { latest, next: next ?? nextRunAt(a.cron, a.tz, now) };
 }
 
