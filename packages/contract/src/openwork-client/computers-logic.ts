@@ -1,4 +1,4 @@
-// Copied from different-ai/openwork packages/computers/src/index.ts @ v0.18.82 (verbatim function bodies).
+// Copied from different-ai/openwork packages/computers/src/index.ts @ v0.18.84 (verbatim function bodies).
 // Copyright (c) 2026 Different AI. MIT License; see NOTICE.
 // Line ranges are listed in scripts/drift.mjs, which checks them against the source.
 // Not copied: signedInApp, matchComputers, uniqueComputerLabel and createComputers. No local stubs.
@@ -97,7 +97,7 @@ export function refusal(code: ComputerRefusalCode, { label }: Pick<Computer, "la
     }
     case "sandbox_unavailable": return {
       outcome: "refuse", layer: "computer", code, changeableBy: "no_one",
-      message: `${label} can't take work from other computers because it can't run the OpenWork sandbox.`,
+      message: `Sandbox unavailable on ${label}. For native commands, check Settings → Devices on that computer.`,
     }
     case "source_not_allowed": return {
       outcome: "refuse", layer: "source", code, changeableBy: "computer_owner",

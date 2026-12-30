@@ -115,7 +115,7 @@ const LAUNCHER_PATHS = [
 
 /**
  * The Den dashboard pages the web UI links to on its Den base URL (MIT client
- * `den-dashboard-links.ts`, `den.ts` at v0.18.82). `/dashboard` and
+ * `den-dashboard-links.ts`, `den.ts` at v0.18.84). `/dashboard` and
  * `/dashboard/apps/*` are the web UI's own pages and stay on the backend.
  * `automations` and `my-computers` are left out: only its cloud chat page links there, and that page is off (D44).
  */

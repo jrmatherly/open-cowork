@@ -493,7 +493,7 @@ envs=$(docker exec ws env)
 grep -qx 'OPENWORK_ENGINE_AUTO_UPGRADE=0' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_FREE_INFERENCE=1' <<<"$envs"
 grep -qx 'OPENWORK_DISABLE_HOSTED_MODELS=1' <<<"$envs"
-# openwork-server 0.18.82 keeps its state in $HOME/.config/openwork (measured).
+# openwork-server 0.18.84 keeps its state in $HOME/.config/openwork (measured).
 [ -d "$tmp/.config/openwork" ]
 
 # A start whose fetch failed (no repo directory): the engine starts with the member's ws-skill.

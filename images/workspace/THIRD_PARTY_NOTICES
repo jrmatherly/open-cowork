@@ -1,13 +1,13 @@
 Third-party software in the open-cowork-workspace image
 
-openwork-server 0.18.82 (npm), without the web UI that package bundles. It is
+openwork-server 0.18.84 (npm), without the web UI that package bundles. It is
 built from different-ai/openwork apps/server, which that repository's LICENSE
 places under the MIT License.
 Copyright (c) 2026 Different AI
 
 The web UI (web/ in the openwork-server package) is built by the open-cowork
-repository from different-ai/openwork apps/app and packages, tag v0.18.82,
-commit 144f8bc4c8e115fd073e73d18ddad40b633d1c5d, under the same MIT License.
+repository from different-ai/openwork apps/app and packages, tag v0.18.84,
+commit 5a2b498b0e985e21c9a0219780e1e5a468cf6781, under the same MIT License.
 That source imports two packages of the enterprise edition,
 @openwork-ee/organization-settings and @openwork-ee/telemetry-contracts. Both
 are replaced by open-cowork's own code. The enterprise edition is not in this

@@ -13,15 +13,20 @@ import { createApp } from "./app.js";
 
 const clientCalls = readClientCalls();
 
-// The client handles the 404 or refusal from these, at v0.18.82 (MIT client source).
+// The client handles the 404 or refusal from these, at v0.18.84 (MIT client source).
 const TOLERATED = new Set([
-  "POST /v1/apps/:p/save", // lib/den.ts:3542, deliberate 404 feature_disabled; app-artifact.tsx:125 shows our message (the button never shows: every publish is the active revision)
-  "POST /v1/apps/:p/share", // lib/den.ts:3552, deliberate 404 feature_disabled; shown only when sharingEnabled, which we send false (dashboard-apps.tsx:64)
-  "GET /v1/automation-runners/presence", // lib/den.ts:3813 -> null
-  "POST /v1/automations", // lib/den.ts:3852, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:229 shows our message
-  "PUT /v1/automations/:p/sharing", // lib/den.ts:3907, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
+  "POST /v1/apps/:p/save", // lib/den.ts:3605, deliberate 404 feature_disabled; app-artifact.tsx:125 shows our message (the button never shows: every publish is the active revision)
+  "POST /v1/apps/:p/share", // lib/den.ts:3615, deliberate 404 feature_disabled; shown only when sharingEnabled, which we send false (dashboard-apps.tsx:64)
+  "GET /v1/automation-runners/presence", // lib/den.ts:3876 -> null
+  "POST /v1/automations", // lib/den.ts:3915, deliberate 409 automation_desktop_disabled; openwork-automation-proposal.tsx:253 shows our message
+  "PUT /v1/automations/:p/sharing", // lib/den.ts:3970, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
   "GET /v1/cloud/chats/engine/opencode2", // the base of a probe, GET …/api/agent (cloud-native-surface.tsx:49); any failure keeps the viewer our routes serve (:56). Serving it means proxying the pod's engine (D44)
-  "POST /v1/cloud/instance/retry", // lib/den.ts:3599, falls back to GET /v1/cloud/instance (unserved)
+  "POST /v1/cloud/instance/retry", // lib/den.ts:3662, falls back to GET /v1/cloud/instance (unserved)
+  "GET /v1/computer-terminals", // lib/den.ts:3007, deliberate 404 feature_disabled, as every path below it (D94): asked only with the feature `computerTerminals`, which we never send
+  "GET /v1/computer-terminals/chat", // native-chat-den.ts:168 -> [], on feature_disabled only: any other 404 has the agent told to check native shells
+  "POST /v1/computer-terminals/chat",
+  "POST /v1/computer-terminals/client",
+  "POST /v1/computer-terminals/host",
   "GET /v1/direct-downloads/microsoft-365/drive-files", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "GET /v1/direct-downloads/microsoft-365/drive-files/content", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
   "POST /v1/direct-uploads/microsoft-365/drive-upload-sessions", // deliberate 409 direct_transfer_unsupported; drive-files.ts:401-406 throws our message as the tool's error
@@ -29,18 +34,18 @@ const TOLERATED = new Set([
   "POST /v1/direct-uploads/microsoft-365/mail-drafts", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message after its own prefix
   "POST /v1/direct-uploads/slack/files", // deliberate 409 direct_transfer_unsupported; cloud-uploads.ts:332-338 throws our message as the tool's error
   "GET /v1/inference-providers/inventory/events", // opencode-plugin inventory-events.ts:225-226: a 404 not "organization_not_found" ends the stream; plugin.ts:491 still polls
-  "POST /v1/mcp-connections", // lib/den.ts:4643, deliberate 404 feature_disabled; the client shows our message
-  "GET /v1/mcp-connections/access-requests", // lib/den.ts:4605 -> null
-  "POST /v1/mcp-connections/discover", // lib/den.ts:4629, deliberate 404 feature_disabled; add-library-item-page.tsx:387-388,478 shows the client's own "couldn't check this server"
-  "GET /v1/me/activation", // lib/den.ts:3407 -> null
-  "POST /v1/me/activation/events", // lib/den.ts:3416 -> null
+  "POST /v1/mcp-connections", // lib/den.ts:4715, deliberate 404 feature_disabled; the client shows our message
+  "GET /v1/mcp-connections/access-requests", // lib/den.ts:4677 -> null
+  "POST /v1/mcp-connections/discover", // lib/den.ts:4701, deliberate 404 feature_disabled; add-library-item-page.tsx:387-388,478 shows the client's own "couldn't check this server"
+  "GET /v1/me/activation", // lib/den.ts:3470 -> null
+  "POST /v1/me/activation/events", // lib/den.ts:3479 -> null
   "GET /v1/org/auto-router/connect", // cloud-provider-sync.ts:570,472 allowUnavailableResource
-  "GET /v1/org/inventory-revision", // lib/den.ts:4785 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
-  "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:4181 -> null
-  "POST /v1/plugins", // lib/den.ts:4852, one skill is created; any other kind is a deliberate 404 feature_disabled and the client shows our message
-  "POST /v1/remote-devices", // lib/den.ts:3447, deliberate 404 feature_disabled; the client shows our message
+  "GET /v1/org/inventory-revision", // lib/den.ts:4857 -> null, never skips a refresh; D35: a revision of skills alone would hide model changes for 15 minutes
+  "GET /v1/personal-agents/:p/standing-chat/files/:p/preview", // lib/den.ts:4244 -> null
+  "POST /v1/plugins", // lib/den.ts:4924, one skill is created; any other kind is a deliberate 404 feature_disabled and the client shows our message
+  "POST /v1/remote-devices", // lib/den.ts:3510, deliberate 404 feature_disabled; the client shows our message
   "GET /v1/resources", // desktop-cloud-sync.ts:108 throws; extensions-store.ts:382-385 catches it, uses the last sync. Not served (D77): an empty snapshot would queue a "removed" change for every org provider in the member's workspace
-  "POST /v1/shared-automations/:p/copy", // lib/den.ts:3919, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
+  "POST /v1/shared-automations/:p/copy", // lib/den.ts:3982, deliberate 404 feature_disabled; automation-sharing.ts:64 shows the client's own text
 ]);
 
 // Known gaps: Den features this server does not offer. How the desktop takes each 404 is not
@@ -101,6 +106,8 @@ const UNSERVED = new Set([
   "POST /v1/personal-agents/:p/requests",
   "GET /v1/personal-agents/:p/routines",
   "PUT /v1/personal-agents/:p/shared-logins/:p",
+  "GET /v1/personal-agents/:p/slack-posting", // shown only for a tool slack_send_as_bot, which we have not
+  "POST /v1/personal-agents/:p/slack-posting/test",
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/call",
   "POST /v1/personal-agents/:p/standing-chat/apps/:p/open",
   "POST /v1/personal-agents/:p/standing-chat/desktop/action",
@@ -110,7 +117,7 @@ const UNSERVED = new Set([
   "POST /v1/plugins/:p/mcp-connections",
   "GET /v1/plugins/:p/resolved",
   "GET /v1/remote-sessions/bound",
-  "POST /v1/remote-sessions/registered", // lib/den.ts:4306; starts a task on a computer that GET /v1/sessions lists; it is not served either
+  "POST /v1/remote-sessions/registered", // lib/den.ts:4378; starts a task on a computer that GET /v1/sessions lists; it is not served either
   "GET /v1/remote-sessions/stream",
   "GET /v1/remote-sessions/tail/:p",
   "GET /v1/sessions",
@@ -127,7 +134,7 @@ const REFUSALS = new Set([
 ]);
 
 const SWEEP_ID: Record<string, string> = {
-  // The client sends only read, send, stop and answer here (lib/den.ts:4326); any other action is unrouted.
+  // The client sends only read, send, stop and answer here (lib/den.ts:4398); any other action is unrouted.
   "POST /v1/remote-sessions/:p": "read",
   // Only `settings` is served (D77); the client posts `events` only when that says enabled.
   "GET /v1/inference/analytics/:p": "settings",

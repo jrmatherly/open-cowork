@@ -24,6 +24,9 @@ const PUBLIC_V1 = new Set([
   // The desktop's reporting calls; the answer is fixed and reads no data (D77).
   ...QUIET_POSTS.map((p) => `POST ${p}`),
   "GET /v1/inference/analytics/settings",
+  // One fixed 404 that reads nothing, whoever asks.
+  "GET /v1/computer-terminals/*",
+  "POST /v1/computer-terminals/*",
 ]);
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));

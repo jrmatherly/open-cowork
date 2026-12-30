@@ -141,7 +141,7 @@ export function meRoutes(deps: ServerDeps): Hono<AppEnv> {
           browserUploadPermissions: ownAccount,
           // With no file_send rule every send asks, and the member can have the answer remembered.
           fileSendPermissions: ownAccount,
-          // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1559-1590, managed-desktop-policy.ts:298).
+          // Earlier chats move to v2, and the desktop never switches back by itself (client engine-v2-preview.ts:1591-1622, managed-desktop-policy.ts:300).
           opencodeV2Only: true,
           // The client has no admin exemption, so the role is resolved here.
           allowCustomProviders: p.isAdmin,

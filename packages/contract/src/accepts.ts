@@ -144,7 +144,7 @@ function passes(check: () => unknown): boolean {
   }
 }
 
-// The desktop keeps only the rules that pass its guard (c: managed-opencode-v2.ts:345); we require none dropped.
+// The desktop keeps only the rules that pass its guard (c: managed-opencode-v2.ts:330); we require none dropped.
 function managedConfigKept(value: unknown): boolean {
   const config =
     desktopManagedOpencodeConfigSchema.safeParse(value).data?.config;
@@ -168,7 +168,7 @@ function managedConfigKept(value: unknown): boolean {
   );
 }
 
-// Stricter than the client's verifyInventory filters (den.ts:3655, :4595), which drop bad items; we require none dropped.
+// Stricter than the client's verifyInventory filters (den.ts:3718, :4667), which drop bad items; we require none dropped.
 const keepsEveryItem =
   (read: (body: unknown) => unknown[]) =>
   (body: unknown): boolean =>
