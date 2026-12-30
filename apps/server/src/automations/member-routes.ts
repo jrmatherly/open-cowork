@@ -366,7 +366,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   const jobsOf = (a: MemberRow) =>
     a.execution_target === "desktop" ? [] : on().cluster.listJobs(a.id);
   const detail = async (a: MemberRow) => {
-    const run = latestOf(await runsOf(deps, a.id));
+    const run = latestOf(await runsOf(deps, a.id), deps.now());
     return detailOf(a, await jobsOf(a), deps.now(), {
       latest: run && desktopRunView(run),
       on: desktopAutomationsOn(deps),

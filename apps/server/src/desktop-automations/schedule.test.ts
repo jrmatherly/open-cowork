@@ -391,7 +391,7 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
     ]);
   });
 
-  test("a_zone_the_schedule_reader_fails_in_recovers", async () => {
+  test("a_run_is_queued_on_time_where_the_schedule_reader_fails", async () => {
     const due = new Date("2027-04-02T15:00:00Z");
     const tz = "Australia/Lord_Howe";
     const { id } = await seedDesktopAutomation(db, U1, {
@@ -399,12 +399,12 @@ forEachServerEngine("desktop automation clock", ({ db, deps: kit }) => {
       tz,
       next_due_at: due,
     });
-    at("2027-04-10T12:00:00Z");
+    at("2027-04-02T15:00:05Z");
     await desktopAutomationPass(deps);
-    expect(await runsOf(db, id)).toMatchObject([{ status: "skipped" }]);
-    at((await dueOf(id)) as string);
-    await desktopAutomationPass(deps);
-    expect(await runsOf(db, id)).toHaveLength(2);
+    expect(await runsOf(db, id)).toMatchObject([
+      { status: "queued", scheduled_for: due },
+    ]);
+    expect(await dueOf(id)).toBe("2027-04-03T15:30:00.000Z");
     // The library searches for seconds before it gives up.
   }, 30_000);
 

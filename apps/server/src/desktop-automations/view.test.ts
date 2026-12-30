@@ -313,6 +313,29 @@ forEachServerEngine("desktop automation views", ({ db, deps: kit, clock }) => {
     expect(await flag(true, pod, { wsOwner: U1 })).toBe(false);
   });
 
+  test("a_failed_run_stays_the_latest_while_the_next_one_waits", async () => {
+    const s = setup();
+    const a = await seedDesktopAutomation(db, U1);
+    const failed = await seedRun(a.id, {
+      ...started(),
+      status: "failed",
+      error_code: "lease_lost",
+      error_message: "Interrupted",
+    });
+    clock.advance(MINUTE);
+    const waiting = await seedRun(a.id, { status: "queued" });
+    const latest = async () =>
+      (await s.get(`/v1/automations/${a.id}`)).body.latestRun.id;
+    expect(await latest()).toBe(failed);
+    // One the member just started is what they want to see.
+    await db.kysely
+      .updateTable("app.desktop_automation_runs")
+      .set({ trigger: "manual" })
+      .where("id", "=", waiting)
+      .execute();
+    expect(await latest()).toBe(waiting);
+  });
+
   // Last, because it moves the suite's clock past the life of a session.
   test("a_missed_run_stays_the_latest_until_the_next_one_starts", async () => {
     const s = setup();
@@ -340,11 +363,14 @@ forEachServerEngine("desktop automation views", ({ db, deps: kit, clock }) => {
       "queued",
       "skipped",
     ]);
+    // Back from sleep, the computer takes the next run before the app has asked for the list.
     await db.kysely
       .updateTable("app.desktop_automation_runs")
       .set({ status: "running", started_at: new Date(clock.now()) })
       .where("status", "=", "queued")
       .execute();
+    expect((await latest()).id).toBe(missed.id);
+    clock.advance(2 * MINUTE);
     expect((await latest()).status).toBe("running");
   });
 });
