@@ -277,7 +277,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_CONNECT_FENCE` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds a `connect-src` policy to workspace pages. With PostHog set, its host must then be an `https` URL whose host is a plain DNS name, with an optional port. |
 | `WORKSPACE_TOOLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds five tools to the `member-tools` backend that let a member's desktop agent run commands and read and write files in that member's own workspace. Needs workspaces and `MCP_EXCHANGE_CLIENT_SECRET`. |
 | `DESKTOP_RUNNERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member's desktop agent start tasks on that member's other computers. Needs workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET`, as cloud chats do. See [Tasks on a member's own computers](#tasks-on-a-members-own-computers). |
-| `COMPUTERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. Leave it off: it is for a feature that is not finished, and with it on, starting a cloud chat from the desktop app fails. It has no effect without `DESKTOP_RUNNERS`. |
+| `COMPUTERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member's desktop chat use file and shell tools on that member's other Macs. Needs `DESKTOP_RUNNERS`; without it, `COMPUTERS` has no effect. See [Using your other Macs](#using-your-other-macs). |
 | `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools, and the repository's [organization agents](#organization-agents) to desktops, workspaces and the CLI (see [Desktop users](#desktop-users)). |
 | `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
 
@@ -421,6 +421,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Workspaces | `WORKSPACES_ENABLED=true` | Models on, `WORKSPACE_IMAGE`, `WORKSPACE_OIDC_CLIENT_ID`, the `ws-oidc` Secret, the cluster pieces in the table at the top, and the server running in the cluster. |
 | Cloud chats | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` all on | A default model in Org config. See [Cloud chats](#cloud-chats). |
 | Tasks on a member's own computers | `DESKTOP_RUNNERS` | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` on, the vMCP `remote-session` entry with a longer timeout, a grant for `remote-session`, and the owner's choice on each computer. See [Tasks on a member's own computers](#tasks-on-a-members-own-computers). |
+| Computers (a member's own Macs) | `COMPUTERS` | `DESKTOP_RUNNERS` on. On each Mac to be used from another, the member turns sharing on, picks the folders and allows the other Mac in Settings › Devices. See [Using your other Macs](#using-your-other-macs). |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, a `gvisor` RuntimeClass, and the server running in the cluster. |
 | Personal agents | Automations on | The `local-path-workspaces` storage class, a node labelled `open-cowork.dev/workspace-node=true`, and the volume claim permissions in [Personal agents](#personal-agents). |
 
@@ -495,6 +496,53 @@ What the server keeps: a task's title and state, a short preview of its last ans
 To stop one computer from taking tasks, its owner chooses "Keep it off" on that card, or "Nothing" later under Settings › Devices, or starts OpenWork with `OPENWORK_AUTOMATION_RUNNER=off`. With that variable the computer can still show as connected from time to time, and a task sent to it ends after 10 minutes without starting. To stop all of them, unset `DESKTOP_RUNNERS`: every computer disconnects within about a minute. **None of these is a way to stop a running task.** After "Nothing", or with `DESKTOP_RUNNERS` unset, a running task goes on at its computer and can no longer be followed or stopped from another device. Stop the task first, or stop it at that computer.
 
 If `COWORK_ORG_ID` is longer than 43 characters, or shorter with a long `PUBLIC_URL`, a computer may fail to connect when its member signs in again there while the earlier sign-in is still active. It connects once the earlier sign-in has ended.
+
+## Using your other Macs
+
+With `COMPUTERS` and `DESKTOP_RUNNERS` on, a member's chat in the OpenWork desktop app can run shell commands and read, search and change files on another Mac of the same member. The chat stays on the first Mac. The server passes each request on and returns its result. It is off by default.
+
+This is separate from [tasks on a member's own computers](#tasks-on-a-members-own-computers). A task is a whole agent session that runs on the other computer with that computer's own tools. Here only single requests run there, in a sandbox.
+
+To set it up:
+
+1. Set up `DESKTOP_RUNNERS` first, as described in the section above.
+2. Let `GET /v1/computer-runners/commands` and `GET /v1/computer-sources/commands/*` stay open for at least 30 seconds on the public route. The server holds each for up to 25 seconds while it waits.
+3. Set `COMPUTERS` to `true`.
+4. On each Mac, restart OpenWork.
+5. On the Mac to be used, open Settings › Devices and turn on "Let my other computers run code here (in the sandbox)". Share one or more folders, and allow the other Mac.
+6. On the other Mac, start a chat and pick the shared Mac under "Run this chat on".
+
+What members need to know:
+
+- Both Macs must be signed in to the same account, with OpenWork open. No one can use another member's Mac, administrators included.
+- The Mac that runs the requests must be a physical Mac with Apple silicon. A virtual Mac can't start the sandbox. The server does not check this, and other kinds of computer are not tested. Each request runs there in a sandbox that has no network and sees only the shared folders.
+- The Mac that runs a request does not ask first. Any question appears in the chat that sends the request, and not every command asks.
+- Each shared folder is read-only until its owner sets it to "Can edit". **A file changed in an editable folder can hold code that your Mac runs later, such as a git hook or a build script.** Share a folder for editing only if you would let that chat change anything in it.
+- Do not share folders that hold keys or passwords. The server refuses every request to a Mac that shares `.ssh`, `.aws`, `.gnupg` or `Library/Keychains`, a folder inside one of them, or a whole home or `Library` folder. It looks only at the folder's path, so it does not notice keys kept anywhere else, such as a `.ssh` folder inside a shared backup.
+- You can't stop a request on another Mac from the chat that sent it. An ordinary request ends within about two minutes.
+- About every 30 minutes a Mac renews its connection, which cuts off a request that is running there. The chat then says that it couldn't tell whether the request finished. Check the file or folder before you run it again.
+- An agent can also start a background job, such as a long build, which can run for up to about 30 minutes after its request ends. A background job has no network and sees only the folders that Mac shares. Removing the Mac that started it does not stop it. To stop it, turn off sharing in Settings › Devices on the Mac that runs it.
+- A member can send 60 requests a minute and 3,000 in 24 hours. At most 5 can wait for one Mac, and a request that the Mac does not pick up within 30 seconds ends without running.
+- A member can have 20 computers in the list. Another one does not appear until one is removed.
+
+Two controls in Settings › Devices cut a Mac off, and neither is a lasting ban:
+
+- **Remove** ends the Mac's connection. If OpenWork is still signed in there, the Mac comes back within about 5 minutes as a new computer, and the member gets a new notice. It can't use another Mac until that Mac allows it again. Its own sharing stays on, so the Macs it allows can use it again. To stop that, turn off sharing on that Mac.
+- **Disconnect** also signs the Mac out. It works only from another computer. If someone signs in to the same account on that Mac again, it gets back the access it had. To take that away too, turn the Mac off in the sharing settings of each Mac that allowed it.
+
+After either one, open [tasks](#tasks-on-a-members-own-computers) on that Mac can no longer be followed or stopped from another device. Stop them first.
+
+If a Mac can't read its own hardware id, the server can't recognize it after a new sign-in, and refuses it without a message in the app. Remove that Mac in Settings › Devices, and it comes back as a new computer.
+
+Some controls in the desktop app do nothing on this server:
+
+- The "Workbot" and "Cloud chats" switches in Settings › Devices. Only a member's own computers can be allowed.
+- The computer picker of a cloud chat. A cloud chat runs in the member's workspace and can't use a Mac.
+- "Add a computer", which is for virtual computers. It answers that this is not available.
+
+What the server keeps: each Mac's name, platform, OpenWork version and a hash of its hardware id, the folders it shares, and which Macs it allows. It holds a request until the Mac picks it up, and the result until the chat has read it. Both are deleted after about 15 minutes in any case. The record of a Mac itself is not deleted automatically, not even when the Mac is removed. Removing it deletes what it shared and which Macs it allowed. The audit log records every Mac that is added, renamed, disconnected or removed, and each change of what it shares. For each request it passes on, it records both Macs, a hash and the size of the request, how it ended, and the exit code and size of the output. A request that the server refuses at once is not recorded. The log never holds the command, its output, file content or a folder's path.
+
+To turn the feature off, unset `COMPUTERS`. New requests are refused at once, and each Mac stops taking them within about 5 minutes. A request or background job that is already running may finish on its Mac or be cut off partway. Either way the chat does not get the result.
 
 ## Usage reset requests
 
