@@ -9,7 +9,20 @@ import {
   desktopAutomationsOn,
   requireOwnComputer,
 } from "../desktop-automations/enabled.js";
-import { plainRef } from "../desktop-runners/registry.js";
+import {
+  cancelDesktopRun,
+  latestOf,
+  latestRuns,
+  runById,
+  runsOf,
+  SEEN_MS,
+} from "../desktop-automations/runs.js";
+import { runOnComputer } from "../desktop-automations/schedule.js";
+import {
+  desktopRunEvents,
+  desktopRunView,
+} from "../desktop-automations/view.js";
+import { listRunners, plainRef } from "../desktop-runners/registry.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { isWorkspace, type Principal, requireUser } from "../http/principal.js";
@@ -22,6 +35,8 @@ import {
   detailOf,
   jobsByAutomation,
   type MemberRow,
+  type Run,
+  revisionId,
   runOf,
 } from "./member-view.js";
 import {
@@ -33,7 +48,7 @@ import {
   MAX_PROMPT_CHARS,
   Title,
 } from "./schema.js";
-import type { Actor } from "./service.js";
+import { type Actor, changed } from "./service.js";
 
 type Automations = NonNullable<ServerDeps["automations"]>;
 // biome-ignore lint/style/noNonNullAssertion: every caller sits behind automationsOn or agentsOn.
@@ -96,6 +111,10 @@ export function memberName(title: string, suffix: string): string {
   return `${slug || "automation"}-${suffix}`;
 }
 
+/** Kubernetes names hold no `_`, so a run's id says which store it is in. */
+const isDesktopRun = (id: string) => id.startsWith("drun_");
+const otherTarget = (message: string) =>
+  new HttpError(409, "other_target", message);
 const noDesktop = () =>
   refuse("Desktop automations aren't available on this server.");
 
@@ -314,6 +333,14 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       throw refuse(
         "Open this automation in the OpenWork desktop app to run it on that computer.",
       );
+    // What runs here is what this desktop shows, not what a browser workspace may have written since. The editor sends all of it.
+    if (
+      a.execution_target === "cloud" &&
+      (body.instructions === undefined || body.schedule === undefined)
+    )
+      throw refuse(
+        "Send the instructions and the schedule to run this on your computer.",
+      );
     const runner = await callerRunner(deps, p);
     const { model, ...named } =
       body.model === undefined
@@ -335,15 +362,24 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       },
     };
   };
+  /** A desktop row has no Jobs, so it is not asked of the cluster and reads through its outage. */
+  const jobsOf = (a: MemberRow) =>
+    a.execution_target === "desktop" ? [] : on().cluster.listJobs(a.id);
+  const detail = async (a: MemberRow) => {
+    const run = latestOf(await runsOf(deps, a.id));
+    return detailOf(a, await jobsOf(a), deps.now(), {
+      latest: run && desktopRunView(run),
+      on: desktopAutomationsOn(deps),
+    });
+  };
   /** The caller's own row as the desktop's detail; after a write, a re-read. */
   const fresh = async (
     c: Context<AppEnv>,
     id: string,
     status: 200 | 201 = 200,
   ) => {
-    const a = await on().service.owned(id, caller(c));
     return c.json(
-      detailOf(a, await on().cluster.listJobs(a.id), deps.now()),
+      await detail(await on().service.owned(id, caller(c))),
       status,
     );
   };
@@ -352,14 +388,21 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const { service, cluster } = on();
     const userId = caller(c);
     // Together is safe: the Job list is by the caller's own label and kept only under the caller's row ids.
-    const [rows, jobs] = await Promise.all([
+    const [rows, jobs, runs] = await Promise.all([
       service.listOwned(userId),
       cluster.listOwnerJobs(userId),
+      latestRuns(deps, userId),
     ]);
     // Grouped by the caller's own row ids, so another owner's Job under a colliding label shows nowhere.
     const byId = jobsByAutomation(jobs);
     const now = deps.now();
-    const items = rows.map((a) => detailOf(a, byId.get(a.id) ?? [], now));
+    const items = rows.map((a) => {
+      const run = runs.get(a.id);
+      return detailOf(a, byId.get(a.id) ?? [], now, {
+        latest: run && desktopRunView(run),
+        on: desktopAutomationsOn(deps),
+      });
+    });
     return c.json({ items, nextCursor: null });
   });
 
@@ -439,13 +482,12 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     await service.update(a.id, patch, actor(c), {
       refuseArchived: true,
       check: async (cur) => {
-        // The patch was made for the row as it was read. Written over a move, it could bring what another session wrote back to this computer.
-        if (cur.execution_target !== a.execution_target)
-          throw new HttpError(
-            409,
-            "automation_moved",
-            "This automation was just moved. Reload, then try again.",
-          );
+        // The patch was made for the row as it was read. Written over another session's change, it could bring that text to this computer.
+        if (
+          cur.execution_target !== a.execution_target ||
+          (target === "desktop" && revisionId(cur) !== revisionId(a))
+        )
+          throw changed();
         if (target === "desktop") await own(c)(cur);
       },
     });
@@ -500,7 +542,24 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await service.owned(c.req.param("id"), caller(c));
     // The body is optional (runAutomationNowSchema).
     const body = await c.req.json().catch(() => null);
-    if (body?.executionTarget === "desktop") throw noDesktop();
+    const asked = body?.executionTarget;
+    if (a.execution_target === "desktop") {
+      if (asked === "cloud")
+        throw otherTarget(
+          "This automation runs on your computer. Move it to the cloud first.",
+        );
+      await own(c)(a);
+      return c.json(
+        { run: desktopRunView(await runOnComputer(deps, actor(c), a)) },
+        202,
+      );
+    }
+    if (asked === "desktop")
+      throw desktopAutomationsOn(deps)
+        ? otherTarget(
+            "This automation runs in the cloud. Move it to your computer first.",
+          )
+        : noDesktop();
     const { job } = await service.runNow(a.id, actor(c), {
       refuseArchived: true,
       check: own(c),
@@ -509,24 +568,44 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   });
 
   app.get("/v1/automations/:id/runs", ...guard, async (c) => {
-    const { service, cluster } = on();
-    const a = await service.owned(c.req.param("id"), caller(c));
-    // As service.history: not started first, then newest first.
-    const key = (r: { startedAt: number | null }) =>
-      r.startedAt ?? Number.MAX_SAFE_INTEGER;
-    const items = (await cluster.listJobs(a.id))
-      .map((j) => runOf(a, j))
-      .sort((x, y) => key(y) - key(x));
+    const a = await on().service.owned(c.req.param("id"), caller(c));
+    // As service.history: not started first, then newest first. A desktop run may never start, so it goes by when it was made.
+    const key = (r: Run) =>
+      r.executionTarget === "desktop"
+        ? r.createdAt
+        : (r.startedAt ?? Number.MAX_SAFE_INTEGER);
+    const items = [
+      ...(await jobsOf(a)).map((j) => runOf(a, j)),
+      ...(await runsOf(deps, a.id)).map(desktopRunView),
+    ].sort((x, y) => key(y) - key(x));
     return c.json({ items, nextCursor: null });
   });
 
   app.get("/v1/automation-runs/:id", ...guard, async (c) => {
+    const id = c.req.param("id");
+    if (isDesktopRun(id)) {
+      const run = await runById(deps, id);
+      const d = await detail(
+        await on().service.owned(run.automation_id, caller(c)),
+      );
+      return c.json({
+        run: desktopRunView(run),
+        automation: d?.automation,
+        revision: d?.revision,
+        events: desktopRunEvents(run),
+      });
+    }
     const { a, job, jobs } = await ownedRun(deps, caller(c), c.req.param("id"));
     return c.json(await receiptOf(deps, a, job, jobs));
   });
 
   // S7: the fake removes the Job at once, so the answer is the Job as read before the delete.
   app.post("/v1/automation-runs/:id/cancel", ...guard, async (c) => {
+    const id = c.req.param("id");
+    if (isDesktopRun(id))
+      return c.json({
+        run: desktopRunView(await cancelDesktopRun(deps, actor(c), id)),
+      });
     const { a, job } = await ownedRun(deps, caller(c), c.req.param("id"));
     const r = await on().service.cancelRun(
       a.id,
@@ -544,6 +623,17 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
         }
       : r.job;
     return c.json({ run: runOf(a, read) });
+  });
+
+  // A desktop with no computer connected gets a hint in its editor. On this 404 it shows none.
+  app.get("/v1/automation-runners/presence", ...guard, async (c) => {
+    if (!desktopAutomationsOn(deps)) throw new HttpError(404, "not_found");
+    const [latest] = await listRunners(deps, caller(c));
+    const seen = latest?.last_seen_at.getTime() ?? null;
+    return c.json({
+      connected: seen !== null && seen >= deps.now() - SEEN_MS,
+      lastSeenAt: seen,
+    });
   });
 
   // The browser lists no models: `headless` without `cloudComputer` leaves its editor and proposal card one choice, the cloud default model.

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { automationErrorSchema } from "@open-cowork/contract";
 import { appendAudit, sql, type Tx, withTx } from "@open-cowork/core";
 import { revisionId } from "../automations/member-view.js";
-import { type AutomationRow, nextRunAt } from "../automations/schema.js";
+import type { AutomationRow } from "../automations/schema.js";
 import type { Actor } from "../automations/service.js";
 import type { ServerDeps } from "../deps.js";
 import { listRunners, plainRef } from "../desktop-runners/registry.js";
@@ -61,7 +61,8 @@ export const MANUAL_WAIT_MS = 10 * MINUTE;
 const MAX_TIMEOUT_MS = 60 * MINUTE;
 /** So a completion whose answer was lost can be sent once more. */
 const HOLD_AFTER_MS = MINUTE;
-const SEEN_MS = 3 * MINUTE;
+/** A computer seen this recently counts as connected; it asks for work every minute. */
+export const SEEN_MS = 3 * MINUTE;
 /** The client takes at most this many runs in one work answer. */
 const WORK_MAX = 20;
 const KEPT = 50;
@@ -90,17 +91,19 @@ const notFound = () => new HttpError(404, "run_not_found");
 export async function enqueueRun(
   t: Tx,
   a: AutomationRow,
-  by: { trigger: "scheduled"; scheduledFor: Date } | { trigger: "manual" },
+  by:
+    | { trigger: "scheduled"; scheduledFor: Date; next: Date | null }
+    | { trigger: "manual" },
   now: Date,
 ): Promise<DesktopRunRow | null> {
   const at = by.trigger === "scheduled" ? by.scheduledFor : null;
-  const next = at === null ? null : nextRunAt(a.cron, a.tz, at);
   const expires =
     at === null
       ? now.getTime() + MANUAL_WAIT_MS
       : Math.min(
           at.getTime() + SCHEDULED_WAIT_MAX_MS,
-          next?.getTime() ?? Number.POSITIVE_INFINITY,
+          (by.trigger === "scheduled" ? by.next?.getTime() : undefined) ??
+            Number.POSITIVE_INFINITY,
         );
   const expires_at = new Date(expires);
   const late = expires <= now.getTime();
@@ -147,6 +150,76 @@ export async function enqueueRun(
     .returningAll()
     .executeTakeFirst();
   return run ?? null;
+}
+
+/**
+ * The run that stands for an automation, of its runs newest first. One that waits after a missed one leaves the missed
+ * one standing: the wait of one ends as the next is due, and the app tells of a missed run only while it is the latest.
+ */
+export const latestOf = ([first, second]: DesktopRunRow[]):
+  | DesktopRunRow
+  | undefined =>
+  first?.status === "queued" &&
+  first.trigger === "scheduled" &&
+  second?.status === "skipped"
+    ? second
+    : first;
+
+/** That run of each of a member's automations, by automation id. */
+export async function latestRuns(
+  deps: Pick<ServerDeps, "db">,
+  userId: string,
+): Promise<Map<string, DesktopRunRow>> {
+  const rows = await deps.db.kysely
+    .selectFrom((eb) =>
+      eb
+        .selectFrom(`${RUNS} as d`)
+        .innerJoin("app.automations as a", "a.id", "d.automation_id")
+        .selectAll("d")
+        .select(
+          sql<number>`row_number() over (partition by d.automation_id order by d.created_at desc, d.id desc)::int`.as(
+            "nth",
+          ),
+        )
+        .where("a.user_id", "=", userId)
+        .as("r"),
+    )
+    .selectAll()
+    .where("nth", "<=", 2)
+    .orderBy("nth")
+    .execute();
+  const latest = new Map<string, DesktopRunRow>();
+  for (const [id, runs] of Map.groupBy(rows, (r) => r.automation_id)) {
+    const run = latestOf(runs);
+    if (run !== undefined) latest.set(id, run);
+  }
+  return latest;
+}
+
+/** An automation's kept runs, newest first. */
+export const runsOf = (
+  deps: Pick<ServerDeps, "db">,
+  automationId: string,
+): Promise<DesktopRunRow[]> =>
+  deps.db.kysely
+    .selectFrom(RUNS)
+    .selectAll()
+    .where("automation_id", "=", automationId)
+    .orderBy("created_at", "desc")
+    .orderBy("id", "desc")
+    .execute();
+
+export async function runById(
+  deps: Pick<ServerDeps, "db">,
+  id: string,
+): Promise<DesktopRunRow> {
+  const run = await deps.db.kysely
+    .selectFrom(RUNS)
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (run === undefined) throw new HttpError(404, "not_found");
+  return run;
 }
 
 /** Whether this computer takes runs at all: a desktop connected for sessions only does not. */
@@ -500,9 +573,11 @@ async function workspaceGone(
 }
 
 /** Ends what waited too long, what passed its deadline, lost its runner or stayed silent after a cancel, and drops old runs. Says how many rows it changed. */
-export async function settleRuns(deps: ServerDeps): Promise<number> {
+export async function settleRuns(
+  deps: ServerDeps,
+  now = new Date(deps.now()),
+): Promise<number> {
   const db = deps.db.kysely;
-  const now = new Date(deps.now());
   let n = 0;
   const expired = await db
     .selectFrom(`${RUNS} as d`)

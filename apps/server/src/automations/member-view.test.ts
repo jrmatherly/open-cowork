@@ -279,3 +279,18 @@ test("jobs_group_by_automation_label", () => {
   expect(m.get(ID)?.map((j) => j.metadata?.name)).toEqual(["a", "c"]);
   expect(m.get("other")?.map((j) => j.metadata?.name)).toEqual(["b"]);
 });
+
+// The editor re-seeds when the id changes, so a release must not change it for a row nobody edited.
+test("a_cloud_rows_digest_is_what_it_was_before_desktop_rows", () => {
+  expect(revisionDigest(row())).toBe(
+    "866d3d5eee5e300477c49134de72ee80da0ea2be66d0c83e18e9eb2de24a5cb1",
+  );
+  const desktop = { execution_target: "desktop", runner_ref: "r" } as const;
+  const digests = [
+    row(),
+    row(desktop),
+    row({ ...desktop, workspace_id: "ws_1" }),
+    row({ ...desktop, model_variant: "high" }),
+  ].map(revisionDigest);
+  expect(new Set(digests).size).toBe(4);
+});

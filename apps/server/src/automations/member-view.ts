@@ -105,7 +105,8 @@ export type Detail = {
     schedule: ClientSchedule;
     model: Model;
     action: { kind: "agent"; instructions: string; model: Model };
-    executionTarget: "cloud";
+    executionTarget: "cloud" | "desktop";
+    workspaceId?: string | null;
     maximumRuntimeMs: number;
     digest: string;
     createdAt: number;
@@ -173,9 +174,9 @@ const idOf = (digest: string) => `rev_${digest.slice(0, 24)}`;
 export const revisionId = (a: AutomationRow) => idOf(revisionDigest(a));
 
 const modelOf = (a: MemberRow): Model => ({
-  providerId: OCW_DESKTOP_PROVIDER_ID,
+  providerId: a.model_provider ?? OCW_DESKTOP_PROVIDER_ID,
   modelId: a.model,
-  variant: null,
+  variant: a.model_variant,
 });
 
 const minutes = (seconds: number) => {
@@ -263,23 +264,49 @@ export function latestJob(jobs: V1Job[]): V1Job | undefined {
   );
 }
 
+/** What only the server's own tables and switches know of a row's desktop side. */
+export type DesktopSide = {
+  /** Its newest run on a computer. */
+  latest?: Run | undefined;
+  /** Whether desktop automations are on; a desktop row of a server with them off runs nowhere. */
+  on: boolean;
+};
+
+const newer = (x: Run | undefined, y: Run | undefined) =>
+  x === undefined || (y !== undefined && y.createdAt > x.createdAt) ? y : x;
+
 /** Null when the client cannot express the row (no schedule kind, blank prompt). */
 export function detailOf(
   a: MemberRow,
   jobs: V1Job[],
   now: number,
+  desktop: DesktopSide = { on: false },
 ): Detail | null {
   const schedule = expressible(a) ? scheduleOf(a.cron, a.tz) : null;
   if (schedule === null) return null;
+  const onDesktop = a.execution_target === "desktop";
+  const attention =
+    onDesktop && !desktop.on
+      ? ({
+          code: "execution_runtime_unavailable",
+          message: "Desktop automations are turned off on this server.",
+        } as const)
+      : a.status === "ok"
+        ? null
+        : ATTENTION[a.status];
   const state =
     a.archived_at !== null
       ? "archived"
-      : a.status !== "ok"
+      : attention !== null
         ? "needs_attention"
         : a.enabled
           ? "active"
           : "inactive";
-  const latest = latestJob(jobs);
+  const job = latestJob(jobs);
+  const latest = newer(
+    job === undefined ? undefined : runOf(a, job),
+    desktop.latest,
+  );
   const model = modelOf(a);
   const digest = revisionDigest(a);
   const id = idOf(digest);
@@ -292,14 +319,18 @@ export function detailOf(
       state,
       currentRevisionId: id,
       nextDueAt:
-        state === "active" && a.rendered_hash !== null
-          ? (nextRunAt(a.cron, a.tz, new Date(now))?.getTime() ?? null)
-          : null,
-      latestRunAt: ms(latest?.status?.startTime),
-      needsAttentionReason:
-        a.status === "ok"
+        state !== "active"
           ? null
-          : { ...ATTENTION[a.status], occurredAt: a.updated_at.getTime() },
+          : onDesktop
+            ? (a.next_due_at?.getTime() ?? null)
+            : a.rendered_hash !== null
+              ? (nextRunAt(a.cron, a.tz, new Date(now))?.getTime() ?? null)
+              : null,
+      latestRunAt: latest?.startedAt ?? null,
+      needsAttentionReason:
+        attention === null
+          ? null
+          : { ...attention, occurredAt: a.updated_at.getTime() },
       createdAt: a.created_at.getTime(),
       updatedAt: a.updated_at.getTime(),
       archivedAt: a.archived_at?.getTime() ?? null,
@@ -313,7 +344,8 @@ export function detailOf(
       schedule,
       model,
       action: { kind: "agent", instructions: a.prompt, model },
-      executionTarget: "cloud",
+      executionTarget: a.execution_target,
+      ...(onDesktop ? { workspaceId: a.workspace_id } : {}),
       maximumRuntimeMs: Math.min(
         a.active_deadline_seconds * 1000,
         MAX_RUNTIME_MS,
@@ -321,7 +353,7 @@ export function detailOf(
       digest,
       createdAt: a.updated_at.getTime(),
     },
-    latestRun: latest === undefined ? null : runOf(a, latest),
+    latestRun: latest ?? null,
   };
 }
 

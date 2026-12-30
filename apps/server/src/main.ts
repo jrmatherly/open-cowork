@@ -28,6 +28,12 @@ import {
 import { AutomationService } from "./automations/service.js";
 import { SWEEP_MS, stopWaiting, sweepCommands } from "./computers/commands.js";
 import type { ServerDeps } from "./deps.js";
+import { desktopAutomationsOn } from "./desktop-automations/enabled.js";
+import {
+  desktopAutomationPass,
+  endRunsOnAccessEnd,
+  PASS_MS,
+} from "./desktop-automations/schedule.js";
 import { runnerHub } from "./desktop-runners/hub.js";
 import {
   revokeRunnersOnAccessEnd,
@@ -105,6 +111,9 @@ type BuiltDeps = ServerDeps & {
   // new code: Wave 3 desktop runners.
   /** The runner upkeep loop; returns its stop. */
   startDesktopRunners?: () => () => void;
+  // new code: Wave 3 desktop automations.
+  /** The clock and clean-up of runs on members' computers; returns its stop. */
+  startDesktopAutomations?: () => () => void;
 };
 
 /** The deployed wiring. */
@@ -294,6 +303,19 @@ export function buildDeps(
       deps.accessRevoked.push(stopTurnsOnAccessEnd(db, turns, now, log));
     }
   }
+  // new code: Wave 3 desktop automations. The pass also runs with the switch off, so what was open still ends.
+  if (deps.automations !== undefined) {
+    deps.startDesktopAutomations = () =>
+      startPassLoop(
+        () => desktopAutomationPass(deps),
+        PASS_MS,
+        "desktop-automations",
+        log,
+      );
+    deps.accessRevoked.push(endRunsOnAccessEnd(deps));
+  }
+  if (config.desktopAutomations && !desktopAutomationsOn(deps))
+    log("desktop-automations: off, needs DESKTOP_RUNNERS and automations");
   // new code: P4's upstream connections go with the user's access. Last, because it can wait for a refresh under way; `revokeVendors` asks the vendors afterwards.
   if (config.mcp !== undefined) {
     deps.accessRevoked.push(revokeUpstreamOnAccessEnd(deps));
@@ -413,6 +435,8 @@ export async function run(): Promise<void> {
   const stopRemoteSessions = deps.startRemoteSessions?.() ?? (() => {});
   // new code: Wave 3 desktop runners.
   const stopDesktopRunners = deps.startDesktopRunners?.() ?? (() => {});
+  // new code: Wave 3 desktop automations.
+  const stopDesktopAutomations = deps.startDesktopAutomations?.() ?? (() => {});
   // new code: Wave 3 computers. Also while they are off: what was queued before must still go.
   const stopComputers = startPassLoop(
     () => sweepCommands(deps),
@@ -435,6 +459,7 @@ export async function run(): Promise<void> {
     stopAgents();
     stopRemoteSessions();
     stopDesktopRunners();
+    stopDesktopAutomations();
     // new code: its event streams never end by themselves and would hold the close for the whole grace.
     runnerHub.stop();
     // new code: Wave 3 computers, whose polls we hold for 25 s.
