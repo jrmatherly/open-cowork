@@ -19,6 +19,7 @@ export async function seedComputer(
   userId: string,
   opts: {
     capabilities?: string[];
+    platform?: "darwin" | "win32" | "linux";
     sharing?: { folders: string[]; writable?: string[]; sources: string[] };
   } = {},
 ): Promise<{
@@ -31,6 +32,7 @@ export async function seedComputer(
   bearer: string;
 }> {
   const runnerRef = `mac-${randomUUID()}`;
+  const { platform = "darwin" } = opts;
   const machineKey = createHash("sha256").update(runnerRef).digest("hex");
   const session = await createDesktopSessionRow(deps.db, userId);
   const { id } = await ensureComputer(
@@ -38,7 +40,7 @@ export async function seedComputer(
     { userId, runnerRef },
     {
       label: `Mac ${runnerRef.slice(4, 8)}`,
-      platform: "darwin",
+      platform,
       appVersion: "0.18.82",
       sessionId: (await sessionRow(deps.db, session)).id,
       machineKey,
@@ -47,6 +49,7 @@ export async function seedComputer(
   const runner = fakeRunner(app, session);
   const minted = await runner.mint({
     runnerId: runnerRef,
+    platform,
     capabilities: opts.capabilities ?? SHELL_CAPABILITIES,
   });
   if (minted.status !== 200) throw new Error(`mint answered ${minted.status}`);

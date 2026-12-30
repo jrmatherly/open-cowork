@@ -62,12 +62,16 @@ export async function computerCaller(
   const bearer = BEARER.exec(c.req.header("authorization") ?? "")?.[1];
   const runner = bearer === undefined ? null : await runnerCaller(deps, bearer);
   if (runner === null) throw ended("invalid_token");
+  const unable = () => new HttpError(403, "runner_capability_required");
   if (
     need === "target" &&
     !runner.capabilities.includes(COMPUTER_SHELL_RUNNER_CAPABILITY)
   )
-    throw new HttpError(403, "runner_capability_required");
-  return { ...runner, computer: await computerOfRunner(deps, runner) };
+    throw unable();
+  const computer = await computerOfRunner(deps, runner);
+  // Linux with KVM sends the capability too, but D94 allows only Macs and `secretFolder` knows only their key folders. On this code the desktop keeps its token and waits.
+  if (need === "target" && computer.platform !== "darwin") throw unable();
+  return { ...runner, computer };
 }
 
 const body1MiB = bodyLimit({

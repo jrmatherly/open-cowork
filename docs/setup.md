@@ -515,7 +515,7 @@ To set it up:
 What members need to know:
 
 - Both Macs must be signed in to the same account, with OpenWork open. No one can use another member's Mac, administrators included.
-- The Mac that runs the requests must be a physical Mac with Apple silicon. A virtual Mac can't start the sandbox. The server does not check this, and other kinds of computer are not tested. Each request runs there in a sandbox that has no network and sees only the shared folders.
+- The Mac that runs the requests must be a physical Mac with Apple silicon. A virtual Mac can't start the sandbox. The server refuses Linux and Windows computers in this role, even where OpenWork offers the sharing switch, because its check for key folders knows only the Mac's. Each request runs there in a sandbox that has no network and sees only the shared folders.
 - The Mac that runs a request does not ask first. Any question appears in the chat that sends the request, and not every command asks.
 - Each shared folder is read-only until its owner sets it to "Can edit". **A file changed in an editable folder can hold code that your Mac runs later, such as a git hook or a build script.** Share a folder for editing only if you would let that chat change anything in it.
 - Do not share folders that hold keys or passwords. The server refuses every request to a Mac that shares `.ssh`, `.aws`, `.gnupg` or `Library/Keychains`, a folder inside one of them, or a whole home or `Library` folder. It looks only at the folder's path, so it does not notice keys kept anywhere else, such as a `.ssh` folder inside a shared backup.

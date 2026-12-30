@@ -9,7 +9,7 @@ import { isWorkspace, type Principal, requireUser } from "../principal.js";
  * v0.18.82 no longer reads `sideQuestions`, `sideChatActions` and `singleSlotSidePane`; older desktops still do.
  * `artifactWindows` opens an artifact in its own window; without it a Mac member is told to ask an administrator.
  * Never add `organizationSetting`: that page needs an org id in the client's own format.
- * Never add `windowsLocalSandbox`: with it a Windows computer can be a target, and D94 covers Macs only.
+ * Never add `windowsLocalSandbox`: with it a Windows computer offers to be a target, which `computerCaller` refuses (D94).
  * `compactChatActivity` also asks models for reasoning summaries; our openai-compatible models have no setting it changes, though an admin's own provider may.
  */
 export const ORG_FEATURES: readonly string[] = [
