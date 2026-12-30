@@ -135,15 +135,6 @@ export async function enqueue(
   const away = () =>
     offline(offlineMessage(target.label, seen(target), deps.now()));
   if (!(await targetLive(db, target, deps.now()))) return away();
-  const limit = limitersFor(deps.now);
-  if (limit.minute(userId) > 0)
-    return offline(
-      "Too many commands in the last minute. Wait a minute and try again. Nothing ran.",
-    );
-  if (limit.day(userId) > 0)
-    return offline(
-      "The limit of 3,000 commands in 24 hours is reached. Try again later. Nothing ran.",
-    );
 
   const callJson = JSON.stringify(call);
   const budget =
@@ -161,7 +152,7 @@ export async function enqueue(
       .where("disconnected_at", "is", null)
       .forNoKeyUpdate()
       .executeTakeFirst();
-    if (still === undefined) return "away" as const;
+    if (still === undefined) return null;
     const { n } = await t
       .selectFrom("app.computer_commands")
       .select((eb) => eb.fn.countAll<number>().as("n"))
@@ -169,7 +160,14 @@ export async function enqueue(
       .where("status", "=", "pending")
       .where("pickup_deadline", ">", new Date(now))
       .executeTakeFirstOrThrow();
-    if (Number(n) >= PENDING_PER_TARGET) return "full" as const;
+    if (Number(n) >= PENDING_PER_TARGET)
+      return `${target.label} has ${PENDING_PER_TARGET} requests waiting. Try again in a moment. Nothing ran.`;
+    // Last, so that only what is queued counts.
+    const limit = limitersFor(deps.now);
+    if (limit.minute(userId) > 0)
+      return "Too many commands in the last minute. Wait a minute and try again. Nothing ran.";
+    if (limit.day(userId) > 0)
+      return "The limit of 3,000 commands in 24 hours is reached. Try again later. Nothing ran.";
     const { id } = await t
       .insertInto("app.computer_commands")
       .values({
@@ -203,11 +201,8 @@ export async function enqueue(
     });
     return { id, line };
   });
-  if (queued === "away") return away();
-  if (queued === "full")
-    return offline(
-      `${target.label} has ${PENDING_PER_TARGET} requests waiting. Try again in a moment. Nothing ran.`,
-    );
+  if (queued === null) return away();
+  if (typeof queued === "string") return offline(queued);
   deps.log(queued.line);
   wake(`target:${target.id}`);
   return waitMs > 0
@@ -451,7 +446,8 @@ async function standing(
             id,
             message: `${row.label} did not report a result. The command may have run there.`,
           };
-    case "done": {
+    case "done":
+    case "failed": {
       const read = await db
         .updateTable("app.computer_commands")
         .set({ result_json: null, result_read_at: new Date(deps.now()) })
@@ -465,17 +461,14 @@ async function standing(
           id,
           message: "This result was already read.",
         };
-      const { exitCode, output, truncated } = JSON.parse(
-        read.result,
-      ) as Extract<ComputerCommandCompleteRequest, { status: "done" }>;
-      return { state: "done", id, exitCode, output, truncated };
-    }
-    case "failed": {
-      const { error } = JSON.parse(row.result_json as string) as Extract<
+      const result = JSON.parse(read.result) as Extract<
         ComputerCommandCompleteRequest,
-        { status: "failed" }
+        { status: "done" | "failed" }
       >;
-      return { state: "failed", id, error };
+      if (result.status === "failed")
+        return { state: "failed", id, error: result.error };
+      const { exitCode, output, truncated } = result;
+      return { state: "done", id, exitCode, output, truncated };
     }
     case "refused": {
       const { code, message } = JSON.parse(

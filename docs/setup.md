@@ -8,7 +8,7 @@ This page covers what an Open CoWork deployment is made of, every environment va
 |---|---|---|
 | Org server (`apps/server`) | The server the OpenWork desktop app connects to. It handles sign-in, pushes models and MCP tools, and keeps each user's upstream connections. | Yes |
 | Admin portal (`apps/web`) | Served by the org server under `/admin/` on its own host (`ADMIN_URL`). Keep that host internal. | Yes, built into the server image |
-| PostgreSQL | All server state. The server runs its migrations at startup. | Yes |
+| PostgreSQL 18 or later | All server state. The server runs its migrations at startup. | Yes |
 | Pocket ID | The OIDC provider. Users sign in through it, its groups decide who has access, and the server syncs its directory. | Yes |
 | ToolHive vMCP | Serves the MCP tools, with per-user and per-group Cedar policies the server writes. | For MCP tools |
 | CLIProxyAPI with the `cpa-key-billing` plugin | Serves the models. The server gives each user a model key there, and the plugin enforces budgets. | For models |
