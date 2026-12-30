@@ -3,6 +3,7 @@ import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
 import { AGENT_SKILLS_PLUGIN_JS } from "../agents/skills-plugin.js";
 import { AGENT_TAG_PLUGIN_JS } from "../agents/tag-plugin.js";
+import { IN_CLOUD } from "../testing/automation-row.js";
 import { WEBSEARCH_PLUGIN_JS } from "../websearch/plugin.js";
 import {
   cronJobHash,
@@ -31,6 +32,7 @@ const row = (over: Partial<AutomationRow> = {}): AutomationRow => ({
   status: "ok",
   mcp_token_id: "11111111-2222-4333-8444-555555555555",
   agent_id: null,
+  ...IN_CLOUD,
   ...over,
 });
 

@@ -64,6 +64,17 @@ const notice = (r: RunnerRow) => {
   };
 };
 
+/** The id the desktop chose: it adds the org to it when another live sign-in has registered the plain one. Every suffix goes, or an id sent with two would read as this computer's own suffixed one. */
+export const plainRef = (
+  deps: Pick<ServerDeps, "config">,
+  runnerRef: string,
+): string => {
+  const suffix = `:${deps.config.org.id}`;
+  let ref = runnerRef;
+  while (ref.endsWith(suffix)) ref = ref.slice(0, -suffix.length);
+  return ref;
+};
+
 /** Ends the runner and its tokens; answers its member, or null when it had already ended. The caller audits, commits, then closes its streams. */
 async function endRunner(
   t: Tx,

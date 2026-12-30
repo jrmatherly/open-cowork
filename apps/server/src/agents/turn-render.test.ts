@@ -3,6 +3,7 @@ import { testAutomationsConfig, testConfig } from "@open-cowork/core/testing";
 import { expect, test } from "vitest";
 import { renderCronJob } from "../automations/render.js";
 import type { AutomationRow } from "../automations/schema.js";
+import { IN_CLOUD } from "../testing/automation-row.js";
 import {
   WORKSPACE_NODE,
   WORKSPACE_STORAGE_CLASS,
@@ -424,6 +425,7 @@ test("the_turn_pod_is_pinned_to_the_workspace_node", () => {
     status: "ok",
     mcp_token_id: null,
     agent_id: null,
+    ...IN_CLOUD,
   };
   expect(
     renderCronJob(row, config).spec?.jobTemplate.spec?.template.spec

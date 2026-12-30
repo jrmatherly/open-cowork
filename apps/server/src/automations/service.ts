@@ -5,6 +5,7 @@ import { auditedWrite } from "../admin/audit-write.js";
 import { agentById } from "../agents/agent-row.js";
 import { agentOverBudget } from "../agents/spend.js";
 import { agentBlockScopes } from "../agents/tool-scopes.js";
+import { stopRuns } from "../desktop-automations/stop-runs.js";
 import { HttpError } from "../http/errors.js";
 import { accessOf } from "../identity/access.js";
 import { grantableBackends } from "../mcp/policy/versions.js";
@@ -25,12 +26,21 @@ import {
 import {
   type AutomationInput,
   type AutomationRow,
+  CLOUD_DEADLINE_SECONDS,
+  DESKTOP_DEADLINE_SECONDS,
   nextRunAt,
+  type Placement,
   validateAutomation,
 } from "./schema.js";
 import { mintAutomationToken } from "./tokens.js";
 
 export type Actor = { userId: string; ip?: string };
+
+/** Refuses the row as it is under the lock, so a move between a route's own read and the write cannot slip past. */
+type Guard = {
+  refuseArchived?: boolean;
+  check?: (a: AutomationRow) => Promise<void> | void;
+};
 
 export type AutomationDeps = {
   db: Db;
@@ -78,6 +88,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const notFound = () => new HttpError(404, "not_found");
 const archived = () =>
   new HttpError(409, "automation_archived", "Restore this automation first.");
+
+/** D90 rule 3: an administrator never changes or starts what runs on a member's computer. */
+export const onAComputer = () =>
+  new HttpError(
+    409,
+    "desktop_automation",
+    "This automation runs on a member's computer. You can only pause or delete it here.",
+  );
 
 const isUniqueViolation = (e: unknown) =>
   typeof e === "object" && e !== null && "code" in e && e.code === "23505";
@@ -141,6 +159,34 @@ function manualJob(cj: V1CronJob, name: string): V1Job {
   };
 }
 
+const placementOf = (a: AutomationRow): Placement =>
+  a.execution_target === "desktop" && a.runner_ref !== null
+    ? {
+        target: "desktop",
+        runnerRef: a.runner_ref,
+        workspaceId: a.workspace_id,
+        modelProvider: a.model_provider,
+        modelVariant: a.model_variant,
+      }
+    : { target: "cloud" };
+
+const placementColumns = (p: Placement | undefined) =>
+  p?.target === "desktop"
+    ? {
+        execution_target: "desktop" as const,
+        runner_ref: p.runnerRef,
+        workspace_id: p.workspaceId,
+        model_provider: p.modelProvider,
+        model_variant: p.modelVariant,
+      }
+    : {
+        execution_target: "cloud" as const,
+        runner_ref: null,
+        workspace_id: null,
+        model_provider: null,
+        model_variant: null,
+      };
+
 const toRow = (r: AutomationRow): AutomationRow => ({
   id: r.id,
   user_id: r.user_id,
@@ -154,6 +200,8 @@ const toRow = (r: AutomationRow): AutomationRow => ({
   status: r.status,
   mcp_token_id: r.mcp_token_id,
   agent_id: r.agent_id,
+  ...placementColumns(placementOf(r)),
+  next_due_at: r.next_due_at,
 });
 
 const inputOf = (a: AutomationRow): AutomationInput => ({
@@ -165,6 +213,7 @@ const inputOf = (a: AutomationRow): AutomationInput => ({
   enabled: a.enabled,
   activeDeadlineSeconds: a.active_deadline_seconds,
   ownerUserId: a.user_id,
+  placement: placementOf(a),
 });
 
 export class AutomationService {
@@ -186,6 +235,7 @@ export class AutomationService {
       .where("name", "=", v.name)
       .executeTakeFirst();
     if (taken) throw new HttpError(409, "name_taken");
+    const desktop = v.placement?.target === "desktop";
     const a: AutomationRow = {
       id: randomUUID(),
       user_id: v.ownerUserId,
@@ -195,18 +245,26 @@ export class AutomationService {
       prompt: v.prompt,
       model: v.model,
       enabled: v.enabled,
-      active_deadline_seconds: v.activeDeadlineSeconds,
+      active_deadline_seconds: desktop
+        ? DESKTOP_DEADLINE_SECONDS
+        : v.activeDeadlineSeconds,
       status: "ok",
       mcp_token_id: null,
       agent_id: v.agentId ?? null,
+      ...placementColumns(v.placement),
+      next_due_at: desktop && v.enabled ? this.#next(v) : null,
     };
     await withAutomationLock(a.id, async () => {
-      const modelKey = await this.#modelKey(v.ownerUserId);
+      const modelKey = desktop ? null : await this.#modelKey(v.ownerUserId);
       await this.#write(
         actor,
         "automation.create",
         a.id,
-        { name: a.name, ownerUserId: a.user_id },
+        {
+          name: a.name,
+          ownerUserId: a.user_id,
+          ...(desktop ? { executionTarget: "desktop" } : {}),
+        },
         (trx) =>
           trx
             .insertInto("app.automations")
@@ -224,11 +282,7 @@ export class AutomationService {
             }),
       );
       // The row has committed, so a 500 here would hide it; its null rendered_hash makes reconcile apply it.
-      await this.applyLocked(a, modelKey).catch((e: unknown) =>
-        this.deps.log(
-          `warn: automation ${a.id} apply failed; reconcile retries ${e instanceof Error ? e.name : "unknown"}`,
-        ),
-      );
+      await this.#applyLater(a, modelKey);
     });
     return this.get(a.id);
   }
@@ -241,11 +295,12 @@ export class AutomationService {
     id: string,
     patch: Partial<AutomationInput>,
     actor: Actor,
-    opts: { refuseArchived?: boolean } = {},
+    opts: Guard = {},
   ): Promise<AutomationView> {
     return withAutomationLock(id, async () => {
       const [a, archivedAt] = await this.#read(id);
       if (opts.refuseArchived && archivedAt !== null) throw archived();
+      await opts.check?.(a);
       if (
         (patch.name !== undefined && patch.name !== a.name) ||
         (patch.ownerUserId !== undefined && patch.ownerUserId !== a.user_id)
@@ -260,15 +315,45 @@ export class AutomationService {
         Object.entries(patch).filter(([, x]) => x !== undefined),
       );
       // The stored model stays valid after the org stops offering it, so the automation can still be edited.
-      const v = await this.#validate({ ...inputOf(a), ...given }, a.model);
-      const modelKey = await this.#modelKey(a.user_id);
+      const v = await this.#validate(
+        { ...inputOf(a), ...given },
+        a.model_provider === null ? a.model : undefined,
+        // Stopping what runs on a computer must work through any outage.
+        a.execution_target === "desktop" &&
+          given.enabled === false &&
+          Object.keys(given).length === 1
+          ? []
+          : undefined,
+      );
+      const next = placementColumns(v.placement);
+      const was = a.execution_target === "desktop";
+      const desktop = next.execution_target === "desktop";
+      const moved = was !== desktop;
+      const modelKey = desktop ? null : await this.#modelKey(a.user_id);
+      const now = new Date(this.deps.now());
+      const newModel =
+        v.model !== a.model || next.model_provider !== a.model_provider;
+      const newTimes =
+        moved ||
+        v.schedule !== a.cron ||
+        v.timeZone !== a.tz ||
+        v.enabled !== a.enabled;
       await this.#write(
         actor,
         "automation.update",
         id,
-        { fields: Object.keys(given) },
-        (trx) =>
-          trx
+        {
+          fields: Object.keys(given),
+          ...(moved ? { executionTarget: next.execution_target } : {}),
+        },
+        async (trx) => {
+          if (moved && desktop)
+            await revokeWorkloadTokens(
+              trx,
+              { kind: "automation", subjectRef: id },
+              now,
+            );
+          await trx
             .updateTable("app.automations")
             .set({
               cron: v.schedule,
@@ -276,20 +361,41 @@ export class AutomationService {
               prompt: v.prompt,
               model: v.model,
               enabled: v.enabled,
-              active_deadline_seconds: v.activeDeadlineSeconds,
-              updated_at: new Date(this.deps.now()),
+              active_deadline_seconds: desktop
+                ? DESKTOP_DEADLINE_SECONDS
+                : moved
+                  ? CLOUD_DEADLINE_SECONDS
+                  : v.activeDeadlineSeconds,
+              updated_at: now,
+              ...next,
+              // The clock moves `next_due_at` on by itself, so an edit that leaves the times alone does too.
+              ...(newTimes
+                ? {
+                    next_due_at: desktop && v.enabled ? this.#next(v) : null,
+                  }
+                : {}),
+              // Not null, so `applyLocked` deletes whatever the cluster holds, also after a first apply that failed halfway.
+              ...(moved && desktop ? { rendered_hash: "." } : {}),
               ...(v.title !== undefined ? { title: v.title } : {}),
               // An enabled row is never archived (S6).
               ...(v.enabled ? { archived_at: null } : {}),
               // Member, key and an offered model are checked above, so a new model resumes at once.
-              ...(a.status === "invalid_model" && v.model !== a.model
+              ...((a.status === "invalid_model" && newModel) ||
+              // A desktop row needs no key.
+              (desktop && a.status === "suspended_no_key")
                 ? { status: "ok" as const, status_reason: null }
                 : {}),
             })
             .where("id", "=", id)
-            .execute(),
+            .execute();
+          // After the row's own update, as the clock locks them, or the two could deadlock.
+          if (was && (moved || !v.enabled))
+            await stopRuns(trx, id, now, { running: moved });
+        },
       );
-      await this.applyLocked(a, modelKey);
+      // The row has committed: for a desktop row a cluster outage only delays the clean-up, which reconcile repeats.
+      if (desktop) await this.#applyLater(a, null);
+      else await this.applyLocked(a, modelKey);
       return this.get(id);
     });
   }
@@ -314,25 +420,28 @@ export class AutomationService {
           );
           await trx
             .updateTable("app.automations")
-            .set({ archived_at: now, enabled: false, updated_at: now })
+            .set({
+              archived_at: now,
+              enabled: false,
+              next_due_at: null,
+              updated_at: now,
+            })
             .where("id", "=", id)
             .execute();
+          await stopRuns(trx, id, now, { running: true });
         },
       );
       // The row has committed, so a 500 here would hide the archive; its stale rendered_hash makes reconcile suspend the CronJob.
-      await this.applyLocked(a, null).catch((e: unknown) =>
-        this.deps.log(
-          `warn: automation ${id} apply failed; reconcile retries ${e instanceof Error ? e.name : "unknown"}`,
-        ),
-      );
+      await this.#applyLater(a, null);
     });
   }
 
   /** S6: clears `archived_at`; the row stays disabled. A no-op when not archived. */
-  restore(id: string, actor: Actor): Promise<void> {
+  restore(id: string, actor: Actor, opts: Guard = {}): Promise<void> {
     return withAutomationLock(id, async () => {
       const [a, archivedAt] = await this.#read(id);
       if (archivedAt === null) return;
+      await opts.check?.(a);
       await this.#write(
         actor,
         "automation.restore",
@@ -361,15 +470,19 @@ export class AutomationService {
         );
         await trx
           .updateTable("app.automations")
-          .set({ enabled: false })
+          .set({ enabled: false, next_due_at: null })
           .where("id", "=", id)
           .execute();
+        await stopRuns(trx, id, new Date(this.deps.now()), { running: true });
       });
       let failed: { e: unknown } | undefined;
       try {
-        for (const j of await cluster.listJobs(id))
-          await cluster.deleteJob(j.metadata?.name ?? "");
-        await cluster.deleteAll(objectName(a));
+        if (a.execution_target === "desktop") await this.applyLocked(a, null);
+        else {
+          for (const j of await cluster.listJobs(id))
+            await cluster.deleteJob(j.metadata?.name ?? "");
+          await cluster.deleteAll(objectName(a));
+        }
       } catch (e) {
         failed = { e };
       }
@@ -393,12 +506,14 @@ export class AutomationService {
   runNow(
     id: string,
     actor: Actor,
-    opts: { refuseArchived?: boolean } = {},
+    opts: Guard = {},
   ): Promise<{ jobName: string; job: V1Job }> {
     const { cluster } = this.deps;
     return withAutomationLock(id, async () => {
       const [a, archivedAt] = await this.#read(id);
       if (opts.refuseArchived && archivedAt !== null) throw archived();
+      await opts.check?.(a);
+      if (a.execution_target === "desktop") throw onAComputer();
       await this.#requireMember(a.user_id);
       // The budget is checked live: the stored status waits for the next reconcile pass.
       let status = a.status;
@@ -525,6 +640,17 @@ export class AutomationService {
       .executeTakeFirst();
     if (cur === undefined) return false;
     let row = toRow(cur);
+    if (row.execution_target === "desktop") {
+      // Left from its time in the cloud.
+      if (cur.rendered_hash === null) return false;
+      await cluster.deleteAll(objectName(row));
+      await db.kysely
+        .updateTable("app.automations")
+        .set({ rendered_hash: null })
+        .where("id", "=", row.id)
+        .execute();
+      return true;
+    }
     let wrote = false;
     const [cjStored, secretStored] = (
       (force ? null : cur.rendered_hash) ?? "."
@@ -569,6 +695,19 @@ export class AutomationService {
         .where("id", "=", a.id)
         .execute();
     return wrote;
+  }
+
+  /** For a row that has committed: a failed apply is left to reconcile. */
+  async #applyLater(a: AutomationRow, modelKey: string | null): Promise<void> {
+    await this.applyLocked(a, modelKey).catch((e: unknown) =>
+      this.deps.log(
+        `warn: automation ${a.id} apply failed; reconcile retries ${e instanceof Error ? e.name : "unknown"}`,
+      ),
+    );
+  }
+
+  #next(v: AutomationInput): Date | null {
+    return nextRunAt(v.schedule, v.timeZone, new Date(this.deps.now()));
   }
 
   async row(id: string): Promise<AutomationRow> {
@@ -634,6 +773,12 @@ export class AutomationService {
         "status",
         "mcp_token_id",
         "agent_id",
+        "execution_target",
+        "runner_ref",
+        "workspace_id",
+        "model_provider",
+        "model_variant",
+        "next_due_at",
       ])
       .where("id", "=", id);
   }
@@ -695,8 +840,12 @@ export class AutomationService {
       throw new HttpError(409, "owner_not_member");
   }
 
-  async #validate(input: unknown, keep?: string): Promise<AutomationInput> {
-    const offered = await this.deps.offered();
+  async #validate(
+    input: unknown,
+    keep?: string,
+    known?: string[],
+  ): Promise<AutomationInput> {
+    const offered = known ?? (await this.deps.offered());
     const r = validateAutomation(
       input,
       keep === undefined ? offered : [...offered, keep],

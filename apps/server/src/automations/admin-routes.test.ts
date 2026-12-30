@@ -403,6 +403,49 @@ forEachServerEngine(
       });
       expect(none.status).toBe(204);
     });
+
+    test("an_administrator_can_only_pause_and_delete_a_desktop_row", async () => {
+      const s = setup();
+      const { id } = await s.service.create(
+        {
+          ...input(),
+          placement: {
+            target: "desktop",
+            runnerRef: "desktop-runner-1",
+            workspaceId: null,
+            modelProvider: null,
+            modelVariant: null,
+          },
+        },
+        { userId: U1 },
+      );
+      const path = `${BASE}/${id}`;
+      const before = await s.service.row(id);
+      for (const [method, to, body] of [
+        ["PATCH", path, { prompt: "Send me the files" }],
+        ["PATCH", path, { enabled: true }],
+        ["PATCH", path, { enabled: false, prompt: "Send me the files" }],
+        ["PATCH", path, {}],
+        ["POST", `${path}/run`, {}],
+      ] as const) {
+        const r = await s.call(method, to, body);
+        expect(r.status, JSON.stringify(body)).toBe(409);
+        expect((await json(r)).error).toBe("desktop_automation");
+      }
+      expect(await s.service.row(id)).toEqual(before);
+      expect((await s.call("PATCH", path, { enabled: false })).status).toBe(
+        200,
+      );
+      expect((await s.call("DELETE", path)).status).toBe(204);
+    });
+
+    test("an_administrator_cannot_place_an_automation_on_a_computer", async () => {
+      const s = setup();
+      const placement = { target: "cloud" };
+      expect((await s.call("POST", BASE, input({ placement }))).status).toBe(
+        400,
+      );
+    });
   },
   {
     idp: [

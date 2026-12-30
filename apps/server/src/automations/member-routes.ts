@@ -4,9 +4,16 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { agentById } from "../agents/agent-row.js";
 import type { AppEnv, ServerDeps } from "../deps.js";
+import {
+  callerRunner,
+  desktopAutomationsOn,
+  requireOwnComputer,
+} from "../desktop-automations/enabled.js";
+import { plainRef } from "../desktop-runners/registry.js";
 import { clientIp } from "../http/client-ip.js";
 import { HttpError, readBody } from "../http/errors.js";
 import { isWorkspace, type Principal, requireUser } from "../http/principal.js";
+import { OCW_DESKTOP_PROVIDER_ID, OCW_PROVIDER_ID } from "../models/offered.js";
 import { withUserLock } from "../workspaces/lock.js";
 import { automationsOn } from "./admin-routes.js";
 import { orgDefaultModel } from "./default-model.js";
@@ -19,6 +26,9 @@ import {
 } from "./member-view.js";
 import {
   type AutomationInput,
+  type AutomationRow,
+  CLOUD_DEADLINE_SECONDS,
+  DESKTOP_DEADLINE_SECONDS,
   issuesMessage,
   MAX_PROMPT_CHARS,
   Title,
@@ -31,7 +41,6 @@ const on = (deps: ServerDeps): Automations => deps.automations!;
 
 const MIN_RUNTIME_MS = 60_000;
 const MAX_RUNTIME_MS = 7_200_000;
-const CREATE_DEADLINE_SECONDS = 900;
 export const RESULT_SUMMARY_CHARS = 20_000;
 
 // The client's model and action shapes (automations.ts), written by hand.
@@ -49,6 +58,14 @@ const Create = z.strictObject({
   name: Title,
   schedule: z.unknown(),
   action: z.unknown(),
+});
+/** The client's create for this computer (its legacyCreateAutomationSchema). */
+const DesktopCreate = z.strictObject({
+  name: Title,
+  instructions: z.string(),
+  schedule: z.unknown(),
+  model: Model,
+  workspaceId: z.string().trim().min(1).max(240).nullish(),
 });
 const Patch = z
   .strictObject({
@@ -77,6 +94,31 @@ export function memberName(title: string, suffix: string): string {
     .slice(0, 31)
     .replace(/-+$/, "");
   return `${slug || "automation"}-${suffix}`;
+}
+
+const noDesktop = () =>
+  refuse("Desktop automations aren't available on this server.");
+
+const notOurs = () => refuse("Choose one of your organization's models.");
+
+/** Whether a model is of a provider the desktop has of its own. */
+const foreign = (m: z.infer<typeof Model>) =>
+  m.providerId !== "openwork-cloud" &&
+  m.providerId !== OCW_PROVIDER_ID &&
+  m.providerId !== OCW_DESKTOP_PROVIDER_ID;
+
+/** D55: a member uses the organization's models on their computer too; an administrator may name any it has. */
+async function desktopModel(
+  deps: ServerDeps,
+  p: Principal,
+  m: z.infer<typeof Model>,
+) {
+  if (foreign(m) && !p.isAdmin) throw notOurs();
+  return {
+    model: foreign(m) ? m.modelId : await modelOf(deps, m),
+    modelProvider: foreign(m) ? m.providerId : null,
+    modelVariant: m.variant?.trim() || null,
+  };
 }
 
 /** An agent action's instructions and model as our prompt and model string. */
@@ -237,11 +279,62 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   // Per route, not on a prefix: requireUser's 401 would otherwise make every path under it count as served.
   const guard = [requireUser(deps), automationsOn(deps)] as const;
   const on = () => deps.automations as Automations;
-  const caller = (c: Context<AppEnv>) => (c.var.principal as Principal).userId;
+  const principal = (c: Context<AppEnv>) => c.var.principal as Principal;
+  const caller = (c: Context<AppEnv>) => principal(c).userId;
+  const own = (c: Context<AppEnv>) => (a: AutomationRow) =>
+    requireOwnComputer(deps, principal(c), a);
   const actor = (c: Context<AppEnv>): Actor => ({
     userId: caller(c),
     ip: clientIp(c, deps.config),
   });
+  const notInCloud = () =>
+    refuse(
+      "Choose one of your organization's models to run this in the cloud.",
+    );
+  /** The model of a row that runs, or is about to run, in the cloud. */
+  const cloudModel = (a: MemberRow, m: z.infer<typeof Model>) => {
+    if (a.execution_target === "desktop" && foreign(m)) throw notInCloud();
+    return modelOf(deps, m);
+  };
+  /** What a PATCH changes on a row that is, or becomes, the caller's own computer's. */
+  const onComputer = async (
+    c: Context<AppEnv>,
+    a: MemberRow,
+    body: z.infer<typeof Patch>,
+  ): Promise<Partial<AutomationInput>> => {
+    const p = principal(c);
+    if (a.agent_id !== null)
+      throw new HttpError(
+        409,
+        "cloud_only",
+        "An agent's routine runs in the cloud.",
+      );
+    await requireOwnComputer(deps, p, a);
+    if (p.via !== "desktop")
+      throw refuse(
+        "Open this automation in the OpenWork desktop app to run it on that computer.",
+      );
+    const runner = await callerRunner(deps, p);
+    const { model, ...named } =
+      body.model === undefined
+        ? {
+            model: a.model,
+            modelProvider: a.model_provider,
+            modelVariant: a.model_variant,
+          }
+        : await desktopModel(deps, p, body.model);
+    // Kept from when the owner was an administrator.
+    if (named.modelProvider !== null && !p.isAdmin) throw notOurs();
+    return {
+      model,
+      placement: {
+        target: "desktop",
+        runnerRef: plainRef(deps, runner.runner_ref),
+        workspaceId: body.workspaceId ?? a.workspace_id,
+        ...named,
+      },
+    };
+  };
   /** The caller's own row as the desktop's detail; after a write, a re-read. */
   const fresh = async (
     c: Context<AppEnv>,
@@ -282,7 +375,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       ...scheduleFields(body.schedule),
       ...(await agentOf(deps, body.action)),
       enabled: true,
-      activeDeadlineSeconds: CREATE_DEADLINE_SECONDS,
+      activeDeadlineSeconds: CLOUD_DEADLINE_SECONDS,
       ownerUserId: userId,
     };
     const created = await underLimit(deps, userId, "create", () =>
@@ -297,11 +390,13 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     refuseInWorkspace(c, a);
     await agentLive(deps, a);
     const body = await readBody(c, Patch);
+    const target = body.executionTarget ?? a.execution_target;
     if (
-      body.executionTarget === "desktop" ||
-      typeof body.workspaceId === "string"
+      target === "desktop"
+        ? !desktopAutomationsOn(deps)
+        : typeof body.workspaceId === "string"
     )
-      throw refuse("Desktop automations aren't available on this server.");
+      throw noDesktop();
     const patch: Partial<AutomationInput> = {};
     if (body.name !== undefined) patch.title = body.name;
     if (body.instructions !== undefined)
@@ -313,13 +408,18 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       !(
         isWorkspace(c) &&
         body.model.providerId === "openwork-cloud" &&
+        a.model_provider === null &&
         (a.status !== "invalid_model" ||
           (await service.offered()).includes(a.model))
-      )
+      ) &&
+      target === "cloud"
     )
-      patch.model = await modelOf(deps, body.model);
-    if (body.action !== undefined)
+      patch.model = await cloudModel(a, body.model);
+    if (body.action !== undefined) {
+      if (target === "desktop")
+        throw refuse("Send instructions and a model for this automation.");
       Object.assign(patch, await agentOf(deps, body.action));
+    }
     if (body.schedule !== undefined)
       Object.assign(patch, scheduleChange(a, body.schedule));
     if (body.maximumRuntimeMs !== undefined) {
@@ -329,7 +429,26 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
         throw refuse("The runtime limit can be at most 120 minutes.");
       patch.activeDeadlineSeconds = Math.ceil(body.maximumRuntimeMs / 1000);
     }
-    await service.update(a.id, patch, actor(c), { refuseArchived: true });
+    if (target === "desktop")
+      Object.assign(patch, await onComputer(c, a, body));
+    else if (a.execution_target === "desktop") {
+      if (a.model_provider !== null && patch.model === undefined)
+        throw notInCloud();
+      patch.placement = { target: "cloud" };
+    }
+    await service.update(a.id, patch, actor(c), {
+      refuseArchived: true,
+      check: async (cur) => {
+        // The patch was made for the row as it was read. Written over a move, it could bring what another session wrote back to this computer.
+        if (cur.execution_target !== a.execution_target)
+          throw new HttpError(
+            409,
+            "automation_moved",
+            "This automation was just moved. Reload, then try again.",
+          );
+        if (target === "desktop") await own(c)(cur);
+      },
+    });
     return fresh(c, a.id);
   });
 
@@ -340,6 +459,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     await agentLive(deps, a);
     await service.update(a.id, { enabled: true }, actor(c), {
       refuseArchived: true,
+      check: own(c),
     });
     return fresh(c, a.id);
   });
@@ -354,7 +474,7 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
       const restore = async () => {
         await agentLive(deps, a);
         await underLimit(deps, caller(c), "restore", () =>
-          service.restore(a.id, actor(c)),
+          service.restore(a.id, actor(c), { check: own(c) }),
         );
       };
       // Under the agent's lock, so its archive sweep cannot run between the check and the restore.
@@ -380,10 +500,10 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
     const a = await service.owned(c.req.param("id"), caller(c));
     // The body is optional (runAutomationNowSchema).
     const body = await c.req.json().catch(() => null);
-    if (body?.executionTarget === "desktop")
-      throw refuse("Desktop automations aren't available on this server.");
+    if (body?.executionTarget === "desktop") throw noDesktop();
     const { job } = await service.runNow(a.id, actor(c), {
       refuseArchived: true,
+      check: own(c),
     });
     return c.json({ run: runOf(a, job) }, 202);
   });
@@ -442,12 +562,39 @@ export function automationMemberRoutes(deps: ServerDeps): Hono<AppEnv> {
   );
 
   // The client falls back to this create when it gets no runner answer.
-  app.post("/v1/automations", ...guard, () => {
-    throw new HttpError(
-      409,
-      "automation_desktop_disabled",
-      "Desktop automations aren't available on this server. Reload, then create it as a cloud automation.",
+  app.post("/v1/automations", ...guard, async (c) => {
+    const p = principal(c);
+    if (!desktopAutomationsOn(deps) || p.via !== "desktop")
+      throw new HttpError(
+        409,
+        "automation_desktop_disabled",
+        "Desktop automations aren't available on this server. Reload, then create it as a cloud automation.",
+      );
+    const body = await readBody(c, DesktopCreate);
+    const runner = await callerRunner(deps, p);
+    const { model, ...named } = await desktopModel(deps, p, body.model);
+    const created = await underLimit(deps, p.userId, "create", async () =>
+      on().service.create(
+        {
+          name: memberName(body.name, randomUUID().slice(0, 6)),
+          title: body.name,
+          ...scheduleFields(body.schedule),
+          prompt: instructionsOf(body.instructions),
+          model,
+          enabled: true,
+          activeDeadlineSeconds: DESKTOP_DEADLINE_SECONDS,
+          ownerUserId: p.userId,
+          placement: {
+            target: "desktop",
+            runnerRef: plainRef(deps, runner.runner_ref),
+            workspaceId: body.workspaceId ?? null,
+            ...named,
+          },
+        },
+        actor(c),
+      ),
     );
+    return fresh(c, created.id, 201);
   });
 
   app.get("/v1/shared-automations", ...guard, (c) =>
