@@ -168,7 +168,7 @@ function problem(i: Input): string | null {
   return null;
 }
 
-/** Automations: scheduled `opencode run` jobs, their runs and logs, and the services they may use. */
+/** Automations: scheduled `opencode run` jobs and those on members' computers, their runs and logs, and the services they may use. */
 export function Automations() {
   const [list, setList] = useState<View[] | null>(null);
   const [models, setModels] = useState<string[]>([]);

@@ -988,5 +988,5 @@ const legacyCreateAutomationSchema = z.object({
   workspaceId: automationWorkspaceIdSchema.nullable().optional(),
 })
 
-// new code: the export the server's create route uses; the client keeps this one private.
+// new code: exported for the server's tests; the client keeps this one private.
 export { legacyCreateAutomationSchema }

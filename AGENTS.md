@@ -13,7 +13,7 @@ A self-hosted, multi-user platform for OpenWork-style AI work, with no user cap.
 | ToolHive vMCP | Per-user and per-group MCP tool control with Cedar policies. |
 | CLIProxyAPI with the `cpa-key-billing` plugin | Per-user model keys and budgets. |
 | gVisor workspaces | Per-user agent-sandbox workspaces running `openwork-server web`, from the image built in `images/workspace`. |
-| Automations | CronJobs that run `opencode run`. |
+| Automations | CronJobs that run `opencode run`, or scheduled runs on a member's own computer. |
 
 Infrastructure lives in a separate GitOps repo, `home-cluster`. It is deployed by Flux from `.j2` templates.
 
