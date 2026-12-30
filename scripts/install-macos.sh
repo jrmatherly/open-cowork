@@ -5,10 +5,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/jrmatherly/open-cowork/<tag>/scripts/install-macos.sh | bash
 #
-# It asks for the organization server. For an unattended run, set any of:
+# It asks for the organization server. An unattended run needs OCW_SERVER; the rest are optional:
 #   OCW_SERVER       the organization server, e.g. https://cowork.example.com
 #   OCW_INSTALL_CLI  yes or no (default: ask, then no)
-#   OCW_APPS_DIR     where OpenWork goes (default /Applications, else ~/Applications)
+#   OCW_APPS_DIR     an existing, writable folder for OpenWork (default /Applications); else ~/Applications is used
 #   OCW_NO_OPEN      set to 1 to skip opening OpenWork at the end
 set -euo pipefail
 

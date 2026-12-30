@@ -81,7 +81,7 @@ Every file the patch changes or adds carries this line after its SPDX lines (Apa
 // Modified by open-cowork (2026): MCP Apps pass-through. See images/vmcp/README.md in the open-cowork repository.
 ```
 
-To move to another ToolHive release, change `TOOLHIVE_VERSION` and `TOOLHIVE_COMMIT` together in the `Dockerfile`, and the version and commit in `THIRD_PARTY_NOTICES` and the root `NOTICE`. The commit is the one the tag points at (`git rev-parse '<tag>^{commit}'`), not the tag object.
+To move to another ToolHive release, change `TOOLHIVE_VERSION` and `TOOLHIVE_COMMIT` together in the `Dockerfile`, the version and commit in `THIRD_PARTY_NOTICES` and the root `NOTICE`, and the version in `apps/server/test/toolhive-smoke/setup.sh` and `run.ts` and in `.github/workflows/toolhive-smoke.yaml`. The commit is the one the tag points at (`git rev-parse '<tag>^{commit}'`), not the tag object.
 
 ## Release tags
 
