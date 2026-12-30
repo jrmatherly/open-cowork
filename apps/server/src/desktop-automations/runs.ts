@@ -152,22 +152,32 @@ export async function enqueueRun(
   return run ?? null;
 }
 
+/** Twice the time between two readings of the app's list. */
+const NOTICE_MS = 2 * MINUTE;
+
 /**
- * The run that stands for an automation, of its runs newest first. One that waits after a missed one leaves the missed
- * one standing: the wait of one ends as the next is due, and the app tells of a missed run only while it is the latest.
+ * The run that stands for an automation, of its runs newest first. The app tells of a missed or failed run only while it
+ * is this one, and the next is queued as the wait of one ends. So it stands until the next has run for a little: back from
+ * sleep, a computer takes that one before the app has read the list.
  */
-export const latestOf = ([first, second]: DesktopRunRow[]):
-  | DesktopRunRow
-  | undefined =>
-  first?.status === "queued" &&
-  first.trigger === "scheduled" &&
-  second?.status === "skipped"
+export function latestOf(
+  [first, second]: DesktopRunRow[],
+  now: number,
+): DesktopRunRow | undefined {
+  const justBegun =
+    first?.trigger === "scheduled" &&
+    (first.status === "queued" ||
+      (first.status === "running" &&
+        (first.started_at?.getTime() ?? 0) > now - NOTICE_MS));
+  return justBegun &&
+    (second?.status === "skipped" || second?.status === "failed")
     ? second
     : first;
+}
 
 /** That run of each of a member's automations, by automation id. */
 export async function latestRuns(
-  deps: Pick<ServerDeps, "db">,
+  deps: Pick<ServerDeps, "db" | "now">,
   userId: string,
 ): Promise<Map<string, DesktopRunRow>> {
   const rows = await deps.db.kysely
@@ -190,7 +200,7 @@ export async function latestRuns(
     .execute();
   const latest = new Map<string, DesktopRunRow>();
   for (const [id, runs] of Map.groupBy(rows, (r) => r.automation_id)) {
-    const run = latestOf(runs);
+    const run = latestOf(runs, deps.now());
     if (run !== undefined) latest.set(id, run);
   }
   return latest;

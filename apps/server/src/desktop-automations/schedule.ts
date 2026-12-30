@@ -16,6 +16,7 @@ import { type DesktopRunRow, enqueueRun, settleRuns } from "./runs.js";
 import { CANCELLED } from "./stop-runs.js";
 
 export const PASS_MS = 15_000;
+const DAY_MS = 86_400_000;
 
 /** Tells the automation's computer to read its work now. It has more than one runner after signing in twice. */
 async function wake(
@@ -43,8 +44,13 @@ function occurrences(a: AutomationRow, due: Date, now: Date) {
     latest = next;
     next = nextOrNull(a, next);
   }
-  // From now when no time follows, or the row would stay stuck on that one time for ever. A zone that never works throws here.
-  return { latest, next: next ?? nextRunAt(a.cron, a.tz, now) };
+  // Past the clock change that no time is found before, or the run that is due now would not be queued either. A zone that never works throws here.
+  for (let days = 0; next === null && days < 2; days++)
+    next = nextOrNull(a, new Date(now.getTime() + days * DAY_MS));
+  return {
+    latest,
+    next: next ?? nextRunAt(a.cron, a.tz, new Date(now.getTime() + 2 * DAY_MS)),
+  };
 }
 
 /** Queues a run for each desktop automation whose time has come, after downtime for the newest occurrence only. Says how many rows were due. */
