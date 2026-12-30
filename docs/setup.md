@@ -278,7 +278,7 @@ The server labels each model key in the billing plugin with its owner's email, o
 | `WORKSPACE_TOOLS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` adds five tools to the `member-tools` backend that let a member's desktop agent run commands and read and write files in that member's own workspace. Needs workspaces and `MCP_EXCHANGE_CLIENT_SECRET`. |
 | `DESKTOP_RUNNERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member's desktop agent start tasks on that member's other computers. Needs workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET`, as cloud chats do. See [Tasks on a member's own computers](#tasks-on-a-members-own-computers). |
 | `COMPUTERS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member's desktop chat use file and shell tools on that member's other Macs. Needs `DESKTOP_RUNNERS`; without it, `COMPUTERS` has no effect. See [Using your other Macs](#using-your-other-macs). |
-| `DESKTOP_AUTOMATIONS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member schedule automations that run on their own computer. Needs `DESKTOP_RUNNERS` and automations; if either is off, it has no effect. |
+| `DESKTOP_AUTOMATIONS` | No | `false` | One of `1`, `true`, `0` or `false`; any other value refuses startup. `true` or `1` lets a member schedule automations that run on their own computer. Needs `DESKTOP_RUNNERS` and automations; if either is off, it has no effect. See [Automations on a member's computer](#automations-on-a-members-computer). |
 | `WORKSPACE_SKILLS_REPO`, `WORKSPACE_SKILLS_COMMIT` | No | | An `https` git repository of organization skills, with no port, credentials, query or fragment, and a full 40-character commit, fetched at each workspace start. Set both or neither. The server also serves the same skills to the desktop agent through the organization's cloud tools, and the repository's [organization agents](#organization-agents) to desktops, workspaces and the CLI (see [Desktop users](#desktop-users)). |
 | `WORKSPACE_SKILLS_PATH` | No | `skills` | Folder of the skills inside that repository. |
 
@@ -423,6 +423,7 @@ Deleting an agent in the desktop stops its running replies and deletes every per
 | Tasks on a member's own computers | `DESKTOP_RUNNERS` | Workspaces, models and `MCP_EXCHANGE_CLIENT_SECRET` on, the vMCP `remote-session` entry with a longer timeout, a grant for `remote-session`, and the owner's choice on each computer. See [Tasks on a member's own computers](#tasks-on-a-members-own-computers). |
 | Computers (a member's own Macs) | `COMPUTERS` | `DESKTOP_RUNNERS` on. On each Mac to be used from another, the member turns sharing on, picks the folders and allows the other Mac in Settings › Devices. See [Using your other Macs](#using-your-other-macs). |
 | Automations | `OCW_AUTOMATION_IMAGE` | MCP and models on, a `gvisor` RuntimeClass, and the server running in the cluster. |
+| Automations on a member's computer | `DESKTOP_AUTOMATIONS` | Automations and `DESKTOP_RUNNERS` on, and OpenWork 0.18.84 or later on the members' computers. See [Automations on a member's computer](#automations-on-a-members-computer). |
 | Personal agents | Automations on | The `local-path-workspaces` storage class, a node labelled `open-cowork.dev/workspace-node=true`, and the volume claim permissions in [Personal agents](#personal-agents). |
 
 The server logs a line at startup for a feature that is configured but cannot run, such as `automations: off, needs the MCP and model (CPA) config`.
@@ -543,6 +544,31 @@ Some controls in the desktop app do nothing on this server:
 What the server keeps: each Mac's name, platform, OpenWork version and a hash of its hardware id, the folders it shares, and which Macs it allows. It holds a request until the Mac picks it up, and the result until the chat has read it. Both are deleted after about 15 minutes in any case. The record of a Mac itself is not deleted automatically, not even when the Mac is removed. Removing it deletes what it shared and which Macs it allowed. The audit log records every Mac that is added, renamed, disconnected or removed, and each change of what it shares. For each request it passes on, it records both Macs, a hash and the size of the request, how it ended, and the exit code and size of the output. A request that the server refuses at once is not recorded. The log never holds the command, its output, file content or a folder's path.
 
 To turn the feature off, unset `COMPUTERS`. New requests are refused at once, and each Mac stops taking them within about 5 minutes. A request or background job that is already running may finish on its Mac or be cut off partway. Either way the chat does not get the result.
+
+## Automations on a member's computer
+
+With `DESKTOP_AUTOMATIONS`, `DESKTOP_RUNNERS` and automations on, a member can schedule an automation in the OpenWork desktop app that runs on that computer, with its files and that member's own tools. It is off by default. Turn on `DESKTOP_RUNNERS` first, as described in [Tasks on a member's own computers](#tasks-on-a-members-own-computers). Members need OpenWork 0.18.84 or later: version 0.18.82 ends a run when it fails to read its chat once.
+
+**A run has that person's full rights on that computer, and no one may be watching.** Two controls hold for it, and both cover only the organization's tools. The grants on the **MCP Grants** page decide which ones it can use. An "ask before use" entry in the org config makes one wait for the member: set it for tools that send, publish or delete, and publish the config. The desktop app applies it the next time it starts (see [Tool approvals](#tool-approvals)). **Nothing on the server makes a run ask before it uses the shell, changes or deletes files, or uses tools the member added to that computer.**
+
+What members need to know:
+
+- An automation runs only on the computer it was made on, with OpenWork open and signed in. It can be changed, turned on or started only there. Any of the member's devices can pause it, cancel a run, archive it or move it to the cloud. On a new computer, or after OpenWork's data on that computer was deleted, create it again.
+- After creating one, press "Run now" once while you are at the computer, and answer what its tools ask. Write the instructions for a run that may start late.
+- A tool that asks before use waits at that computer. If no one answers, the run fails at its limit of 60 minutes.
+- If the computer is off or asleep at the scheduled time, the run starts when it is back. It waits until the next one is due, and at most a day. After that the app says the run was missed. A run started with "Run now" waits 10 minutes.
+- Sleep pauses a run. Only sleep past its 60 minutes loses it. A run is also lost when the computer can't reach the server for about 30 seconds, a restart of the server included, when the member signs out or quits OpenWork, and when the feature is turned off. A lost run is never repeated, because it may already have sent or changed something.
+- The computer does one thing at a time. A long run delays other automations there, and tasks sent from another computer.
+- "No desktop connected" on the Automations page means that none of the member's computers is connected. It does not say whether the right one is. The automation's list of runs shows every missed one.
+- "Keep it off" and "Nothing" under Settings › Devices are about tasks from other devices, and do not stop automations. Pausing an automation stops its future runs and one that waits, but not one in progress: cancel that run. To stop all of them on a computer, start OpenWork there with `OPENWORK_AUTOMATION_RUNNER=off`, which also stops tasks from other devices.
+- Members can use only the organization's models. An administrator can also use another model that their own computer offers.
+- A computer restored from another one's backup counts as the same computer, so either one may take a run.
+
+Administrators see these automations in the portal, with the times and outcomes of their runs. They can disable and delete them, but not change, turn on or start them. Disabling does not stop a run in progress. Deleting does, within about a minute. They can't read what a run said. The admin API does return an automation's instructions, as it does for one in the cloud.
+
+What the server keeps: the automation itself, and its last 50 finished runs with their times, outcome, any error, up to 20,000 characters of the result, the ids of the chat and workspace, the computer that ran it, the name of a connection that has to be fixed, and token counts. The chat stays on the computer. The audit log records each creation, change, move, manual start and cancellation, and each run a computer picks up. It never holds instructions or results.
+
+To turn the feature off, unset `DESKTOP_AUTOMATIONS`. A run in progress stops within about a minute and shows as interrupted. The automations stay in the list as needing attention, and members can still move them to the cloud. **Before you go back to a server version without this feature, delete these automations or have members move them to the cloud.** An older version would run them in the cluster.
 
 ## Usage reset requests
 
@@ -717,7 +743,8 @@ Who sees the prompt:
 | OpenCode CLI | Yes, by default, on OpenCode 2.x, which the server needs. A member can turn it off in their own config or with `--auto`. |
 | Browser workspaces | Yes. A member's own config cannot turn it off. |
 | Desktop app | Yes, for entries whose key starts with `tools_`. The app applies them the next time it starts, and restores them if a member edits its OpenCode config file. Other permission keys (`bash`, `edit`, `websearch`, `*`) do not reach desktops. |
-| Automations and personal agents | Never. They do not receive the org config. |
+| Automations in the cloud, and personal agents | Never. They do not receive the org config. |
+| [Automations on a member's computer](#automations-on-a-members-computer) | As in the desktop app. The prompt waits at that computer. |
 
 In the CLI and in workspaces, a member can also answer "Always allow", which stops later prompts for that tool. GitHub tools that write are the exception in workspaces: they ask every time (see [Coding in a workspace](#coding-in-a-workspace)). The desktop app offers "Allow for session" instead, which stops later prompts for that tool in that session.
 
