@@ -3,7 +3,7 @@
 ARG TOOLHIVE_VERSION=v0.80.0
 ARG TOOLHIVE_COMMIT=66e87580bdb6f09567284c303f450b1ac643016f
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 # local: a ToolHive release that needs a newer Go fails here instead of downloading an unpinned toolchain.
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 # The Go build cache is about 5 GB, so it sits in a cache mount and not in every rebuilt layer.

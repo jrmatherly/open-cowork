@@ -1,4 +1,4 @@
-FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
+FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 
 # A separate stage, so the downloaded tarball never lands in a layer of the final image.
 FROM base AS opencode
@@ -17,7 +17,7 @@ RUN tar -xzf /tmp/opencode2.tar.gz -C /tmp opencode
 
 # The web UI, built from the MIT source; the enterprise directory's files are never fetched. The output is the same on every
 # platform, so it builds natively.
-FROM --platform=$BUILDPLATFORM docker.io/library/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS web
 ARG OPENWORK_VERSION=v0.18.84
 ARG OPENWORK_COMMIT=5a2b498b0e985e21c9a0219780e1e5a468cf6781
 RUN apt-get update \
